@@ -13,6 +13,7 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <typeinfo>
 #include <utility>
@@ -76,26 +77,24 @@ constexpr IsolatedTask test_tasks[] = {
     // waits to be cancelled.
     {"test-hold",
      [](const nlohmann::json&, const std::filesystem::path& folder) -> nlohmann::json {
-         const std::filesystem::path hold_request = folder / "hold.json";
-         std::ofstream(hold_request, std::ios::binary)
-             << nlohmann::json{{"file", platform::path_text(folder / "held.txt")}}.dump();
-         platform::ChildProcess holder = platform::ChildProcess::start(
-             {platform::path_text(platform::executable_path()), std::string(isolated_argument), "test-hold-file",
-              platform::path_text(hold_request)}, isolated_parts::child_options());
-         const auto line = holder.read_line();
-         if (!line || line->find("\"pid\"") == std::string::npos) throw std::runtime_error("holder did not start");
-         send_isolated_message({{"waiting", true}, {"folder", platform::path_text(folder)}});
-         holder.wait();  // Parent cancellation must stop both processes.
-         return nullptr;
-     }},
-    // A simulated hung decoder ignores cancellation. The same task can hold a file for test-hold.
-    {"test-hold-file",
-     [](const nlohmann::json& request, const std::filesystem::path&) -> nlohmann::json {
-         std::ofstream held;
-         if (request.contains("file")) {
-             held.open(platform::path_from_text(request.at("file").get<std::string>()), std::ios::binary);
-             if (!held) throw std::runtime_error("could not hold file");
+         std::promise<bool> opened;
+         auto ready = opened.get_future();
+         platform::ProcessOptions options;
+         options.on_error_line = [&](std::string_view line) {
+             if (line == "held" || line == "failed") opened.set_value(line == "held");
+         };
+         auto holder = platform::ChildProcess::start(
+             {VML_TEST_CHILD, "sleep", platform::path_text(folder / "held.txt")}, options);
+         if (ready.wait_for(30s) != std::future_status::ready || !ready.get()) {
+             throw std::runtime_error("could not hold file");
          }
+         send_isolated_message({{"folder", platform::path_text(folder)}});
+         holder.wait_for(30s);  // Failure guard. Cancellation must stop both processes.
+         throw std::runtime_error("holder was not cancelled");
+     }},
+    // A simulated hung decoder ignores cancellation.
+    {"test-hung",
+     [](const nlohmann::json&, const std::filesystem::path&) -> nlohmann::json {
          send_isolated_message({{"pid", platform::process_id()}});
          std::promise<void> blocked;
          (void)blocked.get_future().wait_for(30s);  // Guard against orphaning the fake decoder.
@@ -276,7 +275,7 @@ TEST_F(Isolated, AChildAskedToStopIsEndedWhenItDoesNotWithinTheGrace) {
     int id = 0;
     CancelToken cancel;
     EXPECT_THROW(run_isolated(
-                     "test-hold-file", "the test", nlohmann::json::object(),
+                     "test-hung", "the test", nlohmann::json::object(),
                      [&](const nlohmann::json& message) {
                          id = message.at("pid").get<int>();
                          EXPECT_TRUE(platform::process_running(id));

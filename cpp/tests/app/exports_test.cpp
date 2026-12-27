@@ -12,6 +12,7 @@
 #include <gtest/gtest.h>
 
 #include <atomic>
+#include <chrono>
 #include <functional>
 #include <memory>
 #include <utility>
@@ -86,94 +87,76 @@ MakeDocument empty_document(SummaryReadings) {
     return [] { return nlohmann::ordered_json::object(); };
 }
 
-// Nothing scored: no metric to find weak segments by.
-TEST(Exports, WeakSegmentsReportOfNothingScoredIsRefusedBeforeAnyDialog) {
-    ExportsUnderTest test;
-    test.exports.export_as(SavedResultsPanel::Export::segments, {{item_of("Y:/a.mkv", "Y:/ref.mkv")}, {}, {}});
-    EXPECT_EQ(test.save_dialogs, 0);
-    EXPECT_TRUE(test.indicator.failed());
-    EXPECT_TRUE(test.indicator.text().contains("scored"));
-}
-
-// KI-34: the Export menu's weak segments report, by a profile with no
-// condition (the default one has none), was refused; the command line's
-// --segments saved takes the starting condition. Now the report takes it
-// too, and says so plainly beside "Saved", fading.
-TEST(Exports, WeakSegmentsReportWithoutConditionsTakesTheStartingCondition) {
-    ExportsUnderTest test;
-    test.indicator.show();
-    QTemporaryDir folder;
-    const QString path = folder.filePath(QStringLiteral("report.json"));
-    test.dialogs.save_file = [&test, &path](const QString&, const QString&, const QString&) {
-        ++test.save_dialogs;
-        return path;
+TEST(Exports, InvalidSelectionsAreRefusedBeforeAnyDialog) {
+    using Export = SavedResultsPanel::Export;
+    const auto refused = [](Export kind, std::vector<ExportItem> items, const char* reason) {
+        SCOPED_TRACE(reason);
+        ExportsUnderTest test;
+        test.exports.export_as(kind, {std::move(items), {}, {}});
+        EXPECT_EQ(test.save_dialogs, 0);
+        EXPECT_EQ(test.queued, 0);
+        EXPECT_TRUE(test.indicator.failed());
+        EXPECT_TRUE(test.indicator.accessibleName().contains(reason));
     };
-    test.exports.export_as(SavedResultsPanel::Export::segments,
-                           {{item_of("Y:/a.mkv", "Y:/ref.mkv", true)}, {}, SegmentRules{}});
-    EXPECT_EQ(test.save_dialogs, 1);
-    EXPECT_TRUE(QTest::qWaitFor([&test] { return test.indicator.text().contains("Saved"); }));
-    EXPECT_FALSE(test.indicator.failed());
-    EXPECT_TRUE(test.indicator.text().contains(starting_note)) << test.indicator.text().toStdString();
-    EXPECT_FALSE(test.indicator.text().contains(theme::color("failed").name()));
-    QFile file(path);
-    ASSERT_TRUE(file.open(QIODevice::ReadOnly));
-    const nlohmann::json report = nlohmann::json::parse(file.readAll().toStdString());
-    EXPECT_EQ(report["conditions"], nlohmann::json::array({"psnr<35"}));
+    const auto a = item_of("a.mkv", "ref.mkv");
+    refused(Export::segments, {a}, "scored");
+    refused(Export::graphs, {a, item_of("b.mkv", "other.mkv")}, "one reference");
 }
 
-TEST(Exports, GraphsOfTwoReferencesAreRefusedBeforeAnyDialog) {
-    ExportsUnderTest test;
-    test.exports.export_as(SavedResultsPanel::Export::graphs,
-                           {{item_of("Y:/a.mkv", "Y:/ref.mkv"), item_of("Y:/b.mkv", "Y:/other.mkv")}, {}, {}});
-    EXPECT_EQ(test.save_dialogs, 0);
-    EXPECT_EQ(test.queued, 0);
-    EXPECT_TRUE(test.indicator.failed());
-}
-
-// An export with nothing to hold: the after-run export says nothing, the
-// user's own says why.
 TEST(Exports, NothingToExportIsSaidOnlyWhenTheUserAsked) {
     ExportsUnderTest test;
     test.exports.save({}, std::nullopt, /*automatic=*/true);
     EXPECT_FALSE(test.indicator.failed());
-    EXPECT_EQ(test.save_dialogs, 0);
+    EXPECT_FALSE(test.indicator.isVisible());
     test.exports.save({}, std::nullopt);
     EXPECT_TRUE(test.indicator.failed());
     EXPECT_TRUE(test.indicator.text().contains("Nothing"));
     EXPECT_EQ(test.save_dialogs, 0);
 }
 
-// KI-34: Weak segments alone ticked in Exports include, by a profile with
-// no condition (the default one has none). The Export button was refused and
-// the after-run export wrote nothing; now both write them by the starting
-// condition, as the command line does, and say so plainly, fading; nothing
-// in the failure colour.
-TEST(Exports, WeakSegmentsWithoutConditionsTakeTheStartingConditionWithAPlainNote) {
+// KI-34. The menu writes a report, the Export button and automatic save write individual files.
+TEST(Exports, WeakSegmentsWithoutConditionsUseTheSameDipAndPlainNote) {
+    QTemporaryDir folder;
+    ASSERT_TRUE(folder.isValid());
     ExportsUnderTest test;
     test.settings.export_items = {"weak_segments"};
     test.settings.export_formats = {"json"};
     test.settings.export_zip = false;
-    test.indicator.show();
-    const ExportItem video = item_of("Y:/a.mkv", "Y:/ref.mkv", true);
-    const auto plan = [&test, &video] {
-        return test.exports.plan({video.video}, video.reference, empty_document, SegmentRules{}, false,
-                                 QStringLiteral("a"));
+    const auto video = item_of("a", "ref.mkv", true);
+    test.dialogs.save_file = [&](const QString&, const QString& suggested, const QString&) {
+        ++test.save_dialogs;
+        EXPECT_EQ(suggested, "ref - weak segments.psnr.segments.json");
+        return folder.filePath("report.json");
     };
-    Exports::Plan planned = plan();
-    ASSERT_EQ(planned.files.size(), 1U);
-    EXPECT_TRUE(planned.files[0].first.ends_with(".psnr.segments.json")) << planned.files[0].first;
-    QTemporaryDir folder;
-    test.exports.save(std::move(planned), path_of(folder.path()));
-    EXPECT_TRUE(QTest::qWaitFor([&test] { return test.indicator.text().contains("Saved"); }));
-    EXPECT_FALSE(test.indicator.failed());
-    EXPECT_TRUE(test.indicator.text().contains(starting_note)) << test.indicator.text().toStdString();
-    EXPECT_FALSE(test.indicator.text().contains(theme::color("failed").name()));
-
-    test.exports.save(plan(), path_of(folder.path()), /*automatic=*/true);
-    EXPECT_TRUE(QTest::qWaitFor([&folder] { return QDir(folder.path()).entryList(QDir::Files).size() == 2; }));
-    EXPECT_TRUE(QTest::qWaitFor([&test] { return !test.indicator.text().contains("Saved"); }));
-    EXPECT_FALSE(test.indicator.failed());
-    EXPECT_TRUE(test.indicator.text().contains(starting_note)) << test.indicator.text().toStdString();
+    const auto check = [&](const QString& name, bool report, bool automatic) {
+        SCOPED_TRACE(name.toStdString());
+        // The timeout is only a deadlock guard. The writer posts its callback before becoming idle.
+        ASSERT_TRUE(test.writes.wait_until_idle(std::chrono::seconds(10)));
+        QCoreApplication::sendPostedEvents(&test.writes);
+        EXPECT_EQ(test.save_dialogs, 1);
+        EXPECT_FALSE(test.indicator.failed());
+        EXPECT_EQ(test.indicator.text().contains("Saved"), !automatic);
+        EXPECT_TRUE(test.indicator.text().contains(starting_note)) << test.indicator.text().toStdString();
+        EXPECT_FALSE(test.indicator.text().contains(theme::color("failed").name()));
+        QFile file(folder.filePath(name));
+        ASSERT_TRUE(file.open(QIODevice::ReadOnly));
+        const auto json = nlohmann::json::parse(file.readAll().toStdString());
+        EXPECT_EQ(json.at("conditions"), nlohmann::json::array({"psnr<35"}));
+        const auto& segments = (report ? json.at("videos").at(0) : json).at("segments");
+        ASSERT_EQ(segments.size(), 1U);
+        EXPECT_EQ(segments.at(0).at("first_frame"), 1);
+        EXPECT_EQ(segments.at(0).at("last_frame"), 1);
+        EXPECT_EQ(segments.at(0).at("metrics").at("psnr").at("min"), 30);
+    };
+    test.exports.export_as(SavedResultsPanel::Export::segments, {{video}, {}, {}});
+    check("report.json", true, false);
+    for (bool automatic : {false, true}) {
+        auto plan = test.exports.plan({video.video}, video.reference, empty_document, {}, false, "a");
+        ASSERT_EQ(plan.files.size(), 1U);
+        EXPECT_EQ(plan.files[0].first, "a.psnr.segments.json");
+        test.exports.save(std::move(plan), path_of(folder.path()), automatic);
+        check(automatic ? "a.psnr.segments_2.json" : "a.psnr.segments.json", false, automatic);
+    }
 }
 
 // PR #425: an export of results waiting for its files' bitrate was made at

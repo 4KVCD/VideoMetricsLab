@@ -19,9 +19,11 @@
 #include "test_scopes.h"
 #include "vml/crop_detect.h"
 #include "vml/ffprobe.h"
+#include "vml/gpu_cpu_metrics.h"
 #include "vml/gpu_decoders.h"
 #include "vml/gpu_frames.h"
 #include "vml/gpu_vmaf.h"
+#include "vml/metric_places.h"
 #include "vml/pair_job.h"
 #include "vml/platform/system.h"
 #include "vml/run_json.h"
@@ -88,6 +90,26 @@ TEST_F(ScorePass, CancellationStopsTheFirstHalfAfterAMemorySplit) {
         EXPECT_THROW(run_parts::score_fitting(run, options, "", {}, interrupt), Cancelled);
         EXPECT_EQ(events, (std::vector{Restart::none, Restart::low_memory, Restart::none}));
     }
+}
+
+TEST_F(ScorePass, GpuFailureMovesOnlyCambiToCpuAndCancellationStopsTheRetry) {
+    const test::ScopedVariable in_app{"VML_CPU_METRICS", ""};
+    if (!cpu_metrics_in_app()) {
+        GTEST_SKIP() << "No bundled libvmaf on this system";
+    }
+    run.engine = EnginePlace{true, 0};
+    auto options = options_for_metrics({}, {"psnr", "cambi"});
+    options.devices.set("psnr", MetricDevice::cpu);
+    options.devices.set("cambi", MetricDevice::gpu);
+    first_error = std::make_exception_ptr(GpuMetricsFailed("CAMBI failed"));
+    const auto stop = [&](const RunStatus& report) {
+        if (report.restart == Restart::gpu_error) {
+            EXPECT_EQ(report.to_cpu, std::vector<std::string>{"cambi"});
+        }
+        interrupt(report);
+    };
+    EXPECT_THROW(run_parts::score_fitting(run, options, "", {}, stop), Cancelled);
+    EXPECT_EQ(events, (std::vector{Restart::none, Restart::gpu_error, Restart::none}));
 }
 
 TEST_F(ScorePass, GpuSpillCancelsOnlyThePassAndStopsProgress) {

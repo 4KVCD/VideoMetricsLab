@@ -21,8 +21,10 @@ Json expand_rows(Json& table) {
     const auto columns = table.at("$columns").get<std::vector<std::string>>();
     const Json& lookup = table.at("lookup");
     const bool command = lookup.contains("inputs");
-    Json rows = Json::array();
-    for (Json& row : table.at("rows")) {
+    // Expand in place to keep both the order of a list and the keys of a named set of rows.
+    Json& rows = table.at("rows");
+    if (!rows.is_array() && !rows.is_object()) throw std::runtime_error("invalid reference rows");
+    for (Json& row : rows) {
         if (!row.is_array() || row.size() != columns.size()) throw std::runtime_error("wrong reference row width");
         Json item = Json::object();
         for (std::size_t i = 0; i < columns.size(); ++i) {
@@ -44,9 +46,9 @@ Json expand_rows(Json& table) {
             item["command"] = std::move(args);
             for (const char* part : {"inputs", "graph", "outputs"}) item.erase(part);
         }
-        rows.push_back(std::move(item));
+        row = std::move(item);
     }
-    return rows;
+    return std::move(rows);
 }
 
 VideoInfo video_from(const nlohmann::json& data) {

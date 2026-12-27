@@ -22,8 +22,11 @@
 #include <utility>
 
 #include "main_window.h"
+#include "test_data.h"
 #include "test_session.h"
+#include "../device_groups.h"
 #include "vml/ffmpeg_tools.h"
+#include "vml/pair_job.h"
 #include "vml/settings.h"
 
 namespace vml::app {
@@ -68,6 +71,15 @@ inline QPushButton* button_saying(const QWidget* parent, const QString& text) {
     return found;
 }
 
+inline VideoInfo window_clip(const std::filesystem::path& path, double seconds = 10, double fps = 30) {
+    VideoInfo info = test::video(640, 360, path);
+    info.fps = info.nominal_fps = info.average_fps = fps;
+    info.duration = seconds;
+    info.codec_name = "h264";
+    info.format_name = "matroska,webm";
+    return info;
+}
+
 // A suite with one window for all its tests, made before the first and
 // deleted after the last, the settings file then as it was. A suite that
 // wants other settings has a SetUpTestSuite of its own that calls
@@ -97,6 +109,35 @@ protected:
         QApplication::processEvents();
         tabs_ = window_->findChild<QTabWidget*>();
         ASSERT_NE(tabs_, nullptr);
+    }
+
+    static void uncheck_metrics(RowData& row) {
+        row.options = options_for_metrics(row.options, {});
+        row.extra_metric_keys.clear();
+    }
+    // Only CPU PSNR, so a simulated run never waits on GPU probes.
+    static auto add_psnr_row(const std::filesystem::path& path) {
+        auto row = window_->default_row(path);
+        window_->add_table_row(row);
+        uncheck_metrics(*row);
+        row->options.set_metric_enabled("psnr", true);
+        test::put(row->options.devices, "vmaf", MetricDevice::cpu);
+        test::put(row->options.devices, "psnr", MetricDevice::cpu);
+        row->options.gpu_decode = false;
+        return row;
+    }
+
+    static bool run_started() { return window_->run_ != nullptr; }
+    static void finish_run() {
+        if (!window_->run_) return;
+        window_->run_->cancel();
+        join_run();
+    }
+    static void join_run() {
+        ASSERT_TRUE(window_->run_);
+        window_->run_->wait();
+        QApplication::sendPostedEvents(window_, QEvent::MetaCall);
+        EXPECT_FALSE(window_->run_);
     }
 
     // settings.json, read once the window has saved its settings.

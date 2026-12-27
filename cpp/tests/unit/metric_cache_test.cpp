@@ -209,10 +209,10 @@ struct Cache : test::SavedScores {
     fs::path source = folder / "s.mp4", distorted = folder / "t.mp4";
     fs::path root() const { return cache / "v2"; }
     fs::path index_path() const { return saved_index::file(cache); }
-    void seed() const {
-        save("a.mp4");
-        save("b.mp4");
+    std::pair<fs::path, fs::path> seed() const {
+        const std::pair saved{save("a.mp4"), save("b.mp4")};
         EXPECT_EQ(list_saved_comparisons(cache).size(), 2U);
+        return saved;
     }
 
     MetricRequestSpec spec(const string& key) const { return required(request.metric(key), key); }
@@ -729,16 +729,22 @@ TEST(MetricCache, ExplicitRangeNeverSuppliesWholeVideo) {
 
 TEST(MetricCache, WholeRunSlicesRequireKnownFinalWindowLength) {
     Timeline t;
-    for (auto key : {"vmaf", "psnr"}) t.add(key, {0, 1, 2, 3});
+    t.add("psnr", {0, 1, 2, 3});  // Keeps the cut readable when the final CVVDP window is refused.
     t.windows({0, 2}, {8.5f, 9});
-    t.result.scored_bit_rate = 1234;
     t.store();
+    for (int end : {2, 0}) {
+        SCOPED_TRACE(end);
+        EXPECT_EQ(t.cut(t.range(1, end)).metric_results.keys(), Strings{"psnr"});
+    }
+    expect_windows(t.cut(t.range(0, 1)).metric_results, {0}, {8.5f}, "[0,2]", pool_cvvdp_windows({{0, 2, 8.5f}}));
+}
+
+TEST(MetricCache, WholeRunSlicesKeepScoresUntilTheCropChanges) {
+    Timeline t;
     const auto last = t.range(1, 2);
     const auto tail = t.range(1, 0);
-    EXPECT_FALSE(t.cut(last).has_metric("cvvdp"));
-    EXPECT_FALSE(t.cut(tail).has_metric("cvvdp"));
-    expect_windows(t.cut(t.range(0, 1)).metric_results, {0}, {8.5f}, "[0,2]", pool_cvvdp_windows({{0, 2, 8.5f}}));
-
+    for (auto key : {"vmaf", "psnr"}) t.add(key, {0, 1, 2, 3});
+    t.result.scored_bit_rate = 1234;
     t.windows({0, 2}, {8.5f, 9}, 4);
     t.store();
     ASSERT_EQ(t.lookup().value().first.scored_bit_rate, 1234);
@@ -1367,16 +1373,22 @@ TEST(MetricCache, DeferredReferenceChecksCanBeCancelled) {
 }
 
 TEST(MetricCache, ListingTracksNotifiedAndExternalChanges) {
-    Cache scores;
-    scores.seed();
-    scores.save("c.mp4");
-    EXPECT_EQ(scores.list().size(), 3U);
-    fs::copy(scores.directory("a.mp4"), scores.root() / "copied");
-    fs::remove_all(scores.directory("b.mp4"));
-    Strings names;
-    for (const auto& row : scores.list()) names.push_back(row.label);
-    std::sort(names.begin(), names.end());
-    EXPECT_EQ(names, (Strings{"a.mp4", "a.mp4", "c.mp4"}));
+    const Cache scores;
+    const auto first = scores.save("a.mp4");
+    ASSERT_EQ(scores.single().folder, first);
+    const auto second = scores.save("b.mp4");
+    ASSERT_EQ(scores.list().size(), 2U);
+    const auto copied = scores.root() / "copied";
+    fs::copy(second, copied);
+    fs::remove_all(first);
+    std::set<fs::path> folders;
+    const auto rows = scores.list();
+    ASSERT_EQ(rows.size(), 2U);
+    for (const auto& row : rows) {
+        EXPECT_EQ(row.label, "b.mp4");
+        folders.insert(row.folder);
+    }
+    EXPECT_EQ(folders, (std::set<fs::path>{second, copied}));
 }
 
 // #286. Change the scores between reading two folders to catch a stale overwrite.
@@ -1546,8 +1558,7 @@ TEST(MetricCache, RecoverDamagedIndexHeader) { check_index_damage(0); }
 #ifdef _WIN32
 TEST(MetricCache, RebuildRetriesLockedFiles) {
     const Cache scores;
-    scores.seed();
-    const auto dir = scores.directory("a.mp4");
+    const auto dir = scores.seed().first;
     {
         const HeldFile held(dir / "context.json");
         ASSERT_TRUE(held.open());
@@ -1646,24 +1657,27 @@ TEST(MetricCache, AChangeTheIndexCannotTakeIsReadLater) {
     EXPECT_FALSE(fs::exists(cache / "saved_results.stale"));
 }
 
+string save_test_bitrate(const Cache& scores, const fs::path& saved, const fs::path& video) {
+    const auto hash = saved_content_hash(saved, false);
+    SavedBitrate bitrate;
+    bitrate.info.path = video;
+    bitrate.data = bitrate_data(video, {0.0}, {1 / 24.0}, {1000}, {true});
+    save_bitrate(scores.cache, hash, bitrate);
+    return hash;
+}
+
 // A failed move to .deleted must keep the entire folder and its saved bitrate.
 TEST(MetricCache, ADeleteAllLeavesOneInUseWholeAndSaysSo) {
     const Cache scores;
     const auto& folder = scores.folder;
     const auto& cache = scores.cache;
-    scores.seed();
-    const Paths saved{scores.directory("a.mp4"), scores.directory("b.mp4")};
-    SavedBitrate bitrate;
-    bitrate.data = bitrate_data(folder / "a.mp4", {0.0}, {1 / 24.0}, {1000}, {true});
-    const string hash_a = saved_content_hash(saved[0], false);
-    const string hash_b = saved_content_hash(saved[1], false);
-    for (const auto& [hash, name] : {std::pair(hash_a, "a.mp4"), std::pair(hash_b, "b.mp4")}) {
-        bitrate.info.path = folder / name;
-        save_bitrate(cache, hash, bitrate);
-    }
+    const auto [a, b] = scores.seed();
+    const auto hash_a = save_test_bitrate(scores, a, folder / "a.mp4");
+    const auto hash_b = save_test_bitrate(scores, b, folder / "b.mp4");
+    ASSERT_TRUE(saved_bitrate_of_file(cache, hash_b, folder / "b.mp4"));
     fs::path last;  // the last of a's files by name, after its context.json
     std::ptrdiff_t files = 0;
-    for (const auto& file : fs::directory_iterator(saved[0])) {
+    for (const auto& file : fs::directory_iterator(a)) {
         last = (std::max)(last, file.path());
         ++files;
     }
@@ -1672,31 +1686,36 @@ TEST(MetricCache, ADeleteAllLeavesOneInUseWholeAndSaysSo) {
     const auto cleared = clear_saved_results(cache);
     held.release();
     EXPECT_EQ(cleared.removed, 1);
-    EXPECT_EQ(cleared.failed.size(), 1U);
-    EXPECT_FALSE(fs::exists(saved[1]));
-    EXPECT_EQ(std::distance(fs::directory_iterator(saved[0]), {}), files);
+    EXPECT_EQ(cleared.failed, Paths{a});
+    EXPECT_FALSE(fs::exists(b));
+    EXPECT_EQ(std::distance(fs::directory_iterator(a), {}), files);
     EXPECT_TRUE(saved_bitrate_of_file(cache, hash_a, folder / "a.mp4"));
     EXPECT_FALSE(saved_bitrate_of_file(cache, hash_b, folder / "b.mp4"));
     const auto listed = scores.single();
-    EXPECT_EQ(listed.folder, saved[0]);
-
-    // Its identity.json held: which bitrate is its files' cannot be told, so none goes.
-    {
-        const HeldFile identity(saved[0] / "identity.json");
-        ASSERT_TRUE(identity.open());
-        EXPECT_EQ(clear_saved_results(cache).failed.size(), 1U);
-    }
-    EXPECT_TRUE(saved_bitrate_of_file(cache, hash_a, folder / "a.mp4"));
+    EXPECT_EQ(listed.folder, a);
 
     SavedComparison gone;
-    gone.folder = saved[1];
+    gone.folder = b;
     const ClearedResults again = delete_and_count(cache, {listed, gone});
     EXPECT_EQ(again.removed, 1);
     EXPECT_TRUE(again.failed.empty());
     // On a drive that went away, nothing is known to be gone.
     const auto unplugged = folder / "unplugged";
-    gone.folder = unplugged / "v2" / saved[1].filename();
-    EXPECT_EQ(delete_and_count(unplugged, {gone}).failed.size(), 1U);
+    gone.folder = unplugged / "v2" / b.filename();
+    EXPECT_EQ(delete_and_count(unplugged, {gone}).failed, Paths{gone.folder});
+}
+
+// Without the surviving comparison's identity, no bitrate can safely be discarded.
+TEST(MetricCache, DeleteAllKeepsBitrateWhenIdentityIsLocked) {
+    const Cache scores;
+    const auto saved = scores.store();
+    const auto hash = save_test_bitrate(scores, saved, scores.distorted);
+    {
+        const HeldFile identity(saved / "identity.json");
+        ASSERT_TRUE(identity.open());
+        EXPECT_EQ(clear_saved_results(scores.cache).failed, Paths{saved});
+    }
+    EXPECT_TRUE(saved_bitrate_of_file(scores.cache, hash, scores.distorted));
 }
 
 // An unavailable junction target is temporary. The index must survive without a rescan.
@@ -2765,7 +2784,10 @@ TEST(MetricCache, BlackBarRuleChangesKeepScoresUntilTheActualCropChanges) {
 // Outside Windows only marked AV1 grain scores are reusable.
 class Av1GrainMark : public ::testing::Test, protected Cache {
 protected:
-    Av1GrainMark() : Cache({"vmaf", "cvvdp"}) {}
+    Av1GrainMark() : Cache({"vmaf", "cvvdp"}) {
+        result.source = folder.write("s.mp4", "s.mp4");
+        result.distorted = folder.write("t.mp4", "t.mp4");
+    }
     ComparisonResult marked_result(const string& codec, optional<unsigned> grain, bool without,
                                    optional<bool> mark) const {
         auto scored = result;
@@ -2779,11 +2801,8 @@ protected:
         scored.metric_results.add(cvvdp);
         return scored;
     }
-    fs::path store(const ComparisonResult& scored) {
-        const auto previous = std::exchange(result, scored);
-        const auto path = Cache::store();
-        result = previous;
-        return path;
+    fs::path store(const ComparisonResult& scored) const {
+        return store_result(cache, source, distorted, request.recipe, scored, "t.mp4", request.metrics);
     }
     static constexpr unsigned av1 = film_grain_av1;
 #ifdef _WIN32
@@ -2815,29 +2834,37 @@ protected:
         EXPECT_EQ(frame_of(metrics, "vmaf").av1_grain_dav1d, optional(marked));
         EXPECT_EQ(sequence_of(metrics).av1_grain_dav1d, optional(marked));
     }
-};
-
-TEST_F(Av1GrainMark, FreshScoresUseThePairAndImportedScoresKeepTheirMark) {
-    const auto check = [&](const string& name, const ComparisonResult& scored, bool marked, std::size_t count) {
+    void save_and_check(const string& name, const ComparisonResult& scored, bool marked, std::size_t count) {
         SCOPED_TRACE(name);
         cache = folder / name;
         expect_saved(store(scored), scored, marked, count);
-    };
-    check("synthesized", marked_result("av1", av1, false, nullopt), true, 2);
-    check("excluded", marked_result("av1", av1, true, nullopt), false, 2);
-    check("scan failed", marked_result("av1", nullopt, false, nullopt), true, 2);
-    check("imported unmarked", marked_result("av1", av1, false, false), false, unmarked_count);
-    check("imported marked", marked_result("av1", nullopt, false, true), true, 2);
-
-    for (const auto& input : {marked_result("av1", 0u, false, nullopt), marked_result("hevc", nullopt, false, nullopt),
-                              marked_result("av2", unsigned(film_grain_av2), false, nullopt)}) {
-        SCOPED_TRACE(input.distorted_info.codec_name);
-        cache_parts::DecodingMarks marks;
-        cache_parts::add_grain_marks(marks, input.source_info, input.distorted_info);
-        EXPECT_FALSE(marks.av1_grain || marks.av1_grain_unknown);
-        cache_parts::add_grain_marks(marks, input.distorted_info, input.source_info);
-        EXPECT_FALSE(marks.av1_grain || marks.av1_grain_unknown);
     }
+};
+
+TEST_F(Av1GrainMark, FreshScoresReflectGrainInThePair) {
+    save_and_check("synthesized", marked_result("av1", av1, false, nullopt), true, 2);
+    save_and_check("excluded", marked_result("av1", av1, true, nullopt), false, 2);
+    save_and_check("scan failed", marked_result("av1", nullopt, false, nullopt), true, 2);
+
+    const auto unrelated = [&](const string& codec, optional<unsigned> grain) {
+        SCOPED_TRACE(codec);
+        auto input = result.distorted_info;
+        input.codec_name = codec;
+        input.film_grain = grain;
+        cache_parts::DecodingMarks marks;
+        cache_parts::add_grain_marks(marks, result.source_info, input);
+        EXPECT_FALSE(marks.av1_grain || marks.av1_grain_unknown);
+        cache_parts::add_grain_marks(marks, input, result.source_info);
+        EXPECT_FALSE(marks.av1_grain || marks.av1_grain_unknown);
+    };
+    unrelated("av1", 0u);
+    unrelated("hevc", nullopt);
+    unrelated("av2", unsigned(film_grain_av2));
+}
+
+TEST_F(Av1GrainMark, ImportedScoresKeepTheirMark) {
+    save_and_check("imported unmarked", marked_result("av1", av1, false, false), false, unmarked_count);
+    save_and_check("imported marked", marked_result("av1", nullopt, false, true), true, 2);
 }
 
 TEST_F(Av1GrainMark, UnmarkedImportsReplaceOnlyObsoleteFiles) {

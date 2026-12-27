@@ -40,6 +40,7 @@
 #include "vml/comparison_list_file.h"
 #include "vml/deadlines.h"
 #include "vml/ffprobe.h"
+#include "vml/file_fingerprint.h"
 #include "vml/model_select.h"
 #include "vml/option_values.h"
 #include "vml/platform/system.h"
@@ -246,9 +247,9 @@ struct ComparisonCase {
         source.codec_name = "h264";
     }
 
-    ComparisonPlanner& reset_plan(Words metrics = {"vmaf"}) {
-        const SavedScoresUse no_cache{.folder = {}, .read = false, .save = false};
-        return group.planner.emplace(args, settings, group.source, displays, std::move(metrics), true, no_cache, reads);
+    ComparisonPlanner& reset_plan(Words metrics = {"vmaf"},
+                                  const SavedScoresUse& saved = {.folder = {}, .read = false, .save = false}) {
+        return group.planner.emplace(args, settings, group.source, displays, std::move(metrics), true, saved, reads);
     }
 
     Json write(const test::Folder& files, const NameFields& fields = {}) {
@@ -341,6 +342,57 @@ TEST(CommandLine, ListSuppliesVideosAndMetricsIncludingVmafForVmafYuv) {
         EXPECT_TRUE(direct.jobs.empty());
         ASSERT_EQ(direct.list.entries.size(), 1U);
         EXPECT_EQ(direct.list.entries.front().path, path);
+    }
+}
+
+TEST(CommandLine, SavedAlignmentChangesTheQueuedFramesButKeepsTheRequestedList) {
+    const test::Folder files;
+    const auto reference = files.write("ref.mkv", "reference");
+    const auto cut = files.write("cut.mkv", "without the first second");
+    const auto key = alignment_key(sampled_file_hash(reference).value(), sampled_file_hash(cut).value(),
+                                   CropChoice(CropMode::none), {});
+    Alignment alignment;
+    alignment.outcome = Alignment::Outcome::offset;
+    alignment.offset = -24;
+    alignment.fps = 24;
+    alignment.reference_frames = 240;
+    alignment.test_frames = alignment.common_frames = 216;
+    save_alignment(files.path(), key, alignment);
+
+    const std::pair<ComparedRange, std::optional<ComparedRange>> cases[] = {
+        {{}, ComparedRange{24, 240, RangeUnit::frames}},
+        {{24, 48, RangeUnit::frames}, ComparedRange{24, 48, RangeUnit::frames}},
+        {{23, 48, RangeUnit::frames}, std::nullopt},
+    };
+    for (const auto& [requested, queued] : cases) {
+        SCOPED_TRACE(requested.start);
+        ComparisonCase run(compare_args({"--align", "on", "--black-bars", "none"}));
+        if (!requested.whole()) run.args.frames.emplace(requested.start, requested.end);
+        run.group.source.path = run.group.reference = reference;
+        run.group.source.duration = 10;
+        VideoInfo tested = run.group.source;
+        tested.path = cut;
+        tested.duration = 9;
+        auto& planner = run.reset_plan({"psnr"}, {.folder = files.path(), .read = true, .save = false});
+        planner.use_for_alignment("no ffprobe", &run.quiet, {}, {});
+        planner.plan(cut, [&] { return CommandRead{tested, {}}; }, "no ffmpeg");
+
+        ASSERT_EQ(planner.videos.size(), 1U);
+        const auto& video = planner.videos.front();
+        ASSERT_TRUE(video.alignment.is_object()) << video.error;
+        EXPECT_EQ(video.alignment.at("from_saved"), true);
+        ASSERT_EQ(planner.list.entries.size(), 1U);
+        const auto& saved = planner.list.entries.front().options;
+        EXPECT_EQ(saved.compared_range(), requested);
+        EXPECT_FALSE(saved.leads.any());
+        if (queued) {
+            ASSERT_EQ(planner.jobs.size(), 1U) << video.error;
+            EXPECT_EQ(planner.jobs.front().options.leads, (Leads{24, 0}));
+            EXPECT_EQ(planner.jobs.front().options.compared_range(), *queued);
+        } else {
+            EXPECT_EQ(video.error_code, codes::not_comparable);
+            EXPECT_TRUE(planner.jobs.empty());
+        }
     }
 }
 

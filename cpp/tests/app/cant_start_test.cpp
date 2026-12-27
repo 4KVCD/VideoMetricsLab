@@ -4,6 +4,7 @@
 #include <QApplication>
 #include <QComboBox>
 #include <QFutureWatcher>
+#include <QKeyEvent>
 #include <QLineEdit>
 #include <QPushButton>
 #include <QScopeGuard>
@@ -16,6 +17,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <initializer_list>
@@ -33,6 +35,7 @@
 #include "main_window.h"
 #include "result_tabs.h"
 #include "options_panel.h"
+#include "test_data.h"
 #include "test_scopes.h"
 #include "test_window.h"
 #include "ffmpeg_presence.h"
@@ -56,15 +59,7 @@ constexpr auto first_path = "C:/clips/crf20.mkv";
 constexpr auto second_path = "C:/clips/crf22.mkv";
 
 VideoInfo alignment_video(const char* path = reference_path, double seconds = 40, double fps = 10) {
-    VideoInfo info;
-    info.path = path;
-    info.width = 640;
-    info.height = 360;
-    info.fps = info.nominal_fps = info.average_fps = fps;
-    info.duration = seconds;
-    info.codec_name = "h264";
-    info.format_name = "matroska,webm";
-    return info;
+    return window_clip(path, seconds, fps);
 }
 
 // Lets a callout that has closed go (deleteLater), and what it queued run.
@@ -166,14 +161,6 @@ protected:
         window_->fake_run_ = FakeRun::endless;
     }
 
-    static void finish_run() {
-        if (!window_->run_) return;
-        window_->run_->cancel();
-        window_->run_->wait();
-        QApplication::sendPostedEvents(window_, QEvent::MetaCall);
-        EXPECT_FALSE(window_->run_);
-    }
-
     void TearDown() override {
         if (auto* open = Callout::current()) open->close();
         if (auto* popup = QApplication::activePopupWidget()) popup->close();
@@ -204,16 +191,6 @@ protected:
     }
     static RowData& data(int row) { return *window_->rows_[static_cast<std::size_t>(row)]; }
 
-    static void choose_metrics(int row, std::string_view enabled = {}) {
-        RowData& video = data(row);
-        for (const MetricDefinition& metric : metrics()) {
-            if (metric.ffmpeg_binding) {
-                video.options.set_metric_enabled(metric.key, metric.key == enabled);
-            }
-        }
-        video.extra_metric_keys.clear();
-    }
-
     static QPushButton* run_button() { return window_->run_button_; }
     static void add_resolution_test() { window_->on_add_resample_test(); }
     static QPushButton* resolution_test_button() { return window_->add_resample_button_; }
@@ -232,15 +209,10 @@ protected:
     static WaitingNote* reads_note() { return window_->reads_note_; }
     static QPushButton* pause_button() { return window_->pause_button_; }
 
-    // Unprobed row. CPU PSNR avoids GPU and FFmpeg queries.
     static int add_unread_row(const char* path) {
-        const int row = window_->add_table_row(window_->default_row(path));
+        const auto video = add_psnr_row(path);
+        const int row = window_->rows_.index_of(video.get()).value();
         window_->set_row_status(row, RowState::reading);
-        choose_metrics(row, "psnr");
-        auto& options = data(row).options;
-        test::put(options.devices, "vmaf", MetricDevice::cpu);
-        test::put(options.devices, "psnr", MetricDevice::cpu);
-        options.gpu_decode = false;
         return row;
     }
 
@@ -288,8 +260,6 @@ protected:
         EXPECT_FALSE(window_->reading_videos());
     }
 
-    static bool run_started() { return window_->run_ != nullptr; }
-    static void look_for_scores(int row) { window_->start_cache_lookup({data(row).path}); }
     static void expect_waiting(bool waiting) {
         EXPECT_EQ(reads_note()->isVisible(), waiting);
         EXPECT_EQ(run_button()->isEnabled(), !waiting);
@@ -297,21 +267,9 @@ protected:
         EXPECT_FALSE(run_started());
     }
 
-    // Row `row` shows PSNR from before and SSIMULACRA2 of the run under way, which is withdrawn.
-    static void withdraw_the_runs_score(int row) {
-        auto shown = std::make_shared<CompletedRun>();
-        for (const char* key : {"psnr", "ssimulacra2"}) {
-            shown->result.metric_results.add(FrameMetricResult{key, {0, 1}, {0.0, 0.1}, {40.0f, 41.0f}, {}});
-        }
-        shown->partial = true;
-        data(row).completed_run = shown;
-        window_->on_run_event(run_events::ScoresWithdrawn{0, {"ssimulacra2"}});
-    }
-    static void fail_the_first_video() { window_->on_job_failed(0, "the redo failed", {}); }
-    static void end_the_run_cancelled() {
-        window_->on_cancel_clicked();
-        finish_run();
-    }
+    static void look_for_scores(int row) { window_->start_cache_lookup({data(row).path}); }
+    static bool cancel_requested() { return window_->run_book_.cancel_requested(); }
+    static void deliver(const RunEvent& event) { window_->on_run_event(event); }
     static std::size_t run_videos() { return window_->run_book_.jobs().size(); }
 
     // A 40 s reference at 10 fps and a 39 s test. Install the check before
@@ -530,7 +488,7 @@ TEST_F(CantStartTest, CalculatePointsToMissingVideosUncheckedRowsThenMissingMetr
     EXPECT_TRUE(videos().checked(0));
     EXPECT_TRUE(videos().checked(1));
 
-    choose_metrics(1);
+    uncheck_metrics(data(1));
     run_button()->click();
     callout = Callout::current();
     ASSERT_NE(callout, nullptr);
@@ -652,7 +610,8 @@ TEST_F(CantStartTest, CancelDropsAQueuedRunAndRetrySkipsUnreadableVideos) {
 }
 
 TEST_F(CantStartTest, PauseThroughAccessibilityThenRestorePriorScoresOnFailureAndCancellation) {
-    const int row = prepare_run();
+    prepare_run();
+    add_psnr_row(second_path)->video_info = read(second_path).info;
     run_button()->click();
     settle();
     ASSERT_TRUE(run_started());
@@ -666,16 +625,39 @@ TEST_F(CantStartTest, PauseThroughAccessibilityThenRestorePriorScoresOnFailureAn
         EXPECT_EQ(pause_button()->text(), paused ? "Resume" : "Pause");
     }
 
-    // With the run's scores withdrawn, the previous PSNR result is whole again.
-    for (const auto& ends : {&fail_the_first_video, &end_the_run_cancelled}) {
-        withdraw_the_runs_score(row);
-        ASSERT_NE(data(row).completed_run, nullptr);
-        EXPECT_EQ(data(row).completed_run->result.metric_results.keys(), std::vector<std::string>{"psnr"});
-        EXPECT_TRUE(data(row).completed_run->partial);
-        ends();
-        ASSERT_NE(data(row).completed_run, nullptr);
-        EXPECT_FALSE(data(row).completed_run->partial);
-        EXPECT_EQ(data(row).completed_run->result.metric_results.keys(), std::vector<std::string>{"psnr"});
+    // Each job keeps its previous unticked SSIM when the new PSNR is withdrawn.
+    ASSERT_EQ(run_videos(), 2U);
+    for (int row : {0, 1}) {
+        SCOPED_TRACE(row);
+        auto& video = data(row);
+        auto& shown = video.completed_run;
+        shown = std::make_shared<CompletedRun>();
+        shown->result.metric_results.add(test::scores("ssim", {0.95F, 0.9F}));
+        const auto job = static_cast<std::size_t>(row);
+        auto scores = std::make_shared<ComparisonResult>(
+            test::comparison(reference_path, video.path, {test::scores("psnr", {40.F, 41.F})}));
+        scores->source_info = *read(reference_path).info;
+        scores->distorted_info = *video.video_info;
+        deliver(run_events::JobScores{job, run_events::JobScores::Kind::so_far, scores, {}, {}, {}});
+        ASSERT_NE(shown, nullptr);
+        EXPECT_TRUE(shown->result.has_metric("psnr"));
+        deliver(run_events::ScoresWithdrawn{job, {"psnr"}});
+        ASSERT_NE(shown, nullptr);
+        EXPECT_TRUE(shown->partial);
+        EXPECT_EQ(shown->result.metric_results.keys(), std::vector<std::string>{"ssim"});
+        if (row == 0) {
+            deliver(run_events::JobFailed{job, "the redo failed", {}});
+        } else {
+            cancel_button()->click();
+            EXPECT_TRUE(cancel_requested());
+            finish_run();
+        }
+        ASSERT_NE(shown, nullptr);
+        EXPECT_FALSE(shown->partial);
+        const auto& restored = shown->result.metric_results;
+        EXPECT_EQ(restored.keys(), std::vector<std::string>{"ssim"});
+        ASSERT_NE(restored.frame("ssim"), nullptr);
+        EXPECT_EQ(restored.frame("ssim")->values, (std::vector<float>{0.95F, 0.9F}));
     }
 }
 
@@ -959,18 +941,10 @@ protected:
         tabs_->setCurrentIndex(tab_settings);
         settle();
     }
-
-    static void deliver_check() {
-        for (auto* check : ffmpeg().findChildren<QFutureWatcherBase*>()) {
-            check->waitForFinished();
-            QApplication::sendPostedEvents(check);
-        }
-        EXPECT_FALSE(ffmpeg().checking());
-        settle();
-    }
 };
 
 TEST_F(FfmpegCheckTest, ReturnChecksOffThreadAndOnlyAnUncancelledRequestResumes) {
+    prepare_run();
     const auto second = empty_tools("second");
     auto* folder = ffmpeg_folder_edit();
     folder->setFocus();
@@ -979,14 +953,17 @@ TEST_F(FfmpegCheckTest, ReturnChecksOffThreadAndOnlyAnUncancelledRequestResumes)
         platform::watch_blocking_calls(std::this_thread::get_id(),
             [](std::string_view what) { ADD_FAILURE() << "Blocked the window on " << what; });
         const auto restore = qScopeGuard([] { platform::watch_blocking_calls({}, {}); });
-        QTest::keyClick(folder, Qt::Key_Return);
+        // Keep the check's queued result pending through both key events, even with a QTest key delay.
+        for (auto type : {QEvent::KeyPress, QEvent::KeyRelease}) {
+            QKeyEvent key(type, Qt::Key_Return, Qt::NoModifier);
+            QApplication::sendEvent(folder, &key);
+        }
     }
-    deliver_check();
-    EXPECT_TRUE(uses_tools_in(ffmpeg().tools(), second));
-
-    prepare_run();
+    // Queue the first request on the check just started by Return. Only the retry needs a new check.
     for (bool cancel : {true, false}) {
-        ffmpeg().recheck();
+        SCOPED_TRACE(cancel);
+        if (!cancel) ffmpeg().recheck();
+        ASSERT_TRUE(ffmpeg().checking());  // Calculate also commits typed folders.
         run_button()->click();
         ASSERT_TRUE(waits().waiting_for_ffmpeg_check());
         EXPECT_FALSE(run_started());
@@ -997,7 +974,13 @@ TEST_F(FfmpegCheckTest, ReturnChecksOffThreadAndOnlyAnUncancelledRequestResumes)
             EXPECT_FALSE(waits().waiting_for_ffmpeg_check());
             EXPECT_TRUE(run_button()->isEnabled());
         }
-        deliver_check();
+        auto* check = ffmpeg().findChild<QFutureWatcherBase*>();
+        ASSERT_NE(check, nullptr);
+        QSignalSpy finished(check, &QFutureWatcherBase::finished);
+        ASSERT_TRUE(finished.wait(std::chrono::seconds(30)));  // Deadlock guard only.
+        EXPECT_FALSE(ffmpeg().checking());
+        EXPECT_TRUE(uses_tools_in(ffmpeg().tools(), second));
+        QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
         EXPECT_FALSE(waits().waiting_for_ffmpeg_check());
         ASSERT_EQ(run_started(), !cancel);
     }

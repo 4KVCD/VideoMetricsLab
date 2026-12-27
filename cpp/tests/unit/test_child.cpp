@@ -3,7 +3,7 @@
 //     vml_test_child echo ARG...   each ARG on a line of its own, ended with
 //                                  CR LF, in UTF-8; "to standard error" on
 //                                  standard error; then exits with code 3
-//     vml_test_child sleep         sleeps for a minute
+//     vml_test_child sleep [FILE]  holds FILE open if given, says "held" on stderr, then sleeps for a minute
 //     vml_test_child hold FIFO     (not Windows) writes a byte into the FIFO,
 //                                  keeps it open for a minute, then exits
 //     vml_test_child spawn-hold FIFO  (not Windows) starts "hold FIFO" as the
@@ -160,6 +160,13 @@ int run(const std::vector<std::string>& arguments) {
         return 3;
     }
     if (arguments.size() >= 2 && arguments[1] == "sleep") {
+        std::ofstream held;
+        if (arguments.size() >= 3) {
+            held.open(path_of(arguments[2]), std::ios::binary);
+            std::fputs(held ? "held\n" : "failed\n", stderr);
+            std::fflush(stderr);
+            if (!held) return 1;
+        }
         std::this_thread::sleep_for(std::chrono::minutes(1));
         return 0;
     }

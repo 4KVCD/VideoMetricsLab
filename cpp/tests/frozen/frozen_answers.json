@@ -1,1406 +1,397 @@
 {
   "metrics": {
-    "butteraugli": {
-      "CPU cost": 0,
-      "FFmpeg cannot score it at 8, 10 bits": "not asked",
-      "GPU weight and MB at 4K": [
-        150,
-        3250
-      ],
-      "a CPU metric": false,
-      "a VMAF model's score": false,
-      "alone, GPU": "perceptual: butteraugli",
-      "alone, no GPU": "perceptual: butteraugli; heavy",
-      "alone, set to the CPU": "perceptual_cpu: butteraugli; heavy",
-      "asked for, brings": "butteraugli",
-      "by the app only": false,
-      "frames decoded of 48-95": "not asked",
-      "goes where the engine is": false,
-      "keeps GPU memory": true,
-      "kept as calculated": false,
-      "made of its planes": false,
-      "never in another pass than": "",
-      "perceptual": true,
-      "reads chroma": false,
-      "saved as": "butteraugli",
-      "scored by": "butteraugli",
-      "smallest side": 8,
-      "step of every 3rd frame": 3,
-      "the engine can take it": false,
-      "weak where": "butteraugli>2",
-      "why not at 14 bits": "",
-      "why not at 8x8": "",
-      "with VMAF's chosen model": false
-    },
-    "cambi": {
-      "CPU cost": 2,
-      "FFmpeg cannot score it at 8, 10 bits": [
-        true,
-        true
-      ],
-      "GPU weight and MB at 4K": [
-        25,
-        1660
-      ],
-      "a CPU metric": true,
-      "a VMAF model's score": false,
-      "alone, GPU": "ffmpeg on the engine: cambi; planned for the GPU: cambi",
-      "alone, no GPU": "ffmpeg: cambi; heavy",
-      "alone, set to the CPU": "ffmpeg: cambi; heavy",
-      "asked for, brings": "cambi",
-      "by the app only": true,
-      "frames decoded of 48-95": [
-        48,
-        96
-      ],
-      "goes where the engine is": true,
-      "keeps GPU memory": true,
-      "kept as calculated": false,
-      "made of its planes": false,
-      "never in another pass than": "",
-      "perceptual": false,
-      "reads chroma": false,
-      "saved as": "cambi",
-      "scored by": "cambi",
-      "smallest side": 0,
-      "step of every 3rd frame": 3,
-      "the engine can take it": true,
-      "weak where": "cambi>5",
-      "why not at 14 bits": "",
-      "why not at 8x8": "CAMBI needs a video at least 216 pixels wide or high.",
-      "with VMAF's chosen model": false
-    },
-    "ciede2000": {
-      "CPU cost": 2,
-      "FFmpeg cannot score it at 8, 10 bits": [
-        true,
-        true
-      ],
-      "GPU weight and MB at 4K": [
-        5,
-        1650
-      ],
-      "a CPU metric": true,
-      "a VMAF model's score": false,
-      "alone, GPU": "ffmpeg on the engine: ciede2000; planned for the GPU: ciede2000",
-      "alone, no GPU": "ffmpeg: ciede2000; heavy",
-      "alone, set to the CPU": "ffmpeg: ciede2000; heavy",
-      "asked for, brings": "ciede2000",
-      "by the app only": true,
-      "frames decoded of 48-95": [
-        48,
-        96
-      ],
-      "goes where the engine is": true,
-      "keeps GPU memory": true,
-      "kept as calculated": false,
-      "made of its planes": false,
-      "never in another pass than": "",
-      "perceptual": false,
-      "reads chroma": true,
-      "saved as": "ciede2000",
-      "scored by": "ciede2000",
-      "smallest side": 0,
-      "step of every 3rd frame": 3,
-      "the engine can take it": true,
-      "weak where": "ciede2000>2",
-      "why not at 14 bits": "CIEDE2000 is calculated at 8, 10, 12 or 16 bits; these videos are compared at 14.",
-      "why not at 8x8": "",
-      "with VMAF's chosen model": false
-    },
-    "cvvdp": {
-      "CPU cost": 0,
-      "FFmpeg cannot score it at 8, 10 bits": "not asked",
-      "GPU weight and MB at 4K": [
-        105,
-        5277
-      ],
-      "a CPU metric": false,
-      "a VMAF model's score": false,
-      "alone, GPU": "perceptual: cvvdp",
-      "alone, no GPU": "perceptual: cvvdp",
-      "alone, set to the CPU": "perceptual: cvvdp",
-      "asked for, brings": "cvvdp",
-      "by the app only": false,
-      "frames decoded of 48-95": "not asked",
-      "goes where the engine is": false,
-      "keeps GPU memory": true,
-      "kept as calculated": false,
-      "made of its planes": false,
-      "never in another pass than": "",
-      "perceptual": true,
-      "reads chroma": false,
-      "saved as": "cvvdp",
-      "scored by": "cvvdp",
-      "smallest side": 0,
-      "step of every 3rd frame": 1,
-      "the engine can take it": false,
-      "weak where": "cvvdp<9",
-      "why not at 14 bits": "",
-      "why not at 8x8": "",
-      "with VMAF's chosen model": false
-    },
-    "ms_ssim": {
-      "CPU cost": 2,
-      "FFmpeg cannot score it at 8, 10 bits": [
-        true,
-        true
-      ],
-      "GPU weight and MB at 4K": [
-        20,
-        1610
-      ],
-      "a CPU metric": true,
-      "a VMAF model's score": false,
-      "alone, GPU": "ffmpeg on the engine: ms_ssim; planned for the GPU: ms_ssim",
-      "alone, no GPU": "ffmpeg: ms_ssim",
-      "alone, set to the CPU": "ffmpeg: ms_ssim",
-      "asked for, brings": "ms_ssim",
-      "by the app only": true,
-      "frames decoded of 48-95": [
-        48,
-        96
-      ],
-      "goes where the engine is": true,
-      "keeps GPU memory": true,
-      "kept as calculated": false,
-      "made of its planes": false,
-      "never in another pass than": "",
-      "perceptual": false,
-      "reads chroma": false,
-      "saved as": "ms_ssim",
-      "scored by": "ms_ssim",
-      "smallest side": 0,
-      "step of every 3rd frame": 3,
-      "the engine can take it": true,
-      "weak where": "ms_ssim<0.97",
-      "why not at 14 bits": "",
-      "why not at 8x8": "MS-SSIM needs pictures of at least 176x176; these are 8x8.",
-      "with VMAF's chosen model": false
-    },
-    "ms_ssim_yuv": {
-      "CPU cost": 2,
-      "FFmpeg cannot score it at 8, 10 bits": [
-        true,
-        true
-      ],
-      "GPU weight and MB at 4K": [
-        30,
-        1680
-      ],
-      "a CPU metric": true,
-      "a VMAF model's score": false,
-      "alone, GPU": "ffmpeg on the engine: ms_ssim_yuv ms_ssim_yuv_y ms_ssim_yuv_u ms_ssim_yuv_v; planned for the GPU: ms_ssim_yuv ms_ssim_yuv_y ms_ssim_yuv_u ms_ssim_yuv_v",
-      "alone, no GPU": "ffmpeg: ms_ssim_yuv ms_ssim_yuv_y ms_ssim_yuv_u ms_ssim_yuv_v",
-      "alone, set to the CPU": "ffmpeg: ms_ssim_yuv ms_ssim_yuv_y ms_ssim_yuv_u ms_ssim_yuv_v",
-      "asked for, brings": "ms_ssim_yuv ms_ssim_yuv_y ms_ssim_yuv_u ms_ssim_yuv_v",
-      "by the app only": true,
-      "frames decoded of 48-95": [
-        48,
-        96
-      ],
-      "goes where the engine is": true,
-      "keeps GPU memory": true,
-      "kept as calculated": false,
-      "made of its planes": false,
-      "never in another pass than": "ms_ssim_yuv_y ms_ssim_yuv_u ms_ssim_yuv_v",
-      "perceptual": false,
-      "reads chroma": true,
-      "saved as": "ms_ssim_yuv",
-      "scored by": "ms_ssim_yuv",
-      "smallest side": 0,
-      "step of every 3rd frame": 3,
-      "the engine can take it": true,
-      "weak where": "ms_ssim_yuv<0.97",
-      "why not at 14 bits": "",
-      "why not at 8x8": "MS-SSIM YUV needs pictures of at least 352x352; these are 8x8.",
-      "with VMAF's chosen model": false
-    },
-    "ms_ssim_yuv_u": {
-      "CPU cost": 2,
-      "FFmpeg cannot score it at 8, 10 bits": [
-        true,
-        true
-      ],
-      "GPU weight and MB at 4K": [
-        30,
-        1680
-      ],
-      "a CPU metric": true,
-      "a VMAF model's score": false,
-      "alone, GPU": "ffmpeg on the engine: ms_ssim_yuv_u; planned for the GPU: ms_ssim_yuv_u",
-      "alone, no GPU": "ffmpeg: ms_ssim_yuv_u",
-      "alone, set to the CPU": "ffmpeg: ms_ssim_yuv_u",
-      "asked for, brings": "ms_ssim_yuv_u",
-      "by the app only": true,
-      "frames decoded of 48-95": [
-        48,
-        96
-      ],
-      "goes where the engine is": true,
-      "keeps GPU memory": true,
-      "kept as calculated": false,
-      "made of its planes": false,
-      "never in another pass than": "ms_ssim_yuv ms_ssim_yuv_y ms_ssim_yuv_v",
-      "perceptual": false,
-      "reads chroma": true,
-      "saved as": "ms_ssim_yuv_u",
-      "scored by": "ms_ssim_yuv",
-      "smallest side": 0,
-      "step of every 3rd frame": 3,
-      "the engine can take it": true,
-      "weak where": "ms_ssim_yuv_u<0.97",
-      "why not at 14 bits": "",
-      "why not at 8x8": "MS-SSIM YUV needs pictures of at least 352x352; these are 8x8.",
-      "with VMAF's chosen model": false
-    },
-    "ms_ssim_yuv_v": {
-      "CPU cost": 2,
-      "FFmpeg cannot score it at 8, 10 bits": [
-        true,
-        true
-      ],
-      "GPU weight and MB at 4K": [
-        30,
-        1680
-      ],
-      "a CPU metric": true,
-      "a VMAF model's score": false,
-      "alone, GPU": "ffmpeg on the engine: ms_ssim_yuv_v; planned for the GPU: ms_ssim_yuv_v",
-      "alone, no GPU": "ffmpeg: ms_ssim_yuv_v",
-      "alone, set to the CPU": "ffmpeg: ms_ssim_yuv_v",
-      "asked for, brings": "ms_ssim_yuv_v",
-      "by the app only": true,
-      "frames decoded of 48-95": [
-        48,
-        96
-      ],
-      "goes where the engine is": true,
-      "keeps GPU memory": true,
-      "kept as calculated": false,
-      "made of its planes": false,
-      "never in another pass than": "ms_ssim_yuv ms_ssim_yuv_y ms_ssim_yuv_u",
-      "perceptual": false,
-      "reads chroma": true,
-      "saved as": "ms_ssim_yuv_v",
-      "scored by": "ms_ssim_yuv",
-      "smallest side": 0,
-      "step of every 3rd frame": 3,
-      "the engine can take it": true,
-      "weak where": "ms_ssim_yuv_v<0.97",
-      "why not at 14 bits": "",
-      "why not at 8x8": "MS-SSIM YUV needs pictures of at least 352x352; these are 8x8.",
-      "with VMAF's chosen model": false
-    },
-    "ms_ssim_yuv_y": {
-      "CPU cost": 2,
-      "FFmpeg cannot score it at 8, 10 bits": [
-        true,
-        true
-      ],
-      "GPU weight and MB at 4K": [
-        30,
-        1680
-      ],
-      "a CPU metric": true,
-      "a VMAF model's score": false,
-      "alone, GPU": "ffmpeg on the engine: ms_ssim_yuv_y; planned for the GPU: ms_ssim_yuv_y",
-      "alone, no GPU": "ffmpeg: ms_ssim_yuv_y",
-      "alone, set to the CPU": "ffmpeg: ms_ssim_yuv_y",
-      "asked for, brings": "ms_ssim_yuv_y",
-      "by the app only": true,
-      "frames decoded of 48-95": [
-        48,
-        96
-      ],
-      "goes where the engine is": true,
-      "keeps GPU memory": true,
-      "kept as calculated": false,
-      "made of its planes": false,
-      "never in another pass than": "ms_ssim_yuv ms_ssim_yuv_u ms_ssim_yuv_v",
-      "perceptual": false,
-      "reads chroma": true,
-      "saved as": "ms_ssim",
-      "scored by": "ms_ssim_yuv",
-      "smallest side": 0,
-      "step of every 3rd frame": 3,
-      "the engine can take it": true,
-      "weak where": "ms_ssim_yuv_y<0.97",
-      "why not at 14 bits": "",
-      "why not at 8x8": "MS-SSIM YUV needs pictures of at least 352x352; these are 8x8.",
-      "with VMAF's chosen model": false
-    },
-    "psnr": {
-      "CPU cost": 0,
-      "FFmpeg cannot score it at 8, 10 bits": [
-        false,
-        false
-      ],
-      "GPU weight and MB at 4K": [
-        2,
-        1610
-      ],
-      "a CPU metric": true,
-      "a VMAF model's score": false,
-      "alone, GPU": "ffmpeg on the engine: psnr; planned for the GPU: psnr",
-      "alone, no GPU": "ffmpeg: psnr",
-      "alone, set to the CPU": "ffmpeg: psnr",
-      "asked for, brings": "psnr",
-      "by the app only": false,
-      "frames decoded of 48-95": [
-        48,
-        96
-      ],
-      "goes where the engine is": true,
-      "keeps GPU memory": true,
-      "kept as calculated": true,
-      "made of its planes": false,
-      "never in another pass than": "",
-      "perceptual": false,
-      "reads chroma": false,
-      "saved as": "psnr",
-      "scored by": "psnr",
-      "smallest side": 0,
-      "step of every 3rd frame": 3,
-      "the engine can take it": true,
-      "weak where": "psnr<35",
-      "why not at 14 bits": "",
-      "why not at 8x8": "",
-      "with VMAF's chosen model": false
-    },
-    "psnr_hvs": {
-      "CPU cost": 1,
-      "FFmpeg cannot score it at 8, 10 bits": [
-        true,
-        true
-      ],
-      "GPU weight and MB at 4K": [
-        8,
-        1640
-      ],
-      "a CPU metric": true,
-      "a VMAF model's score": false,
-      "alone, GPU": "ffmpeg on the engine: psnr_hvs psnr_hvs_y psnr_hvs_u psnr_hvs_v; planned for the GPU: psnr_hvs psnr_hvs_y psnr_hvs_u psnr_hvs_v",
-      "alone, no GPU": "ffmpeg: psnr_hvs psnr_hvs_y psnr_hvs_u psnr_hvs_v",
-      "alone, set to the CPU": "ffmpeg: psnr_hvs psnr_hvs_y psnr_hvs_u psnr_hvs_v",
-      "asked for, brings": "psnr_hvs psnr_hvs_y psnr_hvs_u psnr_hvs_v",
-      "by the app only": true,
-      "frames decoded of 48-95": [
-        48,
-        96
-      ],
-      "goes where the engine is": true,
-      "keeps GPU memory": true,
-      "kept as calculated": false,
-      "made of its planes": false,
-      "never in another pass than": "psnr_hvs_y psnr_hvs_u psnr_hvs_v",
-      "perceptual": false,
-      "reads chroma": true,
-      "saved as": "psnr_hvs",
-      "scored by": "psnr_hvs",
-      "smallest side": 0,
-      "step of every 3rd frame": 3,
-      "the engine can take it": true,
-      "weak where": "psnr_hvs<35",
-      "why not at 14 bits": "PSNR-HVS-M is calculated up to 12 bits; these videos are compared at 14.",
-      "why not at 8x8": "PSNR-HVS-M needs pictures of at least 16x16; these are 8x8.",
-      "with VMAF's chosen model": false
-    },
-    "psnr_hvs_u": {
-      "CPU cost": 1,
-      "FFmpeg cannot score it at 8, 10 bits": [
-        true,
-        true
-      ],
-      "GPU weight and MB at 4K": [
-        8,
-        1640
-      ],
-      "a CPU metric": true,
-      "a VMAF model's score": false,
-      "alone, GPU": "ffmpeg on the engine: psnr_hvs_u; planned for the GPU: psnr_hvs_u",
-      "alone, no GPU": "ffmpeg: psnr_hvs_u",
-      "alone, set to the CPU": "ffmpeg: psnr_hvs_u",
-      "asked for, brings": "psnr_hvs_u",
-      "by the app only": true,
-      "frames decoded of 48-95": [
-        48,
-        96
-      ],
-      "goes where the engine is": true,
-      "keeps GPU memory": true,
-      "kept as calculated": false,
-      "made of its planes": false,
-      "never in another pass than": "psnr_hvs psnr_hvs_y psnr_hvs_v",
-      "perceptual": false,
-      "reads chroma": true,
-      "saved as": "psnr_hvs_u",
-      "scored by": "psnr_hvs",
-      "smallest side": 0,
-      "step of every 3rd frame": 3,
-      "the engine can take it": true,
-      "weak where": "psnr_hvs_u<35",
-      "why not at 14 bits": "PSNR-HVS-M is calculated up to 12 bits; these videos are compared at 14.",
-      "why not at 8x8": "PSNR-HVS-M needs pictures of at least 16x16; these are 8x8.",
-      "with VMAF's chosen model": false
-    },
-    "psnr_hvs_v": {
-      "CPU cost": 1,
-      "FFmpeg cannot score it at 8, 10 bits": [
-        true,
-        true
-      ],
-      "GPU weight and MB at 4K": [
-        8,
-        1640
-      ],
-      "a CPU metric": true,
-      "a VMAF model's score": false,
-      "alone, GPU": "ffmpeg on the engine: psnr_hvs_v; planned for the GPU: psnr_hvs_v",
-      "alone, no GPU": "ffmpeg: psnr_hvs_v",
-      "alone, set to the CPU": "ffmpeg: psnr_hvs_v",
-      "asked for, brings": "psnr_hvs_v",
-      "by the app only": true,
-      "frames decoded of 48-95": [
-        48,
-        96
-      ],
-      "goes where the engine is": true,
-      "keeps GPU memory": true,
-      "kept as calculated": false,
-      "made of its planes": false,
-      "never in another pass than": "psnr_hvs psnr_hvs_y psnr_hvs_u",
-      "perceptual": false,
-      "reads chroma": true,
-      "saved as": "psnr_hvs_v",
-      "scored by": "psnr_hvs",
-      "smallest side": 0,
-      "step of every 3rd frame": 3,
-      "the engine can take it": true,
-      "weak where": "psnr_hvs_v<35",
-      "why not at 14 bits": "PSNR-HVS-M is calculated up to 12 bits; these videos are compared at 14.",
-      "why not at 8x8": "PSNR-HVS-M needs pictures of at least 16x16; these are 8x8.",
-      "with VMAF's chosen model": false
-    },
-    "psnr_hvs_y": {
-      "CPU cost": 1,
-      "FFmpeg cannot score it at 8, 10 bits": [
-        true,
-        true
-      ],
-      "GPU weight and MB at 4K": [
-        8,
-        1640
-      ],
-      "a CPU metric": true,
-      "a VMAF model's score": false,
-      "alone, GPU": "ffmpeg on the engine: psnr_hvs_y; planned for the GPU: psnr_hvs_y",
-      "alone, no GPU": "ffmpeg: psnr_hvs_y",
-      "alone, set to the CPU": "ffmpeg: psnr_hvs_y",
-      "asked for, brings": "psnr_hvs_y",
-      "by the app only": true,
-      "frames decoded of 48-95": [
-        48,
-        96
-      ],
-      "goes where the engine is": true,
-      "keeps GPU memory": true,
-      "kept as calculated": false,
-      "made of its planes": false,
-      "never in another pass than": "psnr_hvs psnr_hvs_u psnr_hvs_v",
-      "perceptual": false,
-      "reads chroma": true,
-      "saved as": "psnr_hvs_y",
-      "scored by": "psnr_hvs",
-      "smallest side": 0,
-      "step of every 3rd frame": 3,
-      "the engine can take it": true,
-      "weak where": "psnr_hvs_y<35",
-      "why not at 14 bits": "PSNR-HVS-M is calculated up to 12 bits; these videos are compared at 14.",
-      "why not at 8x8": "PSNR-HVS-M needs pictures of at least 16x16; these are 8x8.",
-      "with VMAF's chosen model": false
-    },
-    "psnr_yuv": {
-      "CPU cost": 0,
-      "FFmpeg cannot score it at 8, 10 bits": [
-        true,
-        true
-      ],
-      "GPU weight and MB at 4K": [
-        3,
-        1630
-      ],
-      "a CPU metric": true,
-      "a VMAF model's score": false,
-      "alone, GPU": "ffmpeg on the engine: psnr_yuv psnr_yuv_y psnr_yuv_u psnr_yuv_v; planned for the GPU: psnr_yuv psnr_yuv_y psnr_yuv_u psnr_yuv_v",
-      "alone, no GPU": "ffmpeg: psnr_yuv psnr_yuv_y psnr_yuv_u psnr_yuv_v",
-      "alone, set to the CPU": "ffmpeg: psnr_yuv psnr_yuv_y psnr_yuv_u psnr_yuv_v",
-      "asked for, brings": "psnr_yuv psnr_yuv_y psnr_yuv_u psnr_yuv_v",
-      "by the app only": true,
-      "frames decoded of 48-95": [
-        48,
-        96
-      ],
-      "goes where the engine is": true,
-      "keeps GPU memory": true,
-      "kept as calculated": false,
-      "made of its planes": true,
-      "never in another pass than": "psnr_yuv_y psnr_yuv_u psnr_yuv_v psnr_yuv_mse",
-      "perceptual": false,
-      "reads chroma": true,
-      "saved as": "psnr_yuv",
-      "scored by": "psnr_yuv",
-      "smallest side": 0,
-      "step of every 3rd frame": 3,
-      "the engine can take it": true,
-      "weak where": "psnr_yuv<35",
-      "why not at 14 bits": "",
-      "why not at 8x8": "",
-      "with VMAF's chosen model": false
-    },
-    "psnr_yuv_mse": {
-      "CPU cost": 0,
-      "FFmpeg cannot score it at 8, 10 bits": [
-        true,
-        true
-      ],
-      "GPU weight and MB at 4K": [
-        3,
-        1630
-      ],
-      "a CPU metric": true,
-      "a VMAF model's score": false,
-      "alone, GPU": "ffmpeg on the engine: psnr_yuv_mse; planned for the GPU: psnr_yuv_mse",
-      "alone, no GPU": "ffmpeg: psnr_yuv_mse",
-      "alone, set to the CPU": "ffmpeg: psnr_yuv_mse",
-      "asked for, brings": "psnr_yuv_mse",
-      "by the app only": true,
-      "frames decoded of 48-95": [
-        48,
-        96
-      ],
-      "goes where the engine is": true,
-      "keeps GPU memory": true,
-      "kept as calculated": false,
-      "made of its planes": true,
-      "never in another pass than": "psnr_yuv psnr_yuv_y psnr_yuv_u psnr_yuv_v",
-      "perceptual": false,
-      "reads chroma": true,
-      "saved as": "psnr_yuv_mse",
-      "scored by": "psnr_yuv_mse",
-      "smallest side": 0,
-      "step of every 3rd frame": 3,
-      "the engine can take it": true,
-      "weak where": "psnr_yuv_mse<35",
-      "why not at 14 bits": "",
-      "why not at 8x8": "",
-      "with VMAF's chosen model": false
-    },
-    "psnr_yuv_u": {
-      "CPU cost": 0,
-      "FFmpeg cannot score it at 8, 10 bits": [
-        true,
-        true
-      ],
-      "GPU weight and MB at 4K": [
-        3,
-        1630
-      ],
-      "a CPU metric": true,
-      "a VMAF model's score": false,
-      "alone, GPU": "ffmpeg on the engine: psnr_yuv_u; planned for the GPU: psnr_yuv_u",
-      "alone, no GPU": "ffmpeg: psnr_yuv_u",
-      "alone, set to the CPU": "ffmpeg: psnr_yuv_u",
-      "asked for, brings": "psnr_yuv_u",
-      "by the app only": true,
-      "frames decoded of 48-95": [
-        48,
-        96
-      ],
-      "goes where the engine is": true,
-      "keeps GPU memory": true,
-      "kept as calculated": true,
-      "made of its planes": false,
-      "never in another pass than": "psnr_yuv psnr_yuv_y psnr_yuv_v psnr_yuv_mse",
-      "perceptual": false,
-      "reads chroma": true,
-      "saved as": "psnr_yuv_u",
-      "scored by": "psnr_yuv",
-      "smallest side": 0,
-      "step of every 3rd frame": 3,
-      "the engine can take it": true,
-      "weak where": "psnr_yuv_u<35",
-      "why not at 14 bits": "",
-      "why not at 8x8": "",
-      "with VMAF's chosen model": false
-    },
-    "psnr_yuv_v": {
-      "CPU cost": 0,
-      "FFmpeg cannot score it at 8, 10 bits": [
-        true,
-        true
-      ],
-      "GPU weight and MB at 4K": [
-        3,
-        1630
-      ],
-      "a CPU metric": true,
-      "a VMAF model's score": false,
-      "alone, GPU": "ffmpeg on the engine: psnr_yuv_v; planned for the GPU: psnr_yuv_v",
-      "alone, no GPU": "ffmpeg: psnr_yuv_v",
-      "alone, set to the CPU": "ffmpeg: psnr_yuv_v",
-      "asked for, brings": "psnr_yuv_v",
-      "by the app only": true,
-      "frames decoded of 48-95": [
-        48,
-        96
-      ],
-      "goes where the engine is": true,
-      "keeps GPU memory": true,
-      "kept as calculated": true,
-      "made of its planes": false,
-      "never in another pass than": "psnr_yuv psnr_yuv_y psnr_yuv_u psnr_yuv_mse",
-      "perceptual": false,
-      "reads chroma": true,
-      "saved as": "psnr_yuv_v",
-      "scored by": "psnr_yuv",
-      "smallest side": 0,
-      "step of every 3rd frame": 3,
-      "the engine can take it": true,
-      "weak where": "psnr_yuv_v<35",
-      "why not at 14 bits": "",
-      "why not at 8x8": "",
-      "with VMAF's chosen model": false
-    },
-    "psnr_yuv_y": {
-      "CPU cost": 0,
-      "FFmpeg cannot score it at 8, 10 bits": [
-        true,
-        true
-      ],
-      "GPU weight and MB at 4K": [
-        3,
-        1630
-      ],
-      "a CPU metric": true,
-      "a VMAF model's score": false,
-      "alone, GPU": "ffmpeg on the engine: psnr_yuv_y; planned for the GPU: psnr_yuv_y",
-      "alone, no GPU": "ffmpeg: psnr_yuv_y",
-      "alone, set to the CPU": "ffmpeg: psnr_yuv_y",
-      "asked for, brings": "psnr_yuv_y",
-      "by the app only": true,
-      "frames decoded of 48-95": [
-        48,
-        96
-      ],
-      "goes where the engine is": true,
-      "keeps GPU memory": true,
-      "kept as calculated": true,
-      "made of its planes": false,
-      "never in another pass than": "psnr_yuv psnr_yuv_u psnr_yuv_v psnr_yuv_mse",
-      "perceptual": false,
-      "reads chroma": true,
-      "saved as": "psnr",
-      "scored by": "psnr_yuv",
-      "smallest side": 0,
-      "step of every 3rd frame": 3,
-      "the engine can take it": true,
-      "weak where": "psnr_yuv_y<35",
-      "why not at 14 bits": "",
-      "why not at 8x8": "",
-      "with VMAF's chosen model": false
-    },
-    "ssim": {
-      "CPU cost": 0,
-      "FFmpeg cannot score it at 8, 10 bits": [
-        false,
-        false
-      ],
-      "GPU weight and MB at 4K": [
-        3,
-        1620
-      ],
-      "a CPU metric": true,
-      "a VMAF model's score": false,
-      "alone, GPU": "ffmpeg on the engine: ssim; planned for the GPU: ssim",
-      "alone, no GPU": "ffmpeg: ssim",
-      "alone, set to the CPU": "ffmpeg: ssim",
-      "asked for, brings": "ssim",
-      "by the app only": false,
-      "frames decoded of 48-95": [
-        48,
-        96
-      ],
-      "goes where the engine is": true,
-      "keeps GPU memory": true,
-      "kept as calculated": true,
-      "made of its planes": false,
-      "never in another pass than": "",
-      "perceptual": false,
-      "reads chroma": false,
-      "saved as": "ssim",
-      "scored by": "ssim",
-      "smallest side": 11,
-      "step of every 3rd frame": 3,
-      "the engine can take it": true,
-      "weak where": "ssim<0.97",
-      "why not at 14 bits": "",
-      "why not at 8x8": "",
-      "with VMAF's chosen model": false
-    },
-    "ssim_yuv": {
-      "CPU cost": 0,
-      "FFmpeg cannot score it at 8, 10 bits": [
-        true,
-        true
-      ],
-      "GPU weight and MB at 4K": [
-        5,
-        1640
-      ],
-      "a CPU metric": true,
-      "a VMAF model's score": false,
-      "alone, GPU": "ffmpeg on the engine: ssim_yuv ssim_yuv_y ssim_yuv_u ssim_yuv_v; planned for the GPU: ssim_yuv ssim_yuv_y ssim_yuv_u ssim_yuv_v",
-      "alone, no GPU": "ffmpeg: ssim_yuv ssim_yuv_y ssim_yuv_u ssim_yuv_v",
-      "alone, set to the CPU": "ffmpeg: ssim_yuv ssim_yuv_y ssim_yuv_u ssim_yuv_v",
-      "asked for, brings": "ssim_yuv ssim_yuv_y ssim_yuv_u ssim_yuv_v",
-      "by the app only": true,
-      "frames decoded of 48-95": [
-        48,
-        96
-      ],
-      "goes where the engine is": true,
-      "keeps GPU memory": true,
-      "kept as calculated": false,
-      "made of its planes": true,
-      "never in another pass than": "ssim_yuv_y ssim_yuv_u ssim_yuv_v",
-      "perceptual": false,
-      "reads chroma": true,
-      "saved as": "ssim_yuv",
-      "scored by": "ssim_yuv",
-      "smallest side": 22,
-      "step of every 3rd frame": 3,
-      "the engine can take it": true,
-      "weak where": "ssim_yuv<0.97",
-      "why not at 14 bits": "",
-      "why not at 8x8": "",
-      "with VMAF's chosen model": false
-    },
-    "ssim_yuv_u": {
-      "CPU cost": 0,
-      "FFmpeg cannot score it at 8, 10 bits": [
-        true,
-        true
-      ],
-      "GPU weight and MB at 4K": [
-        5,
-        1640
-      ],
-      "a CPU metric": true,
-      "a VMAF model's score": false,
-      "alone, GPU": "ffmpeg on the engine: ssim_yuv_u; planned for the GPU: ssim_yuv_u",
-      "alone, no GPU": "ffmpeg: ssim_yuv_u",
-      "alone, set to the CPU": "ffmpeg: ssim_yuv_u",
-      "asked for, brings": "ssim_yuv_u",
-      "by the app only": true,
-      "frames decoded of 48-95": [
-        48,
-        96
-      ],
-      "goes where the engine is": true,
-      "keeps GPU memory": true,
-      "kept as calculated": true,
-      "made of its planes": false,
-      "never in another pass than": "ssim_yuv ssim_yuv_y ssim_yuv_v",
-      "perceptual": false,
-      "reads chroma": true,
-      "saved as": "ssim_yuv_u",
-      "scored by": "ssim_yuv",
-      "smallest side": 22,
-      "step of every 3rd frame": 3,
-      "the engine can take it": true,
-      "weak where": "ssim_yuv_u<0.97",
-      "why not at 14 bits": "",
-      "why not at 8x8": "",
-      "with VMAF's chosen model": false
-    },
-    "ssim_yuv_v": {
-      "CPU cost": 0,
-      "FFmpeg cannot score it at 8, 10 bits": [
-        true,
-        true
-      ],
-      "GPU weight and MB at 4K": [
-        5,
-        1640
-      ],
-      "a CPU metric": true,
-      "a VMAF model's score": false,
-      "alone, GPU": "ffmpeg on the engine: ssim_yuv_v; planned for the GPU: ssim_yuv_v",
-      "alone, no GPU": "ffmpeg: ssim_yuv_v",
-      "alone, set to the CPU": "ffmpeg: ssim_yuv_v",
-      "asked for, brings": "ssim_yuv_v",
-      "by the app only": true,
-      "frames decoded of 48-95": [
-        48,
-        96
-      ],
-      "goes where the engine is": true,
-      "keeps GPU memory": true,
-      "kept as calculated": true,
-      "made of its planes": false,
-      "never in another pass than": "ssim_yuv ssim_yuv_y ssim_yuv_u",
-      "perceptual": false,
-      "reads chroma": true,
-      "saved as": "ssim_yuv_v",
-      "scored by": "ssim_yuv",
-      "smallest side": 22,
-      "step of every 3rd frame": 3,
-      "the engine can take it": true,
-      "weak where": "ssim_yuv_v<0.97",
-      "why not at 14 bits": "",
-      "why not at 8x8": "",
-      "with VMAF's chosen model": false
-    },
-    "ssim_yuv_y": {
-      "CPU cost": 0,
-      "FFmpeg cannot score it at 8, 10 bits": [
-        true,
-        true
-      ],
-      "GPU weight and MB at 4K": [
-        5,
-        1640
-      ],
-      "a CPU metric": true,
-      "a VMAF model's score": false,
-      "alone, GPU": "ffmpeg on the engine: ssim_yuv_y; planned for the GPU: ssim_yuv_y",
-      "alone, no GPU": "ffmpeg: ssim_yuv_y",
-      "alone, set to the CPU": "ffmpeg: ssim_yuv_y",
-      "asked for, brings": "ssim_yuv_y",
-      "by the app only": true,
-      "frames decoded of 48-95": [
-        48,
-        96
-      ],
-      "goes where the engine is": true,
-      "keeps GPU memory": true,
-      "kept as calculated": true,
-      "made of its planes": false,
-      "never in another pass than": "ssim_yuv ssim_yuv_u ssim_yuv_v",
-      "perceptual": false,
-      "reads chroma": true,
-      "saved as": "ssim",
-      "scored by": "ssim_yuv",
-      "smallest side": 22,
-      "step of every 3rd frame": 3,
-      "the engine can take it": true,
-      "weak where": "ssim_yuv_y<0.97",
-      "why not at 14 bits": "",
-      "why not at 8x8": "",
-      "with VMAF's chosen model": false
-    },
-    "ssimulacra2": {
-      "CPU cost": 0,
-      "FFmpeg cannot score it at 8, 10 bits": "not asked",
-      "GPU weight and MB at 4K": [
-        70,
-        2400
-      ],
-      "a CPU metric": false,
-      "a VMAF model's score": false,
-      "alone, GPU": "perceptual: ssimulacra2",
-      "alone, no GPU": "perceptual: ssimulacra2; heavy",
-      "alone, set to the CPU": "perceptual_cpu: ssimulacra2; heavy",
-      "asked for, brings": "ssimulacra2",
-      "by the app only": false,
-      "frames decoded of 48-95": "not asked",
-      "goes where the engine is": false,
-      "keeps GPU memory": true,
-      "kept as calculated": false,
-      "made of its planes": false,
-      "never in another pass than": "",
-      "perceptual": true,
-      "reads chroma": false,
-      "saved as": "ssimulacra2",
-      "scored by": "ssimulacra2",
-      "smallest side": 8,
-      "step of every 3rd frame": 3,
-      "the engine can take it": false,
-      "weak where": "ssimulacra2<70",
-      "why not at 14 bits": "",
-      "why not at 8x8": "",
-      "with VMAF's chosen model": false
-    },
-    "vmaf": {
-      "CPU cost": 2,
-      "FFmpeg cannot score it at 8, 10 bits": [
-        false,
-        false
-      ],
-      "GPU weight and MB at 4K": [
-        20,
-        1560
-      ],
-      "a CPU metric": false,
-      "a VMAF model's score": true,
-      "alone, GPU": "vmaf_gpu: vmaf",
-      "alone, no GPU": "ffmpeg: vmaf; heavy",
-      "alone, set to the CPU": "ffmpeg: vmaf; heavy",
-      "asked for, brings": "vmaf",
-      "by the app only": false,
-      "frames decoded of 48-95": [
-        24,
-        97
-      ],
-      "goes where the engine is": false,
-      "keeps GPU memory": true,
-      "kept as calculated": false,
-      "made of its planes": false,
-      "never in another pass than": "vmaf_yuv vmaf_yuv_y vmaf_yuv_u vmaf_yuv_v",
-      "perceptual": false,
-      "reads chroma": false,
-      "saved as": "vmaf",
-      "scored by": "vmaf",
-      "smallest side": 32,
-      "step of every 3rd frame": 3,
-      "the engine can take it": false,
-      "weak where": "vmaf<85",
-      "why not at 14 bits": "",
-      "why not at 8x8": "",
-      "with VMAF's chosen model": true
-    },
-    "vmaf_hdr": {
-      "CPU cost": 0,
-      "FFmpeg cannot score it at 8, 10 bits": [
-        false,
-        false
-      ],
-      "GPU weight and MB at 4K": [
-        40,
-        2380
-      ],
-      "a CPU metric": false,
-      "a VMAF model's score": false,
-      "alone, GPU": "ffmpeg: vmaf_hdr",
-      "alone, no GPU": "ffmpeg: vmaf_hdr; heavy",
-      "alone, set to the CPU": "ffmpeg: vmaf_hdr; heavy",
-      "asked for, brings": "vmaf_hdr",
-      "by the app only": false,
-      "frames decoded of 48-95": [
-        24,
-        97
-      ],
-      "goes where the engine is": true,
-      "keeps GPU memory": true,
-      "kept as calculated": false,
-      "made of its planes": false,
-      "never in another pass than": "",
-      "perceptual": false,
-      "reads chroma": false,
-      "saved as": "vmaf_hdr",
-      "scored by": "vmaf_hdr",
-      "smallest side": 32,
-      "step of every 3rd frame": 3,
-      "the engine can take it": false,
-      "weak where": "vmaf_hdr<85",
-      "why not at 14 bits": "",
-      "why not at 8x8": "",
-      "with VMAF's chosen model": false
-    },
-    "vmaf_neg": {
-      "CPU cost": 2,
-      "FFmpeg cannot score it at 8, 10 bits": [
-        false,
-        false
-      ],
-      "GPU weight and MB at 4K": [
-        20,
-        1560
-      ],
-      "a CPU metric": false,
-      "a VMAF model's score": true,
-      "alone, GPU": "vmaf_gpu: vmaf_neg",
-      "alone, no GPU": "ffmpeg: vmaf_neg; heavy",
-      "alone, set to the CPU": "ffmpeg: vmaf_neg; heavy",
-      "asked for, brings": "vmaf_neg",
-      "by the app only": false,
-      "frames decoded of 48-95": [
-        24,
-        97
-      ],
-      "goes where the engine is": false,
-      "keeps GPU memory": true,
-      "kept as calculated": false,
-      "made of its planes": false,
-      "never in another pass than": "",
-      "perceptual": false,
-      "reads chroma": false,
-      "saved as": "vmaf_neg",
-      "scored by": "vmaf_neg",
-      "smallest side": 32,
-      "step of every 3rd frame": 3,
-      "the engine can take it": false,
-      "weak where": "vmaf_neg<85",
-      "why not at 14 bits": "",
-      "why not at 8x8": "",
-      "with VMAF's chosen model": false
-    },
-    "vmaf_v1": {
-      "CPU cost": 2,
-      "FFmpeg cannot score it at 8, 10 bits": [
-        false,
-        false
-      ],
-      "GPU weight and MB at 4K": [
-        10,
-        1840
-      ],
-      "a CPU metric": false,
-      "a VMAF model's score": true,
-      "alone, GPU": "not asked",
-      "alone, no GPU": "not asked",
-      "alone, set to the CPU": "ffmpeg: vmaf_v1; heavy",
-      "asked for, brings": "vmaf_v1",
-      "by the app only": false,
-      "frames decoded of 48-95": [
-        24,
-        97
-      ],
-      "goes where the engine is": false,
-      "keeps GPU memory": true,
-      "kept as calculated": false,
-      "made of its planes": false,
-      "never in another pass than": "",
-      "perceptual": false,
-      "reads chroma": true,
-      "saved as": "vmaf_v1",
-      "scored by": "vmaf_v1",
-      "smallest side": 32,
-      "step of every 3rd frame": 3,
-      "the engine can take it": false,
-      "weak where": "vmaf_v1<85",
-      "why not at 14 bits": "",
-      "why not at 8x8": "",
-      "with VMAF's chosen model": false
-    },
-    "vmaf_yuv": {
-      "CPU cost": 0,
-      "FFmpeg cannot score it at 8, 10 bits": [
-        true,
-        true
-      ],
-      "GPU weight and MB at 4K": [
-        0,
-        1180
-      ],
-      "a CPU metric": true,
-      "a VMAF model's score": false,
-      "alone, GPU": "ffmpeg: vmaf_yuv_u vmaf_yuv_v; planned for the GPU: vmaf_yuv_u vmaf_yuv_v",
-      "alone, no GPU": "ffmpeg: vmaf_yuv_u vmaf_yuv_v; heavy",
-      "alone, set to the CPU": "ffmpeg: vmaf_yuv_u vmaf_yuv_v; heavy",
-      "asked for, brings": "vmaf vmaf_yuv vmaf_yuv_y vmaf_yuv_u vmaf_yuv_v",
-      "by the app only": true,
-      "frames decoded of 48-95": [
-        48,
-        96
-      ],
-      "goes where the engine is": true,
-      "keeps GPU memory": true,
-      "kept as calculated": false,
-      "made of its planes": false,
-      "never in another pass than": "vmaf vmaf_yuv_y vmaf_yuv_u vmaf_yuv_v",
-      "perceptual": false,
-      "reads chroma": false,
-      "saved as": "vmaf_yuv",
-      "scored by": "vmaf_yuv",
-      "smallest side": 0,
-      "step of every 3rd frame": 3,
-      "the engine can take it": false,
-      "weak where": "vmaf_yuv<85",
-      "why not at 14 bits": "",
-      "why not at 8x8": "",
-      "with VMAF's chosen model": true
-    },
-    "vmaf_yuv_u": {
-      "CPU cost": 0,
-      "FFmpeg cannot score it at 8, 10 bits": [
-        true,
-        true
-      ],
-      "GPU weight and MB at 4K": [
-        5,
-        1445
-      ],
-      "a CPU metric": true,
-      "a VMAF model's score": false,
-      "alone, GPU": "ffmpeg: vmaf_yuv_u; planned for the GPU: vmaf_yuv_u",
-      "alone, no GPU": "ffmpeg: vmaf_yuv_u; heavy",
-      "alone, set to the CPU": "ffmpeg: vmaf_yuv_u; heavy",
-      "asked for, brings": "vmaf_yuv_u",
-      "by the app only": true,
-      "frames decoded of 48-95": [
-        24,
-        97
-      ],
-      "goes where the engine is": true,
-      "keeps GPU memory": true,
-      "kept as calculated": false,
-      "made of its planes": false,
-      "never in another pass than": "vmaf vmaf_yuv vmaf_yuv_y vmaf_yuv_v",
-      "perceptual": false,
-      "reads chroma": true,
-      "saved as": "vmaf_yuv_u",
-      "scored by": "vmaf_yuv",
-      "smallest side": 0,
-      "step of every 3rd frame": 3,
-      "the engine can take it": false,
-      "weak where": "vmaf_yuv_u<85",
-      "why not at 14 bits": "",
-      "why not at 8x8": "VMAF YUV needs pictures of at least 64x64 (chroma planes of 32x32); these are 8x8.",
-      "with VMAF's chosen model": true
-    },
-    "vmaf_yuv_v": {
-      "CPU cost": 0,
-      "FFmpeg cannot score it at 8, 10 bits": [
-        true,
-        true
-      ],
-      "GPU weight and MB at 4K": [
-        5,
-        1445
-      ],
-      "a CPU metric": true,
-      "a VMAF model's score": false,
-      "alone, GPU": "ffmpeg: vmaf_yuv_v; planned for the GPU: vmaf_yuv_v",
-      "alone, no GPU": "ffmpeg: vmaf_yuv_v; heavy",
-      "alone, set to the CPU": "ffmpeg: vmaf_yuv_v; heavy",
-      "asked for, brings": "vmaf_yuv_v",
-      "by the app only": true,
-      "frames decoded of 48-95": [
-        24,
-        97
-      ],
-      "goes where the engine is": true,
-      "keeps GPU memory": true,
-      "kept as calculated": false,
-      "made of its planes": false,
-      "never in another pass than": "vmaf vmaf_yuv vmaf_yuv_y vmaf_yuv_u",
-      "perceptual": false,
-      "reads chroma": true,
-      "saved as": "vmaf_yuv_v",
-      "scored by": "vmaf_yuv",
-      "smallest side": 0,
-      "step of every 3rd frame": 3,
-      "the engine can take it": false,
-      "weak where": "vmaf_yuv_v<85",
-      "why not at 14 bits": "",
-      "why not at 8x8": "VMAF YUV needs pictures of at least 64x64 (chroma planes of 32x32); these are 8x8.",
-      "with VMAF's chosen model": true
-    },
-    "vmaf_yuv_y": {
-      "CPU cost": 0,
-      "FFmpeg cannot score it at 8, 10 bits": [
-        true,
-        true
-      ],
-      "GPU weight and MB at 4K": [
-        0,
-        1180
-      ],
-      "a CPU metric": true,
-      "a VMAF model's score": false,
-      "alone, GPU": "nothing",
-      "alone, no GPU": "nothing",
-      "alone, set to the CPU": "nothing",
-      "asked for, brings": "vmaf vmaf_yuv_y",
-      "by the app only": true,
-      "frames decoded of 48-95": [
-        48,
-        96
-      ],
-      "goes where the engine is": false,
-      "keeps GPU memory": true,
-      "kept as calculated": false,
-      "made of its planes": false,
-      "never in another pass than": "vmaf vmaf_yuv vmaf_yuv_u vmaf_yuv_v",
-      "perceptual": false,
-      "reads chroma": false,
-      "saved as": "vmaf",
-      "scored by": "vmaf_yuv",
-      "smallest side": 0,
-      "step of every 3rd frame": 3,
-      "the engine can take it": false,
-      "weak where": "vmaf_yuv_y<85",
-      "why not at 14 bits": "",
-      "why not at 8x8": "",
-      "with VMAF's chosen model": true
-    },
-    "xpsnr": {
-      "CPU cost": 0,
-      "FFmpeg cannot score it at 8, 10 bits": [
-        false,
-        true
-      ],
-      "GPU weight and MB at 4K": [
-        5,
-        1650
-      ],
-      "a CPU metric": true,
-      "a VMAF model's score": false,
-      "alone, GPU": "ffmpeg on the engine: xpsnr; planned for the GPU: xpsnr",
-      "alone, no GPU": "ffmpeg: xpsnr",
-      "alone, set to the CPU": "ffmpeg: xpsnr",
-      "asked for, brings": "xpsnr",
-      "by the app only": false,
-      "frames decoded of 48-95": [
-        24,
-        97
-      ],
-      "goes where the engine is": true,
-      "keeps GPU memory": true,
-      "kept as calculated": false,
-      "made of its planes": false,
-      "never in another pass than": "",
-      "perceptual": false,
-      "reads chroma": false,
-      "saved as": "xpsnr",
-      "scored by": "xpsnr",
-      "smallest side": 0,
-      "step of every 3rd frame": 3,
-      "the engine can take it": true,
-      "weak where": "xpsnr<33",
-      "why not at 14 bits": "",
-      "why not at 8x8": "",
-      "with VMAF's chosen model": false
-    },
-    "3ssim": {
-      "CPU cost": 0,
-      "FFmpeg cannot score it at 8, 10 bits": "not asked",
-      "GPU weight and MB at 4K": [
-        10,
-        1120
-      ],
-      "a CPU metric": false,
-      "a VMAF model's score": false,
-      "alone, GPU": "perceptual_cpu: 3ssim; planned for the GPU: 3ssim",
-      "alone, no GPU": "perceptual_cpu: 3ssim; heavy",
-      "alone, set to the CPU": "perceptual_cpu: 3ssim; heavy",
-      "asked for, brings": "3ssim",
-      "by the app only": false,
-      "frames decoded of 48-95": "not asked",
-      "goes where the engine is": false,
-      "keeps GPU memory": false,
-      "kept as calculated": false,
-      "made of its planes": false,
-      "never in another pass than": "",
-      "perceptual": true,
-      "reads chroma": false,
-      "saved as": "3ssim",
-      "scored by": "3ssim",
-      "smallest side": 11,
-      "step of every 3rd frame": 3,
-      "the engine can take it": false,
-      "weak where": "3ssim<0.97",
-      "why not at 14 bits": "",
-      "why not at 8x8": "",
-      "with VMAF's chosen model": false
-    },
-    "hdr_psnr": {
-      "CPU cost": 0,
-      "FFmpeg cannot score it at 8, 10 bits": "not asked",
-      "GPU weight and MB at 4K": [
-        5,
-        1060
-      ],
-      "a CPU metric": false,
-      "a VMAF model's score": false,
-      "alone, GPU": "perceptual_cpu: hdr_psnr; planned for the GPU: hdr_psnr",
-      "alone, no GPU": "perceptual_cpu: hdr_psnr; heavy",
-      "alone, set to the CPU": "perceptual_cpu: hdr_psnr; heavy",
-      "asked for, brings": "hdr_psnr",
-      "by the app only": false,
-      "frames decoded of 48-95": "not asked",
-      "goes where the engine is": false,
-      "keeps GPU memory": false,
-      "kept as calculated": false,
-      "made of its planes": false,
-      "never in another pass than": "",
-      "perceptual": true,
-      "reads chroma": false,
-      "saved as": "hdr_psnr",
-      "scored by": "hdr_psnr",
-      "smallest side": 1,
-      "step of every 3rd frame": 3,
-      "the engine can take it": false,
-      "weak where": "hdr_psnr<35",
-      "why not at 14 bits": "",
-      "why not at 8x8": "",
-      "with VMAF's chosen model": false
-    },
-    "hdr_ssim": {
-      "CPU cost": 0,
-      "FFmpeg cannot score it at 8, 10 bits": "not asked",
-      "GPU weight and MB at 4K": [
-        10,
-        1120
-      ],
-      "a CPU metric": false,
-      "a VMAF model's score": false,
-      "alone, GPU": "perceptual_cpu: hdr_ssim; planned for the GPU: hdr_ssim",
-      "alone, no GPU": "perceptual_cpu: hdr_ssim; heavy",
-      "alone, set to the CPU": "perceptual_cpu: hdr_ssim; heavy",
-      "asked for, brings": "hdr_ssim",
-      "by the app only": false,
-      "frames decoded of 48-95": "not asked",
-      "goes where the engine is": false,
-      "keeps GPU memory": false,
-      "kept as calculated": false,
-      "made of its planes": false,
-      "never in another pass than": "",
-      "perceptual": true,
-      "reads chroma": false,
-      "saved as": "hdr_ssim",
-      "scored by": "hdr_ssim",
-      "smallest side": 11,
-      "step of every 3rd frame": 3,
-      "the engine can take it": false,
-      "weak where": "hdr_ssim<0.97",
-      "why not at 14 bits": "",
-      "why not at 8x8": "",
-      "with VMAF's chosen model": false
-    },
-    "hdr_ms_ssim": {
-      "CPU cost": 0,
-      "FFmpeg cannot score it at 8, 10 bits": "not asked",
-      "GPU weight and MB at 4K": [
-        15,
-        1140
-      ],
-      "a CPU metric": false,
-      "a VMAF model's score": false,
-      "alone, GPU": "perceptual_cpu: hdr_ms_ssim; planned for the GPU: hdr_ms_ssim",
-      "alone, no GPU": "perceptual_cpu: hdr_ms_ssim; heavy",
-      "alone, set to the CPU": "perceptual_cpu: hdr_ms_ssim; heavy",
-      "asked for, brings": "hdr_ms_ssim",
-      "by the app only": false,
-      "frames decoded of 48-95": "not asked",
-      "goes where the engine is": false,
-      "keeps GPU memory": false,
-      "kept as calculated": false,
-      "made of its planes": false,
-      "never in another pass than": "",
-      "perceptual": true,
-      "reads chroma": false,
-      "saved as": "hdr_ms_ssim",
-      "scored by": "hdr_ms_ssim",
-      "smallest side": 176,
-      "step of every 3rd frame": 3,
-      "the engine can take it": false,
-      "weak where": "hdr_ms_ssim<0.97",
-      "why not at 14 bits": "",
-      "why not at 8x8": "",
-      "with VMAF's chosen model": false
+    "$columns": [
+        "CPU cost", "FFmpeg cannot score it at 8, 10 bits", "GPU weight and MB at 4K", "a CPU metric", "a VMAF model's score",
+        "alone, GPU",
+        "alone, no GPU",
+        "alone, set to the CPU",
+        "asked for, brings", "by the app only", "frames decoded of 48-95", "goes where the engine is", "keeps GPU memory", "kept as calculated", "made of its planes",
+        "never in another pass than", "perceptual", "reads chroma", "saved as", "scored by",
+        "smallest side", "step of every 3rd frame", "the engine can take it", "weak where",
+        "why not at 14 bits", "why not at 8x8", "with VMAF's chosen model"
+    ],
+    "lookup": {},
+    "rows": {
+      "butteraugli": [
+        0, "not asked", [150, 3250], false, false,
+        "perceptual: butteraugli",
+        "perceptual: butteraugli; heavy",
+        "perceptual_cpu: butteraugli; heavy",
+        "butteraugli", false, "not asked", false, true, false, false,
+        "", true, false, "butteraugli", "butteraugli",
+        8, 3, false, "butteraugli>2",
+        "", "", false
+      ],
+      "cambi": [
+        2, [true, true], [25, 1660], true, false,
+        "ffmpeg on the engine: cambi; planned for the GPU: cambi",
+        "ffmpeg: cambi; heavy",
+        "ffmpeg: cambi; heavy",
+        "cambi", true, [48, 96], true, true, false, false,
+        "", false, false, "cambi", "cambi",
+        0, 3, true, "cambi>5",
+        "", "CAMBI needs a video at least 216 pixels wide or high.", false
+      ],
+      "ciede2000": [
+        2, [true, true], [5, 1650], true, false,
+        "ffmpeg on the engine: ciede2000; planned for the GPU: ciede2000",
+        "ffmpeg: ciede2000; heavy",
+        "ffmpeg: ciede2000; heavy",
+        "ciede2000", true, [48, 96], true, true, false, false,
+        "", false, true, "ciede2000", "ciede2000",
+        0, 3, true, "ciede2000>2",
+        "CIEDE2000 is calculated at 8, 10, 12 or 16 bits; these videos are compared at 14.", "", false
+      ],
+      "cvvdp": [
+        0, "not asked", [105, 5277], false, false,
+        "perceptual: cvvdp",
+        "perceptual: cvvdp",
+        "perceptual: cvvdp",
+        "cvvdp", false, "not asked", false, true, false, false,
+        "", true, false, "cvvdp", "cvvdp",
+        0, 1, false, "cvvdp<9",
+        "", "", false
+      ],
+      "ms_ssim": [
+        2, [true, true], [20, 1610], true, false,
+        "ffmpeg on the engine: ms_ssim; planned for the GPU: ms_ssim",
+        "ffmpeg: ms_ssim",
+        "ffmpeg: ms_ssim",
+        "ms_ssim", true, [48, 96], true, true, false, false,
+        "", false, false, "ms_ssim", "ms_ssim",
+        0, 3, true, "ms_ssim<0.97",
+        "", "MS-SSIM needs pictures of at least 176x176; these are 8x8.", false
+      ],
+      "ms_ssim_yuv": [
+        2, [true, true], [30, 1680], true, false,
+        "ffmpeg on the engine: ms_ssim_yuv ms_ssim_yuv_y ms_ssim_yuv_u ms_ssim_yuv_v; planned for the GPU: ms_ssim_yuv ms_ssim_yuv_y ms_ssim_yuv_u ms_ssim_yuv_v",
+        "ffmpeg: ms_ssim_yuv ms_ssim_yuv_y ms_ssim_yuv_u ms_ssim_yuv_v",
+        "ffmpeg: ms_ssim_yuv ms_ssim_yuv_y ms_ssim_yuv_u ms_ssim_yuv_v",
+        "ms_ssim_yuv ms_ssim_yuv_y ms_ssim_yuv_u ms_ssim_yuv_v", true, [48, 96], true, true, false, false,
+        "ms_ssim_yuv_y ms_ssim_yuv_u ms_ssim_yuv_v", false, true, "ms_ssim_yuv", "ms_ssim_yuv",
+        0, 3, true, "ms_ssim_yuv<0.97",
+        "", "MS-SSIM YUV needs pictures of at least 352x352; these are 8x8.", false
+      ],
+      "ms_ssim_yuv_u": [
+        2, [true, true], [30, 1680], true, false,
+        "ffmpeg on the engine: ms_ssim_yuv_u; planned for the GPU: ms_ssim_yuv_u",
+        "ffmpeg: ms_ssim_yuv_u",
+        "ffmpeg: ms_ssim_yuv_u",
+        "ms_ssim_yuv_u", true, [48, 96], true, true, false, false,
+        "ms_ssim_yuv ms_ssim_yuv_y ms_ssim_yuv_v", false, true, "ms_ssim_yuv_u", "ms_ssim_yuv",
+        0, 3, true, "ms_ssim_yuv_u<0.97",
+        "", "MS-SSIM YUV needs pictures of at least 352x352; these are 8x8.", false
+      ],
+      "ms_ssim_yuv_v": [
+        2, [true, true], [30, 1680], true, false,
+        "ffmpeg on the engine: ms_ssim_yuv_v; planned for the GPU: ms_ssim_yuv_v",
+        "ffmpeg: ms_ssim_yuv_v",
+        "ffmpeg: ms_ssim_yuv_v",
+        "ms_ssim_yuv_v", true, [48, 96], true, true, false, false,
+        "ms_ssim_yuv ms_ssim_yuv_y ms_ssim_yuv_u", false, true, "ms_ssim_yuv_v", "ms_ssim_yuv",
+        0, 3, true, "ms_ssim_yuv_v<0.97",
+        "", "MS-SSIM YUV needs pictures of at least 352x352; these are 8x8.", false
+      ],
+      "ms_ssim_yuv_y": [
+        2, [true, true], [30, 1680], true, false,
+        "ffmpeg on the engine: ms_ssim_yuv_y; planned for the GPU: ms_ssim_yuv_y",
+        "ffmpeg: ms_ssim_yuv_y",
+        "ffmpeg: ms_ssim_yuv_y",
+        "ms_ssim_yuv_y", true, [48, 96], true, true, false, false,
+        "ms_ssim_yuv ms_ssim_yuv_u ms_ssim_yuv_v", false, true, "ms_ssim", "ms_ssim_yuv",
+        0, 3, true, "ms_ssim_yuv_y<0.97",
+        "", "MS-SSIM YUV needs pictures of at least 352x352; these are 8x8.", false
+      ],
+      "psnr": [
+        0, [false, false], [2, 1610], true, false,
+        "ffmpeg on the engine: psnr; planned for the GPU: psnr",
+        "ffmpeg: psnr",
+        "ffmpeg: psnr",
+        "psnr", false, [48, 96], true, true, true, false,
+        "", false, false, "psnr", "psnr",
+        0, 3, true, "psnr<35",
+        "", "", false
+      ],
+      "psnr_hvs": [
+        1, [true, true], [8, 1640], true, false,
+        "ffmpeg on the engine: psnr_hvs psnr_hvs_y psnr_hvs_u psnr_hvs_v; planned for the GPU: psnr_hvs psnr_hvs_y psnr_hvs_u psnr_hvs_v",
+        "ffmpeg: psnr_hvs psnr_hvs_y psnr_hvs_u psnr_hvs_v",
+        "ffmpeg: psnr_hvs psnr_hvs_y psnr_hvs_u psnr_hvs_v",
+        "psnr_hvs psnr_hvs_y psnr_hvs_u psnr_hvs_v", true, [48, 96], true, true, false, false,
+        "psnr_hvs_y psnr_hvs_u psnr_hvs_v", false, true, "psnr_hvs", "psnr_hvs",
+        0, 3, true, "psnr_hvs<35",
+        "PSNR-HVS-M is calculated up to 12 bits; these videos are compared at 14.", "PSNR-HVS-M needs pictures of at least 16x16; these are 8x8.", false
+      ],
+      "psnr_hvs_u": [
+        1, [true, true], [8, 1640], true, false,
+        "ffmpeg on the engine: psnr_hvs_u; planned for the GPU: psnr_hvs_u",
+        "ffmpeg: psnr_hvs_u",
+        "ffmpeg: psnr_hvs_u",
+        "psnr_hvs_u", true, [48, 96], true, true, false, false,
+        "psnr_hvs psnr_hvs_y psnr_hvs_v", false, true, "psnr_hvs_u", "psnr_hvs",
+        0, 3, true, "psnr_hvs_u<35",
+        "PSNR-HVS-M is calculated up to 12 bits; these videos are compared at 14.", "PSNR-HVS-M needs pictures of at least 16x16; these are 8x8.", false
+      ],
+      "psnr_hvs_v": [
+        1, [true, true], [8, 1640], true, false,
+        "ffmpeg on the engine: psnr_hvs_v; planned for the GPU: psnr_hvs_v",
+        "ffmpeg: psnr_hvs_v",
+        "ffmpeg: psnr_hvs_v",
+        "psnr_hvs_v", true, [48, 96], true, true, false, false,
+        "psnr_hvs psnr_hvs_y psnr_hvs_u", false, true, "psnr_hvs_v", "psnr_hvs",
+        0, 3, true, "psnr_hvs_v<35",
+        "PSNR-HVS-M is calculated up to 12 bits; these videos are compared at 14.", "PSNR-HVS-M needs pictures of at least 16x16; these are 8x8.", false
+      ],
+      "psnr_hvs_y": [
+        1, [true, true], [8, 1640], true, false,
+        "ffmpeg on the engine: psnr_hvs_y; planned for the GPU: psnr_hvs_y",
+        "ffmpeg: psnr_hvs_y",
+        "ffmpeg: psnr_hvs_y",
+        "psnr_hvs_y", true, [48, 96], true, true, false, false,
+        "psnr_hvs psnr_hvs_u psnr_hvs_v", false, true, "psnr_hvs_y", "psnr_hvs",
+        0, 3, true, "psnr_hvs_y<35",
+        "PSNR-HVS-M is calculated up to 12 bits; these videos are compared at 14.", "PSNR-HVS-M needs pictures of at least 16x16; these are 8x8.", false
+      ],
+      "psnr_yuv": [
+        0, [true, true], [3, 1630], true, false,
+        "ffmpeg on the engine: psnr_yuv psnr_yuv_y psnr_yuv_u psnr_yuv_v; planned for the GPU: psnr_yuv psnr_yuv_y psnr_yuv_u psnr_yuv_v",
+        "ffmpeg: psnr_yuv psnr_yuv_y psnr_yuv_u psnr_yuv_v",
+        "ffmpeg: psnr_yuv psnr_yuv_y psnr_yuv_u psnr_yuv_v",
+        "psnr_yuv psnr_yuv_y psnr_yuv_u psnr_yuv_v", true, [48, 96], true, true, false, true,
+        "psnr_yuv_y psnr_yuv_u psnr_yuv_v psnr_yuv_mse", false, true, "psnr_yuv", "psnr_yuv",
+        0, 3, true, "psnr_yuv<35",
+        "", "", false
+      ],
+      "psnr_yuv_mse": [
+        0, [true, true], [3, 1630], true, false,
+        "ffmpeg on the engine: psnr_yuv_mse; planned for the GPU: psnr_yuv_mse",
+        "ffmpeg: psnr_yuv_mse",
+        "ffmpeg: psnr_yuv_mse",
+        "psnr_yuv_mse", true, [48, 96], true, true, false, true,
+        "psnr_yuv psnr_yuv_y psnr_yuv_u psnr_yuv_v", false, true, "psnr_yuv_mse", "psnr_yuv_mse",
+        0, 3, true, "psnr_yuv_mse<35",
+        "", "", false
+      ],
+      "psnr_yuv_u": [
+        0, [true, true], [3, 1630], true, false,
+        "ffmpeg on the engine: psnr_yuv_u; planned for the GPU: psnr_yuv_u",
+        "ffmpeg: psnr_yuv_u",
+        "ffmpeg: psnr_yuv_u",
+        "psnr_yuv_u", true, [48, 96], true, true, true, false,
+        "psnr_yuv psnr_yuv_y psnr_yuv_v psnr_yuv_mse", false, true, "psnr_yuv_u", "psnr_yuv",
+        0, 3, true, "psnr_yuv_u<35",
+        "", "", false
+      ],
+      "psnr_yuv_v": [
+        0, [true, true], [3, 1630], true, false,
+        "ffmpeg on the engine: psnr_yuv_v; planned for the GPU: psnr_yuv_v",
+        "ffmpeg: psnr_yuv_v",
+        "ffmpeg: psnr_yuv_v",
+        "psnr_yuv_v", true, [48, 96], true, true, true, false,
+        "psnr_yuv psnr_yuv_y psnr_yuv_u psnr_yuv_mse", false, true, "psnr_yuv_v", "psnr_yuv",
+        0, 3, true, "psnr_yuv_v<35",
+        "", "", false
+      ],
+      "psnr_yuv_y": [
+        0, [true, true], [3, 1630], true, false,
+        "ffmpeg on the engine: psnr_yuv_y; planned for the GPU: psnr_yuv_y",
+        "ffmpeg: psnr_yuv_y",
+        "ffmpeg: psnr_yuv_y",
+        "psnr_yuv_y", true, [48, 96], true, true, true, false,
+        "psnr_yuv psnr_yuv_u psnr_yuv_v psnr_yuv_mse", false, true, "psnr", "psnr_yuv",
+        0, 3, true, "psnr_yuv_y<35",
+        "", "", false
+      ],
+      "ssim": [
+        0, [false, false], [3, 1620], true, false,
+        "ffmpeg on the engine: ssim; planned for the GPU: ssim",
+        "ffmpeg: ssim",
+        "ffmpeg: ssim",
+        "ssim", false, [48, 96], true, true, true, false,
+        "", false, false, "ssim", "ssim",
+        11, 3, true, "ssim<0.97",
+        "", "", false
+      ],
+      "ssim_yuv": [
+        0, [true, true], [5, 1640], true, false,
+        "ffmpeg on the engine: ssim_yuv ssim_yuv_y ssim_yuv_u ssim_yuv_v; planned for the GPU: ssim_yuv ssim_yuv_y ssim_yuv_u ssim_yuv_v",
+        "ffmpeg: ssim_yuv ssim_yuv_y ssim_yuv_u ssim_yuv_v",
+        "ffmpeg: ssim_yuv ssim_yuv_y ssim_yuv_u ssim_yuv_v",
+        "ssim_yuv ssim_yuv_y ssim_yuv_u ssim_yuv_v", true, [48, 96], true, true, false, true,
+        "ssim_yuv_y ssim_yuv_u ssim_yuv_v", false, true, "ssim_yuv", "ssim_yuv",
+        22, 3, true, "ssim_yuv<0.97",
+        "", "", false
+      ],
+      "ssim_yuv_u": [
+        0, [true, true], [5, 1640], true, false,
+        "ffmpeg on the engine: ssim_yuv_u; planned for the GPU: ssim_yuv_u",
+        "ffmpeg: ssim_yuv_u",
+        "ffmpeg: ssim_yuv_u",
+        "ssim_yuv_u", true, [48, 96], true, true, true, false,
+        "ssim_yuv ssim_yuv_y ssim_yuv_v", false, true, "ssim_yuv_u", "ssim_yuv",
+        22, 3, true, "ssim_yuv_u<0.97",
+        "", "", false
+      ],
+      "ssim_yuv_v": [
+        0, [true, true], [5, 1640], true, false,
+        "ffmpeg on the engine: ssim_yuv_v; planned for the GPU: ssim_yuv_v",
+        "ffmpeg: ssim_yuv_v",
+        "ffmpeg: ssim_yuv_v",
+        "ssim_yuv_v", true, [48, 96], true, true, true, false,
+        "ssim_yuv ssim_yuv_y ssim_yuv_u", false, true, "ssim_yuv_v", "ssim_yuv",
+        22, 3, true, "ssim_yuv_v<0.97",
+        "", "", false
+      ],
+      "ssim_yuv_y": [
+        0, [true, true], [5, 1640], true, false,
+        "ffmpeg on the engine: ssim_yuv_y; planned for the GPU: ssim_yuv_y",
+        "ffmpeg: ssim_yuv_y",
+        "ffmpeg: ssim_yuv_y",
+        "ssim_yuv_y", true, [48, 96], true, true, true, false,
+        "ssim_yuv ssim_yuv_u ssim_yuv_v", false, true, "ssim", "ssim_yuv",
+        22, 3, true, "ssim_yuv_y<0.97",
+        "", "", false
+      ],
+      "ssimulacra2": [
+        0, "not asked", [70, 2400], false, false,
+        "perceptual: ssimulacra2",
+        "perceptual: ssimulacra2; heavy",
+        "perceptual_cpu: ssimulacra2; heavy",
+        "ssimulacra2", false, "not asked", false, true, false, false,
+        "", true, false, "ssimulacra2", "ssimulacra2",
+        8, 3, false, "ssimulacra2<70",
+        "", "", false
+      ],
+      "vmaf": [
+        2, [false, false], [20, 1560], false, true,
+        "vmaf_gpu: vmaf",
+        "ffmpeg: vmaf; heavy",
+        "ffmpeg: vmaf; heavy",
+        "vmaf", false, [24, 97], false, true, false, false,
+        "vmaf_yuv vmaf_yuv_y vmaf_yuv_u vmaf_yuv_v", false, false, "vmaf", "vmaf",
+        32, 3, false, "vmaf<85",
+        "", "", true
+      ],
+      "vmaf_hdr": [
+        0, [false, false], [40, 2380], false, false,
+        "ffmpeg: vmaf_hdr",
+        "ffmpeg: vmaf_hdr; heavy",
+        "ffmpeg: vmaf_hdr; heavy",
+        "vmaf_hdr", false, [24, 97], true, true, false, false,
+        "", false, false, "vmaf_hdr", "vmaf_hdr",
+        32, 3, false, "vmaf_hdr<85",
+        "", "", false
+      ],
+      "vmaf_neg": [
+        2, [false, false], [20, 1560], false, true,
+        "vmaf_gpu: vmaf_neg",
+        "ffmpeg: vmaf_neg; heavy",
+        "ffmpeg: vmaf_neg; heavy",
+        "vmaf_neg", false, [24, 97], false, true, false, false,
+        "", false, false, "vmaf_neg", "vmaf_neg",
+        32, 3, false, "vmaf_neg<85",
+        "", "", false
+      ],
+      "vmaf_v1": [
+        2, [false, false], [10, 1840], false, true,
+        "not asked",
+        "not asked",
+        "ffmpeg: vmaf_v1; heavy",
+        "vmaf_v1", false, [24, 97], false, true, false, false,
+        "", false, true, "vmaf_v1", "vmaf_v1",
+        32, 3, false, "vmaf_v1<85",
+        "", "", false
+      ],
+      "vmaf_yuv": [
+        0, [true, true], [0, 1180], true, false,
+        "ffmpeg: vmaf_yuv_u vmaf_yuv_v; planned for the GPU: vmaf_yuv_u vmaf_yuv_v",
+        "ffmpeg: vmaf_yuv_u vmaf_yuv_v; heavy",
+        "ffmpeg: vmaf_yuv_u vmaf_yuv_v; heavy",
+        "vmaf vmaf_yuv vmaf_yuv_y vmaf_yuv_u vmaf_yuv_v", true, [48, 96], true, true, false, false,
+        "vmaf vmaf_yuv_y vmaf_yuv_u vmaf_yuv_v", false, false, "vmaf_yuv", "vmaf_yuv",
+        0, 3, false, "vmaf_yuv<85",
+        "", "", true
+      ],
+      "vmaf_yuv_u": [
+        0, [true, true], [5, 1445], true, false,
+        "ffmpeg: vmaf_yuv_u; planned for the GPU: vmaf_yuv_u",
+        "ffmpeg: vmaf_yuv_u; heavy",
+        "ffmpeg: vmaf_yuv_u; heavy",
+        "vmaf_yuv_u", true, [24, 97], true, true, false, false,
+        "vmaf vmaf_yuv vmaf_yuv_y vmaf_yuv_v", false, true, "vmaf_yuv_u", "vmaf_yuv",
+        0, 3, false, "vmaf_yuv_u<85",
+        "", "VMAF YUV needs pictures of at least 64x64 (chroma planes of 32x32); these are 8x8.", true
+      ],
+      "vmaf_yuv_v": [
+        0, [true, true], [5, 1445], true, false,
+        "ffmpeg: vmaf_yuv_v; planned for the GPU: vmaf_yuv_v",
+        "ffmpeg: vmaf_yuv_v; heavy",
+        "ffmpeg: vmaf_yuv_v; heavy",
+        "vmaf_yuv_v", true, [24, 97], true, true, false, false,
+        "vmaf vmaf_yuv vmaf_yuv_y vmaf_yuv_u", false, true, "vmaf_yuv_v", "vmaf_yuv",
+        0, 3, false, "vmaf_yuv_v<85",
+        "", "VMAF YUV needs pictures of at least 64x64 (chroma planes of 32x32); these are 8x8.", true
+      ],
+      "vmaf_yuv_y": [
+        0, [true, true], [0, 1180], true, false,
+        "nothing",
+        "nothing",
+        "nothing",
+        "vmaf vmaf_yuv_y", true, [48, 96], false, true, false, false,
+        "vmaf vmaf_yuv vmaf_yuv_u vmaf_yuv_v", false, false, "vmaf", "vmaf_yuv",
+        0, 3, false, "vmaf_yuv_y<85",
+        "", "", true
+      ],
+      "xpsnr": [
+        0, [false, true], [5, 1650], true, false,
+        "ffmpeg on the engine: xpsnr; planned for the GPU: xpsnr",
+        "ffmpeg: xpsnr",
+        "ffmpeg: xpsnr",
+        "xpsnr", false, [24, 97], true, true, false, false,
+        "", false, false, "xpsnr", "xpsnr",
+        0, 3, true, "xpsnr<33",
+        "", "", false
+      ],
+      "3ssim": [
+        0, "not asked", [10, 1120], false, false,
+        "perceptual_cpu: 3ssim; planned for the GPU: 3ssim",
+        "perceptual_cpu: 3ssim; heavy",
+        "perceptual_cpu: 3ssim; heavy",
+        "3ssim", false, "not asked", false, false, false, false,
+        "", true, false, "3ssim", "3ssim",
+        11, 3, false, "3ssim<0.97",
+        "", "", false
+      ],
+      "hdr_psnr": [
+        0, "not asked", [5, 1060], false, false,
+        "perceptual_cpu: hdr_psnr; planned for the GPU: hdr_psnr",
+        "perceptual_cpu: hdr_psnr; heavy",
+        "perceptual_cpu: hdr_psnr; heavy",
+        "hdr_psnr", false, "not asked", false, false, false, false,
+        "", true, false, "hdr_psnr", "hdr_psnr",
+        1, 3, false, "hdr_psnr<35",
+        "", "", false
+      ],
+      "hdr_ssim": [
+        0, "not asked", [10, 1120], false, false,
+        "perceptual_cpu: hdr_ssim; planned for the GPU: hdr_ssim",
+        "perceptual_cpu: hdr_ssim; heavy",
+        "perceptual_cpu: hdr_ssim; heavy",
+        "hdr_ssim", false, "not asked", false, false, false, false,
+        "", true, false, "hdr_ssim", "hdr_ssim",
+        11, 3, false, "hdr_ssim<0.97",
+        "", "", false
+      ],
+      "hdr_ms_ssim": [
+        0, "not asked", [15, 1140], false, false,
+        "perceptual_cpu: hdr_ms_ssim; planned for the GPU: hdr_ms_ssim",
+        "perceptual_cpu: hdr_ms_ssim; heavy",
+        "perceptual_cpu: hdr_ms_ssim; heavy",
+        "hdr_ms_ssim", false, "not asked", false, false, false, false,
+        "", true, false, "hdr_ms_ssim", "hdr_ms_ssim",
+        176, 3, false, "hdr_ms_ssim<0.97",
+        "", "", false
+      ]
     }
   },
   "plans": {

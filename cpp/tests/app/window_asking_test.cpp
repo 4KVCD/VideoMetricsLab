@@ -32,11 +32,11 @@
 #include "test_data.h"
 #include "test_scopes.h"
 #include "test_window.h"
-#include "../device_groups.h"
+#include "vml/platform/system.h"
+#include "window_exports.h"
 #include "vml/comparison_list_file.h"
 #include "vml/cvvdp.h"
 #include "vml/film_grain_detect.h"
-#include "vml/metrics.h"
 #include "vml/model_select.h"
 #include "vml/run_file.h"
 #include "vml/settings.h"
@@ -58,12 +58,13 @@ protected:
         dialogs_ = window_->dialogs_;
         cvvdp_dialog_ = window_->run_cvvdp_dialog_;
         default_preset_ = window_->settings_.cvvdp_default_preset;
-        window_->rows_.set_reference(video("C:/clips/reference.mkv"));
+        window_->rows_.set_reference(window_clip("C:/clips/reference.mkv"));
     }
     void TearDown() override {
-        EXPECT_TRUE(run_ends_once_cancelled());
+        finish_run();
         window_->fake_run_ = FakeRun::none;
         window_->settings_.film_grain_default = "ask";
+        window_->read_batches_.cancel_all();
         window_->read_batches_.batches_.clear();
         window_->remove_all_rows();
         window_->set_reference(std::nullopt, MainWindow::ReferenceFrom::start_over);
@@ -73,42 +74,21 @@ protected:
         window_->settings_.cvvdp_default_preset = default_preset_;
     }
 
-    static VideoInfo video(const std::filesystem::path& path) {
-        VideoInfo info;
-        info.path = path;
-        info.width = 640;
-        info.height = 360;
-        info.fps = info.nominal_fps = info.average_fps = 30;
-        info.duration = 10;
-        info.codec_name = "h264";
-        info.format_name = "matroska,webm";
-        return info;
-    }
     static VideoInfo video_with_film_grain(const std::filesystem::path& path) {
-        VideoInfo info = video(path);
+        VideoInfo info = window_clip(path);
         info.codec_name = "vvc";
         info.film_grain = film_grain_h274;
         return info;
     }
-    static std::shared_ptr<RowData> add_row(const std::filesystem::path& path) {
-        const int row = window_->add_table_row(window_->default_row(path));
-        const std::shared_ptr<RowData>& data = window_->rows_[static_cast<std::size_t>(row)];
-        for (const MetricDefinition& metric : metrics()) {
-            if (metric.ffmpeg_binding) {
-                data->options.set_metric_enabled(metric.key, metric.key == "psnr");
-            }
-        }
-        data->extra_metric_keys.clear();
-        test::put(data->options.devices, "vmaf", MetricDevice::cpu);
-        test::put(data->options.devices, "psnr", MetricDevice::cpu);
-        data->options.gpu_decode = false;
-        window_->set_row_info(row, video(path));
-        return data;
+    static auto add_row(const std::filesystem::path& path) {
+        auto row = add_psnr_row(path);
+        read_again(row, window_clip(path));
+        return row;
     }
     static ComparisonResult result_of(const std::filesystem::path& source, const std::filesystem::path& test) {
         ComparisonResult result = test::comparison(source, test, {test::scores("psnr", {40.0F, 41.0F})});
-        result.source_info = video(source);
-        result.distorted_info = video(test);
+        result.source_info = window_clip(source);
+        result.distorted_info = window_clip(test);
         return result;
     }
     static void score(const std::shared_ptr<RowData>& row) {
@@ -139,7 +119,8 @@ protected:
         return window_->graph_panel_->runs();
     }
     static void select(int row) {
-        window_->videos_->table().selectRow(row);
+        auto& table = window_->videos_->table();
+        table.selectRow(row);
         settle();
     }
     static void settle() {
@@ -175,7 +156,7 @@ protected:
         return callbacks;
     }
     static void reference_read(const ReadAnswers& reading, const std::filesystem::path& path) {
-        reading.probed(Probed{QString::fromStdString(path.string()), video(path), {}});
+        reading.probed(Probed{QString::fromStdString(path.string()), window_clip(path), {}});
         reading.lane_probed();
         reading.finished();
         settle();
@@ -187,9 +168,9 @@ protected:
         ASSERT_TRUE(window_->run_ != nullptr && window_->run_active_);
     }
     static void run_came_and_went() { ++window_->run_number_; }
-    static void start_counting() {
+    static void start_counting(const std::shared_ptr<RowData>& row) {
         window_->fake_run_ = FakeRun::endless;
-        window_->start_count_run({0});
+        window_->start_count_run({place(row)});
         ASSERT_TRUE(window_->run_active_);
     }
     static void open_without(const std::filesystem::path& video) {
@@ -202,13 +183,6 @@ protected:
         window_->settings_.film_grain_default = choice;
         window_->on_default_settings_changed();
     }
-    static bool run_ends_once_cancelled() {
-        if (window_->run_ != nullptr) {
-            window_->run_->cancel();
-        }
-        return QTest::qWaitFor([] { return window_->run_ == nullptr; });
-    }
-    static bool run_started() { return window_->run_ != nullptr; }
     static std::vector<std::string> run_videos() {
         std::vector<std::string> names;
         for (const WindowRun::Job& job : window_->run_book_.jobs()) {
@@ -281,6 +255,8 @@ protected:
     static QString removed_note_tip() { return window_->removed_note_tip_; }
     static void refresh_length_note() { window_->refresh_length_note(); }
     static void open_comparison() { window_->on_open_comparison(); }
+    static void save_comparison() { window_->on_save_comparison(); }
+    static WindowExports& exports() { return *window_->window_exports_; }
     static void import_run(const std::filesystem::path& file) { window_->load_saved_run(file); }
     static void open(const std::filesystem::path& file) { window_->open_comparison(file); }
     static ComparisonEntry entry_of(const RowData& row) { return MainWindow::entry_of(row); }
@@ -380,6 +356,42 @@ TEST(ReadBatches, SamePathReselectedDuringLaunchRetainsOnlyTheCurrentReader) {
     EXPECT_EQ(rates, 1);
     EXPECT_EQ(retired, 1);
     EXPECT_EQ(finished, 1);
+}
+
+TEST_F(WindowAskingTest, SavingAComparisonNamesTheOmittedVideoAndKeepsTheOthersOptions) {
+    const test::Folder folder;
+    const auto file = folder / "videos.comparison.json";
+    const auto keep = folder / "keep.mkv";
+    uncheck_metrics(*add_psnr_row(folder / "skip.mkv"));
+    add_psnr_row(keep)->options.n_subsample = 7;
+    QString omitted;
+    dialogs().inform = [&](const QString&, const QString& note) { omitted = note; };
+    dialogs().save_file = [&](const QString&, const QString&, const QString&) {
+        return QString::fromStdString(platform::path_text(file));
+    };
+    save_comparison();
+    EXPECT_EQ(omitted, "No metrics checked:\nskip.mkv");
+    const auto list = read_comparison_list(file, {});
+    EXPECT_EQ(list.reference.filename(), "reference.mkv");
+    ASSERT_EQ(list.entries.size(), 1U);
+    EXPECT_EQ(list.entries.front().path, keep);
+    EXPECT_EQ(list.entries.front().metrics, std::vector<std::string>{"psnr"});
+    EXPECT_EQ(list.entries.front().options.n_subsample, 7);
+}
+
+TEST_F(WindowAskingTest, SelectingAPartialRunCannotExportAnotherVideosResults) {
+    score(add_psnr_row("a.mkv"));
+    const auto b = add_psnr_row("b.mkv");
+    score(b);
+    b->completed_run->partial = true;
+    select(1);
+    const auto scope = exports().videos();
+    EXPECT_FALSE(scope.selection_refused.isEmpty());
+    EXPECT_EQ(scope.all, "All scored videos (1)");
+    EXPECT_TRUE(exports().export_menu_rows().empty());
+    select(0);  // Videos always keeps a row selected.
+    EXPECT_TRUE(exports().videos().selection_refused.isEmpty());
+    EXPECT_EQ(exports().export_menu_rows(), std::vector<int>{0});
 }
 
 TEST_F(WindowAskingTest, AReadingAfterSavedScoresKeepsTheScoredSize) {
@@ -646,7 +658,7 @@ TEST_F(WindowAskingTest, MovedRunsUseCurrentPathsAndClearOnlyThePreviousReferenc
 TEST_F(WindowAskingTest, AnImportedRunIsTheKindOfRowItWasMadeFor) {
     const auto imported = [](const std::filesystem::path& name, const std::filesystem::path& file) {
         ComparisonResult result = result_of(reference(), name);
-        result.distorted_info = video(file);
+        result.distorted_info = window_clip(file);
         import_result(result);
         return row_of(name);
     };
@@ -667,7 +679,9 @@ TEST_F(WindowAskingTest, AnImportedRunIsTheKindOfRowItWasMadeFor) {
 TEST_F(WindowAskingTest, WhatWaitsForARunIsDoneAtItsEnd) {
     const auto a = add_row("C:/clips/a.mkv");
     read_again(a, video_with_film_grain("C:/clips/a.mkv"));
-    start_counting();
+    const auto scored = add_row("C:/clips/scored.mkv");
+    score(scored);
+    start_counting(scored);
     choose_film_grain_default("without");
     EXPECT_EQ(a->video_info->with_film_grain, std::nullopt);
     open_without("C:/clips/unreadable.mkv");
@@ -676,7 +690,8 @@ TEST_F(WindowAskingTest, WhatWaitsForARunIsDoneAtItsEnd) {
         left_out = text;
         EXPECT_FALSE(run_started());
     };
-    EXPECT_TRUE(run_ends_once_cancelled());
+    join_run();
+    EXPECT_EQ(said(), "All scores were already calculated.");
     EXPECT_EQ(a->video_info->with_film_grain, std::optional(false));
     settle();
     EXPECT_TRUE(left_out.contains("unreadable.mkv"));
