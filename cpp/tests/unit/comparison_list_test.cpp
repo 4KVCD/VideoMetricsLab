@@ -6,22 +6,13 @@
 #include <string>
 #include <vector>
 
+#include "test_data.h"
 #include "vml/comparison_list.h"
 #include "vml/film_grain_detect.h"
 #include "vml/variant_names.h"
 
 namespace vml {
 namespace {
-
-VideoInfo video(const char* path, int width, int height) {
-    VideoInfo info;
-    info.path = path;
-    info.codec_name = "vvc";
-    info.pix_fmt = "yuv420p10le";
-    info.width = width;
-    info.height = height;
-    return info;
-}
 
 ComparisonEntry entry_for(const VideoInfo& info) {
     ComparisonEntry entry;
@@ -35,12 +26,12 @@ ComparisonEntry entry_for(const VideoInfo& info) {
 // order: each decodes the test video's file, is named after what it changes,
 // and is not made again of what is already a variant.
 TEST(ComparisonList, ScaleAndFilmGrainVariantsNameWhatTheyChange) {
-    const VideoInfo reference = video("ref.mkv", 3840, 2160);
-    VideoInfo test = video("test.mkv", 1920, 1080);
+    const VideoInfo reference = test::vvc_video("ref.mkv", 3840, 2160);
+    VideoInfo test = test::vvc_video("test.mkv", 1920, 1080);
     test.film_grain = film_grain_h274;
     ComparisonEntry own = entry_for(test);
 
-    EXPECT_FALSE(opposite_direction_entry(own, video("same.mkv", 3840, 2160), reference));
+    EXPECT_FALSE(opposite_direction_entry(own, test::vvc_video("same.mkv", 3840, 2160), reference));
     const std::optional<ComparisonEntry> twin = film_grain_twin_entry(own, test);
     ASSERT_TRUE(twin);
     EXPECT_EQ(own.with_film_grain, true);  // held: as scored now
@@ -74,7 +65,7 @@ TEST(ComparisonList, ScaleAndFilmGrainVariantsNameWhatTheyChange) {
 // its entry's; never on the entry's own display (an automatic one's too),
 // nor of a display entry. A resolution test's stays a resolution test.
 TEST(ComparisonList, AnotherDisplayScoresCvvdpAlone) {
-    const VideoInfo test = video("test.mkv", 1920, 1080);
+    const VideoInfo test = test::vvc_video("test.mkv", 1920, 1080);
     ComparisonEntry own = entry_for(test);
     own.cvvdp.resize_to_display = true;
     CvvdpDisplay tv = own.cvvdp.display;
@@ -95,7 +86,7 @@ TEST(ComparisonList, AnotherDisplayScoresCvvdpAlone) {
     automatic.cvvdp_automatic = true;
     EXPECT_FALSE(cvvdp_display_entry(automatic, "same", automatic.cvvdp.display));
 
-    const VideoInfo reference = video("ref.mkv", 3840, 2160);
+    const VideoInfo reference = test::vvc_video("ref.mkv", 3840, 2160);
     const ResolutionTest resolution = resolution_test_entry(entry_for(reference), reference, 1280, "lanczos");
     const std::optional<ComparisonEntry> test_on_tv = cvvdp_display_entry(resolution.entry, "TV", tv);
     ASSERT_TRUE(test_on_tv);
@@ -107,8 +98,8 @@ TEST(ComparisonList, AnotherDisplayScoresCvvdpAlone) {
 // A saved run names its video by its path alone: every variant the builders
 // make, of a variant too, is read back from its name as the one it is.
 TEST(ComparisonList, AVariantIsKnownByItsName) {
-    const VideoInfo reference = video("clips/ref.mkv", 3840, 2160);
-    VideoInfo test = video("clips/test.mkv", 1920, 1080);
+    const VideoInfo reference = test::vvc_video("clips/ref.mkv", 3840, 2160);
+    VideoInfo test = test::vvc_video("clips/test.mkv", 1920, 1080);
     test.film_grain = film_grain_h274;
     CvvdpDisplay tv = CvvdpSettings{}.display;
     tv.peak_luminance = 1000.0;
@@ -186,7 +177,7 @@ TEST(ComparisonList, SavedFromTheWindowVariantsFollowTheirEntry) {
 // A resolution test decodes the reference, at an even width it can have, by
 // its own scaler; a reference too small for one has none.
 TEST(ComparisonList, AResolutionTestDecodesTheReference) {
-    const VideoInfo reference = video("ref.mkv", 3840, 2160);
+    const VideoInfo reference = test::vvc_video("ref.mkv", 3840, 2160);
     const ResolutionTest test = resolution_test_entry(entry_for(reference), reference, 1281, "lanczos");
     EXPECT_EQ(test.tested, 1280);
     ASSERT_TRUE(test.entry.options.resample_test);
@@ -194,9 +185,9 @@ TEST(ComparisonList, AResolutionTestDecodesTheReference) {
     EXPECT_EQ(test.entry.options.resample_test->scaler, "lanczos");
     EXPECT_EQ(test.entry.options.scale_algorithm, "lanczos");
     EXPECT_EQ(test.entry.media_path, std::filesystem::path("ref.mkv"));
-    EXPECT_FALSE(opposite_direction_entry(test.entry, reference, video("other.mkv", 1920, 1080)));
+    EXPECT_FALSE(opposite_direction_entry(test.entry, reference, test::vvc_video("other.mkv", 1920, 1080)));
     EXPECT_TRUE(resolution_test_possible(reference));
-    EXPECT_FALSE(resolution_test_possible(video("tiny.mkv", 17, 10)));
+    EXPECT_FALSE(resolution_test_possible(test::vvc_video("tiny.mkv", 17, 10)));
 }
 
 }  // namespace

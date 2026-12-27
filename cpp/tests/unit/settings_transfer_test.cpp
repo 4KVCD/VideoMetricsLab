@@ -39,9 +39,10 @@ TEST(SettingsTransfer, ProfileFilesRequireAnExplicitDefaultAndKeepTheFirstOfEach
 
     Settings source;
     store_segment_profiles(source, read.profiles);
-    EXPECT_EQ(export_segment_profiles(source)["profiles"].size(), 3U);
+    const auto all = export_segment_profiles(source).at("profiles");
+    ASSERT_EQ(all.size(), 3U);
     const auto selected = export_segment_profiles(source, {"x", "film, HD", "x"});
-    ASSERT_EQ(selected["profiles"].size(), 3U);
+    EXPECT_EQ(selected.at("profiles"), Json::array({all.at(2), all.at(1), all.at(2)}));
     const auto again = read_settings_import_text(selected.dump(), "named.json");
     ASSERT_EQ(again.profiles.size(), 2U);
     EXPECT_EQ(again.profiles[0].name, "x");
@@ -56,10 +57,26 @@ TEST(SettingsTransfer, ProfileFilesRequireAnExplicitDefaultAndKeepTheFirstOfEach
     EXPECT_EQ(changed_settings(here, replaced.settings),
               (std::set<std::string>{"weak_segment_conditions", "weak_segment_min_frames"}));
     EXPECT_THROW(export_segment_profiles(source, {"No such"}), std::invalid_argument);
-    for (const char* invalid : {"[1]", "{}", R"({"format":"settings-export-2"})",
-                                R"({"format":"settings-export-1"})", R"({"format":"segment-profiles-1"})"}) {
-        EXPECT_THROW(read_settings_import_text(invalid, "bad.json"), std::runtime_error) << invalid;
-    }
+}
+
+TEST(SettingsTransfer, ImportErrorsDistinguishNewerFormatsFromMissingData) {
+    const auto error = [](const char* text) -> std::string {
+        try {
+            read_settings_import_text(text, "bad.json");
+            return "accepted";
+        } catch (const std::runtime_error& e) {
+            return e.what();
+        }
+    };
+    EXPECT_EQ(error("{"), "bad.json: it is not JSON");
+    EXPECT_EQ(error("[1]"), "bad.json: it is not JSON");
+    EXPECT_EQ(error("{}"), "bad.json: it is not a settings export or weak segment profiles file");
+    EXPECT_EQ(error(R"({"format":"settings-export-1"})"), "bad.json: it holds no settings");
+    EXPECT_EQ(error(R"({"format":"segment-profiles-1"})"), "bad.json: it holds no profiles");
+    EXPECT_EQ(error(R"({"format":"settings-export-2","settings":{"theme":"dark"}})"),
+              "bad.json: it was written by a newer version of VideoMetricsLab (settings-export-2)");
+    EXPECT_EQ(error(R"({"format":"segment-profiles-2","profiles":[{"name":"Film"}]})"),
+              "bad.json: it was written by a newer version of VideoMetricsLab (segment-profiles-2)");
 }
 
 TEST(SettingsTransfer, SecretsStayLocalAndOnlyCompleteExportsMoveMachineSettings) {
@@ -78,9 +95,9 @@ TEST(SettingsTransfer, SecretsStayLocalAndOnlyCompleteExportsMoveMachineSettings
     here.cache_dir = "local-cache";
     for (auto kind : {SettingsExport::scrubbed, SettingsExport::complete}) {
         auto document = export_settings(source, kind);
-        auto& kept = document["settings"];
-        EXPECT_EQ(document["format"], settings_export_format);
-        EXPECT_EQ(kept["theme"], "dark");
+        auto& kept = document.at("settings");
+        EXPECT_EQ(document.at("format"), settings_export_format);
+        EXPECT_EQ(kept.at("theme"), "dark");
         EXPECT_TRUE(kept.contains("weak_segment_profiles"));
         for (const auto& [key, member] : secret_settings()) EXPECT_FALSE(kept.contains(std::string(key))) << key;
         for (auto key : {"notify_secrets_encrypted", "gotify_url", "gotify_enabled", "ntfy_enabled", "telegram_chat"})
@@ -194,10 +211,12 @@ TEST(SettingsTransfer, EmptyBindingsResetShortcutsAndMissingBindingsPreserveThem
     const auto reset = apply_document(changed, plain);
     EXPECT_EQ(reset.settings_changed, 2);
     EXPECT_EQ(reset.settings.text(), defaults.text());
+    const auto saved_defaults = Json::parse(defaults.text());
+    auto& settings = plain.at("settings");
     for (auto key : {"key_bindings", "mouse_bindings"}) {
-        EXPECT_FALSE(Json::parse(defaults.text()).contains(key));
-        EXPECT_EQ(plain["settings"][key], Json::object());
-        plain["settings"].erase(key);
+        EXPECT_FALSE(saved_defaults.contains(key));
+        EXPECT_EQ(settings.at(key), Json::object());
+        settings.erase(key);
     }
     const auto kept = apply_document(changed, plain);
     EXPECT_EQ(kept.settings_changed, 0);

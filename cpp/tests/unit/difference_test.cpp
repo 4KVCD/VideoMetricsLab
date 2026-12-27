@@ -4,15 +4,13 @@
 
 #include <gtest/gtest.h>
 
-#include <algorithm>
 #include <cmath>
 #include <filesystem>
-#include <fstream>
 #include <iterator>
 #include <limits>
 #include <optional>
+#include <ostream>
 #include <set>
-#include <sstream>
 #include <string>
 #include <vector>
 
@@ -20,22 +18,23 @@
 #include "vml/build_info.h"
 #include "vml/export_csv.h"
 #include "vml/platform/system.h"
+#include "vml/stored_file.h"
 #include "vml/temp_files.h"
 
 namespace vml {
 namespace {
 
-// A CVVDP score with no per-second values still reaches the CSV.
+const std::string columns = "frame,time_s,vmaf,vmaf_neg,psnr,ssim,xpsnr,vmaf_v1,ssimulacra2,butteraugli";
+const std::string with_cvvdp = columns + ",cvvdp_second_jod,cvvdp_video_jod\r\n";
+
+// A CVVDP score without a timeline belongs on row 0 in the whole-video column.
 TEST(ExportCsv, ACvvdpScoreWithoutSecondsIsWritten) {
     const test::Folder folder;
     ComparisonResult result;
     result.metric_results.add(SequenceMetricResult{"cvvdp", 8.5, {}, {}, {}, {}});
     const std::filesystem::path out = folder / "run.csv";
     export_csv(result, out);
-    std::ifstream file(out);
-    std::stringstream text;
-    text << file.rdbuf();
-    EXPECT_NE(text.str().find(",8.5"), std::string::npos) << text.str();
+    EXPECT_EQ(read_stored_text(out).text, with_cvvdp + "0,0.000000,,,,,,,,,,8.5\r\n");
 }
 
 // Per-frame scores as JSON: its head (frames-1), the CSV's table, its header
@@ -47,21 +46,11 @@ TEST(ExportCsv, JsonHoldsTheCsvsTable) {
     result.source = "r.mkv";
     result.distorted = "t.mkv";
     result.fps = 24.0;
-    FrameMetricResult vmaf;
-    vmaf.key = "vmaf";
-    vmaf.frame = {0, 1};
-    vmaf.time = {0.0, 1 / 24.0};
-    vmaf.values = {95.5F, 80.25F};
+    const FrameMetricResult vmaf{"vmaf", {0, 1}, {0.0, 1 / 24.0}, {95.5F, 80.25F}, {}};
     result.metric_results.add(vmaf);
-    FrameMetricResult psnr;
-    psnr.key = "psnr";
-    psnr.frame = {0};
-    psnr.time = {0.0};
-    psnr.values = {std::numeric_limits<float>::infinity()};
-    result.metric_results.add(psnr);
-    const std::string csv = per_frame_texts(result, true, false).csv;
-    EXPECT_TRUE(csv.starts_with("frame,time_s,vmaf,vmaf_neg,psnr,ssim,xpsnr,vmaf_v1,ssimulacra2,butteraugli\r\n"))
-        << csv;
+    result.metric_results.add(FrameMetricResult{"psnr", {0}, {0.0}, {std::numeric_limits<float>::infinity()}, {}});
+    EXPECT_EQ(per_frame_texts(result, true, false).csv,
+              columns + "\r\n0,0.000000,95.5,,inf,,,,,\r\n1,0.041667,80.25,,,,,,,\r\n");
     EXPECT_EQ(per_frame_json(result),
               std::string("{\n  \"app\": \"VideoMetricsLab\",\n  \"version\": \"") + VML_VERSION +
                   "\",\n  \"commit\": \"" + build_commit() +
@@ -79,15 +68,13 @@ TEST(ExportCsv, JsonHoldsTheCsvsTable) {
               "    [1, 0.041667, 80.25, null, null, null, null, null, null, null]\n"
               "  ]\n"
               "}\n");
-    EXPECT_EQ(per_frame_json(ComparisonResult{}).substr(per_frame_json(ComparisonResult{}).find("\"rows\"")),
-              "\"rows\": []\n}\n");
+    EXPECT_TRUE(per_frame_json(ComparisonResult{}).ends_with("\"rows\": []\n}\n"));
 
     // HDR VMAF's column is in the exports that have its scores only, after VMAF v1's.
-    FrameMetricResult hdr = vmaf;
-    hdr.key = "vmaf_hdr";
-    result.metric_results.add(hdr);
-    EXPECT_TRUE(per_frame_texts(result, true, false).csv.starts_with(
-        "frame,time_s,vmaf,vmaf_neg,psnr,ssim,xpsnr,vmaf_v1,vmaf_hdr,ssimulacra2,butteraugli\r\n"));
+    result.metric_results.add(FrameMetricResult{"vmaf_hdr", {0, 1}, vmaf.time, {92, 74}, {}});
+    EXPECT_EQ(per_frame_texts(result, true, false).csv,
+              "frame,time_s,vmaf,vmaf_neg,psnr,ssim,xpsnr,vmaf_v1,vmaf_hdr,ssimulacra2,butteraugli\r\n"
+              "0,0.000000,95.5,,inf,,,,92.0,,\r\n1,0.041667,80.25,,,,,,74.0,,\r\n");
 }
 
 // Two labels that name one file on this system, still to be written, get two
@@ -103,10 +90,7 @@ TEST(ExportCsv, FilesAreKeptApartAndReplacedWhole) {
     write_file_whole(first, [](std::ostream& file) { file << "kept"; });
     EXPECT_THROW(write_file_whole(first, [](std::ostream& file) { file.setstate(std::ios::failbit); }),
                  std::runtime_error);
-    std::ifstream kept(first);
-    std::string text;
-    kept >> text;
-    EXPECT_EQ(text, "kept");
+    EXPECT_EQ(read_stored_text(first).text, "kept");
     EXPECT_EQ(std::distance(std::filesystem::directory_iterator(first.parent_path()),
                             std::filesystem::directory_iterator()),
               1);
@@ -181,27 +165,6 @@ TEST(Difference, LabelCutsEachNameAtACharacter) {
               std::string(59, 'a') + "\xC3\xA9_minus_b");
 }
 
-// A CSV file's lines, each split at its commas.
-std::vector<std::vector<std::string>> read_csv(const std::filesystem::path& path) {
-    std::ifstream file(path, std::ios::binary);
-    std::vector<std::vector<std::string>> rows;
-    std::string line;
-    while (std::getline(file, line)) {
-        EXPECT_TRUE(!line.empty() && line.back() == '\r');  // CR LF, as export_csv's
-        line.pop_back();
-        std::vector<std::string> cells;
-        std::stringstream cells_text(line);
-        for (std::string cell; std::getline(cells_text, cell, ',');) {
-            cells.push_back(cell);
-        }
-        if (!line.empty() && line.back() == ',') {
-            cells.emplace_back();  // the last cell, blank
-        }
-        rows.push_back(cells);
-    }
-    return rows;
-}
-
 TEST(Difference, CsvHasTheFirstsRowsAndColumnsAndTheDifferenceInThem) {
     ComparisonResult first;
     first.metric_results.add(FrameMetricResult{"vmaf", {0, 1, 2}, {0.0, 0.5, 1.0}, {90, 80, 70}, {}});
@@ -214,27 +177,14 @@ TEST(Difference, CsvHasTheFirstsRowsAndColumnsAndTheDifferenceInThem) {
     test::Folder folder;
     export_csv(first, folder / "first.csv");
     export_difference_csv(first, second, folder / "difference.csv");
-    const std::vector<std::vector<std::string>> scores = read_csv(folder / "first.csv");
-    const std::vector<std::vector<std::string>> rows = read_csv(folder / "difference.csv");
-    ASSERT_EQ(rows.size(), 4u);
-    EXPECT_EQ(rows[0], scores[0]);  // the same header, so scripts read both alike
-    const auto column = [&rows](const std::string& name) {
-        const auto found = std::find(rows[0].begin(), rows[0].end(), name);
-        EXPECT_NE(found, rows[0].end()) << name;
-        const auto at = static_cast<std::size_t>(found - rows[0].begin());
-        std::vector<std::string> cells;
-        for (std::size_t row = 1; row < rows.size(); ++row) {
-            cells.push_back(rows[row].at(at));
-        }
-        return cells;
-    };
-    using Cells = std::vector<std::string>;
-    EXPECT_EQ(column("frame"), (Cells{"0", "1", "2"}));
-    EXPECT_EQ(column("time_s"), (Cells{"0.000000", "0.500000", "1.000000"}));
-    EXPECT_EQ(column("vmaf"), (Cells{"", "5.0", "-2.0"}));
-    EXPECT_EQ(column("psnr"), (Cells{"", "", ""}));  // the second has none
-    EXPECT_EQ(column("cvvdp_second_jod"), (Cells{"0.5", "", "-0.5"}));
-    EXPECT_EQ(column("cvvdp_video_jod"), (Cells{"0.5", "", "0.5"}));
+    EXPECT_EQ(read_stored_text(folder / "first.csv").text,
+              with_cvvdp + "0,0.000000,90.0,,40.0,,,,,,8.0,8.5\r\n"
+                           "1,0.500000,80.0,,41.0,,,,,,,\r\n"
+                           "2,1.000000,70.0,,42.0,,,,,,9.0,8.5\r\n");
+    EXPECT_EQ(read_stored_text(folder / "difference.csv").text,
+              with_cvvdp + "0,0.000000,,,,,,,,,0.5,0.5\r\n"
+                           "1,0.500000,5.0,,,,,,,,,\r\n"
+                           "2,1.000000,-2.0,,,,,,,,-0.5,0.5\r\n");
 }
 
 }  // namespace

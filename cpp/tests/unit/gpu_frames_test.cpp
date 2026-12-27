@@ -779,14 +779,36 @@ TEST(GpuFrames, OtherChromaLayoutsAreDecodedHere) {
 
 TEST(GpuFrames, ResolutionTestsRequireValidCropsAndTwoScalingSteps) {
     auto info = clip("hevc");
-    for (const CropBox crop : {CropBox{0, 800, 0, 140}, CropBox{1800, 0, 100, 0}}) {
-        EXPECT_THROW(plan_decode(info, crop), GpuDecodeUnavailableError);
+    const auto refusal = [&](std::optional<CropBox> crop, std::pair<int, int> output = {1920, 1080},
+                             int shift = 6) -> std::string {
+        try {
+            plan_decode(info, crop, shift, true, output);
+            return "accepted";
+        } catch (const GpuDecodeUnavailableError& error) {
+            return error.what();
+        }
+    };
+    // A valid explicit output keeps an empty crop from failing the output-size check instead.
+    for (const CropBox crop : {CropBox{0, 800, 0, 140}, CropBox{1800, 0, 100, 0}, CropBox{1920, 1080, 0, 2}}) {
+        EXPECT_EQ(refusal(crop), "the crop is outside the picture") << crop.as_filter();
     }
-    info.resample_via = std::pair(0, 540);
-    EXPECT_THROW(plan_decode(info, {}), GpuDecodeUnavailableError);
+    info.height = 0;
+    EXPECT_EQ(refusal({}), "the video's size is unknown");
+    info.height = 1080;
+    EXPECT_EQ(refusal({}, {960, 0}), "the size it is scaled to is empty");
+    for (auto via : {std::pair(0, 540), std::pair(960, 0)}) {
+        info.resample_via = via;
+        EXPECT_EQ(refusal({}), "the size it is scaled to first is empty") << ::testing::PrintToString(via);
+    }
     info.resample_via = std::pair(960, 540);
-    EXPECT_THROW(plan_decode(info, CropBox{1800, 1080, 101, 0}), GpuDecodeUnavailableError);
-    EXPECT_THROW(plan_decode(info, {}, 4, true), GpuDecodeUnavailableError);
+    EXPECT_EQ(refusal(CropBox{1800, 1080, 101, 0}), "a resolution test with an odd crop is scaled by FFmpeg");
+    // Native 12-bit luma isolates the two-step limit from the separate 10-to-12-bit conversion limit.
+    EXPECT_TRUE(plan_decode(clip("hevc", "yuv420p12le"), {}, 4, true, info.resample_via).scaled());
+    for (const char* format : {"yuv420p10le", "yuv420p12le"}) {
+        info.pix_fmt = format;
+        EXPECT_EQ(refusal({}, {1920, 1080}, 4), "FFmpeg converts this 12-bit comparison") << format;
+    }
+    info = clip("hevc");
     info.width = 3840;
     info.height = 2160;
     info.resample_via = std::pair(1920, 1080);

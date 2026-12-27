@@ -19,7 +19,8 @@ namespace vml::app {
 namespace {
 
 TEST(RelocateDialog, SaysWhyAResultWasLeftAsItIs) {
-    const test::SavedScores saved;
+    // The dialog edits paths in the context. No score archive is opened.
+    const test::SavedScores saved(std::vector<std::string>{});
     const auto moved = saved.save("old/moved.mkv");
     const auto changed = saved.save("old/changed.mkv");
     const auto locked = saved.save("old/locked.mkv");

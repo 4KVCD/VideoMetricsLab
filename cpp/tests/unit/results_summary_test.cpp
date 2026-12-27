@@ -9,7 +9,6 @@
 #include <vector>
 
 #include "vml/csv_rows.h"
-#include "vml/metrics.h"
 #include "vml/results_document.h"
 
 namespace vml {
@@ -36,13 +35,13 @@ TEST(ResultsSummary, HasTheBandsAndSecondsAndCsvColumnsOfEveryVideo) {
     result.metric_results.add(FrameMetricResult{"vmaf", {0, 1, 2, 3}, {0.0, 0.1, 0.2, 0.3}, {96, 92, 80, 60}, {}});
     result.metric_results.add(SequenceMetricResult{"cvvdp", 8.5, {}, {0, 2}, {0.0, 1.0}, {8.0f, 9.0f}});
 
-    const nlohmann::ordered_json vmaf = *metric_summary(result, "vmaf");
+    const auto vmaf = metric_summary(result, "vmaf").value();
     EXPECT_EQ(vmaf.at("score"), 82.0);
     EXPECT_EQ(vmaf.at("frames"), 4);
     EXPECT_EQ(vmaf.at("percent_of_frames"),
               (nlohmann::ordered_json{{"> 95", 25.0}, {"> 90", 50.0}, {"> 85", 50.0},
                                       {"< 85", 50.0}, {"< 80", 25.0}, {"< 70", 25.0}}));
-    const nlohmann::ordered_json cvvdp = *metric_summary(result, "cvvdp");
+    const auto cvvdp = metric_summary(result, "cvvdp").value();
     EXPECT_EQ(cvvdp.at("score"), 8.5);
     EXPECT_EQ(cvvdp.at("per_second").at("seconds"), 2);
     EXPECT_EQ(cvvdp.at("per_second").at("min"), 8.0);
@@ -82,8 +81,8 @@ TEST(ResultsDocument, WritesWhatAnEntryHasInOneOrder) {
     result.compared_frame_count = 2;
     result.metric_results.add(FrameMetricResult{"vmaf", {0, 1}, {0.0, 0.1}, {90, 80}, {}});
     result.metric_results.add(FrameMetricResult{"psnr", {0, 1}, {0.0, 0.1}, {40, 30}, {}});
-    const MetricSummaries summaries{{"psnr", *metric_summary(result, "psnr")},
-                                    {"vmaf", *metric_summary(result, "vmaf")}};
+    const MetricSummaries summaries{{"psnr", metric_summary(result, "psnr").value()},
+                                    {"vmaf", metric_summary(result, "vmaf").value()}};
     ResultsEntry full{"t.mkv", "r.mkv", "t [without film grain]", "partial"};
     full.notes = {"a note"};
     full.note_codes = {"a_code"};
@@ -100,58 +99,29 @@ TEST(ResultsDocument, WritesWhatAnEntryHasInOneOrder) {
     full.gate = {{"passed", true}};
     full.bitrate = BitrateStats{3.0, 72, 1500000, 3999.96, 2500.0, 5600.04};
     const nlohmann::ordered_json entry = results_entry(full);
-    EXPECT_EQ(entry.at("bitrate"), nlohmann::ordered_json({{"duration_s", 3.0},
-                                                           {"frames", 72},
-                                                           {"bytes", 1500000},
-                                                           {"average_kbps", 4000.0},
-                                                           {"minimum_kbps", 2500.0},
-                                                           {"maximum_kbps", 5600.0}}));
+    using Json = nlohmann::ordered_json;
+    EXPECT_EQ(entry.at("bitrate"), Json({{"duration_s", 3.0}, {"frames", 72}, {"bytes", 1500000},
+                                         {"average_kbps", 4000.0}, {"minimum_kbps", 2500.0}, {"maximum_kbps", 5600.0}}));
     std::vector<std::string> keys;
-    for (const auto& item : entry.items()) {
-        keys.push_back(item.key());
-    }
-    const std::vector<std::string> first{"path",
-                                         "reference",
-                                         "label",
-                                         "status",
-                                         "bitrate",
-                                         "notes",
-                                         "note_codes",
-                                         "csv",
-                                         "failed_metrics",
-                                         "failed_metric_codes",
-                                         "from_saved_scores",
-                                         "compared_frames",
-                                         "frame_sync",
-                                         "vmaf_model",
-                                         "reference_crop",
-                                         "test_crop",
-                                         "metrics",
-                                         "variant_of",
-                                         "cvvdp_displays"};
+    for (const auto& item : entry.items()) keys.push_back(item.key());
+    const std::vector<std::string> first{
+        "path", "reference", "label", "status", "bitrate", "notes", "note_codes", "csv", "failed_metrics",
+        "failed_metric_codes", "from_saved_scores", "compared_frames", "frame_sync", "vmaf_model", "reference_crop",
+        "test_crop", "metrics", "variant_of", "cvvdp_displays"};
     ASSERT_GE(keys.size(), first.size());
     EXPECT_EQ(std::vector<std::string>(keys.begin(), keys.begin() + first.size()), first);
     EXPECT_EQ(keys.back(), "gate");
-    std::vector<std::string> in_app_order;
-    for (const MetricDefinition& metric : metrics()) {
-        if (summaries.contains(std::string(metric.key))) {
-            in_app_order.emplace_back(metric.key);
-        }
-    }
-    std::vector<std::string> listed;
-    for (const auto& item : entry.at("metrics").items()) {
-        listed.push_back(item.key());
-    }
-    EXPECT_EQ(listed, in_app_order);
+    // The app shows VMAF first even though the map lists PSNR first.
+    EXPECT_EQ(entry.at("metrics"), Json({{"vmaf", summaries.at("vmaf")}, {"psnr", summaries.at("psnr")}}));
     EXPECT_EQ(entry.at("variant_of"), "t.mkv");
-    const nlohmann::ordered_json& shown = entry.at("cvvdp_displays").at(0);
+    const Json& shown = entry.at("cvvdp_displays").at(0);
     EXPECT_EQ(shown.at("error_code"), "no_gpu");
     EXPECT_FALSE(shown.contains("from_saved_scores"));  // no result
     EXPECT_FALSE(shown.contains("timings"));            // the video's are its
 
     ResultsEntry bare{"u.mkv", "r.mkv", "u", "failed"};
     bare.failures = {{"vmaf", "it failed", ""}};
-    const nlohmann::ordered_json plain = results_entry(bare);
+    const Json plain = results_entry(bare);
     EXPECT_TRUE(plain.contains("failed_metrics"));
     EXPECT_TRUE(plain.at("bitrate").is_null());  // there, but not known
     for (const char* key :

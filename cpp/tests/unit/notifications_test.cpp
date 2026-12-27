@@ -18,6 +18,9 @@
 namespace vml {
 namespace {
 
+using Json = nlohmann::json;
+using Headers = std::vector<std::pair<std::string, std::string>>;
+
 ScoreStats stats_of(double mean, double minimum, double worst_1) {
     ScoreStats stats;
     stats.count = 100;
@@ -172,18 +175,15 @@ TEST(Notifications, DiscordRequest) {
         discord_request("https://discord.com/api/webhooks/1/a", "Title", "@everyone done", RunOutcome::cancelled,
                         "VideoMetricsLab 2.7", "2026-11-19T20:00:00Z", "Cancelled");
     EXPECT_EQ(request.content_type, "application/json");
-    const nlohmann::json body = nlohmann::json::parse(request.body);
-    const nlohmann::json& embed = body["embeds"][0];
-    EXPECT_EQ(embed["title"], "Title");
-    EXPECT_EQ(embed["description"], "@everyone done");
-    EXPECT_EQ(embed["color"], 0x95A5A6);
-    EXPECT_EQ(embed["footer"]["text"], "VideoMetricsLab 2.7");
-    EXPECT_EQ(embed["timestamp"], "2026-11-19T20:00:00Z");
-    EXPECT_TRUE(body["allowed_mentions"]["parse"].empty());
-    const nlohmann::json empty = nlohmann::json::parse(
+    const Json body = Json::parse(request.body);
+    EXPECT_EQ(body.at("embeds"), Json::array({{{"title", "Title"}, {"description", "@everyone done"},
+                                                {"color", 0x95A5A6}, {"footer", {{"text", "VideoMetricsLab 2.7"}}},
+                                                {"timestamp", "2026-11-19T20:00:00Z"}}}));
+    EXPECT_EQ(body.at("allowed_mentions"), (Json{{"parse", Json::array()}}));
+    const Json empty = Json::parse(
         discord_request("https://discord.com/api/webhooks/1/a", "", "", RunOutcome::finished, "", "", "Finished")
             .body);
-    EXPECT_EQ(empty["embeds"][0]["title"], "Finished");
+    EXPECT_EQ(empty.at("embeds").at(0).at("title"), "Finished");
 }
 
 // A request to each service that is on, or to the one Send test names;
@@ -247,52 +247,48 @@ TEST(Notifications, PlanSendsToTheServicesOn) {
 // Each service's request: where, its headers, and a body it takes, cut to
 // its limits.
 TEST(Notifications, EachServicesRequest) {
-    using Headers = std::vector<std::pair<std::string, std::string>>;
+
     const NotificationRequest gotify = gotify_request("http://gotify.lan/", "tok", 12, "Title", "Body", "Done");
     EXPECT_EQ(gotify.url, "http://gotify.lan/message");
     EXPECT_TRUE(gotify.plain_http);
     EXPECT_EQ(gotify.headers, (Headers{{"X-Gotify-Key", "tok"}}));
-    EXPECT_EQ(nlohmann::json::parse(gotify.body),
-              (nlohmann::json{{"title", "Title"}, {"message", "Body"}, {"priority", 10}}));
+    EXPECT_EQ(Json::parse(gotify.body),
+              (Json{{"title", "Title"}, {"message", "Body"}, {"priority", 10}}));
 
     const NotificationRequest ntfy = ntfy_request("https://ntfy.sh", "vml_runs", "tk_1", 9, RunOutcome::cancelled,
                                                   "Title", std::string(5000, 'x'), "Cancelled");
     EXPECT_EQ(ntfy.url, "https://ntfy.sh/");  // JSON is published to the root
     EXPECT_EQ(ntfy.headers, (Headers{{"Authorization", "Bearer tk_1"}}));
-    const nlohmann::json ntfy_body = nlohmann::json::parse(ntfy.body);
-    EXPECT_EQ(ntfy_body["topic"], "vml_runs");
-    EXPECT_EQ(ntfy_body["priority"], 5);
-    EXPECT_EQ(ntfy_body["tags"], nlohmann::json::array({"no_entry_sign"}));
-    EXPECT_EQ(ntfy_body["message"].get<std::string>().size(), 4096u);  // 4093 bytes and "…"
+    EXPECT_EQ(Json::parse(ntfy.body),
+              (Json{{"topic", "vml_runs"}, {"priority", 5}, {"title", "Title"},
+                    {"tags", {"no_entry_sign"}}, {"message", std::string(4093, 'x') + "…"}}));
     EXPECT_TRUE(ntfy_request("https://ntfy.sh", "t", "", 3, RunOutcome::finished, "", "m", "").headers.empty());
 
     const NotificationRequest pushbullet = pushbullet_request("ptok", "dev1", "", "Body", "Finished");
     EXPECT_EQ(pushbullet.url, "https://api.pushbullet.com/v2/pushes");
     EXPECT_EQ(pushbullet.headers, (Headers{{"Access-Token", "ptok"}}));
-    EXPECT_EQ(nlohmann::json::parse(pushbullet.body),
-              (nlohmann::json{{"type", "note"}, {"title", "Finished"}, {"body", "Body"}, {"device_iden", "dev1"}}));
+    EXPECT_EQ(Json::parse(pushbullet.body),
+              (Json{{"type", "note"}, {"title", "Finished"}, {"body", "Body"}, {"device_iden", "dev1"}}));
 
     // Slack: plain text, so "<!channel>" or "*" are not markup; 3000 a section.
     const std::string long_text = "<!channel> " + std::string(6000, 'y');
-    const nlohmann::json slack =
-        nlohmann::json::parse(slack_request("https://hooks.slack.com/services/a", "Done", long_text, "").body);
-    EXPECT_EQ(slack["text"], "Done");
-    ASSERT_EQ(slack["blocks"].size(), 4u);  // the header, then 3000 + 3000 + 11 characters
-    EXPECT_EQ(slack["blocks"][0]["text"], (nlohmann::json{{"type", "plain_text"}, {"text", "Done"}}));
-    EXPECT_EQ(slack["blocks"][1]["text"]["type"], "plain_text");
-    EXPECT_EQ(slack["blocks"][1]["text"]["text"].get<std::string>().size(), 3000u);
-    EXPECT_EQ(slack["blocks"][3]["text"]["text"], std::string(11, 'y'));
+    const Json slack = Json::parse(slack_request("https://hooks.slack.com/services/a", "Done", long_text, "").body);
+    EXPECT_EQ(slack.at("text"), "Done");
+    const auto block = [](const char* type, const std::string& text) {
+        return Json{{"type", type}, {"text", {{"type", "plain_text"}, {"text", text}}}};
+    };
+    EXPECT_EQ(slack.at("blocks"), Json::array({block("header", "Done"), block("section", long_text.substr(0, 3000)),
+                                              block("section", long_text.substr(3000, 3000)),
+                                              block("section", long_text.substr(6000))}));
     EXPECT_TRUE(is_slack_webhook("https://hooks.slack.com/services/T1/B2/c3"));
     EXPECT_FALSE(is_slack_webhook("https://hooks.slack.com.example.org/x"));
 
     // Telegram: the title bold, the rest as text, <, > and & as entities.
     const NotificationRequest telegram = telegram_request("123:abc", "-100200", true, "A & B", "x < y", "");
     EXPECT_EQ(telegram.url, "https://api.telegram.org/bot123:abc/sendMessage");
-    const nlohmann::json telegram_body = nlohmann::json::parse(telegram.body);
-    EXPECT_EQ(telegram_body["text"], "<b>A &amp; B</b>\nx &lt; y");
-    EXPECT_EQ(telegram_body["parse_mode"], "HTML");
-    EXPECT_EQ(telegram_body["chat_id"], "-100200");
-    EXPECT_EQ(telegram_body["disable_notification"], true);
+    EXPECT_EQ(Json::parse(telegram.body),
+              (Json{{"text", "<b>A &amp; B</b>\nx &lt; y"}, {"parse_mode", "HTML"}, {"chat_id", "-100200"},
+                    {"disable_notification", true}, {"link_preview_options", {{"is_disabled", true}}}}));
 
     // The webhook: the run as JSON, and its header, on one line.
     const NotifiedRun run = sample_run();
@@ -300,15 +296,17 @@ TEST(Notifications, EachServicesRequest) {
                                                         run, "Title", "Body", "2026-11-21T12:00:00Z");
     EXPECT_TRUE(webhook.plain_http);
     EXPECT_EQ(webhook.headers, (Headers{{"X-Key", "s3 "}}));
-    const nlohmann::json hook = nlohmann::json::parse(webhook.body);
-    EXPECT_EQ(hook["event"], "run_ended");
-    EXPECT_EQ(hook["outcome"], "finished_with_failures");
-    EXPECT_EQ(hook["duration_seconds"], 3725);
-    EXPECT_EQ(hook["finished_at"], "2026-11-21T12:00:00Z");
-    EXPECT_EQ(hook["videos"][0]["metrics"]["vmaf"]["mean"], 95.214);
-    EXPECT_EQ(hook["videos"][1]["scored"], false);
-    EXPECT_EQ(hook["videos"][1]["failed"], true);
-    EXPECT_TRUE(hook["videos"][1]["metrics"].empty());
+    const Json hook = Json::parse(webhook.body);
+    EXPECT_EQ(hook.at("event"), "run_ended");
+    EXPECT_EQ(hook.at("outcome"), "finished_with_failures");
+    EXPECT_EQ(hook.at("duration_seconds"), 3725);
+    EXPECT_EQ(hook.at("finished_at"), "2026-11-21T12:00:00Z");
+    const auto& videos = hook.at("videos");
+    ASSERT_EQ(videos.size(), 2U);
+    EXPECT_EQ(videos.at(0).at("metrics").at("vmaf").at("mean"), 95.214);
+    EXPECT_EQ(videos.at(1).at("scored"), false);
+    EXPECT_EQ(videos.at(1).at("failed"), true);
+    EXPECT_EQ(videos.at(1).at("metrics"), Json::object());
     EXPECT_TRUE(is_server_url("http://192.168.1.5:8080"));
     EXPECT_FALSE(is_server_url("ftp://example.org"));
     EXPECT_FALSE(is_server_url("https://"));
@@ -325,39 +323,41 @@ TEST(Notifications, DiscordFieldsMentionsAndSilence) {
     settings.discord_webhook = "https://discord.com/api/webhooks/1/a";
     settings.discord_mention = "<@&42>";
     NotifiedRun run = sample_run();  // finished with failures
-    NotificationPlan plan = plan_notification(settings, run, "");
-    ASSERT_EQ(plan.requests.size(), 1u);
-    nlohmann::json body = nlohmann::json::parse(plan.requests[0].body);
-    const nlohmann::json& embed = body["embeds"][0];
-    EXPECT_EQ(embed["description"], "reference.mkv\n1:02:05");  // the videos are fields
-    ASSERT_EQ(embed["fields"].size(), 2u);
-    EXPECT_EQ(embed["fields"][0]["name"], "encode-a.mkv");  // not again as the value's first line
-    EXPECT_EQ(embed["fields"][0]["value"], "VMAF v0.6.1 95.21 · PSNR 44.10 dB");
-    EXPECT_EQ(embed["fields"][1]["value"], "Failed: the file ends early");
-    EXPECT_EQ(body["content"], "<@&42>");
-    EXPECT_EQ(body["allowed_mentions"], (nlohmann::json{{"parse", nlohmann::json::array()}, {"roles", {"42"}}}));
+    const auto discord = [&] {
+        const auto plan = plan_notification(settings, run, "");
+        EXPECT_EQ(plan.requests.size(), 1U);
+        const auto& request = plan.requests.at(0);
+        EXPECT_EQ(request.service, "Discord");
+        EXPECT_EQ(request.headers, (Headers{{"User-Agent", "DiscordBot (https://github.com/4KVCD/VideoMetricsLab, 2.7)"}}));
+        return Json::parse(request.body);
+    };
+    const auto body = discord();
+    const auto& embed = body.at("embeds").at(0);
+    EXPECT_EQ(embed.at("description"), "reference.mkv\n1:02:05");
+    EXPECT_EQ(embed.at("fields"), Json::array({
+        {{"name", "encode-a.mkv"}, {"value", "VMAF v0.6.1 95.21 · PSNR 44.10 dB"}, {"inline", false}},
+        {{"name", "encode-b.mkv"}, {"value", "Failed: the file ends early"}, {"inline", false}}}));
+    EXPECT_EQ(body.at("content"), "<@&42>");
+    EXPECT_EQ(body.at("allowed_mentions"), (Json{{"parse", Json::array()}, {"roles", {"42"}}}));
     EXPECT_FALSE(body.contains("flags"));
-    ASSERT_EQ(plan.requests[0].headers.size(), 1u);
-    EXPECT_EQ(plan.requests[0].headers[0].first, "User-Agent");
-    EXPECT_EQ(plan.requests[0].headers[0].second, "DiscordBot (https://github.com/4KVCD/VideoMetricsLab, 2.7)");
 
     // A run that finished: no mention for "problems", so silent.
     run.outcome = RunOutcome::finished;
     settings.discord_silent = true;
-    body = nlohmann::json::parse(plan_notification(settings, run, "").requests[0].body);
-    EXPECT_FALSE(body.contains("content"));
-    EXPECT_EQ(body["flags"], 4096);
+    const auto silent = discord();
+    EXPECT_FALSE(silent.contains("content"));
+    EXPECT_EQ(silent.at("flags"), 4096);
     // More videos than Discord takes as fields: the message as text.
-    run.videos.resize(30, run.videos[0]);
-    body = nlohmann::json::parse(plan_notification(settings, run, "").requests[0].body);
-    EXPECT_FALSE(body["embeds"][0].contains("fields"));
-    EXPECT_NE(body["embeds"][0]["description"].get<std::string>().find("encode-a.mkv"), std::string::npos);
+    run.videos.resize(30, run.videos.front());
+    const auto many = discord().at("embeds").at(0);
+    EXPECT_FALSE(many.contains("fields"));
+    EXPECT_NE(many.at("description").get<std::string>().find("encode-a.mkv"), std::string::npos);
     // A message that lists no videos: no fields either.
     run.videos.resize(1);
     settings.notify_message = "{duration}";
-    body = nlohmann::json::parse(plan_notification(settings, run, "").requests[0].body);
-    EXPECT_FALSE(body["embeds"][0].contains("fields"));
-    EXPECT_EQ(body["embeds"][0]["description"], "1:02:05");
+    const auto duration = discord().at("embeds").at(0);
+    EXPECT_FALSE(duration.contains("fields"));
+    EXPECT_EQ(duration.at("description"), "1:02:05");
 }
 
 // What an error or an answer shows loses every key: a header's token, and

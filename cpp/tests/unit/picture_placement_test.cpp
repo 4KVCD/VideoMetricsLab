@@ -9,7 +9,6 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
-#include <iterator>
 #include <optional>
 #include <string>
 #include <vector>
@@ -75,10 +74,9 @@ TEST(PicturePlacement, TheBoxesLeaveEachPlaceTheEncodeCouldHaveBeenCutFrom) {
     EXPECT_EQ(unscaled_places(1920, 1080, 1920, 800, CropBox{1918, 800, 0, 140}, CropBox{1920, 800, 0, 0}),
               (std::vector<CropBox>{{1920, 800, 0, 140}}));
     // Cut 16 rows into the picture: every even row from the box's top to 16 below it.
-    const std::vector<CropBox> overcut = unscaled_places(1920, 1080, 1920, 784, bars, CropBox{1920, 784, 0, 0});
-    ASSERT_EQ(overcut.size(), 9U);
-    EXPECT_EQ(overcut.front(), (CropBox{1920, 784, 0, 140}));
-    EXPECT_EQ(overcut.back(), (CropBox{1920, 784, 0, 156}));
+    std::vector<CropBox> overcut;
+    for (int y = 140; y <= 156; y += 2) overcut.push_back({1920, 784, 0, y});
+    EXPECT_EQ(unscaled_places(1920, 1080, 1920, 784, bars, CropBox{1920, 784, 0, 0}), overcut);
     // Cut deeper than deepest_cut, or the same size as the source: not a cut this looks for.
     EXPECT_TRUE(unscaled_places(1920, 1080, 1920, 700, bars, CropBox{1920, 700, 0, 0}).empty());
     EXPECT_TRUE(unscaled_places(1920, 1080, 1920, 1080, bars, bars).empty());
@@ -93,12 +91,11 @@ TEST(PicturePlacement, TheBoxesLeaveEachPlaceTheEncodeCouldHaveBeenCutFrom) {
 // encode kept of the bars and lacks of the picture is said.
 TEST(PicturePlacement, AnEncodeCutAFewRowsOffThePictureIsFoundAndSaid) {
     const CropBox picture{1920, 804, 0, 138};
-    const std::vector<CropBox> places =
-        shifted_places(1920, 1080, 1920, 804, picture, CropBox{1920, 804, 0, 0});
-    ASSERT_EQ(places.size(), 33U);  // the box, and 16 even rows above and below it within 32
-    EXPECT_EQ(places.front(), picture);
-    EXPECT_EQ(places[1], (CropBox{1920, 804, 0, 106}));
-    EXPECT_EQ(places.back(), (CropBox{1920, 804, 0, 170}));
+    std::vector<CropBox> expected{picture};
+    for (int y = 106; y <= 170; y += 2) {
+        if (y != picture.y) expected.push_back({1920, 804, 0, y});
+    }
+    EXPECT_EQ(shifted_places(1920, 1080, 1920, 804, picture, CropBox{1920, 804, 0, 0}), expected);
     // A picture not the box's size, or a frame as large as the source's: no shifts
     EXPECT_TRUE(shifted_places(1920, 1080, 1920, 800, picture, CropBox{1920, 800, 0, 0}).empty());
     EXPECT_TRUE(shifted_places(1920, 1080, 1920, 1080, picture, picture).empty());
@@ -114,18 +111,18 @@ TEST(PicturePlacement, AnEncodeCutAFewRowsOffThePictureIsFoundAndSaid) {
         test.push_back(cut(picture_of, CropBox{64, 32, 0, 4}));
     }
     const CropBox box{64, 32, 0, 8};
-    const std::vector<CropBox> small = shifted_places(64, 48, 64, 32, box, CropBox{64, 32, 0, 0});
-    const std::optional<std::size_t> shown = place_shown(source, test, CropBox{64, 32, 0, 0}, small);
-    ASSERT_TRUE(shown.has_value());
-    EXPECT_EQ(small[*shown], (CropBox{64, 32, 0, 4}));
-    // Among shifts a move off the box needs each picture with detail to show it (two at least)
     const CropBox frame{64, 32, 0, 0};
+    const auto small = shifted_places(64, 48, 64, 32, box, frame);
+    const auto shown = place_shown(source, test, frame, small);
+    ASSERT_TRUE(shown);
+    EXPECT_EQ(small.at(*shown), (CropBox{64, 32, 0, 4}));
+    // Among shifts a move off the box needs each picture with detail to show it (two at least)
     EXPECT_EQ(place_shown(source, test, frame, small, true), shown);
     std::vector<LumaPicture> one_with_detail = test;  // pictures 2 and 3 flat: one picture's detail alone
     for (std::size_t index = 1; index < one_with_detail.size(); ++index) {
         std::fill(one_with_detail[index].luma.begin(), one_with_detail[index].luma.end(), std::uint8_t{80});
     }
-    EXPECT_TRUE(place_shown(source, one_with_detail, frame, small).has_value());  // as before, without the rule
+    EXPECT_EQ(place_shown(source, one_with_detail, frame, small), shown);
     EXPECT_EQ(place_shown(source, one_with_detail, frame, small, true), std::nullopt);
     std::vector<LumaPicture> one_elsewhere = test;  // the third cut 2 rows lower: they don't all agree
     one_elsewhere[2] = cut(source[2], CropBox{64, 32, 0, 6});
@@ -143,11 +140,8 @@ TEST(PicturePlacement, AnEncodeCutAFewRowsOffThePictureIsFoundAndSaid) {
 
     // Compared where they meet: the source's rows 138-933, the test's 8-803. It kept 8 rows of bars at the top
     // and lacks 8 of the picture at the bottom.
-    const std::optional<PictureShift> shift =
-        picture_shift(picture, CropBox{1920, 796, 0, 138}, CropBox{1920, 796, 0, 8}, 1920, 804);
-    ASSERT_TRUE(shift.has_value());
-    EXPECT_EQ(shift->kept, (BarEdges{8, 0, 0, 0}));
-    EXPECT_EQ(shift->lacked, (BarEdges{0, 8, 0, 0}));
+    EXPECT_EQ(picture_shift(picture, CropBox{1920, 796, 0, 138}, CropBox{1920, 796, 0, 8}, 1920, 804),
+              (PictureShift{{8, 0, 0, 0}, {0, 8, 0, 0}}));
     // An encode cut to the bars, or 2 rows off them (a soft edge's row is detection's): nothing to say
     EXPECT_FALSE(picture_shift(picture, picture, CropBox{1920, 804, 0, 0}, 1920, 804));
     EXPECT_FALSE(picture_shift(picture, CropBox{1920, 802, 0, 138}, CropBox{1920, 802, 0, 2}, 1920, 804));
@@ -226,7 +220,7 @@ public:
     // An answer for `info` as the store keeps it: its box, and what it was decided from where `findings` (the
     // passed-over lines where `passed_over`)
     static Json answer(const VideoInfo& info, const CropBox& box, bool findings, std::optional<BarEdges> passed_over) {
-        Json item = Json::array({key(info), {box.w, box.h, box.x, box.y}});
+        Json item = Json::array({key(crop_parts::answer_key(info, info.duration).value()), {box.w, box.h, box.x, box.y}});
         if (findings) {
             const auto edges = [](const BarEdges& e) { return Json::array({e.top, e.bottom, e.left, e.right}); };
             Json found = {{"decoded", 10},          {"judged", 10},        {"median", edges({})},
@@ -255,15 +249,14 @@ public:
 
     Json read() const {
         std::ifstream file(store_, std::ios::binary);
-        return Json::parse(std::string((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>()));
+        return Json::parse(file);
     }
 
-private:
-    static Json key(const VideoInfo& info) {
-        const crop_parts::AnswerKey key = *crop_parts::answer_key(info, info.duration);
+    static Json key(const crop_parts::AnswerKey& key) {
         return Json::array({key.path, key.size, key.modified_ns, key.sampled_duration, key.limit});
     }
 
+private:
     test::Folder folder_;
     std::filesystem::path store_ = folder_ / "black_bars.json";
 };
@@ -311,7 +304,7 @@ TEST(PicturePlacement, WhereThePicturesPlacedAnEncodeIsKeptBetweenSessions) {
     const std::optional<crop_parts::PlacementKey> key = crop_parts::placement_key(source, test, whole, places);
     ASSERT_TRUE(key.has_value());
     crop_parts::settle_placement(*key, crop_parts::Placement(row_130 - places.begin()), true);
-    EXPECT_EQ(store.read()["placements"].size(), 1U);
+    EXPECT_EQ(store.read().at("placements").size(), 1U);
 
     forget_crop_answers();  // a new session: the store read again
     const std::string no_ffmpeg;
@@ -321,7 +314,7 @@ TEST(PicturePlacement, WhereThePicturesPlacedAnEncodeIsKeptBetweenSessions) {
     EXPECT_EQ(test_crop, (CropBox{1920, 796, 0, 8}));
 
     forget_crop_answer(test);
-    EXPECT_TRUE(store.read()["placements"].empty());
+    EXPECT_EQ(store.read().at("placements"), Json::array());
 }
 
 // A store that cannot be read as answers are found (a virus scan holds it) is not written over with them alone: they
@@ -332,7 +325,11 @@ TEST(PicturePlacement, AStoreThatCannotBeReadKeepsItsAnswers) {
     const VideoInfo test = store.video_file("test.mkv", 1920, 804);
     store.keep(Json::array({AnswersStore::answer(source, {1920, 804, 0, 138}, true, BarEdges{})}));
     const Json before = store.read();
-    crop_parts::PlacementKey key{*crop_parts::answer_key(source, 10.0), *crop_parts::answer_key(test, 10.0), "first"};
+    const auto source_key = crop_parts::answer_key(source, source.duration);
+    const auto test_key = crop_parts::answer_key(test, test.duration);
+    ASSERT_TRUE(source_key);
+    ASSERT_TRUE(test_key);
+    crop_parts::PlacementKey key{*source_key, *test_key, "first"};
     {
         const test::ReadingDenied held(store.file());
         if (!held.denied()) {
@@ -343,8 +340,14 @@ TEST(PicturePlacement, AStoreThatCannotBeReadKeepsItsAnswers) {
     EXPECT_EQ(store.read(), before);
     key.places = "second";
     crop_parts::settle_placement(key, crop_parts::Placement(1), true);
-    EXPECT_EQ(store.read()["boxes"], before["boxes"]);
-    EXPECT_EQ(store.read()["placements"].size(), 2U);
+    const auto after = store.read();
+    EXPECT_EQ(after.at("boxes"), before.at("boxes"));
+    const auto& placements = after.at("placements");
+    ASSERT_TRUE(placements.is_array());
+    const auto from = AnswersStore::key(*source_key), to = AnswersStore::key(*test_key);
+    const auto expected = Json::array({{from, to, "first", 0}, {from, to, "second", 1}});
+    EXPECT_TRUE(std::is_permutation(placements.begin(), placements.end(), expected.begin(), expected.end()))
+        << placements;
 }
 
 // What a compared pair's encode kept of the source's bars and lacks of its picture, at whichever edge it was cut

@@ -159,18 +159,21 @@ void check_summary(const ComparisonResult& result) {
     expect_schema("score-summary", json);
     EXPECT_EQ(json["url"], "https://github.com/4KVCD/VideoMetricsLab");
     EXPECT_EQ(json["columns"], Document({"min", "max", "bands", "saved"}));
-    const Document& scores = json["comparisons"][0]["scores"];
-    ASSERT_EQ(scores.size(), 3U);  // VMAF, PSNR, CVVDP, in the metrics' order
-    EXPECT_EQ(scores[0]["metric"], "vmaf");
-    EXPECT_EQ(scores[0]["min"], 70.0);
-    EXPECT_EQ(scores[0]["max"], 95.0);
-    EXPECT_EQ(scores[0]["saved"], "2025-11-25T14:02:11Z");
-    EXPECT_FALSE(scores[0]["bands"].empty());
-    EXPECT_EQ(scores[1]["max"], "inf");
-    EXPECT_TRUE(scores[1]["saved"].is_null());
+    const auto& comparison = json.at("comparisons").at(0);
+    const auto& scores = comparison.at("scores");
+    ASSERT_EQ(scores.size(), 3U);
+    EXPECT_EQ(scores[0].at("metric"), "vmaf");
+    EXPECT_EQ(scores[0].at("min"), 70.0);
+    EXPECT_EQ(scores[0].at("max"), 95.0);
+    EXPECT_EQ(scores[0].at("saved"), "2025-11-25T14:02:11Z");
+    EXPECT_FALSE(scores[0].at("bands").empty());
     EXPECT_FALSE(scores[0].contains("median"));  // not asked for
-    EXPECT_EQ(json["comparisons"][0]["bitrate"]["test"]["average_kbps"], 4000.0);
-    EXPECT_TRUE(json["comparisons"][0]["bitrate"]["reference"].is_null());  // not read
+    EXPECT_EQ(scores[1].at("metric"), "psnr");
+    EXPECT_EQ(scores[1].at("max"), "inf");
+    EXPECT_TRUE(scores[1].at("saved").is_null());
+    EXPECT_EQ(scores[2].at("metric"), "cvvdp");
+    EXPECT_EQ(comparison.at("bitrate").at("test").at("average_kbps"), 4000.0);
+    EXPECT_TRUE(comparison.at("bitrate").at("reference").is_null());  // not read
     const std::string bitrate_columns =
         "Test duration (s),Test frames,Test average (kb/s),Test minimum (kb/s),Test maximum (kb/s)\r\n";
     const std::string rates = ",3.000,72,4000.0,2500.0,5600.0\r\n";
@@ -238,10 +241,12 @@ TEST(Schemas, ScoredAndUnreadVideoExports) {
     const SegmentRules rules{{WeakCondition{"vmaf", '<', 85.0}, WeakCondition{"ssimulacra2", '<', 70.0}}};
     Document results = results_document(VideoInfo{}, videos, summarize(videos), false);
     add_segments_json(results, videos, rules);
-    const Document& weak = results["videos"][0]["weak_segments"];
-    EXPECT_EQ(weak["conditions"], Document::array({"vmaf<85"}));
-    EXPECT_EQ(weak["left_out"], Document::array({"ssimulacra2<70"}));
     expect_schema("results", results);
+    const auto& listed = results.at("videos");
+    ASSERT_EQ(listed.size(), 2U);
+    const auto& weak = listed[0].at("weak_segments");
+    EXPECT_EQ(weak.at("conditions"), Document::array({"vmaf<85"}));
+    EXPECT_EQ(weak.at("left_out"), Document::array({"ssimulacra2<70"}));
     const std::string text = segments_text(videos, rules, 10);
     EXPECT_NE(text.find("where vmaf<85"), std::string::npos) << text;
     EXPECT_EQ(text.find("ssimulacra2<70: no frame"), std::string::npos) << text;
@@ -249,19 +254,19 @@ TEST(Schemas, ScoredAndUnreadVideoExports) {
     const SegmentRules none{{WeakCondition{"ssimulacra2", '<', 70.0}}};
     EXPECT_NE(segments_text(videos, none, 10).find("no weak segments: it has no scores of the conditions' metrics"),
               std::string::npos);
-    EXPECT_EQ(results["videos"][0]["stills"][0]["metrics"], Document::array({"vmaf", "psnr"}));
-    EXPECT_EQ(results["reference"]["bitrate"]["average_kbps"], 8000.0);
-    EXPECT_EQ(results["videos"][0]["bitrate"]["frames"], 72);
-    EXPECT_TRUE(results["videos"][1]["bitrate"].is_null());
+    EXPECT_EQ(listed[0].at("stills").at(0).at("metrics"), Document::array({"vmaf", "psnr"}));
+    EXPECT_EQ(results.at("reference").at("bitrate").at("average_kbps"), 8000.0);
+    EXPECT_EQ(listed[0].at("bitrate").at("frames"), 72);
+    EXPECT_TRUE(listed[1].at("bitrate").is_null());
     const std::string table = results_csv(results);
     const std::string headings = table.substr(0, table.find('\r'));
     EXPECT_NE(headings.find(",bitrate.average_kbps,"), std::string::npos) << headings;
     EXPECT_EQ(headings.find(",bitrate,"), std::string::npos) << headings;
-    EXPECT_EQ(results["url"], "https://github.com/4KVCD/VideoMetricsLab");
+    EXPECT_EQ(results.at("url"), "https://github.com/4KVCD/VideoMetricsLab");
     const Document batch{
         {"batch", {results, {{"reference", "gone.mkv"}, {"error", "it could not be read"}}}}};
     expect_schema("results", batch);
-    EXPECT_TRUE(results["videos"][0]["settings"]["vmaf_model"].contains("id"));
+    EXPECT_TRUE(listed[0].at("settings").at("vmaf_model").contains("id"));
 
     const SegmentRules measured{{rules.conditions.front()}};
     const auto segments = weak_segments(result, measured);
@@ -277,8 +282,12 @@ TEST(Schemas, ScoredAndUnreadVideoExports) {
     expect_schema("worst-frames", worst_frames_json(scores, "vmaf", dips, 10, {}));
     expect_schema("worst-frames-report", worst_frames_reports(scores, 10, true, false).json);
     const Document frames = Document::parse(per_frame_json(result));
-    EXPECT_EQ(frames["rows"][0][4], "inf");  // PSNR of the identical frame: JSON, not Python's Infinity
     expect_schema("frames", frames);
+    const auto& rows = frames.at("rows");
+    ASSERT_EQ(rows.size(), 3U);
+    EXPECT_EQ(rows[0].at(4), "inf");  // PSNR of the identical frame
+    EXPECT_EQ(rows[2], Document::array({2, 0.083333, 70, nullptr, 38, nullptr, nullptr, nullptr, nullptr,
+                                        nullptr, 9, 8.5}));
 
     std::vector<BitrateVideo> read(1);
     read[0].path = "missing.mkv";
@@ -289,8 +298,8 @@ TEST(Schemas, ScoredAndUnreadVideoExports) {
 TEST(Schemas, DeviceRoutesAndInspectionResults) {
     expect_schema("describe", describe_json());
     auto missing = devices_json(DeviceFindings{}, {"NVIDIA GeForce RTX 5090"});
-    EXPECT_TRUE(missing["metrics"]["cvvdp"]["on"].is_null());
     expect_schema("devices", missing);
+    EXPECT_TRUE(missing.at("metrics").at("cvvdp").at("on").is_null());
     missing["format"] = "devices-2";
     missing["metrics"].erase("vmaf");
     EXPECT_EQ(schema_errors("devices", missing).size(), 2u);
@@ -327,7 +336,7 @@ TEST(Schemas, DeviceRoutesAndInspectionResults) {
         EXPECT_EQ(json["metrics"][key]["on"], "cpu") << key;
         EXPECT_EQ(json["metrics"][key]["detail"], "FFmpeg") << key;
     }
-    EXPECT_TRUE(json["metrics"]["ms_ssim"]["on"].is_null());
+    EXPECT_TRUE(json.at("metrics").at("ms_ssim").at("on").is_null());
 
     VideoInfo info;
     info.codec_name = "hevc";
@@ -338,10 +347,12 @@ TEST(Schemas, DeviceRoutesAndInspectionResults) {
                                {"missing.mkv", {}, {}, {}, "it could not be read", "unreadable"},
                                {"a.264", VideoInfo{}, {}, {}, {}, {}}});
     expect_schema("inspect", facts);
-    EXPECT_EQ(facts["videos"][0]["interlaced"], true);
-    EXPECT_EQ(facts["videos"][0]["hdr"], "pq");
-    EXPECT_TRUE(facts["videos"][2]["keyframes"].is_null());
-    facts["videos"][2] = {{"path", "a.264"}};
+    auto& inspected = facts.at("videos");
+    ASSERT_EQ(inspected.size(), 3U);
+    EXPECT_EQ(inspected[0].at("interlaced"), true);
+    EXPECT_EQ(inspected[0].at("hdr"), "pq");
+    EXPECT_TRUE(inspected[2].at("keyframes").is_null());
+    inspected[2] = {{"path", "a.264"}};
     EXPECT_FALSE(schema_errors("inspect", facts).empty());
 }
 
@@ -431,7 +442,7 @@ TEST(Schemas, ComparisonListsAndAlignment) {
     alignment.common_frames = 0;
     const Document drift =
         align_document(reference, test, CropMode::none, PairAlignment{alignment, false, std::nullopt, "", Leads{}});
-    EXPECT_TRUE(drift["common_range_frames"].is_null());
+    EXPECT_TRUE(drift.at("common_range_frames").is_null());
     expect_schema("align", drift);
 
     std::vector<TestVideo> videos{scored_video()};
@@ -539,14 +550,15 @@ void check_relocations() {
     results.front() = RelocationResult::rewritten;
     const Document document = saved_relocate_json("Y:/old", "Y:/new", false, plan, results);
     expect_schema("saved-relocate", document);
-    const Document& listed = document["comparisons"];
+    const Document& listed = document.at("comparisons");
+    ASSERT_EQ(listed.size(), plan.size());
     EXPECT_EQ(listed[0]["rewritten"], true);
     EXPECT_EQ(listed[1]["rewritten"], false);
     const auto follows = std::find_if(listed.begin(), listed.end(), [](const Document& item) {
         return item["test"]["check"] == "follows the reference";
     });
     ASSERT_NE(follows, listed.end());
-    EXPECT_TRUE((*follows)["reference"].is_null());
+    EXPECT_TRUE(follows->at("reference").is_null());
 }
 
 void check_audit() {
@@ -578,15 +590,16 @@ void check_audit() {
     const Document both = saved_audit_json(audit, AuditReport::both);
     expect_schema("saved-audit", both);
     EXPECT_EQ(both["health"][0]["rescore"]["seconds"], 12.5);
-    EXPECT_TRUE(both["card"][0]["fill"]["seconds"].is_null());
-    const Document health_only = saved_audit_json(audit, AuditReport::health);
-    EXPECT_EQ(health_only.at("health"), both.at("health"));
-    EXPECT_FALSE(health_only.contains("card"));
-    expect_schema("saved-audit", health_only);
-    const auto card_only = saved_audit_json(audit, AuditReport::card);
-    EXPECT_EQ(card_only.at("card"), both.at("card"));
-    EXPECT_FALSE(card_only.contains("health"));
-    expect_schema("saved-audit", card_only);
+    EXPECT_TRUE(both.at("card").at(0).at("fill").at("seconds").is_null());
+    const auto check_section = [&](AuditReport report, const char* included, const char* omitted) {
+        SCOPED_TRACE(included);
+        const auto section = saved_audit_json(audit, report);
+        expect_schema("saved-audit", section);
+        EXPECT_EQ(section.at(included), both.at(included));
+        EXPECT_FALSE(section.contains(omitted));
+    };
+    check_section(AuditReport::health, "health", "card");
+    check_section(AuditReport::card, "card", "health");
     const std::string csv = saved_audit_csv(audit, AuditReport::both);
     EXPECT_NE(csv.find("Health Report\r\nID,"), std::string::npos);
     EXPECT_NE(csv.find("\r\n\r\nReport Card\r\nID,"), std::string::npos);

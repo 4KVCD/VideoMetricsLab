@@ -77,7 +77,7 @@ CompareArguments compare_args(const Words& options = {}) {
     return parse_arguments(compare_command(options)).compare;
 }
 
-std::string error_of(const Words& args, bool jsonl = false, bool compare_usage = false) {
+std::string error_of(const Words& args, bool jsonl = false) {
     SCOPED_TRACE(Json(args).dump());
     try {
         parse_arguments(args);
@@ -85,7 +85,8 @@ std::string error_of(const Words& args, bool jsonl = false, bool compare_usage =
         EXPECT_EQ(error.progress_jsonl, jsonl);
         const std::string text = error.what();
         EXPECT_TRUE(text.ends_with(error.error())) << text;
-        if (compare_usage) {
+        if (!args.empty() && args.front() == "compare" &&
+            !error.error().starts_with("VideoMetricsLab-cli: error: unrecognized")) {
             EXPECT_TRUE(text.starts_with("usage: VideoMetricsLab-cli compare"));
             EXPECT_TRUE(error.error().starts_with("VideoMetricsLab-cli compare: error: "));
         }
@@ -93,10 +94,6 @@ std::string error_of(const Words& args, bool jsonl = false, bool compare_usage =
     }
     ADD_FAILURE() << "accepted invalid arguments";
     return {};
-}
-
-std::string compare_error(const Words& options, bool jsonl = false) {
-    return error_of(compare_command(options), jsonl, true);
 }
 
 // The original CLI reference stores times in seconds and paths in the host's spelling.
@@ -194,16 +191,12 @@ TEST(CommandLine, CompareOptionsAndLegacySpellings) {
     EXPECT_EQ(compare_args({"--align", "auto"}).align, true);
     EXPECT_EQ(compare_args({"--frame-counts", "check"}).frame_counts, true);
     EXPECT_EQ(compare_args({"--frame-counts", "skip"}).frame_counts, false);
-    compare_error({"--more-gpu-at-once", "yes"});
-    compare_error({"--align-whole-video", "auto"});
 
     // cli.json checks the complete -m all list. HDR VMAF requires explicit selection.
     const auto hdr = compare_args({"-m", "vmaf_hdr", "--model-hdr", "hdr_vmaf_5d0h"});
     EXPECT_EQ(hdr.metrics, Words{"vmaf_hdr"});
     EXPECT_EQ(hdr.model_hdr, "hdr_vmaf_5d0h");
-    compare_error({"--model-hdr", "vmaf_v1_3d0h"});
     EXPECT_EQ(compare_args({"--threads", "0"}).threads, 0);
-    compare_error({"--threads", "129"});
     const CompareArguments odd = compare_args({"--source-crop", "1:0:3:0"});
     EXPECT_EQ(odd.source_crop, (CropEdges{2, 0, 4, 0}));
     ASSERT_EQ(odd.notes.size(), 1U);
@@ -215,7 +208,6 @@ TEST(CommandLine, CompareOptionsAndLegacySpellings) {
     EXPECT_EQ(twice.source_crop, (CropEdges{2, 0, 2, 0}));
     ASSERT_EQ(twice.notes.size(), 1U);
     EXPECT_TRUE(twice.notes.front().starts_with("note: --test-crop 5:0:0:0")) << twice.notes.front();
-    compare_error({"--source-crop", "16385:0:0:0"});
 
     // Inherit the final --scaler before removing duplicates. cli.json covers default and invalid scalers.
     const auto scaled = compare_args({"--resolution-test", "1280", "--resolution-test", "1280:spline",
@@ -282,9 +274,6 @@ TEST(CommandLine, ListSuppliesVideosAndMetricsIncludingVmafForVmafYuv) {
     const CompareArguments listed = parse_arguments({"compare", "--list", "a.json", "--threads", "4"}).compare;
     EXPECT_EQ(listed.list, "a.json");
     EXPECT_EQ(listed.threads, 4);
-    error_of({"compare", "--list", "a.json", "-m", "psnr"});
-    compare_error({"--list", "a.json"});
-    error_of({"compare", "--batch", "b.csv", "--save-list", "a.json"});
 
     ComparisonCase creating;
     creating.args.scale_to = "both";
@@ -615,25 +604,29 @@ TEST(CommandLine, NamedProfilesPresetsAndExplicitSegmentOverrides) {
     EXPECT_TRUE(resolved({"--segments", "preset:cgi", "--segments-all"}, both).segments_all);
 }
 
+void refused(const Words& argv, const std::string& reason) {
+    EXPECT_EQ(error_of(argv), "error: " + reason) << Json(argv).dump();
+}
+
 TEST(CommandLine, ArgumentRulesNameConflictingOptionsAndUseTheLastValue) {
-    const auto refused = [](const Words& argv, const std::string& reason) {
-        EXPECT_EQ(error_of(argv), "error: " + reason) << Json(argv).dump();
+    const auto exclusive = [](const Words& argv, const std::string& later, const std::string& earlier) {
+        refused(argv, "argument " + later + ": not allowed with argument " + earlier);
     };
-    // cli.json checks that a bare compare names both missing videos.
-    refused({"compare", "--resolution-test", "1280"}, "the following arguments are required: REFERENCE");
-    refused({"compare", "--batch", "b.csv", "--difference"}, "argument --difference: not allowed with argument --batch");
+    exclusive({"compare", "--list", "a.json", "-m", "psnr"}, "-m/--metrics", "--list");
+    exclusive({"compare", "--source-lead", "1", "--list", "a.json"}, "--list", "--source-offset/--source-lead");
+    exclusive({"compare", "--batch", "b.csv", "--save-list", "a.json"}, "--save-list", "--batch");
+    exclusive({"compare", "--batch", "b.csv", "--difference"}, "--difference", "--batch");
+    exclusive(compare_command({"--no-cache", "--cache-dir", "x"}), "--cache-dir", "--no-cache");
+    exclusive(compare_command({"--settings", "s.json", "--no-settings"}), "--no-settings", "--settings");
+    exclusive(compare_command({"--segments", "vmaf<90", "--segments-all", "--segments-any"}),
+              "--segments-any", "--segments-all");
+    const std::string videos = ": not allowed with REFERENCE and TEST: its list gives the videos";
+    refused(compare_command({"--list", "a.json"}), "argument --list" + videos);
+    refused({"compare", "--batch", "list.csv", "ref.mkv", "a.mkv"}, "argument --batch" + videos);
     refused({"compare", "a", "b", "--stills", "d", "--stills-from", "segments"},
             "argument --stills-from: segments only with --segments, whose segments it takes");
     EXPECT_EQ(compare_args({"--stills", "d", "--stills-from", "segments", "--stills-from", "worst"}).stills_from,
               "worst");
-    refused({"saved", "relocate", "a"}, "relocate needs two ITEMs: the folder FROM and the folder TO");
-    refused({"saved", "delete"}, "delete needs at least one ITEM: a saved comparison's ID (saved list gives them)");
-    refused({"saved", "audit", "--worst", "3"}, "audit takes --report, --metrics, --filter, --json and --csv only");
-    refused({"saved", "list", "--report", "card"}, "arguments --report and --metrics: only with audit");
-    refused({"saved", "audit", "abcdef"}, "audit takes no ITEM: it reads every saved comparison");
-    refused({"settings", "import", "a", "b"}, "import takes one FILE");
-    refused({"settings", "import", "a", "--no-settings"},
-            "argument --no-settings: not with import, which writes the settings");
     refused({"compare", "a", "b", "--black-bars", "none", "--test-crop", "2:2:0:0"},
             "--black-bars cannot be given with --source-crop or --test-crop: the crops given are cut, and no "
             "black bars are detected.");
@@ -641,19 +634,17 @@ TEST(CommandLine, ArgumentRulesNameConflictingOptionsAndUseTheLastValue) {
     const std::string another =
         "A start offset given as a time cannot go with another start offset: it says where the test "
         "video starts, and lining them up finds both offsets.";
-    const std::pair<const char*, const char*> aliases[] = {
-        {"--source-offset", "--test-offset"}, {"--source-lead", "--test-lead"}};
-    for (const auto& [source, test] : aliases) {
+    const auto offsets = [&](const char* source, const char* test, const char* first, const char* second) {
         SCOPED_TRACE(source);
         refused({"compare", "a", "b", source, "3", test, "0:08"}, another);
         const auto both = compare_args({source, "3", test, "4"});
         EXPECT_EQ(both.source_lead, 3);
         EXPECT_EQ(both.test_lead, 4);
-    }
-    const std::string conflict =
-        "--source-offset and --test-offset cannot both be given: each says where the other video starts.";
-    refused({"align", "a", "b", "--source-offset", "0", "--test-offset", "0"}, conflict);
-    refused({"align", "a", "b", "--source-lead", "3", "--test-lead", "4"}, conflict);
+        refused({"align", "a", "b", source, first, test, second},
+                "--source-offset and --test-offset cannot both be given: each says where the other video starts.");
+    };
+    offsets("--source-offset", "--test-offset", "0", "0");
+    offsets("--source-lead", "--test-lead", "3", "4");
     refused({"compare", "a", "b", "--source-lead", "8.0", "--test-lead", "3"}, another);
     refused({"compare", "a", "b", "--test-offset", "8.0", "--frames", "0-9"},
             "A start offset given as a time cannot go with a range: it says where the test video starts, and lining "
@@ -667,50 +658,81 @@ TEST(CommandLine, ArgumentRulesNameConflictingOptionsAndUseTheLastValue) {
             "video, the reference.");
 }
 
-TEST(CommandLine, UsageErrorsExplainTheCorrectionAndRespectProgressJsonl) {
-    const std::pair<Words, const char*> invalid[] = {
-        {{"--segments-dir", "out"}, "--segments-dir: only with --segments, whose segments it shapes"},
-        {{"--segments-report", "r.json"}, "--segments-report: only with --segments, whose segments it shapes"},
-        {{"--segments-any"}, "--segments-any: only with --segments, whose segments it shapes"},
-        {{"--segments", "vmaf<90", "--segments-all", "--segments-any"},
-         "--segments-any: not allowed with argument --segments-all"},
-        {{"--segments", "vmaf=90"},
-         "--segments: invalid condition 'vmaf=90': write METRIC<VALUE or METRIC>VALUE, such as vmaf<90"},
-        {{"--segments", "preset:hdr,profile:Film"},
-         "--segments: give one of saved, profile:NAME and preset:KEY, not preset:hdr and profile:Film"},
-        {{"--name", "{tset}"},
-         "--name: {tset} is not a field: use {test}, {reference}, {version}, {date}, {time} or {sequence}"},
-        {{"--name", "{test"}, "--name: a { with no } after it (write {{ for a brace)"},
-        {{"--name", "{sequence}"}, "--name: {sequence} is a --batch row's sequence: only with --batch"},
-    };
-    for (const auto& [flags, problem] : invalid) {
-        SCOPED_TRACE(Json(flags).dump());
-        EXPECT_EQ(compare_error(flags), std::string("error: argument ") + problem);
-    }
-    EXPECT_TRUE(compare_error({"--segments", "vmav<90"}).starts_with(
-        "error: argument --segments: unknown metric vmav; choose from: "));
-    EXPECT_TRUE(compare_error({"--segments", "saved,vmaf=80"}).starts_with(
-        "error: argument --segments: invalid condition 'vmaf=80'"));
-    EXPECT_TRUE(compare_error({"--name", "runs/{test}"}).starts_with(
-        "error: argument --name: it names files, not folders"));
+TEST(CommandLine, UsageErrorsExplainTheCorrection) {
+    const std::string missing = "the following arguments are required: ";
+    refused({"compare", "--resolution-test", "1280"}, missing + "REFERENCE");
+    refused({"bitrate"}, missing + "VIDEO");
+    refused({"bdrate", "--anchor", "a.csv"}, missing + "--test");
+    refused({"stills", "a", "b", "--at", "1"}, missing + "--out");
+    refused({"stills", "a", "--at", "1", "--out", "x"}, missing + "TEST");
+    refused({"stills", "a", "b", "--out", "x"}, "one of the arguments --at --at-file is required");
+    refused({"bitrate", "a.mkv", "--no-adjust-start"}, "argument --no-adjust-start: only with --csv, whose times it sets");
+    refused({"bitrate", "a.mkv", "--metrics", "vmaf"}, "unrecognized arguments: --metrics vmaf");
+    refused({"report", "a.metrics.json", "--cache-dir", "x"}, "unrecognized arguments: --cache-dir x");
+    refused({"saved", "list", "--no-cache"}, "unrecognized arguments: --no-cache");
+    refused({"bdrate", "--anchor", "a", "--test", "b", "--weights", "vmaf=1"},
+            "unrecognized arguments: --weights vmaf=1");
+    refused({"saved", "relocate", "a"}, "relocate needs two ITEMs: the folder FROM and the folder TO");
+    refused({"saved", "delete"}, "delete needs at least one ITEM: a saved comparison's ID (saved list gives them)");
+    refused({"saved", "audit", "--worst", "3"}, "audit takes --report, --metrics, --filter, --json and --csv only");
+    refused({"saved", "list", "--report", "card"}, "arguments --report and --metrics: only with audit");
+    refused({"saved", "audit", "abcdef"}, "audit takes no ITEM: it reads every saved comparison");
+    refused({"settings", "import", "a", "b"}, "import takes one FILE");
+    refused({"settings", "import", "a", "--no-settings"},
+            "argument --no-settings: not with import, which writes the settings");
+    refused({"stills", "a", "b", "--at", "1", "--out", "x", "--size", "huge"},
+            "argument --size: invalid choice: 'huge' (choose from compared, native)");
+    refused({"stills", "a", "b", "--at", "1", "--out", "x", "--source-lead", "-1"},
+            "argument --source-offset/--source-lead: invalid start offset: '-1' "
+            "(the frames passed over at the video's start, from 0)");
 
-    // --progress may appear after the error. An option after -- is a file name.
-    const std::pair<Words, bool> cases[] = {
-        {compare_command({"--subsample", "x", "--progress", "jsonl"}), true},
-        {compare_command({"--nothing", "--progress", "jsonl"}), true},
-        {compare_command({"--name", "{nothing}", "--progress", "jsonl"}), true},
-        {compare_command({"--prog=jsonl", "--frames", "banana"}), true},
-        {{"compare", "--progr", "jsonl", "--source-lead", "0:10", "--frames", "0-5"}, true},
-        {{"compare", "a.mkv", "--threads", "x", "--progress", "jsonl", "--progress", "text"}, false},
-        {compare_command({"--progress", "json"}), false},
-        {{"compare", "a.mkv", "--progress", "--frames", "1-2"}, false},
-        {compare_command({"--threads", "x", "--", "--progress", "jsonl"}), false},
-        {{"bitrate", "a.mkv", "--progress", "jsonl"}, false},
+    const auto invalid = [](const Words& flags, const std::string& reason) {
+        refused(compare_command(flags), "argument " + flags.front() + ": " + reason);
     };
-    for (const auto& [argv, jsonl] : cases) {
-        error_of(argv, jsonl);
-    }
-    EXPECT_EQ(compare_error({"--progress", "jsonl", "--subsample", "x"}, true),
+    invalid({"--more-gpu-at-once", "yes"}, "invalid choice: 'yes' (choose from on, off)");
+    invalid({"--align-whole-video", "auto"}, "invalid choice: 'auto' (choose from on, off)");
+    invalid({"--threads", "129"}, "must be from 0 to 128");
+    invalid({"--timeout", "0"}, "must be above 0");
+    invalid({"--fail-on-segments"}, "only with --segments, whose conditions find the weak segments");
+    const Words dependent[] = {{"--segments-dir", "out"}, {"--segments-report", "r.json"}, {"--segments-any"}};
+    for (const auto& flags : dependent) invalid(flags, "only with --segments, whose segments it shapes");
+    invalid({"--segments", "vmaf=90"},
+            "invalid condition 'vmaf=90': write METRIC<VALUE or METRIC>VALUE, such as vmaf<90");
+    invalid({"--segments", "preset:hdr,profile:Film"},
+            "give one of saved, profile:NAME and preset:KEY, not preset:hdr and profile:Film");
+    invalid({"--name", "{tset}"},
+            "{tset} is not a field: use {test}, {reference}, {version}, {date}, {time} or {sequence}");
+    invalid({"--name", "{test"}, "a { with no } after it (write {{ for a brace)");
+    invalid({"--name", "{sequence}"}, "{sequence} is a --batch row's sequence: only with --batch");
+    const auto error_starts = [](const Words& flags, const std::string& prefix) {
+        const auto error = error_of(compare_command(flags));
+        EXPECT_TRUE(error.starts_with("error: argument " + prefix)) << Json(flags).dump() << error;
+    };
+    error_starts({"--segments", "vmav<90"}, "--segments: unknown metric vmav; choose from: ");
+    error_starts({"--segments", "saved,vmaf=80"}, "--segments: invalid condition 'vmaf=80'");
+    error_starts({"--name", "runs/{test}"}, "--name: it names files, not folders");
+    error_starts({"--model-hdr", "vmaf_v1_3d0h"}, "--model-hdr: invalid choice:");
+    error_starts({"--source-crop", "16385:0:0:0"}, "--source-crop: invalid crop:");
+    error_starts({"--source-lead", "0:00"}, "--source-offset/--source-lead: invalid start offset:");
+    const std::pair<const char*, const char*> gates[] = {
+        {"vmaf=90", "invalid rule"}, {"vmaf.mean>=90", "unknown statistic mean"}, {"foo>1", "unknown metric foo"},
+        {"vmaf>=x", "invalid rule"}, {"", "no rule given"}};
+    for (const auto& [rule, reason] : gates) error_starts({"--require", rule}, std::string("--require: ") + reason);
+}
+
+TEST(CommandLine, UsageErrorsRespectProgressJsonl) {
+    // --progress may appear after the error. An option after -- is a file name.
+    error_of(compare_command({"--subsample", "x", "--progress", "jsonl"}), true);
+    error_of(compare_command({"--nothing", "--progress", "jsonl"}), true);
+    error_of(compare_command({"--name", "{nothing}", "--progress", "jsonl"}), true);
+    error_of(compare_command({"--prog=jsonl", "--frames", "banana"}), true);
+    error_of({"compare", "--progr", "jsonl", "--source-lead", "0:10", "--frames", "0-5"}, true);
+    error_of({"compare", "a.mkv", "--threads", "x", "--progress", "jsonl", "--progress", "text"});
+    error_of(compare_command({"--progress", "json"}));
+    error_of({"compare", "a.mkv", "--progress", "--frames", "1-2"});
+    error_of(compare_command({"--threads", "x", "--", "--progress", "jsonl"}));
+    error_of({"bitrate", "a.mkv", "--progress", "jsonl"});
+    EXPECT_EQ(error_of(compare_command({"--progress", "jsonl", "--subsample", "x"}), true),
               "error: argument --subsample: invalid parse value: 'x'");
 }
 
@@ -780,7 +802,6 @@ TEST(CommandLine, BatchGroupsReferencesAndNamesEveryVariantFromItsOwnRow) {
     EXPECT_EQ(parsed.compare.batch, "list.csv");
     EXPECT_EQ(parsed.compare.scores_csv, "scores.csv");
     EXPECT_FALSE(parsed.compare.reference);
-    error_of({"compare", "--batch", "list.csv", "ref.mkv", "a.mkv"});
 
     const Path folder = Path("C:") / "clips";
     const std::vector<BatchGroup> groups = read_batch_file("\xEF\xBB\xBFReference,Test,Sequence,Class\r\n"
@@ -1258,8 +1279,6 @@ TEST(CommandLine, SettingsAndSavedScoresUseTheSelectedProfile) {
     const SavedScoresUse unused = saved_scores_use(defaults.profile, none.settings);
     EXPECT_FALSE(unused.read || unused.save);
     EXPECT_TRUE(profile_json(none, unused, {})["saved_scores"]["folder"].is_null());
-    compare_error({"--no-cache", "--cache-dir", "x"});
-    compare_error({"--settings", "s.json", "--no-settings"});
 
     temporary.write("broken.json", "{\"weak_segment_min_frames\": ");
     for (const char* name : {"missing.json", "broken.json"}) {
@@ -1277,8 +1296,6 @@ TEST(CommandLine, SettingsAndSavedScoresUseTheSelectedProfile) {
         EXPECT_EQ(profile.settings_file, file);
         EXPECT_EQ(saved_scores_use(profile, chosen.settings).folder, std::filesystem::absolute("x"));
     }
-    error_of({"report", "a.metrics.json", "--cache-dir", "x"});
-    error_of({"saved", "list", "--no-cache"});
     EXPECT_TRUE(parse_arguments({"diff", "abc123", "def456", "--no-settings"}).saved.profile.no_settings);
 }
 
@@ -1295,7 +1312,14 @@ TEST(CommandLine, SavedDeleteChecksAllPrefixesBeforeDeleting) {
         std::filesystem::copy(first, directories.back());
     }
     test::remove_index(scores.cache);
-    ASSERT_EQ(list_saved_comparisons(scores.cache).size(), 3U);
+    std::ranges::sort(directories);
+    const auto listed = [&] {
+        std::vector<Path> folders;
+        for (const auto& row : list_saved_comparisons(scores.cache)) folders.push_back(row.folder);
+        std::ranges::sort(folders);
+        return folders;
+    };
+    ASSERT_EQ(listed(), directories);
     const auto request = parse_arguments({"saved", "delete", unique, ambiguous,
                                           "--cache-dir", path_text(scores.cache), "--no-settings"}).saved;
     EXPECT_EQ(rejection<UsageError>([&] { saved(request, Settings{}); }),
@@ -1303,7 +1327,7 @@ TEST(CommandLine, SavedDeleteChecksAllPrefixesBeforeDeleting) {
     for (const auto& directory : directories) {
         EXPECT_TRUE(std::filesystem::is_regular_file(directory / "context.json")) << directory;
     }
-    EXPECT_EQ(list_saved_comparisons(scores.cache).size(), 3U);
+    EXPECT_EQ(listed(), directories);
 }
 
 TEST(CommandLine, GivesTheDifferenceOfTwoVideos) {
@@ -1363,10 +1387,6 @@ TEST(CommandLine, GivesTheDifferenceOfTwoVideos) {
 TEST(CommandLine, QualityGatesCheckEachVideo) {
     const auto parsed = compare_args({"--require", "vmaf>=85, vmaf.min>65", "--require", "cvvdp.min>=8",
                                       "--segments", "vmaf<75", "--fail-on-segments"});
-    for (const char* wrong : {"vmaf=90", "vmaf.mean>=90", "foo>1", "vmaf>=x", ""}) {
-        compare_error({"--require", wrong});
-    }
-    compare_error({"--fail-on-segments"});
 
     const test::Folder files;
     ComparisonCase run(parsed);
@@ -1412,9 +1432,6 @@ TEST(CommandLine, BitrateReportsInputsAndDifferencesFromEachStreamsStart) {
     EXPECT_EQ(parsed.bitrate.csv, "out");
     EXPECT_TRUE(parsed.bitrate.no_adjust_start);
     EXPECT_FALSE(parsed.bitrate.json_path || parsed.bitrate.quiet);
-    error_of({"bitrate", "a.mkv", "--no-adjust-start"});
-    error_of({"bitrate"});
-    error_of({"bitrate", "a.mkv", "--metrics", "vmaf"});
 
     auto data = bitrate_data("clip.mkv", {0.0, 0.5, 1.0, 1.5}, {0.5, 0.5, 0.5, 0.5},
                              {1000, 500, 2000, 500}, {true, false, true, false});
@@ -1478,10 +1495,7 @@ TEST(CommandLine, CalculatesBdRatesFromTwoCsvFiles) {
     const Arguments parsed =
         parse_arguments({"bdrate", "--anchor", "a.csv", "--test", "b.csv", "--group-by", "Class"});
     ASSERT_EQ(parsed.command, Command::bdrate);
-    EXPECT_NE(error_of({"bdrate", "--anchor", "a.csv"}).find("the following arguments are required: --test"),
-              std::string::npos);
     BdrateArguments arguments = parsed.bdrate;
-    error_of({"bdrate", "--anchor", "a", "--test", "b", "--weights", "vmaf=1"});
 
     const RateTable anchor = read_rate_table("\xEF\xBB\xBFSequence,Class,KBPS,vmaf,psnr\r\n"
                                              "s1,\"A, B\",1000,30,30\r\ns1,\"A, B\",2000,33,33\r\n"
@@ -1545,7 +1559,6 @@ TEST(CommandLine, DeadlinesCancellationAndExitCodePrecedence) {
     EXPECT_EQ(parsed.video_timeout, 10);
     EXPECT_EQ(parsed.progress, "jsonl");
     EXPECT_TRUE(parsed.cancel_on_stdin_eof);
-    compare_error({"--timeout", "0"});
 
     Deadlines deadlines(100.0, 60.0, 10.0);
     deadlines.started(0, 105.0);
@@ -1764,9 +1777,10 @@ TEST(CommandLine, AnOutputCannotReplaceAnInput) {
     unreadable_list.list = path_text(folder / "bad.json");
     for (CompareArguments* unreadable : {&unreadable_batch, &unreadable_list}) {
         SCOPED_TRACE(unreadable->batch.value_or(unreadable->list.value_or("")));
+        const char* code = unreadable->list ? "list_unreadable" : "batch_unreadable";
         unreadable->json_path = other_spelling;
         said.clear();
-        write_error_json(*unreadable, "it cannot be read", "batch_unreadable");
+        write_error_json(*unreadable, "it cannot be read", code);
         EXPECT_EQ(read_whole_file(folder / "a.mkv"), "video");
         ASSERT_EQ(said.size(), 1U);
         EXPECT_NE(said[0].find("the error document was not written: the file there is not a JSON document"),
@@ -1776,8 +1790,8 @@ TEST(CommandLine, AnOutputCannotReplaceAnInput) {
         std::filesystem::remove(folder / "new.json");
         for (const auto* name : {"old.json", "new.json"}) {
             unreadable->json_path = path_text(folder / name);
-            write_error_json(*unreadable, "it cannot be read", "batch_unreadable");
-            EXPECT_EQ(test::read_json(folder / name)["error_code"], "batch_unreadable") << name;
+            write_error_json(*unreadable, "it cannot be read", code);
+            EXPECT_EQ(test::read_json(folder / name)["error_code"], code) << name;
         }
     }
 }
@@ -1792,7 +1806,6 @@ TEST(Align, FrameOffsetsTimeHintsAndUncheckedRanges) {
     EXPECT_EQ(time.source_lead_near, 480.0);
     EXPECT_FALSE(time.source_lead);
     EXPECT_EQ(compare_args({"--test-lead", "2.5"}).test_lead_near, 2.5);
-    compare_error({"--source-lead", "0:00"});
     EXPECT_EQ(parse_arguments({"align", "r.mkv", "t.mkv", "--source-lead", "8:00"}).align.source_lead_near, 480.0);
 
     // A dropped frame near the end leaves two equal-length videos compared unchecked.
@@ -1832,11 +1845,6 @@ TEST(CommandLine, StillsTakesTimesAFolderAndHowToLineUp) {
     EXPECT_EQ(parsed.stills.test_lead, 24);
     EXPECT_FALSE(parsed.stills.source_lead);
     EXPECT_TRUE(parsed.stills.profile.no_settings);
-    error_of({"stills", "a", "b", "--at", "1"});         // no --out
-    error_of({"stills", "a", "b", "--out", "x"});        // no time
-    error_of({"stills", "a", "--at", "1", "--out", "x"});  // no TEST
-    error_of({"stills", "a", "b", "--at", "1", "--out", "x", "--size", "huge"});
-    error_of({"stills", "a", "b", "--at", "1", "--out", "x", "--source-lead", "-1"});
     const auto help = parse_arguments({"stills", "--help"}).print_and_exit;
     ASSERT_TRUE(help);
     EXPECT_TRUE(help->starts_with("usage: VideoMetricsLab-cli stills"));

@@ -6,6 +6,7 @@
 #include <fstream>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "display_order.h"
@@ -14,6 +15,7 @@
 #include "test_scopes.h"
 #include "vml/av2_probe.h"
 #include "vml/av2_stream.h"
+#include "vml/keyframe_previews.h"
 #include "vml/platform/system.h"
 
 using namespace vml;
@@ -67,6 +69,12 @@ void write(const std::filesystem::path& path, const Bytes& bytes) {
     file.exceptions(std::ios::failbit | std::ios::badbit);
     file.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
     file.close();
+}
+
+void expect_next(av2::Reader& reader, const Bytes& expected) {
+    const auto unit = reader.next();
+    ASSERT_TRUE(unit);
+    EXPECT_EQ(unit->data, expected);
 }
 
 // EBML stores both ID and size big-endian. The high marker bit selects
@@ -231,15 +239,10 @@ TEST(Av2Stream, ReadersStopAtTheLastCompleteBlock) {
     for (const std::string name : {"cut.webm", "laced.webm", "cut.ivf"}) {
         SCOPED_TRACE(name);
         av2::Reader reader(folder / name);
-        const auto first = reader.next();
-        ASSERT_TRUE(first);
-        EXPECT_EQ(first->data, key_unit);
+        expect_next(reader, key_unit);
         if (name != "cut.ivf") {
-            for (const auto* expected : {&inter_unit, &other_inter}) {
-                const auto unit = reader.next();
-                ASSERT_TRUE(unit);
-                EXPECT_EQ(unit->data, *expected);
-            }
+            expect_next(reader, inter_unit);
+            expect_next(reader, other_inter);
         }
         EXPECT_FALSE(reader.next());
         EXPECT_FALSE(reader.next());
@@ -281,15 +284,10 @@ TEST(Av2Stream, AKeyframeCarriesTheSettingsSentBeforeIt) {
     {
         av2::Reader reader(folder / "a.ivf");
         reader.seek((*keyframes)[2]);
-        const auto sought = reader.next();
-        const auto next = reader.next();
-        ASSERT_TRUE(sought && next);
-        EXPECT_EQ(sought->data, joined({delimiter, sequence, header_1, grain_0, closed}));
-        EXPECT_EQ(next->data, units[6]);  // once only
+        expect_next(reader, joined({delimiter, sequence, header_1, grain_0, closed}));
+        expect_next(reader, units[6]);  // once only
         reader.seek(keyframes->front());
-        const auto first = reader.next();
-        ASSERT_TRUE(first);
-        EXPECT_EQ(first->data, units[0]);
+        expect_next(reader, units[0]);
     }
     {
         // Unit 4 is an open key. Begin at closed key 2 with its settings restored.
@@ -315,18 +313,43 @@ TEST(Av2Stream, AKeyframeCarriesTheSettingsSentBeforeIt) {
     EXPECT_EQ(av2::closed_keyframes(folder / "a.ivf")->size(), 2u);
 }
 
-TEST(Av2Stream, RejectsUnsupportedCodecsAndEncodedTracks) {
+TEST(Av2Stream, PreviewDistinguishesNoEarlierClosedKeyFromAnUnreadableStream) {
     const test::Folder folder;
+    VideoInfo info;
+    info.codec_name = "av2";
+    info.fps = 50.0 / 3;
+    info.path = folder / "late.ivf";
+    write(info.path, ivf({open_unit, key_unit}));
+    const auto keys = av2::closed_keyframes(info.path);
+    ASSERT_EQ(keys->size(), 1u);
+    ASSERT_EQ(keys->front().number, 1);
+    std::string why;
+    const auto unexpected = [](int, int, std::string_view) -> unsigned char* {
+        ADD_FAILURE() << "unexpected preview allocation";
+        return nullptr;
+    };
+    const auto preview = [&] { return av2_keyframe_luma(info, 0, [] { return false; }, unexpected, why); };
+    EXPECT_EQ(preview(), KeyframeLuma::none);
+
     Bytes av1 = ivf({key_unit});
     av1[11] = '1';  // "AV01"
-    write(folder / "av1.ivf", av1);
+    info.path = folder / "av1.ivf";
+    write(info.path, av1);
+    EXPECT_EQ(av2::container_of(info.path), std::nullopt);
+    EXPECT_THROW(av2::Reader{info.path}, av2::Av2StreamError);
+    EXPECT_EQ(preview(), KeyframeLuma::refused);
+    EXPECT_TRUE(why.starts_with("the AV2 video could not be read")) << why;
+}
+
+TEST(Av2Stream, RejectsUnsupportedCodecsAndEncodedTracks) {
+    const test::Folder folder;
     write(folder / "hevc.bin", {0, 0, 0, 1, 0x40, 0x01, 0x0c});
     // AV1 Section 5 and Annex B.
     write(folder / "av1.obu", {0x12, 0x00, 0x0a, 0x0b, 0x00, 0x00, 0x00, 0x24, 0xc4, 0xff, 0xdf, 0x00});
     write(folder / "av1_annexb.obu", {0x10, 0x0e, 0x01, 0x10, 0x0a, 0x0a, 0x0b, 0x00, 0x00, 0x00, 0x24, 0xc4});
     write(folder / "encoded.webm", webm("V_AV2", Variant::encoded));
     write(folder / "av1.webm", webm("V_AV1"));
-    for (const char* name : {"av1.ivf", "hevc.bin", "av1.obu", "av1_annexb.obu", "encoded.webm", "av1.webm"}) {
+    for (const char* name : {"hevc.bin", "av1.obu", "av1_annexb.obu", "encoded.webm", "av1.webm"}) {
         EXPECT_EQ(av2::container_of(folder / name), std::nullopt) << name;
         EXPECT_THROW(av2::Reader(folder / name), av2::Av2StreamError) << name;
     }
@@ -339,19 +362,16 @@ TEST(Av2Stream, EmptyIvfRecordsAndLeadingReservedObusAddNoUnits) {
     const Bytes led = joined({obu(av2::ObuType::reserved), inter_unit});
     write(folder / "a.ivf", ivf({{}, key_unit, {}, led, other_inter}));
     av2::Reader reader(folder / "a.ivf");
-    std::vector<av2::TemporalUnit> units;
-    while (std::optional<av2::TemporalUnit> unit = reader.next()) {
-        units.push_back(std::move(*unit));
-    }
-    ASSERT_EQ(units.size(), 3u);
-    EXPECT_EQ(units[1].data, led);
-    EXPECT_EQ(units[1].container_pts, 9);
-    reader.seek(units[1]);
-    const auto again = reader.next();
-    const auto next = reader.next();
-    ASSERT_TRUE(again && next);
-    EXPECT_EQ(again->data, led);
-    EXPECT_EQ(next->data, other_inter);
+    expect_next(reader, key_unit);
+    const auto middle = reader.next();
+    ASSERT_TRUE(middle);
+    EXPECT_EQ(middle->data, led);
+    EXPECT_EQ(middle->container_pts, 9);
+    expect_next(reader, other_inter);
+    EXPECT_FALSE(reader.next());
+    reader.seek(*middle);
+    expect_next(reader, led);
+    expect_next(reader, other_inter);
 }
 
 TEST(Av2Stream, RawTruncationDropsTheLastUnitButZeroPaddingDoesNot) {

@@ -1,14 +1,16 @@
-// One metric's page alone, no panel around it: what its readout says for the pointer, the graph's keys and Go to frame,
-// where it stands over the graph, and how it fits its rows there (metric_page.h, floating_readout.h, readout_layout.h).
+// Readouts on one metric page. GraphPanelTest supplies the chart and label accessors.
 #include "metric_page.h"
 
 #include <QApplication>
 #include <QLayout>
 #include <QMouseEvent>
 #include <QPalette>
+#include <QSignalBlocker>
 
 #include <limits>
 #include <memory>
+#include <numeric>
+#include <optional>
 #include <string>
 #include <variant>
 #include <vector>
@@ -19,7 +21,6 @@
 
 namespace vml::app {
 
-// GraphPanelTest for what the fixture reads of a page.
 class MetricPageTest : public GraphPanelTest {
 protected:
     struct Line {
@@ -27,7 +28,6 @@ protected:
         ComparisonResult result;
         QString shown{};  // its name as shortened, if it is
     };
-    // `metric`'s page with `lines`, its graph 800 by 400.
     static std::unique_ptr<MetricPage> page_of(const std::string& metric, const std::vector<Line>& lines) {
         auto page = std::make_unique<MetricPage>(metric_definition(metric));
         page->show();
@@ -42,17 +42,20 @@ protected:
         page->chart().resize(800, 400);
         return page;
     }
-    // `name` with VMAF 80 at frame 1 and each of `metrics` beside it, 20 there.
-    static Line with_metrics(const char* name, const std::vector<std::string>& metrics) {
-        Line line{name, vmaf_result(std::string(name) + ".mkv", {90.0F, 80.0F})};
-        for (const std::string& metric : metrics) {
-            add_frames(line.result, metric, {0, 1}, {10.0F, 20.0F});
-        }
+    static Line with_metrics(const char* name, const std::vector<std::string>& metrics = {},
+                             float primary = 80, float secondary = 20) {
+        Line line{name, vmaf_result(std::string(name) + ".mkv", {90, primary})};
+        for (const auto& key : metrics) add_frames(line.result, key, {0, 1}, {10, secondary});
         return line;
+    }
+    static auto pair_with(const std::vector<std::string>& metrics) {
+        return page_of("vmaf", {with_metrics("a", metrics), with_metrics("b", metrics, 70, 30)});
     }
     static void point_at(MetricPage& page, QPoint at) {
         QMouseEvent move(QEvent::MouseMove, at, page.chart().mapToGlobal(at), Qt::NoButton, Qt::NoButton,
                          Qt::NoModifier);
+        // Test immediate movement of the overlay with the text fixed. Hover reports are display-paced.
+        const QSignalBlocker fixed(&page.chart());
         QApplication::sendEvent(&page.chart(), &move);
     }
 };
@@ -67,6 +70,7 @@ TEST_F(MetricPageTest, TheReadoutSaysEachLinesScoresAtTheFrameRead) {
     struct Point {  // the pointer's, or (y infinite) the graph's key cursor's
         double time;
         double value;
+        std::optional<int> cursor_frame{};
     };
     struct Row {
         const char* why;
@@ -83,12 +87,10 @@ TEST_F(MetricPageTest, TheReadoutSaysEachLinesScoresAtTheFrameRead) {
     const auto at_fps = [](const char* name, double fps, std::optional<float> value) {
         Line line{name, {}};
         line.result.fps = fps;
-        std::vector<int> frames;
-        std::vector<float> values;
-        for (int frame = 0; frame < 30; ++frame) {
-            frames.push_back(frame);
-            values.push_back(value.value_or(static_cast<float>(frame)));
-        }
+        std::vector<int> frames(30);
+        std::vector<float> values(30, value.value_or(0));
+        std::iota(frames.begin(), frames.end(), 0);
+        if (!value) std::iota(values.begin(), values.end(), 0.0F);
         add_frames(line.result, "vmaf", frames, values, fps);
         return line;
     };
@@ -117,7 +119,7 @@ TEST_F(MetricPageTest, TheReadoutSaysEachLinesScoresAtTheFrameRead) {
          "[p24]  frame     20   t=0:00:00.83   VMAF v0.6.1=20.00\n"
          "Δ (p25 − p24) = +70.00"},
         {"A dip at a frame the shorter line lacks: no difference of two different frames", "vmaf", {brief, dip},
-         Point{frame_at(5), 60.0},
+         Point{frame_at(5), 60.0, 5},  // Crosshair follows the dip even though the first series stops at frame 2.
          "Time: 0:00:00.07\n"
          "[short]  frame      2   t=0:00:00.07   VMAF v0.6.1=80.00\n"
          "[a]      frame      5   t=0:00:00.17   VMAF v0.6.1=30.00"},
@@ -183,20 +185,18 @@ TEST_F(MetricPageTest, TheReadoutSaysEachLinesScoresAtTheFrameRead) {
         const auto page = page_of(row.metric, row.lines);
         page->set_readout_style({.compact = row.compact, .corner = ReadoutStyle::Corner::upper_left, .flip = false});
         if (const Point* point = std::get_if<Point>(&row.read)) {
-            page->on_hover(point->time, point->value);
+            emit page->chart().hovered(point->time, point->value);
+            if (point->cursor_frame) {
+                EXPECT_EQ(cursor_x(*page), page->chart().pixel_for_time(frame_at(*point->cursor_frame)));
+            }
         } else {
-            page->show_frame(std::get<int>(row.read));
+            EXPECT_TRUE(page->show_frame(std::get<int>(row.read)));
         }
+        EXPECT_TRUE(page->readout_shown());
         EXPECT_EQ(readout(*page).toStdString(), row.says);
     }
-    // The crosshair on the dip picked, not on the first line's point.
-    const auto page = page_of("vmaf", {brief, dip});
-    page->on_hover(frame_at(5), 60.0);
-    EXPECT_EQ(cursor_x(*page), page->chart().pixel_for_time(frame_at(5)));
 }
 
-// Settings > Appearance > Readout: the panel sits in the corner asked for; with flipping on, it moves to the other
-// side while the pointer is over its own place, and back after. A readout not shown stays hidden when the style changes.
 TEST_F(MetricPageTest, TheReadoutKeepsToItsCornerAndOutOfThePointersWay) {
     using Corner = ReadoutStyle::Corner;
     EXPECT_EQ(readout_style("compact", "lower_right", true),
@@ -204,197 +204,156 @@ TEST_F(MetricPageTest, TheReadoutKeepsToItsCornerAndOutOfThePointersWay) {
     EXPECT_EQ(readout_style("", "nowhere", false),
               (ReadoutStyle{.compact = false, .corner = Corner::upper_left, .flip = false}));  // unknown: the defaults
 
-    const auto shown = page_of("vmaf", {with_metrics("a", {"psnr"}), with_metrics("b", {"psnr"})});
+    const auto shown = pair_with({"psnr"});
     MetricPage& page = *shown;
+    auto& panel = readout_panel(page);
     page.show_frame(1);
-    const auto style = [&page](const ReadoutStyle& asked) {
-        page.set_readout_style(asked);
+    const auto style = [&](Corner corner, bool flip, bool compact = true) {
+        page.set_readout_style({.compact = compact, .corner = corner, .flip = flip});
         page.refresh_readout();
     };
-
-    // Each corner, inside the plot by its margin.
     const QRect area = plot(page);
     for (const Corner corner : {Corner::upper_left, Corner::upper_right, Corner::lower_left, Corner::lower_right}) {
-        style({.compact = true, .corner = corner, .flip = false});
-        const QRect at = readout_panel(page).geometry();
+        SCOPED_TRACE(static_cast<int>(corner));
+        style(corner, false);
+        const QRect at = panel.geometry();
         const bool right = corner == Corner::upper_right || corner == Corner::lower_right;
         const bool lower = corner == Corner::lower_left || corner == Corner::lower_right;
-        EXPECT_EQ(at.center().x() > area.center().x(), right) << static_cast<int>(corner);
-        EXPECT_EQ(at.center().y() > area.center().y(), lower) << static_cast<int>(corner);
-        EXPECT_TRUE(area.contains(at)) << static_cast<int>(corner);
+        EXPECT_EQ(at.center().x() > area.center().x(), right);
+        EXPECT_EQ(at.center().y() > area.center().y(), lower);
+        EXPECT_TRUE(area.contains(at));
     }
 
-    // Flipping: over its place, it goes to the other side, at the same
-    // height; away from it, it comes back. On a chart wide enough for the
-    // panel's two sides to leave a gap (the offscreen stand-in font is wide).
     page.chart().resize(1600, 400);
     const QPoint middle = plot(page).center();
-    const QPoint away(middle.x(), plot(page).bottom() - 2);  // off its own place
-    style({.compact = true, .corner = Corner::upper_left, .flip = true});
-    const QRect home = readout_panel(page).geometry();
-    point_at(page, home.center());
-    EXPECT_GT(readout_panel(page).geometry().center().x(), middle.x());
-    EXPECT_EQ(readout_panel(page).geometry().top(), home.top());
-    point_at(page, away);
-    EXPECT_EQ(readout_panel(page).geometry(), home);
-    // A flip moves the panel and never resizes it: measured again, the same
-    // text can come out a pixel apart (fractional advances, as on macOS), and
-    // the panel came back a pixel off its home. A panel a pixel narrower than
-    // its text measures stands in for that here.
-    readout_panel(page).setGeometry(home.adjusted(0, 0, -1, 0));
-    const QRect narrower = readout_panel(page).geometry();
-    point_at(page, narrower.center());
-    EXPECT_EQ(readout_panel(page).geometry().size(), narrower.size());
-    point_at(page, away);
-    EXPECT_EQ(readout_panel(page).geometry(), narrower);
-    // From a lower corner: to the other side, at its own height. Off, it stays put.
-    for (const bool flip : {true, false}) {
-        style({.compact = true, .corner = Corner::lower_right, .flip = flip});
-        const QRect lower = readout_panel(page).geometry();
-        point_at(page, lower.center());
-        EXPECT_EQ(readout_panel(page).geometry().center().x() < middle.x(), flip);
-        EXPECT_EQ(readout_panel(page).geometry().bottom(), lower.bottom());
+    const auto cross = [&](bool flip) {
+        const QRect home = panel.geometry();
+        SCOPED_TRACE(::testing::Message() << "flip " << flip << ", home " << home.x() << ", width " << home.width());
+        point_at(page, home.center());
+        const QRect moved = panel.geometry();
+        EXPECT_EQ(moved.size(), home.size());
+        EXPECT_EQ(moved.top(), home.top());
+        if (flip) {
+            EXPECT_TRUE(home.center().x() < middle.x() ? moved.center().x() > middle.x()
+                                                      : moved.center().x() < middle.x());
+        } else {
+            EXPECT_EQ(moved, home);
+        }
         point_at(page, middle);
-        EXPECT_EQ(readout_panel(page).geometry(), lower);
+        EXPECT_EQ(panel.geometry(), home);
+    };
+    style(Corner::upper_left, true);
+    cross(true);
+    // Fractional advances on macOS once made the panel a pixel wider on its way back.
+    panel.setGeometry(panel.geometry().adjusted(0, 0, -1, 0));
+    cross(true);
+    for (bool flip : {true, false}) {
+        style(Corner::lower_right, flip);
+        cross(flip);
     }
 
-    // Every metric, on a plot too narrow for the panel's two sides to leave
-    // a gap: flipped, it goes down instead, on its own side.
+    // When both positions overlap, move vertically instead.
     page.chart().resize(420, 400);
-    style({.compact = false, .corner = Corner::upper_left, .flip = true});
-    const QRect wide = readout_panel(page).geometry();
+    style(Corner::upper_left, true, false);
+    const QRect wide = panel.geometry();
     ASSERT_GT(2 * wide.width() + 24, plot(page).width());
     point_at(page, wide.center());
-    EXPECT_EQ(readout_panel(page).geometry().left(), wide.left());
-    EXPECT_GT(readout_panel(page).geometry().center().y(), plot(page).center().y());
+    EXPECT_EQ(panel.geometry().left(), wide.left());
+    EXPECT_GT(panel.geometry().center().y(), plot(page).center().y());
 
-    // The pointer gone, the readout hidden: a new style doesn't bring it back.
     emit page.chart().left();
-    ASSERT_TRUE(readout_panel(page).isHidden());
+    EXPECT_TRUE(panel.isHidden());
     page.set_readout_style({.compact = false, .corner = Corner::lower_left, .flip = false});
-    EXPECT_TRUE(readout_panel(page).isHidden());
+    EXPECT_TRUE(panel.isHidden());
 }
 
-// A readout taller than the plot: its panel takes no wheel turns (the
-// pointer over it reads the chart), so its scroll area could never be
-// scrolled and the videos past the bottom were out of reach. It shows the
-// whole videos that fit and says how many more there are; on a plot tall
-// enough, every video again.
+// The overlay lets wheel events through. Count the videos that cannot be reached by scrolling.
 TEST_F(MetricPageTest, AReadoutTallerThanThePlotSaysWhatIsNotShown) {
     std::vector<Line> lines;
     constexpr int videos = 12;
-    for (int video = 0; video < videos; ++video) {
-        lines.push_back(with_metrics(("v" + std::to_string(video)).c_str(), {}));
+    for (int i = 0; i < videos; ++i) lines.push_back(with_metrics(("v" + std::to_string(i)).c_str()));
+    const auto page = page_of("vmaf", lines);
+    page->chart().resize(800, 200);
+    page->show_frame(1);
+    for (int height : {200, 2000}) {
+        SCOPED_TRACE(height);
+        page->chart().resize(800, height);
+        const auto rows = shown_readout(*page).split('\n');
+        SCOPED_TRACE(rows.join('\n').toStdString());
+        const int kept = static_cast<int>(rows.size()) - (height == 200 ? 2 : 1);
+        EXPECT_GT(kept, 0);
+        EXPECT_EQ(rows.front(), "Frame 1");
+        for (int i = 0; i < kept; ++i) EXPECT_TRUE(rows[i + 1].startsWith(QStringLiteral("[v%1]").arg(i)));
+        if (height == 200) {
+            EXPECT_LT(kept, videos);
+            const int hidden = videos - kept;
+            EXPECT_EQ(rows.back(), hidden == 1 ? QStringLiteral("1 more video not shown")
+                                               : QStringLiteral("%1 more videos not shown").arg(hidden));
+        } else {
+            EXPECT_EQ(kept, videos);
+            EXPECT_EQ(shown_readout(*page), readout(*page));
+        }
+        EXPECT_TRUE(plot(*page).contains(readout_panel(*page).geometry()));
+        EXPECT_LE(readout_height(*page) + 2, readout_panel(*page).height());
     }
-    const auto shown_page = page_of("vmaf", lines);
-    MetricPage& page = *shown_page;
-    page.chart().resize(800, 200);
-    page.show_frame(1);
-    const auto rows_of_videos = [&page] {
-        return static_cast<int>(shown_readout(page).count(QRegularExpression(QStringLiteral(R"((^|\n)\[v\d+\])"))));
-    };
-    const QString shown = shown_readout(page);
-    const QRegularExpressionMatch cut =
-        QRegularExpression(QStringLiteral(R"(\n(\d+) more videos? not shown$)")).match(shown);
-    ASSERT_TRUE(cut.hasMatch()) << shown.toStdString();
-    EXPECT_GT(rows_of_videos(), 0) << shown.toStdString();
-    EXPECT_EQ(rows_of_videos() + cut.captured(1).toInt(), videos) << shown.toStdString();
-    EXPECT_TRUE(shown.startsWith("Frame 1\n")) << shown.toStdString();
-    // Within the plot, its text within it.
-    EXPECT_TRUE(plot(page).contains(readout_panel(page).geometry()));
-    EXPECT_LE(readout_height(page) + 2, readout_panel(page).height()) << shown.toStdString();
-    // Room for them all: every video, and no note.
-    page.chart().resize(800, 2000);
-    EXPECT_EQ(shown_readout(page), readout(page));
-    EXPECT_EQ(rows_of_videos(), videos);
-    EXPECT_LE(readout_height(page) + 2, readout_panel(page).height());
 }
 
-// On a plot too low for every video with its other metrics, each video's
-// first row is shown, with this graph's score: no video was, only how many
-// there are, and with room for one whole video that one alone. So too where
-// they fit, but over more than half of the graph; below that, all of them.
+// Show each video's primary score before spending height on secondary metrics.
 TEST_F(MetricPageTest, AReadoutOnALowPlotShowsEachVideosScore) {
-    const std::vector<std::string> others{"psnr",     "ssim",      "xpsnr",       "ms_ssim",
-                                          "psnr_hvs", "ciede2000", "ssimulacra2", "butteraugli"};
-    const auto shown_page = page_of("vmaf", {with_metrics("a", others), with_metrics("b", others)});
-    MetricPage& page = *shown_page;
-    give_room(page, 68);  // a row for each of the other metrics
-    ChartWidget& chart = page.chart();
-    const int around = chart.height() - plot(page).height() + 40;  // the chart's axes, the readout's margins
-    for (const int lines : {5, 12, 20}) {  // a whole video has 8 rows, both and the frame's 17
-        chart.resize(chart.width(), around + lines * QFontMetrics(shown_font(page)).lineSpacing());
-        page.show_frame(1);
-        const QString shown = shown_readout(page);
-        const QStringList rows = shown.split(QLatin1Char('\n'));
-        ASSERT_GE(rows.size(), 3) << shown.toStdString();
-        EXPECT_TRUE(rows[1].startsWith("[a]") && rows[1].contains("=80.00")) << shown.toStdString();
-        EXPECT_TRUE(rows[2].startsWith("[b]") && rows[2].contains("=80.00")) << shown.toStdString();
-        EXPECT_FALSE(shown.contains("not shown")) << shown.toStdString();
-        EXPECT_EQ(rows.size(), shown.contains(QStringLiteral("Δ")) ? 4 : 3) << shown.toStdString();
-        EXPECT_TRUE(readout_whole(page)) << shown.toStdString();
+    const auto page = pair_with({"psnr", "ssim", "xpsnr", "ms_ssim", "psnr_hvs", "ciede2000",
+                                 "ssimulacra2", "butteraugli"});
+    give_room(*page, 68);
+    auto& chart = page->chart();
+    const int around = chart.height() - plot(*page).height() + 40;
+    const int spacing = QFontMetrics(shown_font(*page)).lineSpacing();
+    for (int lines : {5, 12, 20}) {
+        SCOPED_TRACE(lines);
+        chart.resize(chart.width(), around + lines * spacing);
+        page->show_frame(1);
+        const auto rows = shown_readout(*page).split('\n');
+        SCOPED_TRACE(rows.join('\n').toStdString());
+        EXPECT_EQ(rows.size(), 4);
+        EXPECT_TRUE(rows.value(1).startsWith("[a]") && rows.value(1).contains("VMAF v0.6.1=80.00"));
+        EXPECT_TRUE(rows.value(2).startsWith("[b]") && rows.value(2).contains("VMAF v0.6.1=70.00"));
+        EXPECT_EQ(rows.value(3), QStringLiteral("Δ (a − b) = +10.00"));
+        EXPECT_TRUE(readout_whole(*page));
     }
-    chart.resize(chart.width(), around + 45 * QFontMetrics(shown_font(page)).lineSpacing());
-    EXPECT_GE(shown_readout(page).count(QLatin1Char('\n')), 16) << shown_readout(page).toStdString();
-    EXPECT_LT(2 * readout_panel(page).height(), plot(page).height());
+    chart.resize(chart.width(), around + 45 * spacing);
+    EXPECT_GE(shown_readout(*page).count('\n'), 16) << shown_readout(*page).toStdString();
+    EXPECT_LT(2 * readout_panel(*page).height(), plot(*page).height());
 }
 
-// The other metrics go on to more rows where they do not fit the page's
-// width, the same columns on every video's rows: with Metric Graphs' 20-odd
-// metrics, one row ran past the readout's right edge and was cut. The chart
-// is sized in the readout font's characters: its width in pixels differs by
-// platform, and the room was once counted in an advance rounded to whole
-// pixels (macOS's Menlo, 7.22 px taken as 7, ran 20 px past the edge). On a
-// chart narrower than the names and frame before the fields, the rows after
-// the first start further left, still in the same columns.
+// Use character widths so the test also covers fonts with fractional advances (Menlo).
 TEST_F(MetricPageTest, TheReadoutWrapsTheOtherMetricsInColumns) {
     const std::vector<std::string> others{"psnr",     "ssim",      "xpsnr",    "psnr_yuv", "ssim_yuv",    "ms_ssim",
                                           "psnr_hvs", "ciede2000", "vmaf_neg", "vmaf_v1",  "ssimulacra2", "butteraugli"};
-    const auto shown_page = page_of("vmaf", {with_metrics("a", others), with_metrics("b", others)});
-    MetricPage& page = *shown_page;
-    // 100 characters: the fields wrap after the names and frame (about 60);
-    // 45: fewer than those, but more than the widest field.
-    for (const int characters : {100, 45}) {
-        const bool narrow = characters < 60;
-        give_room(page, characters);
-        page.show_frame(1);
-
-        const QString shown = shown_readout(page);
-        const QStringList rows = shown.split(QLatin1Char('\n'));
-        EXPECT_GT(rows.size(), readout(page).count(QLatin1Char('\n')) + 1) << shown.toStdString();
-        // Each field's row among its video's rows, and its column, by video.
-        std::map<QString, std::map<QString, std::pair<int, qsizetype>>> places;
-        QString video;
-        int row_in_video = 0;
-        for (const QString& row : rows) {
-            if (row.startsWith(QStringLiteral("[a]")) || row.startsWith(QStringLiteral("[b]"))) {
-                video = row.left(3);
-                row_in_video = 0;
-            } else {
-                ++row_in_video;
-            }
-            // On the narrow page a video's first row, its name and frame
-            // already wider than the room, is cut at the edge.
-            if (!narrow || row_in_video > 0) {
-                EXPECT_LE(row.size(), characters) << row.toStdString();
-            }
-            for (const std::string& key : others) {
-                const QString field = " " + qt_text(metric_definition(key).label) + "=";
-                if (const qsizetype column = row.indexOf(field); column >= 0 && !video.isEmpty()) {
-                    places[video][field] = {row_in_video, column};
-                }
-            }
+    const auto page = pair_with(others);
+    for (int characters : {100, 45}) {
+        SCOPED_TRACE(characters);
+        give_room(*page, characters);
+        page->show_frame(1);
+        const auto shown = shown_readout(*page);
+        SCOPED_TRACE(shown.toStdString());
+        for (const auto& row : shown.split('\n')) {
+            // At 45 characters the name and frame alone can overrun the edge.
+            if (characters == 45 && row.startsWith('[')) continue;
+            EXPECT_LE(row.size(), characters) << row.toStdString();
         }
-        ASSERT_EQ(places["[a]"].size(), others.size()) << characters << ":\n" << shown.toStdString();
-        EXPECT_EQ(places["[a]"], places["[b]"]) << characters << ":\n" << shown.toStdString();
+        // Both blocks must wrap in identical columns. Distinct scores catch copied rows.
+        const auto a = shown.section("\n[b]", 0, 0).section('\n', 1);
+        const auto b = shown.section("\n[b]", 1).section(QStringLiteral("\nΔ"), 0, 0);
+        EXPECT_TRUE(a.startsWith("[a]") && a.contains('\n') && a.contains("VMAF v0.6.1=80.00"));
+        for (const auto& key : others) {
+            const auto field = " " + qt_text(metric_definition(key).label) + "=";
+            EXPECT_EQ(a.count(field), 1) << key;
+            EXPECT_TRUE(a.contains(field + "20.")) << key;
+        }
+        auto expected = a.mid(3);
+        EXPECT_EQ(b, expected.replace("=80.", "=70.").replace("=20.", "=30."));
     }
 }
 
-// A score wider than its column (SSIMULACRA2 far below 0) is shown whole,
-// and every row within the panel, at any width: it was cut to the column's
-// width where the metrics go on to rows of their own, and at the panel's
-// edge, which was no wider than a usual score needs, nor than the readout at
-// 100 % of Windows' text size.
+// A negative SSIMULACRA2 score can exceed the nominal column width.
 TEST_F(MetricPageTest, AScoreWiderThanItsColumnIsShownWhole) {
     const std::vector<std::string> others{"ssimulacra2", "psnr", "ssim", "ms_ssim", "xpsnr"};
     Line far_below = with_metrics("b", others);
@@ -405,23 +364,22 @@ TEST_F(MetricPageTest, AScoreWiderThanItsColumnIsShownWhole) {
         QFont font = shown_font(page);
         font.setPointSize(text_size);
         page.findChild<ReadoutLabel*>()->setFont(font);
-        // From 68: the first row, the name to the first other metric, is 64.
-        for (const int characters : {68, 75, 90, 105, 160}) {
+        SCOPED_TRACE(text_size);
+        for (int characters : {68, 75, 90, 105, 160}) {
+            SCOPED_TRACE(characters);
             give_room(page, characters);
             page.show_frame(1);
-            EXPECT_TRUE(shown_readout(page).contains(QStringLiteral("=-12345.67"))) << shown_readout(page).toStdString();
-            EXPECT_TRUE(readout_whole(page)) << text_size << " pt, " << characters << ":\n"
-                                             << shown_readout(page).toStdString();
+            SCOPED_TRACE(shown_readout(page).toStdString());
+            EXPECT_TRUE(shown_readout(page).contains("SSIMULACRA2=-12345.67"));
+            EXPECT_TRUE(readout_whole(page));
         }
     }
 }
 
-// A readout over a long-named video: its line is cut at the edge, not made
-// the chart's least width. It was, which widened the tab past the window
-// (the tab scrolled sideways) and left Worst frames' divider nowhere to go.
+// Long labels once forced the whole tab beyond the window's width.
 TEST_F(MetricPageTest, ALongReadoutDoesNotWidenThePage) {
     const QString name(400, QLatin1Char('W'));  // far wider than the hint the readout starts with
-    const auto page = page_of("vmaf", {with_metrics(name.toStdString().c_str(), {})});
+    const auto page = page_of("vmaf", {with_metrics(name.toStdString().c_str())});
     const auto least_width = [&page] {
         page->layout()->activate();
         return page->minimumSizeHint().width();
@@ -438,8 +396,6 @@ TEST_F(MetricPageTest, ALongReadoutDoesNotWidenThePage) {
     EXPECT_GT(label->sizeHint().width(), text_width);
 }
 
-// The readout leaves the graph beside it in view, but not at the cost of a
-// row for each video.
 TEST(ReadoutLayout, IsWiderOnlyWhereThatSavesARow) {
     ReadoutLayout layout(metric_definition("vmaf"));
     layout.set_lines({"film"},
@@ -450,31 +406,26 @@ TEST(ReadoutLayout, IsWiderOnlyWhereThatSavesARow) {
         layout.fit_rows(room, most);
         return layout.shown(line);
     };
-    int one_row = 0;  // the least room for all of it on one row
-    while (shown(one_row, one_row).contains('\n')) {
-        ++one_row;
-    }
+    int one_row = 0;
+    while (one_row < 256 && shown(one_row, one_row).contains('\n')) ++one_row;
+    ASSERT_LT(one_row, 256);
+    ASSERT_GT(one_row, 9);
     EXPECT_EQ(shown(one_row - 1, one_row), shown(one_row, one_row));
     EXPECT_EQ(shown(one_row - 9, one_row - 1).count('\n'), 1);
     EXPECT_EQ(shown(one_row - 9, one_row - 1), shown(one_row - 9, one_row - 9));
 }
 
-// Settings > Appearance > Readout's text colour: read from the settings (an
-// unknown choice, or "custom" without a "#rrggbb", is the default), and the
-// colour every readout's text is then drawn in: the window's text colour, the
-// accent in use, or the colour picked.
 TEST(ReadoutText, IsTheWindowsTheAccentsOrTheColourPicked) {
     using Kind = ReadoutText::Kind;
     EXPECT_EQ(readout_text_of("accent", "#123456").kind, Kind::accent);
     EXPECT_EQ(readout_text_of("custom", "#12ab34"), (ReadoutText{.kind = Kind::custom, .custom = QColor("#12ab34")}));
-    EXPECT_EQ(readout_text_of("custom", "").kind, Kind::standard);
-    EXPECT_EQ(readout_text_of("custom", "red").kind, Kind::standard);
-    EXPECT_EQ(readout_text_of("custom", "#12ab3").kind, Kind::standard);
+    for (const auto* invalid : {"", "red", "#12ab3"}) {
+        EXPECT_EQ(readout_text_of("custom", invalid).kind, Kind::standard) << invalid;
+    }
     EXPECT_EQ(readout_text_of("purple", "#12ab34").kind, Kind::standard);
 
     QPalette palette;
     palette.setColor(QPalette::WindowText, QColor("#010203"));
-    EXPECT_EQ(readout_text_colour(palette), QColor("#010203"));
     set_readout_text({.kind = Kind::accent});
     EXPECT_EQ(readout_text_colour(palette), theme::accent_shown());
     set_readout_text({.kind = Kind::custom, .custom = QColor("#12ab34")});

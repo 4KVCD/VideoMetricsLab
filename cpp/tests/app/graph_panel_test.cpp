@@ -319,24 +319,24 @@ TEST_F(GraphTest, DifferencePairsSparseFramesAndInfiniteScoresOnEachPage) {
     EXPECT_TRUE(difference.isEnabled());
     EXPECT_FALSE(vmaf.chart().has_band());
     difference.setChecked(true);
-    const auto values = band_values(vmaf);
-    ASSERT_EQ(values.size(), 4U);
-    EXPECT_EQ(values[0], 5);
-    EXPECT_EQ(values[1], -2);
-    EXPECT_TRUE(std::isnan(values[2]));
-    EXPECT_EQ(values[3], 10);
+    const auto check_band = [](MetricPage& page, const Scores& wanted) {
+        SCOPED_TRACE(std::string(page.definition().key));
+        ASSERT_TRUE(page.chart().has_band());
+        const auto actual = band_values(page);
+        ASSERT_EQ(actual.size(), wanted.size());
+        for (std::size_t i = 0; i < wanted.size(); ++i) {
+            EXPECT_TRUE(std::isnan(wanted[i]) ? std::isnan(actual[i]) : actual[i] == wanted[i])
+                << "frame " << i << " expected " << wanted[i] << ", got " << actual[i];
+        }
+    };
+    check_band(vmaf, {5, -2, NAN, 10});
     tick(2, true);
     EXPECT_FALSE(difference.isEnabled());
     EXPECT_FALSE(vmaf.chart().has_band());
 
     auto& xpsnr = show("xpsnr");  // Created after the toggle. Only a and b have scores.
     EXPECT_TRUE(difference.isEnabled());
-    const auto band = band_values(xpsnr);
-    ASSERT_EQ(band.size(), 4U);
-    EXPECT_EQ(band[0], 0);
-    EXPECT_TRUE(std::isnan(band[1]));
-    EXPECT_TRUE(std::isnan(band[2]));
-    EXPECT_EQ(band[3], 2);
+    check_band(xpsnr, {0, NAN, NAN, 2});
     difference.setChecked(false);
     EXPECT_FALSE(xpsnr.chart().has_band());
 }
@@ -597,11 +597,8 @@ TEST_F(GraphTest, CompactReadoutsUseShownNamesEvenOnNewPages) {
     auto& vmaf = show();
     vmaf.show_frame(0);
     panel.set_readout_style({.compact = true, .corner = ReadoutStyle::Corner::upper_left, .flip = false});
-    const auto names = panel.runs();
-    ASSERT_EQ(names.size(), 2U);
-    ASSERT_LT(names[0].shown.size(), prefix.size());
-    const QString says = QStringLiteral("Frame 0   Time: 0:00:00.00\n[%1]  frame      0   %3\n"
-                                       "[%2]  frame      0   %4\nΔ (%1 − %2) = %5").arg(names[0].shown, names[1].shown);
+    const QString says = QStringLiteral("Frame 0   Time: 0:00:00.00\n[…CRF 20]  frame      0   %1\n"
+                                       "[…CRF 22]  frame      0   %2\nΔ (…CRF 20 − …CRF 22) = %3");
     EXPECT_EQ(readout(vmaf), says.arg("VMAF v0.6.1=90.00", "VMAF v0.6.1=80.00", "+10.00"));
     readout_panel(vmaf).layout()->activate();
     EXPECT_LE(QFontMetrics(shown_font(vmaf)).horizontalAdvance(readout(vmaf).section('\n', -1)), readout_room(vmaf));
@@ -609,14 +606,14 @@ TEST_F(GraphTest, CompactReadoutsUseShownNamesEvenOnNewPages) {
     psnr.show_frame(0);
     EXPECT_EQ(readout(psnr), says.arg("PSNR=45.00", "PSNR=40.00", "+5.00"));
     panel.set_video_name_rule({.kind = VideoNameRule::Kind::full});
+    ASSERT_TRUE(stats.item(0, 0) && stats.item(1, 0));
     EXPECT_EQ(stats.item(0, 0)->text(), prefix + "20");
+    EXPECT_EQ(stats.item(1, 0)->text(), prefix + "22");
 }
 
 TEST_F(GraphTest, OnlyThePlotReplacesInfiniteXpsnr) {
     auto result = vmaf_result("a.mkv", {90, 90, 90, 90});
-    result.metric_results.add(FrameMetricResult{"xpsnr", {0, 1, 2, 3}, {0.0, 0.1, 0.2, 0.3},
-                                                {110, INFINITY, NAN, INFINITY},
-                                                current_ffmpeg_provenance("xpsnr", "9.0.1")});
+    add_frames(result, "xpsnr", {0, 1, 2, 3}, {110, INFINITY, NAN, INFINITY}, 10);
     panel.add_run({shared(result), "a", {}});
     auto& metric = show("xpsnr");
     const int line = id("a");

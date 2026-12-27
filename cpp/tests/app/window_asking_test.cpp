@@ -4,14 +4,17 @@
 #include <QLineEdit>
 #include <QMenu>
 #include <QPushButton>
+#include <QScopedValueRollback>
 #include <QSpinBox>
 #include <QTest>
 #include <QTimer>
 
 #include <gtest/gtest.h>
+#include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <filesystem>
+#include <fstream>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -271,7 +274,7 @@ protected:
         return window_->rows_.reference() ? window_->rows_.reference()->path : std::filesystem::path();
     }
     static bool reading_a_reference() { return window_->reading_reference(); }
-    static const Settings& settings() { return window_->settings_; }
+    static Settings& settings() { return window_->settings_; }
     static Dialogs& dialogs() { return window_->dialogs_; }
     static std::function<int(CvvdpDisplayDialog&)>& cvvdp_dialog() { return window_->run_cvvdp_dialog_; }
 
@@ -387,6 +390,17 @@ TEST_F(WindowAskingTest, SavingAComparisonNamesTheOmittedVideoAndKeepsTheOthersO
 }
 
 TEST_F(WindowAskingTest, SelectingAPartialRunCannotExportAnotherVideosResults) {
+    const test::Folder folder;
+    dialogs().export_folder = [path = QString::fromStdString(platform::path_text(folder.path()))] { return path; };
+    const auto export_selection = [] {
+        QScopedValueRollback<std::vector<std::string>> items(settings().export_items, {"frames"});
+        QScopedValueRollback<std::vector<std::string>> formats(settings().export_formats, {"json"});
+        QScopedValueRollback<bool> zip(settings().export_zip, false);
+        exports().export_videos(true);
+        test_session().writes().wait_until_idle();
+        QCoreApplication::sendPostedEvents();
+    };
+
     score(add_psnr_row("a.mkv"));
     const auto b = add_psnr_row("b.mkv");
     score(b);
@@ -396,9 +410,24 @@ TEST_F(WindowAskingTest, SelectingAPartialRunCannotExportAnotherVideosResults) {
     EXPECT_FALSE(scope.selection_refused.isEmpty());
     EXPECT_EQ(scope.all, "All scored videos (1)");
     EXPECT_TRUE(exports().export_menu_rows().empty());
-    select(0);  // Videos always keeps a row selected.
+    export_selection();
+    EXPECT_TRUE(std::filesystem::is_empty(folder.path()));
+
+    score(b);  // Both are now complete. Exporting all would also write b.
+    select(0);
     EXPECT_TRUE(exports().videos().selection_refused.isEmpty());
     EXPECT_EQ(exports().export_menu_rows(), std::vector<int>{0});
+    export_selection();
+    std::vector<std::filesystem::path> files;
+    for (const auto& file : std::filesystem::directory_iterator(folder.path())) files.push_back(file.path());
+    ASSERT_EQ(files, std::vector<std::filesystem::path>{folder / "a - frames.json"});
+    const auto saved = nlohmann::json::parse(std::ifstream(files.front()));
+    EXPECT_EQ(saved.at("test"), "a.mkv");
+    EXPECT_EQ(saved.at("columns").at(4), "psnr");
+    const auto& rows = saved.at("rows");
+    ASSERT_EQ(rows.size(), 2U);
+    EXPECT_EQ(rows.at(0).at(4), 40);
+    EXPECT_EQ(rows.at(1).at(4), 41);
 }
 
 TEST_F(WindowAskingTest, AReadingAfterSavedScoresKeepsTheScoredSize) {

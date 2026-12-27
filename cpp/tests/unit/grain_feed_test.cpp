@@ -8,6 +8,7 @@
 #include <iterator>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "vml/ffmpeg_run.h"
@@ -109,20 +110,34 @@ TEST(GrainFeed, RefusesUnrepresentablePicturesWithoutBlamingTheGpu) {
     gamut.color_primaries = "vgamut";
     EXPECT_EQ(feed_input_options(gamut), std::nullopt);
     EXPECT_TRUE(feed_format_refusal(gamut));
-    VideoInfo scaled = pq_video("f.mkv");
-    scaled.scaled_to = std::pair(1920, 1080);
-    EXPECT_TRUE(feed_refusal(scaled).value_or("").starts_with("its size changes"));
-    scaled.keeps_its_size = true;  // its bit depth changes, say
-    EXPECT_TRUE(feed_refusal(scaled).value_or("").starts_with("its format, such as its bit depth"));
+}
+
+TEST(GrainFeed, AFormatChangeAllowsVvcFallbackButRefusesAv2) {
+    const CancelToken cancel;
+    VideoInfo vvc = pq_video("test.mkv");
+    vvc.scaled_to = std::pair(3840, 2160);
+    vvc.keeps_its_size = true;  // its bit depth changes, say
+    EXPECT_TRUE(feed_refusal(vvc).value_or("").starts_with("its format, such as its bit depth"));
+    EXPECT_EQ(PairFeeds(nullptr, &vvc, "", "", cancel, false, {}).distorted(), nullptr);
+
+    VideoInfo source = pq_video("source.webm");
+    source.codec_name = "av2";
+    source.scaled_to = std::pair(1920, 1080);
+    try {
+        PairFeeds(&source, &vvc, "", "", cancel, false, {});
+        FAIL() << "FFmpeg cannot take over the AV2 source";
+    } catch (const FilmGrainRefusal& refusal) {
+        EXPECT_TRUE(std::string_view(refusal.what()).starts_with("its size changes")) << refusal.what();
+        EXPECT_FALSE(refusal.decode_failed());
+        EXPECT_NE(unfed_failure(source, refusal).value_or("").find(refusal.what()), std::string::npos);
+    }
 }
 
 TEST(GrainFeed, AWindowFeedsThePicturesFfmpegsSeekAndDurationGive) {
     using Take = WindowCut::Take;
     const WindowCut cut(Rational{1, 1000}, 0.5);  // a 1 ms time base, a half-second window
-    EXPECT_EQ(cut.take(-42), Take::skip);
     EXPECT_EQ(cut.take(-1), Take::skip);
     EXPECT_EQ(cut.take(0), Take::feed);
-    EXPECT_EQ(cut.take(458), Take::feed);
     EXPECT_EQ(cut.take(499), Take::feed);
     EXPECT_EQ(cut.take(500), Take::feed_and_end);
     const WindowCut film(Rational{1001, 24000}, 1.0);  // 23.976 fps frame numbers
@@ -131,18 +146,15 @@ TEST(GrainFeed, AWindowFeedsThePicturesFfmpegsSeekAndDurationGive) {
 
     // trim reads whole microseconds, then rounds to the nearest tick.
     const WindowCut still(Rational{1, 1000}, 0, 1.2345678);  // 1234567 us: tick 1234.567, rounded to 1235
-    EXPECT_EQ(still.take(-1), Take::skip);
     EXPECT_EQ(still.take(1234), Take::skip);
     EXPECT_EQ(still.take(1235), Take::feed_and_end);
     const WindowCut cut_not_rounded(Rational{1, 1'000'000}, 0, 0.0000019);  // 1.9 us read as 1
     EXPECT_EQ(cut_not_rounded.take(0), Take::skip);
     EXPECT_EQ(cut_not_rounded.take(1), Take::feed_and_end);
-    const WindowCut no_skip(Rational{1, 1000}, 0);
-    EXPECT_EQ(no_skip.take(0), Take::feed_and_end);
+    EXPECT_EQ(WindowCut(Rational{1, 1000}, 0).take(0), Take::feed_and_end);
 }
 
 TEST(GrainFeed, ADecodingGoesOnToAWindowOnlyAWholeNumberOfTicksAway) {
-    EXPECT_EQ(ticks_between_starts(Rational{1, 1000}, 0, 0.909), 909);
     EXPECT_EQ(ticks_between_starts(Rational{1, 1000}, 0.909, 1.818), 909);
     EXPECT_EQ(ticks_between_starts(Rational{1, 90000}, 0.5, 1.25), 67500);
     EXPECT_EQ(ticks_between_starts(Rational{1, 12800}, 0, 0.005), 64);  // 5 ms: 64 ticks

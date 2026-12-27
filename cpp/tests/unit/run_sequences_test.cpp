@@ -1,7 +1,5 @@
-// Runs nobody thought of: scorers that do by dice whatever real ones may, in any order that is legal for them, under
-// the real scheduler, the real way round Vship's failures (run_direct_metric_task) and the real order of its passes
-// (run_vship_task). After everything they report, what the run says of its videos has to be what its scorers do; and
-// once it has ended, what they made is there, and each of their passes as it was.
+// Replay historical scheduler failures using seeded fake scorers. Check each live state against
+// the scorer's own actions, then reconcile all passes and retained scores after the lanes join.
 
 #include <gtest/gtest.h>
 
@@ -9,13 +7,13 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
-#include <iterator>
 #include <map>
 #include <mutex>
 #include <numeric>
 #include <optional>
-#include <stdexcept>
+#include <set>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -45,20 +43,26 @@ namespace {
 
 using Keys = std::vector<std::string>;
 
-constexpr long long video_frames = 100;  // a pass goes through all of them, or through fewer where it scores some
+constexpr long long video_frames = 100;
 
-bool has(const Keys& keys, const std::string& key) { return std::find(keys.begin(), keys.end(), key) != keys.end(); }
+bool has(const Keys& keys, const std::string& key) { return std::ranges::find(keys, key) != keys.end(); }
 Keys without(Keys keys, const Keys& others) {
-    std::erase_if(keys, [&others](const std::string& key) { return has(others, key); });
+    std::erase_if(keys, [&others](const auto& key) { return has(others, key); });
     return keys;
 }
 
+// This spelling also seeds each task. Keep it stable across platforms.
 std::string listed(const Keys& keys) {
     std::string text;
-    for (const std::string& key : keys) {
-        text += (text.empty() ? "" : "+") + key;
-    }
+    for (const auto& key : keys) text += (text.empty() ? "" : "+") + key;
     return text;
+}
+
+// Tasks may finish in either order and retries can produce identical records. Before the first
+// frame the scheduler may not know which device the scorer chose.
+using Pass = std::tuple<Keys, long long, bool, std::optional<Device>>;
+Pass pass_record(const Keys& keys, long long frames, bool done, Device device) {
+    return {keys, frames, done, frames > 0 ? std::optional(device) : std::nullopt};
 }
 
 // The same throws for the same seed on every PC (the standard's distributions promise no such thing).
@@ -94,11 +98,9 @@ public:
         };
     }
 
-    // The first thing that was wrong, with all that had happened by then; empty: nothing.
-    std::string faults() {
-        for (int count = 1 + dice_.roll(3); count > 0; --count) {
-            jobs_.push_back(some_video());
-        }
+    void run() {
+        const int count = 1 + dice_.roll(3);
+        for (int i = 0; i < count; ++i) jobs_.push_back(some_video());
         const test::DecodingTrusted trusted;
         JobScheduler scheduler(
             jobs_, reported_.events,
@@ -111,27 +113,16 @@ public:
             dice_.chance(50), gpu_pass_capacity, cancel_);
         scheduler_ = &scheduler;
         scheduler.run();
-        // All lanes have joined. Compare the final reports with what each scorer actually delivered.
-        for (const auto& [video, message] : reported_.failed) check_message(video, message);
-        for (const auto& [video, partial] : reported_.partial) {
-            check_message(video, partial.message);
-            if (partial.failures.empty() || std::ranges::any_of(partial.failures, [](const auto& failure) {
-                    return failure.first.empty();
-                })) {
-                wrong(video, "failed in part without saying which metrics");
-            }
-        }
-        for (const auto& [video, facts] : reported_.facts) check_facts(video, facts);
-        for (const auto& [video, state] : reported_.states) {
-            if (state.end == VideoEnd::none) wrong(video, "has not ended");
-            check_kept(video, state);
-        }
-        return fault_;
+        SCOPED_TRACE("seed " + std::to_string(seed_) + log_);
+        EXPECT_EQ(reported_.facts.size(), jobs_.size());
+        EXPECT_EQ(reported_.states.size(), static_cast<std::size_t>(reported_.starts.load()));
+        for (std::size_t video = 0; video < jobs_.size(); ++video) check_result(video);
+        EXPECT_TRUE(fault_.empty()) << fault_;
     }
 
 private:
     VmafJob some_video() {
-        const std::vector<MetricTask> plain{
+        static const std::vector<MetricTask> plain{
             {.kind = TaskKind::gpu_vmaf,
              .metric_keys = {"vmaf", "vmaf_neg", "psnr", "ssim"},
              .beside_vmaf = {"psnr", "ssim"}},
@@ -143,14 +134,10 @@ private:
              .engine_lane = true,
              .gpu_planned = {"cambi", "ciede2000"}},
         };
-        const std::vector<Keys> vship{{"ssimulacra2", "butteraugli", "cvvdp"},
-                                      {"ssimulacra2", "butteraugli"},
-                                      {"butteraugli", "cvvdp"},
-                                      {"cvvdp"}};
+        static const std::vector<Keys> vship{
+            {"ssimulacra2", "butteraugli", "cvvdp"}, {"ssimulacra2", "butteraugli"}, {"butteraugli", "cvvdp"}, {"cvvdp"}};
         std::vector<MetricTask> tasks;
-        if (dice_.chance(60)) {
-            tasks.push_back(dice_.one_of(plain));
-        }
+        if (dice_.chance(60)) tasks.push_back(dice_.one_of(plain));
         const bool with_vship = tasks.empty() || dice_.chance(60);
         VmafJob job = job_of(tasks, dice_.chance(30) ? 5 : 1);
         Keys keys = dice_.one_of(vship);
@@ -158,77 +145,75 @@ private:
             const Keys on_cpu = without(keys, {"cvvdp"});
             test::add_direct(job, TaskKind::direct_builtin, on_cpu);
             job.tasks.back().heavy_cpu = true;
-            for (const std::string& key : on_cpu) {
-                job.metric_backends[key] = Device::cpu;
-            }
+            for (const auto& key : on_cpu) job.metric_backends[key] = Device::cpu;
             keys = without(keys, on_cpu);
         }
-        if (with_vship && !keys.empty()) {
-            test::add_direct(job, TaskKind::vship_gpu, keys);
-        }
+        if (with_vship && !keys.empty()) test::add_direct(job, TaskKind::vship_gpu, keys);
         job.label = std::to_string(jobs_.size());
         return job;
     }
     static std::size_t index_of(const VmafJob& job) { return static_cast<std::size_t>(std::stoi(job.label)); }
 
-    // A video's passes are those its scorers made: each with its metrics and frames, and whether it gave scores; where
-    // it has frames, on its device too. Besides, a task may have ended before its first.
-    void check_facts(std::size_t video, const RunFacts& facts) {
-        std::vector<std::string> made = passes_[video];
-        for (const PassTiming& pass : facts.passes) {
-            const std::string text = pass_text(pass.metric_keys, pass.on, pass.frames, pass.end == "done");
-            const auto found = std::find(made.begin(), made.end(), text);
-            if (found != made.end()) {
-                made.erase(found);
-            } else if (pass.frames > 0 || pass.end == "done") {
-                wrong(video, "no scorer made the pass " + text);
+    // Even jobs cancelled before admission receive facts. Only started jobs have live state.
+    void check_result(std::size_t video) {
+        SCOPED_TRACE(video);
+        ASSERT_TRUE(reported_.facts.contains(video));
+        const auto& facts = reported_.facts.at(video);
+        auto& missing = passes_[video];
+        for (const auto& pass : facts.passes) {
+            const auto record = pass_record(pass.metric_keys, pass.frames, pass.end == "done", pass.on);
+            // A task can stop before entering a scorer and leave an empty, abandoned pass.
+            if (missing.extract(record).empty() && (pass.frames > 0 || pass.end == "done")) {
+                ADD_FAILURE() << "No scorer made " << testing::PrintToString(record);
             }
         }
-        if (!made.empty()) {
-            wrong(video, "its passes lack " + made.front());
+        EXPECT_TRUE(missing.empty()) << "Missing passes " << testing::PrintToString(missing);
+
+        const ComparisonResult* result = nullptr;
+        if (reported_.failed.contains(video)) check_message(reported_.failed.at(video));
+        if (reported_.finished.contains(video)) result = &reported_.finished.at(video);
+        if (reported_.partial.contains(video)) {
+            const auto& partial = reported_.partial.at(video);
+            check_message(partial.message);
+            EXPECT_FALSE(partial.failures.empty());
+            for (const auto& failure : partial.failures) EXPECT_FALSE(failure.first.empty());
+            result = &partial.result;
         }
-    }
-    static std::string pass_text(const Keys& keys, Device place, long long frames, bool done) {
-        return listed(keys) + (done ? " done, " : " given up, ") + std::to_string(frames) + " frames" +
-               (frames > 0 ? " on the " + std::string(device_text(place)) : "");
-    }
-    // Why a video failed, a line for each reason: none is empty, nor has nothing before its "failed", nor says that
-    // the user stopped what he did not.
-    void check_message(std::size_t video, const std::string& message) {
-        if (("\n" + message + "\n").find("\n\n") != std::string::npos ||
-            ("\n" + message).find("\n failed") != std::string::npos ||
-            message.find("Canceled by user") != std::string::npos) {
-            wrong(video, "failed, and says: '" + message + "'");
+        if (!reported_.states.contains(video)) {
+            EXPECT_TRUE(cancel_.cancelled());
+            EXPECT_TRUE(kept_[video].empty());
+            return;
         }
-    }
-    // Every score that was ready and not withdrawn since is in the video's result, whatever became of the others.
-    void check_kept(std::size_t video, const VideoState& state) {
+        const auto& state = reported_.states.at(video);
+        EXPECT_NE(state.end, VideoEnd::none);
+        // A provisional update is not proof that the score survived in the final result.
         for (const auto& [key, place] : kept_[video]) {
+            SCOPED_TRACE(key);
             check_made(state, key, place);
-            const auto& outcomes = reported_.facts[video].metrics;
-            if (!has(reported_.published[video], key) ||
-                std::none_of(outcomes.begin(), outcomes.end(), [&key](const auto& outcome) {
-                    return outcome.first == key && outcome.second.status == metric_calculated;
-                })) {
-                wrong(video, "had the score of " + key + ", and its result has not");
-            }
-        }
-    }
-    void wrong(std::size_t video, const std::string& what) { wrong("video " + std::to_string(video) + ": " + what); }
-    void wrong(const std::string& what) {
-        if (fault_.empty()) {
-            fault_ = "seed " + std::to_string(seed_) + ": " + what + "\nafter" + log_;
+            EXPECT_TRUE(result && result->has_metric(key));
+            EXPECT_TRUE(std::ranges::any_of(facts.metrics, [&](const auto& outcome) {
+                return outcome.first == key && outcome.second.status == metric_calculated;
+            }));
         }
     }
 
-    // ------------------------------------------------------------ what its scorers do
+    static void check_message(const std::string& message) {
+        EXPECT_EQ(("\n" + message + "\n").find("\n\n"), std::string::npos) << message;
+        EXPECT_EQ(("\n" + message).find("\n failed"), std::string::npos) << message;
+        EXPECT_EQ(message.find("Canceled by user"), std::string::npos) << message;
+    }
+
+    void wrong(std::size_t video, const std::string& what) { wrong("video " + std::to_string(video) + ": " + what); }
+    void wrong(const std::string& what) {
+        if (fault_.empty()) fault_ = what + " at event " + std::to_string(events_);
+    }
 
     struct Metric {
         Doing doing = Doing::nothing;
         Device place = Device::cpu;
     };
 
-    // One scorer at its work, on the thread of the lane that runs its task.
+    // Each scorer owns its own random stream, independent of lane interleaving.
     struct Scorer {
         std::size_t video;
         Dice dice;
@@ -237,21 +222,22 @@ private:
         std::map<std::string, Metric> metrics{};
         std::map<std::string, Device> made{};  // the metrics it has told the scores of, and where it made them
         // Its pass under way, and the frames the run was told of it
-        std::optional<std::pair<Keys, Device>> pass{};
+        Keys pass_keys{};
+        Device device = Device::gpu;
         long long counted = 0;
         Keys gpu_fails{};  // the metrics that Vship never gives a score of; of the others it sometimes fails
     };
 
     Scorer scorer(std::size_t video, const Keys& keys, const CancelToken& cancel) {
-        // Its own dice, whatever the other lane's has done by now
         const std::lock_guard lock(reported_.mutex);
         std::uint64_t seed = seed_ * 1000003ULL + video * 1009ULL + static_cast<std::uint64_t>(begun_[{video, keys}]++);
         for (const char letter : listed(keys)) {
             seed = seed * 31ULL + static_cast<std::uint64_t>(letter);
         }
         Scorer scorer{.video = video, .dice = Dice(seed), .cancel = cancel, .keys = keys};
-        std::copy_if(keys.begin(), keys.end(), std::back_inserter(scorer.gpu_fails),
-                     [&scorer](const std::string&) { return scorer.dice.chance(40); });
+        for (const auto& key : keys) {
+            if (scorer.dice.chance(40)) scorer.gpu_fails.push_back(key);
+        }
         return scorer;
     }
 
@@ -263,22 +249,20 @@ private:
     }
 
     static void now(Scorer& scorer, const Keys& keys, Doing doing, Device place) {
-        for (const std::string& key : keys) {
-            scorer.metrics[key] = {doing, place};
-        }
+        for (const auto& key : keys) scorer.metrics[key] = {doing, place};
     }
 
     static void begins_pass(Scorer& scorer, const Keys& keys, Device place) {
-        scorer.pass = {keys, place};
+        scorer.pass_keys = keys;
+        scorer.device = place;
         scorer.counted = 0;
     }
-    // `done`: it gave scores.
+
     void ends_pass(Scorer& scorer, bool done) {
-        if (const auto pass = std::exchange(scorer.pass, std::nullopt)) {
-            const std::lock_guard lock(reported_.mutex);
-            passes_[scorer.video].push_back(pass_text(pass->first, pass->second, scorer.counted, done));
-        }
+        const std::lock_guard lock(reported_.mutex);
+        passes_[scorer.video].insert(pass_record(scorer.pass_keys, scorer.counted, done, scorer.device));
     }
+
     // Scores the run has been told of, made on `place`: they are kept.
     void has_made(Scorer& scorer, const Keys& keys, Device place) {
         const std::lock_guard lock(reported_.mutex);
@@ -291,8 +275,9 @@ private:
     // count it was.
     void told(const Scorer& scorer, const std::string& what, std::optional<long long> frames = std::nullopt) {
         const std::lock_guard lock(reported_.mutex);
-        log_ += "\n  video " + std::to_string(scorer.video) + " " + listed(scorer.keys) + ": " + what;
-        const VideoState& state = reported_.states[scorer.video];
+        log_ += "\n  " + std::to_string(++events_) + " video " + std::to_string(scorer.video) + " " + listed(scorer.keys) + ": " + what;
+        if (!reported_.states.contains(scorer.video)) return wrong(scorer.video, "missing initial state");
+        const VideoState& state = reported_.states.at(scorer.video);
         bool counted = false;
         for (const auto& [key, metric] : scorer.metrics) {
             const PassState* const pass = pass_of(state, key);
@@ -300,8 +285,7 @@ private:
                 wrong(key + " stands in no pass");
                 return;
             }
-            const MetricState& shown = *std::find_if(pass->metrics.begin(), pass->metrics.end(),
-                                                     [&key](const MetricState& one) { return one.key == key; });
+            const auto& shown = *std::ranges::find(pass->metrics, key, &MetricState::key);
             if (metric.doing == Doing::runs &&
                 (pass->phase == PassPhase::queued || shown.phase != MetricPhase::running)) {
                 wrong(key + " runs, and is said to wait");
@@ -324,28 +308,18 @@ private:
     // What is made stays made, and where it was, whatever becomes of the others of its pass.
     void check_made(const VideoState& state, const std::string& key, Device place) {
         const PassState* const pass = pass_of(state, key);
-        if (pass == nullptr || std::none_of(pass->metrics.begin(), pass->metrics.end(), [&](const MetricState& one) {
+        if (!pass || !std::ranges::any_of(pass->metrics, [&](const MetricState& one) {
                 return one.key == key && one.phase == MetricPhase::done && one.place == place;
             })) {
             wrong(key + " is done, and the state does not say so, or not where");
         }
     }
-    // What can come between any two reports: the user's Pause and Cancel, the video stopped by itself as it takes too
-    // long, and another task that finds the GPU's decoding wrong. Half of the runs are spared: else few would come to
-    // what follows a failure of both the GPU and the CPU.
+    // Spare half the runs so they reach fallback paths after both GPU and CPU failures.
     void interrupt(Scorer& scorer) {
-        if (undisturbed_) {
-            return;
-        }
-        if (scorer.dice.chance(2)) {
-            cancel_.cancel();
-        }
-        if (scorer.dice.chance(1)) {
-            scheduler_->cancel_job(scorer.video);
-        }
-        if (scorer.dice.chance(2)) {
-            distrust_gpu_decoding("a wrong picture");
-        }
+        if (undisturbed_) return;
+        if (scorer.dice.chance(2)) cancel_.cancel();
+        if (scorer.dice.chance(1)) scheduler_->cancel_job(scorer.video);
+        if (scorer.dice.chance(2)) distrust_gpu_decoding("a wrong picture");
         if (scorer.dice.chance(3)) {
             cancel_.pause();
             cancel_.resume();
@@ -392,9 +366,8 @@ private:
             return false;
         }
         const bool retries = !part.alone && !part.in_engine && scorer.dice.chance(60);
-        const Keys all = scorer.pass->first;
         ends_pass(scorer, false);
-        begins_pass(scorer, all, retries ? Device::gpu : Device::cpu);
+        begins_pass(scorer, scorer.keys, retries ? Device::gpu : Device::cpu);
         if (retries) {
             part.alone = true;
             const bool waits = scorer.dice.chance(60);
@@ -423,9 +396,8 @@ private:
 
     // What the part's videos are decoded with.
     void says_decoding(Scorer& scorer, Part& part) {
-        const HardwareDecoding decoding{scorer.dice.one_of(std::vector<std::optional<std::string>>{
-                                            std::nullopt, std::string("cuda"), std::string("d3d11va")}),
-                                        std::nullopt};
+        static const std::vector<std::optional<std::string>> decoders{std::nullopt, "cuda", "d3d11va"};
+        const HardwareDecoding decoding{scorer.dice.one_of(decoders), std::nullopt};
         part.status({.text = "TEXT", .decoding = decoding});
         told(scorer, listed(part.keys) + " decodes: " + decoding.describe());
         const std::lock_guard lock(reported_.mutex);
@@ -435,44 +407,37 @@ private:
         }
     }
 
-    // One thing the part does. False: it has failed for good.
-    bool acts(Scorer& scorer, Part& part) {
+    // One scheduler event for a VMAF or FFmpeg pass.
+    void advance(Scorer& scorer, Part& part) {
         interrupt(scorer);
         if (std::exchange(part.waits, false)) {
             now(scorer, part.keys, Doing::runs, part.place);
-            part.status({.text = "TEXT"});  // its decoders start
+            part.status({.text = "TEXT"});
             told(scorer, listed(part.keys) + " has the GPU");
-            return true;
+            return;
         }
         const int roll = scorer.dice.roll(100);
         if (roll < 5) {
-            return survives(scorer, part);
-        }
-        if (roll < 15) {
-            const Restart why =
-                scorer.dice.one_of(std::vector{Restart::other_decoder, Restart::decoding, Restart::read_problem});
-            again(scorer, part, Doing::runs, part.place, {.text = "TEXT", .restart = why}, "starts over");
-            return true;
-        }
-        now(scorer, part.keys, Doing::runs, part.place);
-        if (roll < 25) {
+            if (!survives(scorer, part)) throw VmafRunError("the scorer failed");
+        } else if (roll < 15) {
+            static const std::vector restarts{Restart::other_decoder, Restart::decoding, Restart::read_problem};
+            again(scorer, part, Doing::runs, part.place,
+                  {.text = "TEXT", .restart = scorer.dice.one_of(restarts)}, "starts over");
+        } else if (roll < 25) {
             part.status({.text = "TEXT", .activity = part.done == 0 ? Activity::black_bars : Activity::none});
             told(scorer, listed(part.keys) + " says what it does");
-            return true;
-        }
-        if (roll < 30) {
+        } else if (roll < 30) {
             says_decoding(scorer, part);
-            return true;
+        } else {
+            counts(scorer, part);
         }
-        counts(scorer, part);
-        return true;
     }
 
     void counts(Scorer& scorer, Part& part) {
         part.done = std::min(part.length, part.done + 1 + scorer.dice.roll(50));
         part.ended = part.done == part.length;
         if (std::exchange(part.unplaced, false)) {
-            part.place = scorer.pass->second = Device::cpu;
+            part.place = scorer.device = Device::cpu;
             now(scorer, part.keys, Doing::runs, part.place);
         }
         const long long before = std::exchange(scorer.counted, -1);
@@ -515,59 +480,38 @@ private:
         const bool engines = has(scorer.keys, "cambi");
         const Keys on_gpu = engines ? scorer.keys : without(scorer.keys, {"psnr", "ssim", "xpsnr"});
         const Keys on_cpu = without(scorer.keys, on_gpu);
-        begins_pass(scorer, scorer.keys, on_gpu.empty() ? Device::cpu : Device::gpu);
+        const auto device = on_gpu.empty() ? Device::cpu : Device::gpu;
+        begins_pass(scorer, scorer.keys, device);
         now(scorer, on_gpu, Doing::runs, Device::gpu);
         now(scorer, on_cpu, Doing::runs, Device::cpu);
         told(scorer, "begins");
-        if (scorer.dice.chance(50)) {
-            note_ffmpeg_gpu_decoding({"cuda", std::nullopt}, status);
-        }
+        if (scorer.dice.chance(50)) note_ffmpeg_gpu_decoding({"cuda", std::nullopt}, status);
         SlowerProgress slower(progress, 2);
         std::vector<Part> parts;
         if (on_gpu.empty() || on_cpu.empty()) {
-            parts.push_back({.keys = scorer.keys,
-                             .place = on_gpu.empty() ? Device::cpu : Device::gpu,
-                             .progress = progress,
-                             .status = status});
+            parts.push_back({scorer.keys, device, progress, status});
         } else {
-            parts.push_back({.keys = on_gpu,
-                             .place = Device::gpu,
-                             .progress = slower.part(0),
-                             .status = slower.statuses(0, on_gpu, status)});
-            parts.push_back({.keys = on_cpu,
-                             .place = Device::cpu,
-                             .progress = slower.part(1),
-                             .status = slower.restarts(1, on_cpu, status),
-                             .says_decoders = false});
+            parts.push_back({on_gpu, Device::gpu, slower.part(0), slower.statuses(0, on_gpu, status)});
+            parts.push_back({on_cpu, Device::cpu, slower.part(1), slower.restarts(1, on_cpu, status)});
+            parts.back().says_decoders = false;
         }
-        for (Part& part : parts) {
-            part.promised = some_promise(scorer.dice, video_frames);
-        }
-        if (engines) {
-            says_places(scorer, parts.front());
-        }
-        while (std::any_of(parts.begin(), parts.end(), [](const Part& part) { return !part.ended; })) {
-            Part& part = parts[static_cast<std::size_t>(scorer.dice.roll(static_cast<int>(parts.size())))];
-            if (!part.ended && !acts(scorer, part)) {
-                throw VmafRunError("the scorer failed");
-            }
+        for (auto& part : parts) part.promised = some_promise(scorer.dice, video_frames);
+        if (engines) says_places(scorer, parts.front());
+        while (!std::ranges::all_of(parts, &Part::ended)) {
+            auto& part = parts[static_cast<std::size_t>(scorer.dice.roll(static_cast<int>(parts.size())))];
+            if (!part.ended) advance(scorer, part);
         }
     }
-
-    // ------------------------------------------------------------ Vship
 
     DirectTaskOutput score_by_vship(std::size_t video, const Keys& keys, bool together,
                                         const DirectTaskHooks& hooks, const CancelToken& cancel) {
         Scorer scorer = this->scorer(video, keys, cancel);
         told(scorer, "begins");
-        if (scorer.dice.chance(40)) {
-            gpu_note_beside_ended_work();  // what fails on the GPU runs there once more, alone
-        }
+        if (scorer.dice.chance(40)) gpu_note_beside_ended_work();  // Allow one more GPU attempt alone.
         DirectTaskHooks watched = hooks;
-        Device place = Device::gpu;  // of the pass made last
-        watched.on_pass_done = [this, &scorer, &hooks, &place](const DirectTaskOutput& output) {
+        watched.on_pass_done = [this, &scorer, &hooks](const DirectTaskOutput& output) {
             hooks.on_pass_done(output);
-            has_made(scorer, output.metrics.keys(), place);
+            has_made(scorer, output.metrics.keys(), scorer.device);
             told(scorer, "has the scores of " + listed(output.metrics.keys()));
         };
         watched.on_scores_dropped = [&scorer, &hooks] {
@@ -575,11 +519,9 @@ private:
             hooks.on_scores_dropped();
         };
         const DirectTaskOutput output = run_direct_metric_task(request_of(video, scorer.dice), keys, together, watched,
-                                                                cancel, routes_for(scorer, place));
+                                                                cancel, routes_for(scorer));
         for (const std::string& key : output.metrics.keys()) {
-            if (!scorer.made.contains(key)) {
-                has_made(scorer, {key}, place);  // the last pass's
-            }
+            if (!scorer.made.contains(key)) has_made(scorer, {key}, scorer.device);
         }
         return output;
     }
@@ -603,7 +545,7 @@ private:
         return request;
     }
 
-    DirectTaskRoutes routes_for(Scorer& scorer, Device& place) {
+    DirectTaskRoutes routes_for(Scorer& scorer) {
         const GpuVendor vendor = scorer.dice.chance(50) ? GpuVendor::nvidia : GpuVendor::intel;
         DirectTaskRoutes routes;
         routes.find_gpu = [&scorer, vendor](VshipBuild, const CancelToken&) {
@@ -612,31 +554,20 @@ private:
                 found ? std::optional(VshipDevice{"vulkan", "test GPU", 0, "5.1.2", vendor}) : std::nullopt,
                 std::string(found ? "" : "no GPU"));
         };
-        routes.find_crops = [](const DirectMetricRequest&, const StatusCallback&, const CancelToken&) {
-            return CropPair{};
-        };
-        const auto route = [this, &scorer, &place](VshipBuild build) {
-            return [this, &scorer, &place, build](const DirectMetricRequest& request, const Keys& keys,
-                                                  const VshipDevice& device, const CropPair& crops, bool together,
-                                                  const DirectTaskHooks& hooks, const CancelToken& cancel) {
-                return vship_parts::run_vship_task(
-                    request, keys, device, crops, together, hooks, cancel, build,
-                    [this, &scorer, &place](const DirectMetricRequest&, const vship_parts::PassPlan& plan,
-                                            const ProgressCallback& progress, const StatusCallback& status,
-                                            const CancelToken&) {
-                        place = Device::gpu;
-                        return perceptual_pass(scorer, plan.keys, Device::gpu, progress, status);
-                    });
+        routes.find_crops = [](const auto&...) { return CropPair{}; };
+        const auto route = [this, &scorer](VshipBuild build) {
+            return [this, &scorer, build](const auto&... args) {
+                const auto score = [this, &scorer](const auto&, const auto& plan, const auto& progress,
+                                                  const auto& status, const auto&) {
+                    return perceptual_pass(scorer, plan.keys, Device::gpu, progress, status);
+                };
+                return vship_parts::run_vship_task(args..., build, score);
             };
         };
         routes.run_gpu = route(VshipBuild::fast);
-        if (scorer.dice.chance(50)) {
-            routes.run_vship51 = route(VshipBuild::stock);
-        }
-        routes.run_cpu = [this, &scorer, &place](const DirectMetricRequest&, const Keys& keys,
-                                                 const std::optional<CropPair>&, const ProgressCallback& progress,
-                                                 const StatusCallback& status, const CancelToken&) {
-            place = Device::cpu;
+        if (scorer.dice.chance(50)) routes.run_vship51 = route(VshipBuild::stock);
+        routes.run_cpu = [this, &scorer](const auto&, const Keys& keys, const auto&, const auto& progress,
+                                        const auto& status, const auto&) {
             return perceptual_pass(scorer, keys, Device::cpu, progress, status);
         };
         return routes;
@@ -651,10 +582,7 @@ private:
         DirectTaskOutput output;
         try {
             told(scorer, "a pass on the " + std::string(device_text(place)) + ": " + listed(keys));
-            Part part{.keys = keys,
-                      .place = place,
-                      .progress = counting(scorer, progress),
-                      .status = status};
+            Part part{keys, place, counting(scorer, progress), status};
             part.length = keys == Keys{"cvvdp"} ? video_frames : video_frames * 3 / 5;
             part.promised = some_promise(scorer.dice, part.length);
             play(scorer, part);
@@ -681,12 +609,8 @@ private:
         while (!part.ended) {
             interrupt(scorer);
             const int roll = scorer.dice.roll(100);
-            if (roll < 5) {
-                throw DirectRunError("the pass failed");
-            }
-            if (roll < 7) {
-                throw VideoSizeChanged();  // all of the task once more
-            }
+            if (roll < 5) throw DirectRunError("the pass failed");
+            if (roll < 7) throw VideoSizeChanged();  // Restart the whole task.
             if (roll < 15) {
                 again(scorer, part, Doing::runs, part.place, {.text = "TEXT", .restart = Restart::other_decoder},
                       "starts over");
@@ -709,15 +633,15 @@ private:
     test::Reported reported_;  // The same mutex protects observations and the expectations below.
     std::map<std::pair<std::size_t, Keys>, int> begun_;  // how often each task has begun
     // Per-video expectations, independent of the reports.
-    std::map<std::size_t, std::vector<std::string>> passes_;
+    std::map<std::size_t, std::multiset<Pass>> passes_;
     std::map<std::size_t, std::map<std::string, Device>> kept_;
+    std::size_t events_ = 0;
     std::string log_;
     std::string fault_;
 };
 
-// The suite's runs are those of 2,000 that find the faults that the state, and the record of the passes, once had: each
-// fault is found by five of them, but for the score that went with the next metric's failure (the last one). After a
-// change of what a run reports, or of its scheduler, run it by hand with VML_RUN_SEQUENCES=2000: seeds 1 to 2000.
+// The 14 seeds reproduce historical state and pass-record failures. VML_RUN_SEQUENCES=2000
+// replays the full search when changing scheduling or reporting.
 TEST(RunSequences, WhatIsSaidIsWhatTheScorersDo) {
     const std::optional<std::string> asked = platform::environment_variable("VML_RUN_SEQUENCES");
     std::vector<unsigned> seeds{55, 56, 131, 151, 175, 216, 228, 237, 306, 435, 859, 1210, 1218, 1602};
@@ -725,10 +649,7 @@ TEST(RunSequences, WhatIsSaidIsWhatTheScorersDo) {
         seeds.resize(static_cast<std::size_t>(std::stoi(*asked)));
         std::iota(seeds.begin(), seeds.end(), 1U);
     }
-    for (const unsigned seed : seeds) {
-        const std::string faults = DicedRun(seed).faults();
-        EXPECT_TRUE(faults.empty()) << faults;
-    }
+    for (const unsigned seed : seeds) DicedRun(seed).run();
 }
 
 }  // namespace

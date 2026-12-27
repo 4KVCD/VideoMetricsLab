@@ -11,6 +11,7 @@
 #include <random>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace vml {
@@ -21,18 +22,11 @@ constexpr double fps = 10.0;
 // A frame metric scored on `frames`, `score` everywhere but where `at` says.
 FrameMetricResult frame_metric(const std::string& key, const std::vector<int>& frames, float score,
                                const std::vector<std::pair<int, float>>& at = {}) {
-    FrameMetricResult metric;
-    metric.key = key;
+    FrameMetricResult metric{key, frames, {}, {}, {}};
     for (const int frame : frames) {
-        metric.frame.push_back(frame);
         metric.time.push_back(frame / fps);
-        float value = score;
-        for (const auto& [where, given] : at) {
-            if (where == frame) {
-                value = given;
-            }
-        }
-        metric.values.push_back(value);
+        const auto point = std::ranges::find(at, frame, &std::pair<int, float>::first);
+        metric.values.push_back(point == at.end() ? score : point->second);
     }
     return metric;
 }
@@ -69,8 +63,10 @@ std::vector<std::size_t> local_dips(const std::vector<float>& scores, MetricDire
     return dips;
 }
 
-std::vector<std::pair<int, int>> spans(const std::vector<WeakSegment>& segments) {
-    std::vector<std::pair<int, int>> found;
+using Spans = std::vector<std::pair<int, int>>;
+
+Spans spans(const std::vector<WeakSegment>& segments) {
+    Spans found;
     for (const WeakSegment& segment : segments) {
         found.emplace_back(segment.first_frame, segment.last_frame);
     }
@@ -137,9 +133,6 @@ TEST(WeakFrames, WorstFramesRankLocalExtremaAndBreakTiesByTime) {
     }
 }
 
-// Weak frames: a frame metric's own, a subsample's frames between two weak
-// samples, CVVDP's whole second; combined with any or all, merged across
-// short gaps, short segments left out; each with its metrics' scores.
 // The score shown beside a segment's mean is the end its metric's conditions
 // look for: vmaf>98's highest, vmaf<80's lowest; with none, or both, the
 // metric's worst (Butteraugli's highest).
@@ -169,97 +162,71 @@ TEST(WeakFrames, WeakSegmentsFollowTheRules) {
         "vmaf", every(1, 59), 95.0F,
         {{10, 80.0F}, {11, 80.0F}, {12, 40.0F}, {13, 80.0F}, {14, 80.0F}, {17, 85.0F}, {18, 85.0F}}));
     results.add(frame_metric("psnr", every(5, 59), 45.0F, {{10, 25.0F}, {15, 20.0F}}));  // a subsample
-    SequenceMetricResult cvvdp;
-    cvvdp.key = "cvvdp";
-    cvvdp.frame = every(10, 59);
-    for (const int frame : cvvdp.frame) {
-        cvvdp.time.push_back(frame / fps);
-        cvvdp.values.push_back(frame == 10 || frame == 50 ? 8.0F : 9.8F);
-    }
-    results.add(cvvdp);
+    results.add(SequenceMetricResult{"cvvdp", 0.0, {}, every(10, 59), {0, 1, 2, 3, 4, 5},
+                                     {9.8F, 8.0F, 9.8F, 9.8F, 9.8F, 8.0F}});
     const WeakCondition vmaf_below{"vmaf", '<', 90.0};
     const WeakCondition psnr_below{"psnr", '<', 30.0};
     const auto segments_for = [&results](SegmentRules rules) { return weak_segments(results, rules, fps, 59); };
 
-    EXPECT_EQ(spans(segments_for({{vmaf_below}})), (std::vector<std::pair<int, int>>{{10, 14}, {17, 18}}));
-    SegmentRules merged{{vmaf_below}};
-    merged.merge_frames = 2;
-    EXPECT_EQ(spans(segments_for(merged)), (std::vector<std::pair<int, int>>{{10, 18}}));
-    SegmentRules long_only{{vmaf_below}};
-    long_only.min_frames = 3;
-    EXPECT_EQ(spans(segments_for(long_only)), (std::vector<std::pair<int, int>>{{10, 14}}));
+    EXPECT_EQ(spans(segments_for({{vmaf_below}})), (Spans{{10, 14}, {17, 18}}));
+    EXPECT_EQ(spans(segments_for({{vmaf_below}, false, 1, 2})), (Spans{{10, 18}}));  // merge gaps of two
+    EXPECT_EQ(spans(segments_for({{vmaf_below}, false, 3})), (Spans{{10, 14}}));     // at least three frames
     // PSNR's samples at 10 and 15 are weak, so 11-14 are too.
-    EXPECT_EQ(spans(segments_for({{vmaf_below, psnr_below}})), (std::vector<std::pair<int, int>>{{10, 15}, {17, 18}}));
-    SegmentRules both{{vmaf_below, psnr_below}};
-    both.all = true;
-    const std::vector<WeakSegment> all = segments_for(both);
-    ASSERT_EQ(spans(all), (std::vector<std::pair<int, int>>{{10, 14}}));
+    EXPECT_EQ(spans(segments_for({{vmaf_below, psnr_below}})), (Spans{{10, 15}, {17, 18}}));
+    const auto all = segments_for({{vmaf_below, psnr_below}, true});
+    ASSERT_EQ(spans(all), (Spans{{10, 14}}));
     EXPECT_DOUBLE_EQ(all[0].start_time, 1.0);
     EXPECT_DOUBLE_EQ(all[0].end_time, 1.5);
     ASSERT_EQ(all[0].metrics.size(), 2U);
     EXPECT_EQ(all[0].metrics[0].key, "vmaf");
-    EXPECT_DOUBLE_EQ(*all[0].metrics[0].min, 40.0);
-    EXPECT_DOUBLE_EQ(*all[0].metrics[0].max, 80.0);
-    EXPECT_DOUBLE_EQ(*all[0].metrics[0].mean, 72.0);
-    EXPECT_DOUBLE_EQ(*all[0].metrics[1].min, 25.0);  // PSNR's one sample inside
+    EXPECT_EQ(all[0].metrics[0].min, 40.0);
+    EXPECT_EQ(all[0].metrics[0].max, 80.0);
+    EXPECT_EQ(all[0].metrics[0].mean, 72.0);
+    EXPECT_EQ(all[0].metrics[1].min, 25.0);  // PSNR's one sample inside
     // CVVDP's weak seconds cover their frames, the last one to the run's end.
-    EXPECT_EQ(spans(segments_for({{{"cvvdp", '<', 9.0}}})), (std::vector<std::pair<int, int>>{{10, 19}, {50, 59}}));
+    EXPECT_EQ(spans(segments_for({{{"cvvdp", '<', 9.0}}})), (Spans{{10, 19}, {50, 59}}));
     SegmentRules ranged{{{"cvvdp", '<', 9.0}}};
     ranged.ranges = {{15, 52}};
-    EXPECT_EQ(spans(segments_for(ranged)), (std::vector<std::pair<int, int>>{{15, 19}, {50, 52}}));
+    EXPECT_EQ(spans(segments_for(ranged)), (Spans{{15, 19}, {50, 52}}));
 }
 
-// Which condition made each segment, and each condition's frames: a long dip
-// in VMAF and one frame of SSIMULACRA2 below its threshold, with a shortest
-// segment of 6. The SSIMULACRA2 frame is in no segment, and the counts say
-// so (the scores in the segments' table alone didn't tell why).
+// Frame 15 meets both conditions. Frame 40 meets just one and falls outside every qualifying segment.
 TEST(WeakFrames, EachConditionsFramesAreCounted) {
-    MetricResultSet results;
-    std::vector<std::pair<int, float>> dip;
-    for (int frame = 10; frame < 20; ++frame) {
-        dip.emplace_back(frame, 80.0F);
-    }
-    results.add(frame_metric("vmaf", every(1, 59), 95.0F, dip));
-    results.add(frame_metric("ssimulacra2", every(1, 59), 80.0F, {{40, 55.0F}, {15, 50.0F}}));
-    SegmentRules rules{{{"vmaf", '<', 85.0}, {"ssimulacra2", '<', 60.0}}};
-    rules.min_frames = 6;
-    const std::vector<WeakSegment> segments = weak_segments(results, rules, fps, 59);
-    ASSERT_EQ(segments.size(), 1u);
-    EXPECT_EQ(segments[0].first_frame, 10);
-    EXPECT_EQ(segments[0].condition_frames, (std::vector<long long>{10, 1}));  // frame 15 is weak by both
-    const std::vector<ConditionCount> counts = condition_counts(results, rules, 59, segments);
-    ASSERT_EQ(counts.size(), 2u);
-    EXPECT_EQ(counts[0].holds, 10);
-    EXPECT_EQ(counts[0].in_segments, 10);
-    EXPECT_EQ(counts[1].holds, 2);        // frames 15 and 40
-    EXPECT_EQ(counts[1].in_segments, 1);  // frame 40 alone is shorter than 6
-    // The same as the files and the command line give them, as the Worst
-    // Frames tab shows them: the segment weak by both (frame 15), and the
-    // video's weak frames, seconds and share of the 60 compared.
     ComparisonResult result;
     result.fps = fps;
-    result.metric_results = results;
     result.compared_frame_count = 60;
-    const nlohmann::ordered_json json = video_segments_json(result, segments, rules);
-    EXPECT_EQ(json["segments"][0]["weak_by"], nlohmann::ordered_json::array({"vmaf<85", "ssimulacra2<60"}));
-    EXPECT_EQ(json["segments"][0]["condition_frames"], (nlohmann::ordered_json{{"vmaf<85", 10}, {"ssimulacra2<60", 1}}));
-    EXPECT_EQ(json["segment_count"], 1);
-    EXPECT_EQ(json["weak_frames"], 10);
-    EXPECT_DOUBLE_EQ(json["weak_seconds"].get<double>(), 10 / fps);
-    EXPECT_DOUBLE_EQ(json["weak_percent"].get<double>(), 100.0 * 10 / 60);
-    EXPECT_EQ(json["condition_counts"][1], (nlohmann::ordered_json{
-                                                {"condition", "ssimulacra2<60"}, {"holds", 2}, {"in_segments", 1}}));
+    auto& results = result.metric_results;
+    auto vmaf = frame_metric("vmaf", every(1, 59), 95.0F);
+    std::fill_n(vmaf.values.begin() + 10, 10, 80.0F);
+    results.add(vmaf);
+    results.add(frame_metric("ssimulacra2", every(1, 59), 80.0F, {{40, 55.0F}, {15, 50.0F}}));
+    SegmentRules rules{{{"vmaf", '<', 85.0}, {"ssimulacra2", '<', 60.0}}, false, 6};
+    const auto segments = weak_segments(results, rules, fps, 59);
+    ASSERT_EQ(spans(segments), (Spans{{10, 19}}));
+    EXPECT_EQ(segments[0].condition_frames, (std::vector<long long>{10, 1}));
+    using Json = nlohmann::ordered_json;
+    const auto json = video_segments_json(result, segments, rules);
+    const auto& first = json.at("segments").at(0);
+    EXPECT_EQ(first.at("weak_by"), Json::array({"vmaf<85", "ssimulacra2<60"}));
+    EXPECT_EQ(first.at("condition_frames"), Json({{"vmaf<85", 10}, {"ssimulacra2<60", 1}}));
+    EXPECT_EQ(json.at("segment_count"), 1);
+    EXPECT_EQ(json.at("weak_frames"), 10);
+    EXPECT_DOUBLE_EQ(json.at("weak_seconds").get<double>(), 10 / fps);
+    EXPECT_DOUBLE_EQ(json.at("weak_percent").get<double>(), 100.0 * 10 / 60);
+    EXPECT_EQ(json.at("condition_counts"),
+              Json::array({{{"condition", "vmaf<85"}, {"holds", 10}, {"in_segments", 10}},
+                           {{"condition", "ssimulacra2<60"}, {"holds", 2}, {"in_segments", 1}}}));
     // Every condition required: no frame holds both but 15, a run of one.
     rules.all = true;
     const std::vector<WeakSegment> none = weak_segments(results, rules, fps, 59);
     EXPECT_TRUE(none.empty());
-    EXPECT_EQ(condition_counts(results, rules, 59, none)[0].in_segments, 0);
+    EXPECT_EQ(condition_counts(results, rules, 59, none).at(0).in_segments, 0);
     // A condition on a metric without scores holds nowhere.
     rules = SegmentRules{{{"vmaf", '<', 85.0}, {"cvvdp", '<', 9.0}}};
     const std::vector<WeakSegment> some = weak_segments(results, rules, fps, 59);
     ASSERT_EQ(some.size(), 1u);
     EXPECT_EQ(some[0].condition_frames, (std::vector<long long>{10, 0}));
-    EXPECT_EQ(condition_counts(results, rules, 59, some)[1].holds, 0);
+    EXPECT_EQ(condition_counts(results, rules, 59, some).at(1).holds, 0);
 }
 
 // The two exports, and the conditions they are read from.
@@ -313,23 +280,25 @@ TEST(WeakFrames, ExportsAndConditionsRead) {
 // at the frame, in the registry's order (empty, or null, where it has none).
 TEST(WeakFrames, WorstFramesExportEveryMetricsScore) {
     MetricResultSet results;
-    results.add(frame_metric("butteraugli", every(1, 19), 1.0F, {{15, 4.5F}}));
-    results.add(frame_metric("vmaf", every(1, 19), 95.0F, {{3, 60.0F}, {15, 40.0F}}));
-    const std::vector<WorstFrame> worst =
-        worst_frames(samples_of(frame_metric("vmaf", every(1, 19), 95.0F, {{3, 60.0F}, {15, 40.0F}})),
-                     MetricDirection::higher_is_better, 10);
+    // Butteraugli peaks at 9, so reusing VMAF's top frame in the report would be wrong.
+    results.add(frame_metric("butteraugli", every(1, 19), 1.0F, {{9, 5.0F}, {15, 4.5F}}));
+    const auto vmaf = frame_metric("vmaf", every(1, 19), 95.0F, {{3, 60.0F}, {15, 40.0F}});
+    results.add(vmaf);
+    const auto worst = worst_frames(samples_of(vmaf), MetricDirection::higher_is_better, 10);
     ASSERT_EQ(worst.size(), 2U);
     EXPECT_EQ(worst_frames_csv(results, worst),
               "rank,frame,time,vmaf,butteraugli\r\n"
               "1,15,1.5,40.0,4.5\r\n"
               "2,3,0.3,60.0,1.0\r\n");
-    // Led by the head every such file has (document_head); the rest as follows.
-    nlohmann::ordered_json json = worst_frames_json(results, "vmaf", worst, 10, {{0, 19}});
-    EXPECT_EQ(json.begin().key(), "app");
-    EXPECT_EQ(json["format"], "worst-frames-1");
-    for (const char* head : {"app", "version", "commit", "format"}) {
-        json.erase(head);
-    }
+    const auto check_header = [](nlohmann::ordered_json& document, const char* format) {
+        SCOPED_TRACE(format);
+        ASSERT_FALSE(document.empty());
+        EXPECT_EQ(document.begin().key(), "app");
+        EXPECT_EQ(document.at("format"), format);
+        for (const char* key : {"app", "version", "commit", "format"}) EXPECT_EQ(document.erase(key), 1U);
+    };
+    auto json = worst_frames_json(results, "vmaf", worst, 10, {{0, 19}});
+    check_header(json, "worst-frames-1");
     EXPECT_EQ(json.dump(),
               R"({"metric":"vmaf","dips":10,"ranges":[{"first_frame":0,"last_frame":19}],"worst_frames":[)"
               R"({"rank":1,"frame":15,"time":1.5,"scores":{"vmaf":40.0,"butteraugli":4.5}},)"
@@ -341,18 +310,13 @@ TEST(WeakFrames, WorstFramesExportEveryMetricsScore) {
     EXPECT_EQ(report_csv,
               "metric,rank,frame,time,vmaf,butteraugli\r\n"
               "vmaf,1,15,1.5,40.0,4.5\r\n"
-              "butteraugli,1,15,1.5,40.0,4.5\r\n");
-    // Led by the head too (worst-frames-report-1), the rest as follows.
-    EXPECT_EQ(report.begin().key(), "app");
-    EXPECT_EQ(report["format"], "worst-frames-report-1");
-    for (const char* head : {"app", "version", "commit", "format"}) {
-        report.erase(head);
-    }
+              "butteraugli,1,9,0.9,95.0,5.0\r\n");
+    check_header(report, "worst-frames-report-1");
     EXPECT_EQ(report.dump(),
               R"({"dips":1,"metrics":[{"metric":"vmaf","worst_frames":[)"
               R"({"rank":1,"frame":15,"time":1.5,"scores":{"vmaf":40.0,"butteraugli":4.5}}]},)"
               R"({"metric":"butteraugli","worst_frames":[)"
-              R"({"rank":1,"frame":15,"time":1.5,"scores":{"vmaf":40.0,"butteraugli":4.5}}]}]})");
+              R"({"rank":1,"frame":9,"time":0.9,"scores":{"vmaf":95.0,"butteraugli":5.0}}]}]})");
 }
 
 // The report of several videos: the rules once, then each video's segments

@@ -23,6 +23,13 @@ inline VideoInfo video(int width, int height, const std::filesystem::path& path 
     return info;
 }
 
+inline VideoInfo vvc_video(const std::filesystem::path& path, int width, int height) {
+    auto info = video(width, height, path);
+    info.codec_name = "vvc";
+    info.pix_fmt = "yuv420p10le";
+    return info;
+}
+
 // The frames a second of the scores and comparisons made here.
 inline constexpr double frames_per_second = 30.0;
 

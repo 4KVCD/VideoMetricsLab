@@ -2,6 +2,9 @@
 // a video's details follows.
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <array>
+
 #include "rows_model.h"
 
 namespace vml::app {
@@ -17,23 +20,18 @@ std::shared_ptr<RowData> row_of(const char* path) {
 
 TEST(RowsModel, AReorderMovesEveryRowOnceOrNothing) {
     RowsModel rows;
-    for (const char* path : {"a.mkv", "b.mkv", "c.mkv"}) {
-        rows.append(row_of(path));
+    const auto a = row_of("a.mkv"), b = row_of("b.mkv"), c = row_of("c.mkv");
+    for (const auto& row : {a, b, c}) rows.append(row);
+    for (const auto& order : std::vector<std::vector<int>>{{0, 1, 2}, {2, 2, 0}, {-1, 2, 0}, {1, 3, 0}, {1, 0}}) {
+        SCOPED_TRACE(::testing::PrintToString(order));
+        EXPECT_FALSE(rows.reorder(order));
+        EXPECT_TRUE(std::ranges::equal(rows, std::array{a, b, c}));
+        EXPECT_EQ(rows.index_of("c.mkv"), 2);
     }
-    const RowData* a = rows[0].get();
-    const RowData* c = rows[2].get();
-    EXPECT_FALSE(rows.reorder({0, 1, 2}));  // moves none
-    EXPECT_FALSE(rows.reorder({2, 2, 0}));  // not every row once
-    EXPECT_EQ(rows.index_of("c.mkv"), 2);
-    EXPECT_FALSE(rows.reorder({-1, 2, 0}));
-    EXPECT_FALSE(rows.reorder({1, 3, 0}));
-    EXPECT_FALSE(rows.reorder({1, 0}));     // not every row
-    EXPECT_EQ(rows[0].get(), a);
-    EXPECT_TRUE(rows.reorder({2, 0, 1}));  // row i takes order[i]'s place
-    EXPECT_EQ(rows[0].get(), c);
-    EXPECT_EQ(rows[1].get(), a);
+    ASSERT_TRUE(rows.reorder({2, 0, 1}));
+    EXPECT_TRUE(std::ranges::equal(rows, std::array{c, a, b}));
     EXPECT_EQ(rows.index_of("c.mkv"), 0);
-    EXPECT_EQ(rows.index_of(a), 1);
+    EXPECT_EQ(rows.index_of(a.get()), 1);
 }
 
 TEST(RowsModel, AGrainCompanionCanOutliveItsParent) {
@@ -46,16 +44,13 @@ TEST(RowsModel, AGrainCompanionCanOutliveItsParent) {
     EXPECT_TRUE(rows.grain_twins(parent->path).empty());
     rows.append(twin);
     rows.append(display);
-    ASSERT_EQ(rows.grain_twins(parent->path).size(), 2U);
-    EXPECT_EQ(rows.grain_twins(parent->path).front(), twin.get());
+    EXPECT_TRUE(std::ranges::equal(rows.grain_twins(parent->path), std::array{twin.get(), display.get()}));
     ASSERT_TRUE(rows.reorder({0, 2, 1}));
     rows.remove(0);
-    ASSERT_EQ(rows.grain_twins(parent->path).size(), 2U);
-    EXPECT_EQ(rows.grain_twins(parent->path).front(), display.get());
+    EXPECT_TRUE(std::ranges::equal(rows.grain_twins(parent->path), std::array{display.get(), twin.get()}));
     rows.append(parent);
     rows.remove(0);
-    ASSERT_EQ(rows.grain_twins(parent->path).size(), 1U);
-    EXPECT_EQ(rows.grain_twins(parent->path).front(), twin.get());
+    EXPECT_TRUE(std::ranges::equal(rows.grain_twins(parent->path), std::array{twin.get()}));
     rows.remove(0);
     EXPECT_TRUE(rows.grain_twins(parent->path).empty());
 }
@@ -120,7 +115,9 @@ TEST(RowsModel, ARateSampledForAFileReachesEveryCopyOfIt) {
     const RowsModel::RateTaken taken = rows.take_rate(estimate);
     EXPECT_TRUE(taken.reference);
     EXPECT_EQ(taken.rows, (std::vector<std::size_t>{1, 2}));
+    ASSERT_TRUE(rows.reference());
     EXPECT_EQ(rows.reference()->bit_rate, 1'500'000);
+    EXPECT_EQ(rows[1]->video_info->bit_rate, 1'500'000);
     EXPECT_EQ(rows[2]->video_info->bit_rate, 1'500'000);
     EXPECT_EQ(rows[0]->completed_run->result.source_info.bit_rate, 1'500'000);
     EXPECT_NE(rows[0]->video_info->bit_rate, 1'500'000);

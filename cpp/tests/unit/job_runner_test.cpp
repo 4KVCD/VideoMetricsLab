@@ -6,7 +6,6 @@
 
 #include <algorithm>
 #include <atomic>
-#include <chrono>
 #include <filesystem>
 #include <map>
 #include <mutex>
@@ -67,6 +66,18 @@ std::vector<int> frame_indices(int first, int end, int step = 1) {
 }
 
 MetricResultSet saved_scores(const Keys& keys) { return two_frames(keys).metric_results; }
+
+void expect_values(const ComparisonResult& result, const std::string& key, const std::vector<float>& expected) {
+    const auto* scores = result.metric_results.frame(key);
+    ASSERT_NE(scores, nullptr) << key;
+    EXPECT_EQ(scores->values, expected) << key;
+}
+
+void expect_frames(const ComparisonResult& result, const std::string& key, const std::vector<int>& expected) {
+    const auto* scores = result.metric_results.frame(key);
+    ASSERT_NE(scores, nullptr) << key;
+    EXPECT_EQ(scores->frame, expected) << key;
+}
 
 void cache(VmafJob& job, ComparisonResult result) {
     job.cached_metrics = result.metric_results;
@@ -182,11 +193,7 @@ TEST(JobRunner, SharedAndSeparateDecodesKeepFullRateXpsnr) {
         EXPECT_EQ(reported.updates.load(), shared ? 0 : 1);
         const auto& result = reported.finished.at(0);
         EXPECT_EQ(result.model, "version=vmaf_v0.6.1");
-        for (const auto& key : requested) {
-            const auto* scores = result.metric_results.frame(key);
-            ASSERT_NE(scores, nullptr) << key;
-            EXPECT_EQ(scores->frame, key == "xpsnr" ? every : sampled) << key;
-        }
+        for (const auto& key : requested) expect_frames(result, key, key == "xpsnr" ? every : sampled);
     }
 }
 
@@ -245,8 +252,7 @@ TEST(JobRunner, TaskFailuresPreserveOtherScoresAndReportTheRightVideoCause) {
 
     ASSERT_EQ(reported.partial.size(), 1u);
     const Reported::Partial& first = reported.partial.at(0);
-    EXPECT_TRUE(first.result.has_metric("psnr"));
-    EXPECT_FALSE(first.result.has_metric("vmaf"));
+    EXPECT_EQ(first.result.metric_results.keys(), (Keys{"psnr", "xpsnr"}));
     EXPECT_EQ(first.message, "VMAF v0.6.1 failed: Vulkan ran out of memory.");
     EXPECT_EQ(first.stderr_tail, "the end of its output");
     EXPECT_EQ(first.failures, (MetricFailures{{"vmaf", "Vulkan ran out of memory."}}));
@@ -767,47 +773,73 @@ VmafJob vmaf_and_vship(const Keys& keys = {"ssimulacra2", "butteraugli"}) {
     return with_direct(job_of({{TaskKind::gpu_vmaf, {"vmaf"}}}), TaskKind::vship_gpu, keys);
 }
 
-// In a combined task each pass reports its own scores, progress and failures as it finishes.
-TEST(JobRunner, VshipsPassesAreKeptAsTheyFinish) {
-    std::vector<Keys> first, last;
-    bool ended = false;
-    std::atomic<int> now = 100;
-    Reported reported([&](std::size_t, const VideoState& state) {
-        last.clear();
+// One task publishes SSIMULACRA2 before Butteraugli fails. Separate tasks publish both, then replace
+// Butteraugli's provisional frame with the full series.
+TEST(JobRunner, VshipKeepsCompletedScoresAndReplacesProvisionalOnes) {
+    const auto groups = [](const VideoState& state) {
+        std::vector<Keys> all;
         for (const auto& pass : state.passes) {
-            last.emplace_back();
-            for (const auto& metric : pass.metrics) last.back().push_back(metric.key);
-            if (pass.phase == PassPhase::ended && pass.frames > 0) {
-                // 24 frames in two seconds after the first reported progress.
-                EXPECT_EQ(pass.fps, 12.0);
-                ended = true;
-            }
+            auto& group = all.emplace_back();
+            for (const auto& metric : pass.metrics) group.push_back(metric.key);
         }
-        if (first.empty()) first = last;
-    });
-    reported.run({vmaf_and_vship()}, score_vmaf,
-        [&](const auto&, const Keys& keys, bool together, const DirectTaskHooks& hooks, const auto&) {
-            EXPECT_EQ(keys, (Keys{"ssimulacra2", "butteraugli"}));
-            EXPECT_TRUE(together);
-            hooks.on_pass(1, 2, {"ssimulacra2"});
-            hooks.on_progress(24, 96);
-            now += 2;
-            hooks.on_progress(48, 96);
-            hooks.on_pass_done(output_with({{"ssimulacra2", {0, 1}}}, 20));  // 28 of the frames were around its part
-            EXPECT_TRUE(reported.has_scores({"ssimulacra2"}));
-            hooks.on_pass(2, 2, {"butteraugli"});
-            DirectTaskOutput output = output_with({{"ssimulacra2", {0, 1}}}, 2);
-            output.failures = {{"butteraugli", "out of GPU memory"}};
-            return output;
-        }, true, CancelToken([&now] { return now.load(); }));
+        return all;
+    };
+    const Keys metrics{"ssimulacra2", "butteraugli"};
+    for (const bool together : {false, true}) {
+        SCOPED_TRACE(together ? "combined" : "split");
+        std::atomic<int> now = 100;
+        std::vector<Keys> asked;
+        std::vector<Keys> initial;
+        Reported reported([&](std::size_t, const VideoState& state) {
+            if (initial.empty()) initial = groups(state);
+            for (const auto& pass : state.passes) {
+                if (pass.phase == PassPhase::ended && pass.frames > 0) EXPECT_EQ(pass.fps, 12.0);
+            }
+        });
+        // Both tasks use the same serial GPU lane.
+        ComparisonResult latest;
+        reported.events.result_updated = [&](std::size_t, const ComparisonResult& result) { latest = result; };
+        reported.run({vmaf_and_vship()}, score_vmaf,
+            [&](const auto&, const Keys& keys, bool combined, const DirectTaskHooks& hooks, const auto&) {
+                EXPECT_EQ(combined, together);
+                asked.push_back(keys);
+                auto first = output_with({{"ssimulacra2", {0, 1}}}, 2);
+                if (!together) {
+                    if (keys == Keys{"ssimulacra2"}) return first;
+                    hooks.on_pass_done(output_with({{"butteraugli", {0}}}, 1));
+                    expect_frames(latest, "ssimulacra2", {0, 1});
+                    expect_frames(latest, "butteraugli", {0});
+                    return output_with({{"butteraugli", {0, 1}}}, 2);
+                }
+                EXPECT_EQ(initial, (std::vector<Keys>{{"vmaf"}, metrics}));
+                hooks.on_pass(1, 2, {"ssimulacra2"});
+                hooks.on_progress(24, 96);
+                now += 2;
+                hooks.on_progress(48, 96);
+                hooks.on_pass_done(output_with({{"ssimulacra2", {0, 1}}}, 20));
+                expect_frames(latest, "ssimulacra2", {0, 1});
+                const auto done = test::pass_with(reported.latest(), "ssimulacra2");
+                EXPECT_EQ(done.phase, PassPhase::ended);
+                EXPECT_EQ(done.fps, 12.0);  // 24 frames in two seconds, including frames outside the scored range.
+                hooks.on_pass(2, 2, {"butteraugli"});
+                first.failures = {{"butteraugli", "out of GPU memory"}};
+                return first;
+            }, together, CancelToken([&] { return now.load(); }));
 
-    EXPECT_TRUE(ended);
-    EXPECT_EQ(first, (std::vector<Keys>{{"vmaf"}, {"ssimulacra2", "butteraugli"}}));
-    EXPECT_EQ(last, (std::vector<Keys>{{"vmaf"}, {"ssimulacra2"}, {"butteraugli"}}));
-    const auto& partial = reported.partial.at(0);
-    EXPECT_EQ(partial.result.metric_results.keys(), (Keys{"vmaf", "ssimulacra2"}));
-    EXPECT_EQ(partial.message, "Butteraugli failed: out of GPU memory");
-    EXPECT_EQ(partial.failures, (MetricFailures{{"butteraugli", "out of GPU memory"}}));
+        if (together) {
+            EXPECT_EQ(asked, std::vector<Keys>{metrics});
+            EXPECT_EQ(groups(reported.latest()), (std::vector<Keys>{{"vmaf"}, {"ssimulacra2"}, {"butteraugli"}}));
+            const auto& partial = reported.partial.at(0);
+            EXPECT_EQ(partial.result.metric_results.keys(), (Keys{"vmaf", "ssimulacra2"}));
+            EXPECT_EQ(partial.message, "Butteraugli failed: out of GPU memory");
+            EXPECT_EQ(partial.failures, (MetricFailures{{"butteraugli", "out of GPU memory"}}));
+        } else {
+            EXPECT_EQ(asked, (std::vector<Keys>{{"ssimulacra2"}, {"butteraugli"}}));
+            const auto& result = reported.finished.at(0);
+            EXPECT_EQ(result.metric_results.keys(), (Keys{"vmaf", "ssimulacra2", "butteraugli"}));
+            expect_frames(result, "butteraugli", {0, 1});
+        }
+    }
 }
 
 TEST(JobRunner, AMetricFailedInAPassOfAFailedTaskKeepsThePassesReason) {
@@ -834,24 +866,6 @@ TEST(JobRunner, AMetricFailedInAPassOfAFailedTaskKeepsThePassesReason) {
                                     {"vmaf", {metric_calculated, ""}},
                                     {"ssimulacra2", {metric_failed, "Vship stopped."}},
                                     {"butteraugli", {metric_failed, "out of GPU memory"}}}));
-}
-TEST(JobRunner, VshipsMetricsAreTasksWhoseScoresAddUp) {
-    Reported reported;
-    std::vector<Keys> asked;
-    reported.run({vmaf_and_vship()}, score_vmaf,
-        [&](const auto&, const Keys& keys, bool together, const DirectTaskHooks& hooks, const auto&) {
-            EXPECT_FALSE(together);
-            asked.push_back(keys);
-            if (keys == Keys{"ssimulacra2"}) {
-                return output_with({{"ssimulacra2", {0, 1}}}, 2);
-            }
-            hooks.on_pass_done(output_with({{"butteraugli", {0}}}, 1));
-            EXPECT_TRUE(reported.has_scores({"ssimulacra2", "butteraugli"}));
-            return output_with({{"butteraugli", {0, 1}}}, 2);
-        });
-
-    EXPECT_EQ(asked, (std::vector<Keys>{{"ssimulacra2"}, {"butteraugli"}}));
-    EXPECT_EQ(reported.finished.at(0).metric_results.keys(), (Keys{"vmaf", "ssimulacra2", "butteraugli"}));
 }
 
 VmafJob job_with_vship_beside() {
@@ -1128,8 +1142,7 @@ TEST(JobRunner, DirectScoresUseTheJobsNamesAndGeometry) {
     EXPECT_EQ(result.fps, 25.0);  // the source's
     EXPECT_EQ(result.compared_frame_count, 9);
     EXPECT_EQ(result.source_crop, (CropBox{3840, 1608, 0, 276}));
-    ASSERT_NE(result.metric_results.frame("ssimulacra2"), nullptr);
-    EXPECT_EQ(result.metric_results.frame("ssimulacra2")->frame, (std::vector<int>{0, 3, 6}));
+    expect_frames(result, "ssimulacra2", {0, 3, 6});
     EXPECT_EQ(reported.finished.at(1).distorted, *display.result_distorted_path);
     EXPECT_TRUE(reported.finished.at(1).resample_target);
 }
@@ -1336,13 +1349,9 @@ TEST(JobRunner, OnlyChangedCropsReopenACachedJob) {
     EXPECT_EQ(attempts, 1);
     EXPECT_TRUE(saw_cached.load());
     ASSERT_EQ(reported.finished.size(), 2u);
-    const auto* recalculated = reported.finished.at(1).metric_results.frame("psnr");
-    ASSERT_NE(recalculated, nullptr);
-    EXPECT_EQ(recalculated->values, (std::vector<float>{0, 1, 2}));
-    const auto& cached = reported.finished.at(0).metric_results;
-    EXPECT_EQ(cached.keys(), Keys{"psnr"});
-    ASSERT_NE(cached.frame("psnr"), nullptr);
-    EXPECT_EQ(cached.frame("psnr")->values, (std::vector<float>{0, 1}));
+    EXPECT_EQ(reported.finished.at(0).metric_results.keys(), Keys{"psnr"});
+    expect_values(reported.finished.at(0), "psnr", {0, 1});
+    expect_values(reported.finished.at(1), "psnr", {0, 1, 2});
     EXPECT_TRUE(reported.facts.at(0).passes.empty());
     EXPECT_EQ(reported.facts.at(1).passes.size(), 1u);
 }
@@ -1387,13 +1396,8 @@ TEST(JobRunner, YuvScoresUseExactSavedLumaAndRequireBothChromaPlanes) {
         return result;
     });
 
-    const auto expect_scores = [&](std::size_t video, const char* key, const std::vector<float>& expected) {
-        const auto* series = reported.finished.at(video).metric_results.frame(key);
-        ASSERT_NE(series, nullptr) << key;
-        EXPECT_EQ(series->values, expected) << key;
-    };
-    expect_scores(0, "vmaf_yuv", {72.5F, 82.5F});
-    expect_scores(0, "vmaf_yuv_y", {80, 90});
+    expect_values(reported.finished.at(0), "vmaf_yuv", {72.5F, 82.5F});
+    expect_values(reported.finished.at(0), "vmaf_yuv_y", {80, 90});
     EXPECT_EQ(reported.finished.at(0).metric_results.keys(),
               (Keys{"vmaf", "psnr", "vmaf_yuv_u", "vmaf_yuv_v", "vmaf_yuv", "vmaf_yuv_y"}));
     const auto& partial = reported.partial.at(1);
@@ -1402,9 +1406,10 @@ TEST(JobRunner, YuvScoresUseExactSavedLumaAndRequireBothChromaPlanes) {
     EXPECT_EQ(partial.failures, (MetricFailures{{"vmaf_yuv", "its chroma is too small"}}));
     EXPECT_EQ(partial.message, "VMAF YUV (6:1:1) failed: its chroma is too small");
     // (6Y + U + V)/8 rounded to six decimals. Rounding the planes first changes the first float.
-    expect_scores(2, "psnr_yuv", {38.248843F, 39.5F});
-    expect_scores(2, "psnr_yuv_y", psnr.values);
-    expect_scores(2, "ssim_yuv", {0.9F, 0.95F});
+    const auto& combined = reported.finished.at(2);
+    expect_values(combined, "psnr_yuv", {38.248843F, 39.5F});
+    expect_values(combined, "psnr_yuv_y", psnr.values);
+    expect_values(combined, "ssim_yuv", {0.9F, 0.95F});
 
     MetricResultSet kept;
     keep_exact_lumas(kept, saved.metric_results, {"psnr_yuv", "ssim_yuv"});
@@ -1548,10 +1553,9 @@ TEST(JobRunner, OnlyFastCpuMetricsJoinGpuVmaf) {
 
 // Heavy tasks cannot overlap across queues. The light PSNR task can run while CPU-bound VMAF is active.
 TEST(JobRunner, AVideosHeavyTasksRunOneAtATime) {
-    std::vector<MetricTask> tasks{
-        {TaskKind::gpu_vmaf, {"vmaf"}}, {TaskKind::ffmpeg, {"cambi"}}, {TaskKind::ffmpeg, {"psnr"}}};
-    tasks[0].heavy_cpu = true;
-    tasks[1].heavy_cpu = true;
+    const Tasks tasks{{.kind = TaskKind::gpu_vmaf, .metric_keys = {"vmaf"}, .heavy_cpu = true},
+                      {.kind = TaskKind::ffmpeg, .metric_keys = {"cambi"}, .heavy_cpu = true},
+                      {TaskKind::ffmpeg, {"psnr"}}};
     Meeting heavy_and_light;
     std::atomic<int> heavy_running = 0;
     std::atomic<int> runs = 0;
@@ -1626,26 +1630,17 @@ TEST(JobRunner, PartialRunsBackfillOnlyTheRequestedMissingScoresAndModels) {
     EXPECT_EQ(with_neg.model_hdr, "hdr_vmaf_3d0h");
     EXPECT_EQ(with_neg.model_choice_hdr, neg.cached_result->model_choice_hdr);
     EXPECT_FALSE(with_neg.has_metric("ssim"));
-    for (const auto& key : neg.metric_keys) {
-        ASSERT_TRUE(with_neg.metric_results.frame(key)) << key;
-        EXPECT_EQ(with_neg.metric_results.frame(key)->values, (std::vector<float>{0.0F, 1.0F})) << key;
-    }
+    for (const auto& key : neg.metric_keys) expect_values(with_neg, key, {0, 1});
     const ComparisonResult& with_xpsnr = reported.finished.at(1);
-    ASSERT_TRUE(with_xpsnr.metric_results.frame("xpsnr"));
-    EXPECT_EQ(with_xpsnr.metric_results.frame("xpsnr")->frame, (std::vector<int>{0, 1, 2, 3, 4}));
-    ASSERT_NE(with_xpsnr.metric_results.frame("psnr"), nullptr);
-    EXPECT_EQ(with_xpsnr.metric_results.frame("psnr")->frame, (std::vector<int>{0, 2, 4}));
+    expect_frames(with_xpsnr, "xpsnr", {0, 1, 2, 3, 4});
+    expect_frames(with_xpsnr, "psnr", {0, 2, 4});
 
     for (const std::size_t index : {2u, 3u}) {
         SCOPED_TRACE(index);
         const auto& result = reported.finished.at(index);
-        for (const auto& key : kept.metric_keys) {
-            EXPECT_TRUE(result.has_metric(key)) << key;
-        }
+        for (const auto& key : kept.metric_keys) EXPECT_TRUE(result.has_metric(key)) << key;
         EXPECT_EQ(result.model, index == 2 ? "version=vmaf_4k_v0.6.1" : "version=vmaf_v0.6.1");
-        ASSERT_NE(result.metric_results.frame("vmaf"), nullptr);
-        const std::vector<float> expected = index == 2 ? std::vector<float>{0, 1} : std::vector<float>{80, 90};
-        EXPECT_EQ(result.metric_results.frame("vmaf")->values, expected);
+        expect_values(result, "vmaf", index == 2 ? std::vector<float>{0, 1} : std::vector<float>{80, 90});
     }
 }
 
@@ -1694,14 +1689,11 @@ TEST(JobRunner, CpuMetricsTheGpuMayTakeAreNamedSo) {
 // A standby CPU fallback task (e.g. structural metrics dropped from a GPU pass) must
 // still run when every initially-active task belongs to the GPU pool.
 TEST(JobRunner, StandbyCpuFallbackRunsWhenOnlyGpuTaskStarts) {
-    VmafJob job = job_of({MetricTask{TaskKind::gpu_vmaf, {"vmaf"}}});
-    job.metric_keys.push_back("3ssim");
-    job.tasks[0].metric_keys.push_back("3ssim");
-    job.tasks[0].structural_beside = {"3ssim"};
-    job.tasks[0].hosts_side_scorers = true;
-    MetricTask fallback{TaskKind::direct_builtin, {}};
-    fallback.stands_by_for = {"3ssim"};
-    job.tasks.push_back(fallback);
+    auto job = job_of({{.kind = TaskKind::gpu_vmaf, .metric_keys = {"vmaf"},
+                        .structural_beside = {"3ssim"}, .hosts_side_scorers = true},
+                       {.kind = TaskKind::direct_builtin, .metric_keys = {}, .stands_by_for = {"3ssim"}}});
+    job.metric_keys.push_back("3ssim");  // A side scorer has no FFmpeg switch.
+    job.tasks[0].metric_keys = job.metric_keys;
     std::vector<Keys> perceptual_asked;
     Reported reported;
     // VMAF alone leaves the standby task responsible for 3-SSIM.
@@ -1717,30 +1709,23 @@ TEST(JobRunner, StandbyCpuFallbackRunsWhenOnlyGpuTaskStarts) {
 }
 
 TEST(JobStandby, DropsLargestVramStandbyAndPromotesReadyTasks) {
-    MetricTask host{TaskKind::gpu_vmaf, {"vmaf", "ssimulacra2", "3ssim"}};
-    host.hosts_side_scorers = true;
-    host.vship_beside = {"ssimulacra2"};
-    host.structural_beside = {"3ssim"};
-    host.gpu_cost = {.weight = 100, .memory_mb = 3000};
-
-    MetricTask small_standby{TaskKind::direct_builtin, {}};
-    small_standby.stands_by_for = {"3ssim"};
-    small_standby.memory_beside_mb = 120;
-
-    MetricTask big_standby{TaskKind::vship_gpu, {}};
-    big_standby.stands_by_for = {"ssimulacra2"};
-    big_standby.memory_beside_mb = 1400;
-
-    std::vector<MetricTask> plan{host, small_standby, big_standby};
+    Tasks plan{
+        {.kind = TaskKind::gpu_vmaf, .metric_keys = {"vmaf", "ssimulacra2", "3ssim"},
+         .vship_beside = {"ssimulacra2"}, .structural_beside = {"3ssim"}, .hosts_side_scorers = true,
+         .gpu_cost = {.weight = 100, .memory_mb = 3000}},
+        {.kind = TaskKind::direct_builtin, .metric_keys = {}, .stands_by_for = {"3ssim"}, .memory_beside_mb = 120},
+        {.kind = TaskKind::vship_gpu, .metric_keys = {}, .stands_by_for = {"ssimulacra2"}, .memory_beside_mb = 1400},
+    };
     ASSERT_EQ(job_parts::next_standby_to_drop(plan, 0, 2000), std::optional<std::size_t>{2});
     job_parts::transfer_keys_to_standby(plan, 0, 2, plan[2].stands_by_for);
     EXPECT_EQ(plan[0].gpu_cost.memory_mb, 1600);
     EXPECT_EQ(plan[0].metric_keys, (Keys{"vmaf", "3ssim"}));
     EXPECT_TRUE(plan[0].vship_beside.empty());
+    EXPECT_EQ(plan[0].structural_beside, Keys{"3ssim"});
+    EXPECT_EQ(plan[2].metric_keys, Keys{"ssimulacra2"});
     EXPECT_EQ(job_parts::next_standby_to_drop(plan, 0, 2000), std::nullopt);
 
-    const std::vector<std::size_t> promoted = job_parts::promote_ready_standby(plan);
-    EXPECT_EQ(promoted, (std::vector<std::size_t>{2}));
+    EXPECT_EQ(job_parts::promote_ready_standby(plan), std::vector<std::size_t>{2});
     EXPECT_FALSE(plan[2].stands_by());
     EXPECT_TRUE(plan[1].stands_by());
 }

@@ -1568,22 +1568,38 @@ TEST(MetricCache, RecoverDamagedIndexHeader) { check_index_damage(0); }
 
 #ifdef _WIN32
 TEST(MetricCache, RebuildRetriesLockedFiles) {
-    const Cache scores;
-    const auto dir = scores.seed().first;
+    Cache scores;
+    const auto healthy = scores.save("test.mp4", "good.mp4", "healthy");
+    // The locked folders need only their real context and identity files.
+    scores.request.metrics.clear();
+    const auto context = scores.save("test.mp4", "a.mp4", "context");
+    const auto identity = scores.save("test.mp4", "b.mp4", "identity");
+    ASSERT_EQ(scores.index().size(), 3U);
     {
-        const HeldFile held(dir / "context.json");
-        ASSERT_TRUE(held.open());
+        const HeldFile held_context(context / "context.json");
+        const HeldFile held_identity(identity / "identity.json");
+        ASSERT_TRUE(held_context.open());
+        ASSERT_TRUE(held_identity.open());
         EXPECT_EQ(saved_index::rebuild(scores.cache), 1);
+        // Read the surviving row without triggering another scan.
+        const string name = platform::path_text(healthy.filename());
+        const auto kept = saved_index::records(scores.cache, {name}, {});
+        ASSERT_TRUE(kept);
+        ASSERT_EQ(kept->size(), 1U);
+        EXPECT_EQ(kept->front().name, name);
     }
-    EXPECT_EQ(scores.list().size(), 2U);
-    {
-        const HeldFile held(dir / "identity.json");
-        ASSERT_TRUE(held.open());
-        saved_index::rebuild(scores.cache);
-    }
-    const auto indexed = scores.index();
-    ASSERT_EQ(indexed.size(), 2U);
-    for (const auto& row : indexed) EXPECT_FALSE(row.source_identity.empty()) << row.label;
+    const auto recovered = scores.index();
+    EXPECT_EQ(recovered.size(), 3U);
+    const auto check = [&](const fs::path& folder, const string& label, const string& reference) {
+        SCOPED_TRACE(label);
+        const auto row = std::ranges::find(recovered, platform::path_text(folder.filename()), &IndexedComparison::name);
+        ASSERT_NE(row, recovered.end());
+        EXPECT_EQ(row->label, label);
+        EXPECT_EQ(row->source_identity, file_identity(scores.folder / reference));
+    };
+    check(healthy, "healthy", "good.mp4");
+    check(context, "context", "a.mp4");
+    check(identity, "identity", "b.mp4");
 }
 
 TEST(MetricCache, ChangeRetriesLockedContext) {
@@ -1815,12 +1831,14 @@ optional<string> read_fixture_stream(const fs::path& file, int packets, const Ca
     return packets > 0 ? stream.substr(0, stream.find('/')) : stream;
 }
 
+enum class Remux { hit, miss, deferred, cancelled };
+
 struct Streams : StreamPair {
     explicit Streams(const Strings& keys = {"vmaf"}) : StreamPair(keys) {
         folder.write("s.mkv", "R/ref|mkv");
         folder.write("t.mkv", "A/a|mkv");
         set_stream_fingerprinter([this](const fs::path& file, int packets, const CancelToken& cancel) {
-            (packets ? heads : wholes).push_back(platform::path_text(file.filename()));
+            reads.push_back((packets ? "prefix " : "whole ") + platform::path_text(file.filename()));
             return read_fixture_stream(file, packets, cancel);
         });
     }
@@ -1828,12 +1846,35 @@ struct Streams : StreamPair {
     // Two references can show the same sampled pictures and differ later in the stream.
     void sample_pictures() {
         set_video_fingerprinter([this](const fs::path& file, const CancelToken& cancel) {
-            pictures.push_back(platform::path_text(file.filename()));
+            reads.push_back("pictures " + platform::path_text(file.filename()));
             return read_fixture_stream(file, 1, cancel);
         });
     }
 
-    Strings heads, wholes, pictures;
+    // A miss alone doesn't tell us whether we rejected a file before reading its whole stream.
+    auto expect(const string& test, const string& ref, Remux answer, const Strings& work = {}) {
+        SCOPED_TRACE(ref + " / " + test + " expecting " + testing::PrintToString(work));
+        reads.clear();
+        announced.clear();
+        StreamReads access{.whole = answer != Remux::deferred};
+        access.announce = [&](const auto& file) { announced.push_back(file); };
+        if (answer == Remux::cancelled) access.cancel.cancel();
+        auto found = load(test, ref, &access);
+        EXPECT_EQ(found.has_value(), answer == Remux::hit);
+        EXPECT_EQ(access.whole_wanted, answer == Remux::deferred);
+        EXPECT_EQ(reads, work);
+        if (answer == Remux::cancelled) EXPECT_TRUE(announced.empty());
+        if (found) {
+            EXPECT_EQ(found->first.source, folder / ref);
+            EXPECT_EQ(found->first.distorted, folder / test);
+            EXPECT_EQ(found->first.source_info.path, folder / ref);
+            EXPECT_EQ(found->first.distorted_info.path, folder / test);
+        }
+        return found;
+    }
+
+    Paths announced;
+    Strings reads;
     test::FingerprintersOff reset;
 };
 
@@ -1842,41 +1883,30 @@ TEST(MetricCache, RemuxedReferenceRequiresMatchingPicturesStreamAndTest) {
     scores.sample_pictures();
     const auto& folder = scores.folder;
     const auto saved = scores.put_pair();
-    folder.write("remux.mp4", "R/ref|mp4");
-    EXPECT_FALSE(scores.with_stream("t.mkv", "remux.mp4"));
-    EXPECT_EQ(scores.pictures, Strings{"s.mkv"});
+    EXPECT_EQ(scores.reads, Strings{"pictures s.mkv"});
+    const auto remux = folder.write("remux.mp4", "R/ref|mp4");
+    scores.expect("t.mkv", "remux.mp4", Remux::miss);
     ASSERT_TRUE(scores.record());
-    scores.wholes.clear();
-    scores.pictures.clear();
 
-    // The recorded test stream already rules it out as a remux of the reference.
-    EXPECT_FALSE(scores.with_stream("t.mkv", "t.mkv"));
+    // Reject a known wrong stream or a different test before decoding any pictures.
+    scores.expect("t.mkv", "t.mkv", Remux::miss);
     folder.write("new.mkv", "B/b|new");
-    EXPECT_FALSE(scores.with_stream("new.mkv", "remux.mp4"));
-    EXPECT_TRUE(scores.pictures.empty());
+    scores.expect("new.mkv", "remux.mp4", Remux::miss);
     folder.write("other.mp4", "X/ref|mp4");
-    EXPECT_FALSE(scores.with_stream("t.mkv", "other.mp4"));
-    EXPECT_EQ(scores.pictures, Strings{"other.mp4"});
-    EXPECT_TRUE(scores.wholes.empty());
-
-    StreamReads preview;
-    EXPECT_FALSE(scores.load("t.mkv", "remux.mp4", &preview));
-    EXPECT_TRUE(preview.whole_wanted);
-    EXPECT_TRUE(scores.wholes.empty());
-    ASSERT_TRUE(scores.with_stream("t.mkv", "remux.mp4"));
+    scores.expect("t.mkv", "other.mp4", Remux::miss, {"pictures other.mp4"});
+    scores.expect("t.mkv", "remux.mp4", Remux::deferred, {"pictures remux.mp4"});
+    scores.expect("t.mkv", "remux.mp4", Remux::hit, {"whole remux.mp4"});
     folder.write("edited.mp4", "R/different|mp4");
-    EXPECT_FALSE(scores.with_stream("t.mkv", "edited.mp4"));
-    EXPECT_EQ(scores.wholes, (Strings{"remux.mp4", "edited.mp4"}));
+    scores.expect("t.mkv", "edited.mp4", Remux::miss, {"pictures edited.mp4", "whole edited.mp4"});
     scores.confirm("t.mkv", "remux.mp4");
-    EXPECT_EQ(identity_of(saved)["source"]["confirmed"], json::array({file_identity(folder / "remux.mp4")}));
+    EXPECT_EQ(identity_of(saved)["source"]["confirmed"], json::array({file_identity(remux)}));
 
     // A malformed primary path still permits recording a newly verified remux.
     const auto moved = folder.write("moved.mp4", "R/ref|other");
-    ASSERT_TRUE(scores.with_stream("t.mkv", "moved.mp4"));
+    scores.expect("t.mkv", "moved.mp4", Remux::hit, {"pictures moved.mp4", "whole moved.mp4"});
     test::edit_json(saved / "identity.json", [](json& data) { data["source"]["path"] = 5; });
     scores.confirm("t.mkv", "moved.mp4");
-    EXPECT_EQ(identity_of(saved)["source"]["confirmed"],
-              json::array({file_identity(folder / "remux.mp4"), file_identity(moved)}));
+    EXPECT_EQ(identity_of(saved)["source"]["confirmed"], json::array({file_identity(remux), file_identity(moved)}));
 }
 
 TEST(MetricCache, RawRemuxDefersTheWholeReadAndLoadsBothKindsOfScoreOnce) {
@@ -1884,8 +1914,7 @@ TEST(MetricCache, RawRemuxDefersTheWholeReadAndLoadsBothKindsOfScoreOnce) {
     auto& recipe = scores.request.recipe;
     recipe.test_rate = 24000.0 / 1001.0;
     const auto saved = scores.put_pair();
-    EXPECT_TRUE(scores.heads.empty());
-    EXPECT_TRUE(scores.wholes.empty());
+    EXPECT_TRUE(scores.reads.empty());
     EXPECT_FALSE(identity_of(saved)["distorted"].contains("stream"));
     ASSERT_TRUE(scores.wanted());
     const auto stamp = fs::last_write_time(saved / "identity.json");
@@ -1894,8 +1923,7 @@ TEST(MetricCache, RawRemuxDefersTheWholeReadAndLoadsBothKindsOfScoreOnce) {
     EXPECT_FALSE(scores.wanted());
     EXPECT_FALSE(scores.record());
     EXPECT_FALSE(scores.wanted("never saved.mkv"));
-    EXPECT_EQ(scores.heads, Strings{"t.mkv"});
-    EXPECT_EQ(scores.wholes, (Strings{"t.mkv", "s.mkv"}));
+    EXPECT_EQ(scores.reads, (Strings{"prefix t.mkv", "whole t.mkv", "whole s.mkv"}));
     const auto identity = identity_of(saved);
     EXPECT_EQ(identity["distorted"]["rate"], "23.98");
     EXPECT_EQ(identity["distorted"]["stream_head"], "A");
@@ -1903,66 +1931,51 @@ TEST(MetricCache, RawRemuxDefersTheWholeReadAndLoadsBothKindsOfScoreOnce) {
     EXPECT_EQ(identity["source"]["stream"], "R/ref");
     EXPECT_EQ(identity["source"]["stream_format"], stream_fingerprint_format);
 
-    const auto raw = scores.folder.write("t.265", "A/a|raw");
+    scores.folder.write("t.265", "A/a|raw");
     EXPECT_FALSE(recipe.identity().contains("test_rate"));
     recipe.test_raw = true;
     EXPECT_DOUBLE_EQ(recipe.identity()["test_rate"].get<double>(), 23.976);
-    scores.heads.clear();
-    scores.wholes.clear();
-    StreamReads stopped{.whole = true, .announce = [](const auto&) { ADD_FAILURE() << "cancelled read"; }};
-    stopped.cancel.cancel();
-    EXPECT_FALSE(scores.load("t.265", "s.mkv", &stopped));
-    EXPECT_FALSE(stopped.whole_wanted);
-    EXPECT_TRUE(scores.heads.empty());
-    StreamReads preview;
-    EXPECT_FALSE(scores.load("t.265", "s.mkv", &preview));
-    EXPECT_TRUE(preview.whole_wanted);
+    scores.expect("t.265", "s.mkv", Remux::cancelled);
+    scores.expect("t.265", "s.mkv", Remux::deferred, {"prefix t.265"});
     EXPECT_NE(scores.directory("t.265", "s.mkv"), saved);
-    // With a cached prefix, cancellation must still stop the full read.
-    EXPECT_FALSE(scores.load("t.265", "s.mkv", &stopped));
-    EXPECT_FALSE(stopped.whole_wanted);
-    EXPECT_TRUE(scores.wholes.empty());
-
-    Paths announced;
-    StreamReads whole{.whole = true, .announce = [&](const auto& file) { announced.push_back(file); }};
-    const auto found = scores.load("t.265", "s.mkv", &whole);
+    EXPECT_EQ(scores.reads, Strings{"prefix t.265"});
+    {
+        SCOPED_TRACE("cancelled with prefix in cache");
+        scores.expect("t.265", "s.mkv", Remux::cancelled);
+    }
+    const auto found = scores.expect("t.265", "s.mkv", Remux::hit, {"whole t.265"});
     ASSERT_TRUE(found);
-    EXPECT_EQ(found->first.distorted, raw);
     const auto& metrics = found->first.metric_results;
     EXPECT_EQ(frame_of(metrics, "vmaf").values, scores.frame("vmaf").values);
     EXPECT_EQ(sequence_of(metrics).score, sequence_of(scores.result.metric_results).score);
-    EXPECT_EQ(announced, Paths{raw});
     EXPECT_EQ(scores.directory("t.265", "s.mkv"), saved);
-    EXPECT_EQ(scores.wholes, Strings{"t.265"});
-    EXPECT_EQ(scores.heads, Strings{"t.265"});
+    EXPECT_EQ(scores.reads, Strings{"whole t.265"});
+    EXPECT_EQ(scores.announced, Paths{scores.folder / "t.265"});
 }
 
 TEST(MetricCache, RejectWrongRateBeforePacketsAndWrongPrefixOrReferenceBeforeFullStream) {
     Streams scores;
-    scores.request.recipe.test_rate = 24;
+    auto& recipe = scores.request.recipe;
+    recipe.test_rate = 24;
     scores.put_pair();
     ASSERT_TRUE(scores.record());
-    scores.heads.clear();
-    scores.wholes.clear();
     scores.folder.write("t.265", "A/a|raw");
-    scores.request.recipe.test_raw = true;
-    scores.request.recipe.test_rate = 25;
-    EXPECT_FALSE(scores.with_stream("t.265"));
-    EXPECT_TRUE(scores.heads.empty());
-    scores.request.recipe.test_raw = false;
-    scores.request.recipe.test_rate = 24;
+    recipe.test_raw = true;
+    recipe.test_rate = 25;
+    scores.expect("t.265", "s.mkv", Remux::miss);
+    recipe.test_rate = 24.003;  // Matches 24.00 at the saved precision.
+    scores.expect("t.265", "s.mkv", Remux::hit, {"prefix t.265", "whole t.265"});
+
+    recipe.test_raw = false;
+    recipe.test_rate = 24;
     scores.folder.write("other.mkv", "B/b|mkv");
     scores.folder.write("other ref.mkv", "X/x|mkv");
     scores.folder.write("t.mp4", "A/a|mp4");
-    EXPECT_FALSE(scores.with_stream("other.mkv"));
-    EXPECT_FALSE(scores.with_stream("t.mp4", "other ref.mkv"));
-    EXPECT_EQ(scores.heads, (Strings{"other.mkv", "t.mp4"}));
-    EXPECT_TRUE(scores.wholes.empty());
-
     scores.folder.write("zoned.mkv", "A/b|mkv");
-    EXPECT_FALSE(scores.with_stream("zoned.mkv"));
-    EXPECT_TRUE(scores.with_stream("t.mp4"));
-    EXPECT_EQ(scores.wholes, (Strings{"zoned.mkv", "t.mp4"}));
+    scores.expect("other.mkv", "s.mkv", Remux::miss, {"prefix other.mkv"});
+    scores.expect("t.mp4", "other ref.mkv", Remux::miss, {"prefix t.mp4"});
+    scores.expect("zoned.mkv", "s.mkv", Remux::miss, {"prefix zoned.mkv", "whole zoned.mkv"});
+    scores.expect("t.mp4", "s.mkv", Remux::hit, {"whole t.mp4"});
 }
 
 TEST(MetricCache, MissingOrObsoleteStreamIdentityRequiresRecordingBeforeRemuxLookup) {
@@ -1976,17 +1989,18 @@ TEST(MetricCache, MissingOrObsoleteStreamIdentityRequiresRecordingBeforeRemuxLoo
     EXPECT_FALSE(scores.wanted());
     scores.confirm("t.mkv");
     EXPECT_TRUE(scores.wanted());
-    EXPECT_FALSE(scores.with_stream("t.mp4"));
+    scores.expect("t.mp4", "s.mkv", Remux::miss);
     ASSERT_TRUE(scores.record());
     EXPECT_EQ(identity_of(saved)["distorted"]["stream_format"], stream_fingerprint_format);
-    EXPECT_TRUE(scores.with_stream("t.mp4"));
+    scores.expect("t.mp4", "s.mkv", Remux::hit, {"prefix t.mp4", "whole t.mp4"});
 
     test::edit_json(saved / "identity.json", [](json& identity) { identity["distorted"].erase("stream_format"); });
     change_time(saved, 2s);
-    EXPECT_FALSE(scores.with_stream("t.mp4"));
+    SCOPED_TRACE("obsolete stream format");
+    scores.expect("t.mp4", "s.mkv", Remux::miss);
     EXPECT_TRUE(scores.wanted());
     ASSERT_TRUE(scores.record());
-    EXPECT_TRUE(scores.with_stream("t.mp4"));
+    scores.expect("t.mp4", "s.mkv", Remux::hit);
     set_stream_fingerprinter(nullptr);
     EXPECT_FALSE(scores.with_stream("t.mp4"));
     scores.save("new.mkv", "s.mkv");
@@ -2001,15 +2015,12 @@ TEST(MetricCache, ChangedTimeRequiresWholeStreamAndOnlyVerifiedCopiesAreRemember
     EXPECT_FALSE(scores.load("test copy.mkv", "s.mkv"));
     EXPECT_FALSE(scores.load("t.mkv", "ref copy.mkv"));
     ASSERT_TRUE(scores.record());
-    StreamReads preview;
-    EXPECT_FALSE(scores.load("test copy.mkv", "s.mkv", &preview));
-    EXPECT_TRUE(preview.whole_wanted);
-    EXPECT_TRUE(scores.with_stream("test copy.mkv"));
-    EXPECT_TRUE(scores.with_stream("t.mkv", "ref copy.mkv"));
+    scores.expect("test copy.mkv", "s.mkv", Remux::deferred, {"prefix test copy.mkv"});
+    scores.expect("test copy.mkv", "s.mkv", Remux::hit, {"whole test copy.mkv"});
+    scores.expect("t.mkv", "ref copy.mkv", Remux::hit, {"whole ref copy.mkv"});
 
     // Simulate an edit outside the sampled bytes: same sampled hash, different full stream.
-    scores.copy("t.mkv", "edited.mkv", 1h);
-    scores.copy("t.mkv", "prefix.mkv", 1h);
+    for (const char* name : {"edited.mkv", "prefix.mkv"}) scores.copy("t.mkv", name, 1h);
     set_stream_fingerprinter([](const auto& file, int packets, const CancelToken&) -> optional<string> {
         if (file.filename() == "prefix.mkv") {
             EXPECT_GT(packets, 0);  // a mismatched prefix already rules out the copy
@@ -2148,12 +2159,8 @@ TEST(MetricCache, IndexedAndScannedLookupsDistinguishRemuxesAndRenamedPairs) {
     for (auto name : {"s.mkv", "t.mkv"}) scores.copy(name, string("moved/") + name);
     scores.copy("t.mkv", "renamed.mkv");
     scores.copy("s2.mkv", "copy.mkv");
-    const auto copied = scores.with_stream("renamed.mkv", "copy.mkv");
-    ASSERT_TRUE(copied);
-    EXPECT_EQ(copied->first.source, scores.folder / "copy.mkv");
-    EXPECT_EQ(copied->first.distorted, scores.folder / "renamed.mkv");
-    EXPECT_EQ(copied->first.source_info.path, copied->first.source);
-    EXPECT_EQ(copied->first.distorted_info.path, copied->first.distorted);
+    scores.expect("renamed.mkv", "copy.mkv", Remux::hit,
+                  {"whole copy.mkv", "prefix renamed.mkv", "whole renamed.mkv"});
     scores.folder.write("remux.mp4", "R/ref|mp4");
     scores.folder.write("other.mp4", "X/ref|mp4");
     check_lookups(scores, {{"s.mkv", "renamed.mkv", first},
@@ -2279,8 +2286,7 @@ TEST(MetricCache, ReuseRecordedPicturesAndStreamAcrossSavesAndComparisons) {
     const auto source = identity_of(second).at("source");
     EXPECT_EQ(source.at("stream"), "recorded stream");
     EXPECT_EQ(source.at("video"), "recorded pictures");
-    EXPECT_TRUE(scores.pictures.empty());
-    EXPECT_EQ(scores.wholes, Strings{"next.mkv"});
+    EXPECT_EQ(scores.reads, (Strings{"prefix next.mkv", "whole next.mkv"}));
 
     // A reference confirmed by another process may also supply its whole stream.
     test::edit_json(first / "identity.json", [&](json& data) {
@@ -2289,11 +2295,11 @@ TEST(MetricCache, ReuseRecordedPicturesAndStreamAcrossSavesAndComparisons) {
     cache_parts::recorded_changed(first);
     const auto other = scores.save("u.mkv", "moved.mp4");
     EXPECT_EQ(identity_of(other)["source"]["stream"], "recorded stream");
-    EXPECT_EQ(scores.wholes, Strings{"next.mkv"});
-    scores.pictures.clear();
+    EXPECT_EQ(scores.reads, (Strings{"prefix next.mkv", "whole next.mkv", "pictures moved.mp4"}));
+    scores.reads.clear();
     touch(scores.folder / "s.mkv", "X/new reference|mkv");
     const auto changed = scores.put_pair();
-    EXPECT_EQ(scores.pictures, Strings{"s.mkv"});
+    EXPECT_EQ(scores.reads, Strings{"pictures s.mkv"});
     const auto replaced = identity_of(changed).at("source");
     EXPECT_EQ(replaced.at("video"), "X");
     EXPECT_FALSE(replaced.contains("stream"));
@@ -2433,7 +2439,9 @@ TEST(MetricCache, RawPicturesRecordAnEmptyStreamButFailuresAndMissingReferencesS
     EXPECT_FALSE(identity_of(broken)["source"].contains("stream"));
     EXPECT_FALSE(identity_of(missing)["source"].contains("stream"));
     EXPECT_EQ(identity_of(broken)["distorted"].at("stream"), "A/a");
-    EXPECT_EQ(scores.wholes, (Strings{"test.y4m", "raw.y4m", "t.mkv", "broken.mkv", "u.mkv"}));
+    EXPECT_EQ(scores.reads, (Strings{"prefix test.y4m", "whole test.y4m", "whole raw.y4m",
+                                     "prefix t.mkv", "whole t.mkv", "whole broken.mkv",
+                                     "prefix u.mkv", "whole u.mkv"}));
 }
 
 TEST(MetricCache, CancelledStreamRecordingCanRetryButCannotPublishAnEditedTest) {
@@ -2444,13 +2452,13 @@ TEST(MetricCache, CancelledStreamRecordingCanRetryButCannotPublishAnEditedTest) 
     const auto test = scores.folder / "t.mkv";
     EXPECT_FALSE(record_streams(scores.cache, test, stop, [&](const auto&) { stop.cancel(); }));
     EXPECT_TRUE(stop.cancelled());
-    EXPECT_TRUE(scores.wholes.empty());
+    EXPECT_EQ(scores.reads, Strings{"prefix t.mkv"});
     EXPECT_EQ(identity_of(saved), before);
     ASSERT_TRUE(scores.wanted());
     EXPECT_FALSE(record_streams(scores.cache, test, {}, [&](const auto& path) {
         if (path == test) touch(test, "A/different|mkv");
     }));
-    EXPECT_EQ(scores.wholes, (Strings{"t.mkv", "s.mkv"}));
+    EXPECT_EQ(scores.reads, (Strings{"prefix t.mkv", "whole t.mkv", "whole s.mkv"}));
     EXPECT_EQ(identity_of(saved), before);
 }
 
@@ -3429,8 +3437,8 @@ struct Move : Cache {
 TEST(MetricCache, RelocationChecksEachPairBeforeAndAfterPreview) {
     Move move({"vmaf", "cvvdp"});
     const auto good = move.save("old/valid.mp4", "old/r.mp4");
-    // Only the verified pair needs both a frame score and a sequence score.
-    const auto both = std::exchange(move.request.metrics, Specs{move.spec("vmaf")});
+    // Only the verified pair needs score archives. The others exercise file identity checks.
+    const auto both = std::exchange(move.request.metrics, Specs{});
     const auto bad = move.save("old/wrong.mp4", "old/r.mp4");
     const auto changed = move.save("old/changed.mp4", "old/r.mp4");
     move.request.metrics = both;
