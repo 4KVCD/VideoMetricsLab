@@ -77,8 +77,8 @@ std::string named(const QWidget* widget) {
 // the card if anything else there takes the focus, else on the page; never
 // on none or a tab bar. A button grayed for now (Clear with nothing to
 // clear) is tried too, as it is once there is.
-std::vector<std::string> jumps(QWidget* page, const std::string& surface, bool hide) {
-    std::vector<std::string> found;
+void check_focus(QWidget* page, const std::string& surface, bool hide) {
+    SCOPED_TRACE(surface + (hide ? " hidden" : " grayed"));
     // Not painted between the steps, which is most of the time a step takes.
     page->window()->setUpdatesEnabled(false);
     const QList<QAbstractButton*> buttons = page->findChildren<QAbstractButton*>();
@@ -124,25 +124,16 @@ std::vector<std::string> jumps(QWidget* page, const std::string& surface, bool h
             const QWidget* focus = QApplication::focusWidget();
             const bool near = focus != nullptr && qobject_cast<const QTabBar*>(focus) == nullptr &&
                               (others ? card->isAncestorOf(focus) : page->isAncestorOf(focus));
-            if (!near) {
-                found.push_back(surface + ": " + named(button) + (hide ? " hidden" : " grayed") + " -> " + named(focus));
-            }
+            EXPECT_TRUE(near) << named(button) << " -> " << named(focus);
             if (hide) {
                 button->show();
             }
+        } else {
+            ADD_FAILURE() << named(button) << " did not take focus, focused " << named(QApplication::focusWidget());
         }
         button->setEnabled(!grayed);
     }
     page->window()->setUpdatesEnabled(true);
-    return found;
-}
-
-std::string listed(const std::vector<std::string>& lines) {
-    std::string text;
-    for (const std::string& line : lines) {
-        text += "\n  " + line;
-    }
-    return text;
 }
 
 // The window's tabs and Settings' sections, each tried once with its
@@ -177,8 +168,7 @@ TEST_F(FocusStaysNear, EveryTabAndSectionIsTried) {
 TEST_P(FocusStaysNear, OnEachTab) {
     const auto [index, hide] = GetParam();
     QWidget* page = show_tab(index);
-    const std::vector<std::string> found = jumps(page, tabs_->tabText(index).toStdString(), hide);
-    EXPECT_TRUE(found.empty()) << listed(found);
+    check_focus(page, tabs_->tabText(index).toStdString(), hide);
 }
 
 INSTANTIATE_TEST_SUITE_P(Tabs, FocusStaysNear, ::testing::Combine(::testing::Range(0, 7), ::testing::Bool()));
@@ -194,37 +184,30 @@ TEST_P(FocusStaysNearInSettings, OnEachSection) {
     sections->setCurrentIndex(index);
     QApplication::processEvents();
     const std::string surface = "Settings > " + sections->tabText(index).toStdString();
-    const std::vector<std::string> found = jumps(sections->widget(index), surface, hide);
-    EXPECT_TRUE(found.empty()) << listed(found);
+    check_focus(sections->widget(index), surface, hide);
     tabs_->setCurrentIndex(0);
 }
 
 INSTANTIATE_TEST_SUITE_P(Sections, FocusStaysNearInSettings,
                          ::testing::Combine(::testing::Range(0, 8), ::testing::Bool()));
-// The dialogs with buttons of their own: CVVDP's display, and a resolution
-// test's size.
+
 TEST(FocusStaysNearInDialogs, OnEachDialog) {
     keyboard::install();
-    std::vector<std::string> found;
+    const auto check = [](QWidget& dialog, const std::string& surface) {
+        dialog.show();
+        ASSERT_TRUE(activate(&dialog)) << surface;
+        for (const bool hide : {false, true}) {
+            check_focus(&dialog, surface, hide);
+        }
+    };
     {
         CvvdpDisplayDialog dialog(builtin_cvvdp_presets().front().settings.display, nullptr, std::nullopt, true, {});
-        dialog.show();
-        ASSERT_TRUE(activate(&dialog));
-        for (const bool hide : {false, true}) {
-            const std::vector<std::string> more = jumps(&dialog, "CVVDP display", hide);
-            found.insert(found.end(), more.begin(), more.end());
-        }
+        check(dialog, "CVVDP display");
     }
     {
         ResampleTargetDialog dialog({3840, 2160}, "lanczos", nullptr);
-        dialog.show();
-        ASSERT_TRUE(activate(&dialog));
-        for (const bool hide : {false, true}) {
-            const std::vector<std::string> more = jumps(&dialog, "Resolution test", hide);
-            found.insert(found.end(), more.begin(), more.end());
-        }
+        check(dialog, "Resolution test");
     }
-    EXPECT_TRUE(found.empty()) << listed(found);
 }
 
 // As reported: BD-rate's Clear, reached with Tab and pressed with Space,
@@ -252,9 +235,11 @@ TEST(FocusStaysNearInBdRate, ClearLeavesTheFocusInItsCard) {
     window.show();
     ASSERT_TRUE(activate(&window));
     for (BdRatePanel::Side* side : {&panel->anchor, &panel->test}) {
+        SCOPED_TRACE(side == &panel->anchor ? "Anchor" : "Test");
         panel->import_file(*side, path);
         ASSERT_TRUE(side->clear_button->isEnabled());
         side->clear_button->setFocus(Qt::TabFocusReason);
+        ASSERT_EQ(QApplication::focusWidget(), side->clear_button);
         keyboard::set_focus_visible(true);
         QTest::keyClick(side->clear_button, Qt::Key_Space);
         QApplication::processEvents();
@@ -267,9 +252,12 @@ TEST(FocusStaysNearInBdRate, ClearLeavesTheFocusInItsCard) {
     }
     // With the mouse: the focus stays as near, without the ring.
     panel->import_file(panel->anchor, path);
+    ASSERT_TRUE(panel->anchor.clear_button->isVisible());
+    ASSERT_TRUE(panel->anchor.clear_button->isEnabled());
     keyboard::set_focus_visible(false);
     QTest::mouseClick(panel->anchor.clear_button, Qt::LeftButton);
     QApplication::processEvents();
+    EXPECT_FALSE(panel->anchor.clear_button->isEnabled());
     EXPECT_EQ(QApplication::focusWidget(), panel->anchor.import_button) << named(QApplication::focusWidget());
     EXPECT_FALSE(keyboard::focus_visible());
 }
@@ -296,13 +284,13 @@ TEST(FocusStaysNearInRows, ARowRemovedLeavesTheFocusInItsList) {
     ASSERT_EQ(removes.size(), 2U);
     QPushButton* remove = removes[1];
     remove->setFocus(Qt::TabFocusReason);
+    ASSERT_EQ(QApplication::focusWidget(), remove);
     QTest::keyClick(remove, Qt::Key_Space);
     QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);  // the row deleted
     QApplication::processEvents();  // the focus settled
     ASSERT_EQ(editor->condition_count(), 1);
     const QWidget* focus = QApplication::focusWidget();
     EXPECT_EQ(focus, removes[0]) << named(focus);
-
 }
 
 }  // namespace

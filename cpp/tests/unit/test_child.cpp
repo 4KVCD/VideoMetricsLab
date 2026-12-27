@@ -160,6 +160,36 @@ int run(const std::vector<std::string>& arguments) {
         }
         return 0;
     }
+    const auto value = [&](const char* option) -> std::string {
+        const auto at = std::find(arguments.begin(), arguments.end(), option);
+        return at != arguments.end() && at + 1 != arguments.end() ? *(at + 1) : "";
+    };
+    if (!arguments.empty() && arguments.back().ends_with("misstamped.mkv")) {
+        // Packets 0,1,2,... are displayed as 0,2,1,... because of B pictures.
+        const auto entries = value("-show_entries");
+        if (entries == "packet=pts") {
+            for (int i = 0; i < 32; ++i) std::printf("%d\n", i);
+        } else if (entries == "frame=pts") {
+            std::fputs("0\n2\n1\n3\n", stdout);
+        } else if (std::find(arguments.begin(), arguments.end(), "-show_streams") != arguments.end()) {
+            std::fputs(R"({"streams":[{"codec_type":"video","codec_name":"hevc","has_b_frames":1,)"
+                       R"("width":640,"height":360,"r_frame_rate":"24/1"}],"format":{"format_name":"matroska,webm"}})",
+                       stdout);
+        } else {
+            return 1;
+        }
+        return 0;
+    }
+    if (value("-i").ends_with("windows.mkv")) {
+        // Merged windows including the backup. The source ends after frame 321.
+        const auto filter = value("-vf");
+        if (filter.find(R"(select='between(n\,2\,5)+between(n\,317\,323)')") == std::string::npos ||
+            filter.find("scale=4:4:") == std::string::npos || value("-frames:v") != "11") return 1;
+        for (int frame : {2, 3, 4, 5, 317, 318, 319, 320, 321}) {
+            for (int i = 0; i < 16; ++i) std::putchar(frame % 256);
+        }
+        return 0;
+    }
     return 1;
 }
 

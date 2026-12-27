@@ -86,6 +86,16 @@ protected:
         return focus_window(window_);
     }
 
+    static QTableWidget* shortcut_table(ShortcutsPage* page, const char* action) {
+        auto* sections = window_->findChild<QTabWidget*>("settingsSections");
+        EXPECT_NE(sections, nullptr) << action;
+        if (!sections) return nullptr;
+        sections->setCurrentWidget(page);
+        QApplication::processEvents();
+        EXPECT_EQ(sections->currentWidget(), page) << action;
+        return page->table_of(action);
+    }
+
     QPointer<ShortcutsDialog> list;
     QScrollArea* scroll = nullptr;
     QCheckBox* all = nullptr;
@@ -396,12 +406,9 @@ TEST_F(KeyboardInWindow, TabShowsFocusAndChangeKeysOpensSettings) {
 }
 
 int action_row(QTableWidget* table, const QString& id) {
-    for (int row = 0; row < table->rowCount(); ++row) {
-        if (auto* item = table->item(row, 0); item && item->data(Qt::UserRole).toString() == id) {
-            return row;
-        }
-    }
-    return -1;
+    const auto* model = table->model();
+    const auto rows = model->match(model->index(0, 0), Qt::UserRole, id, 1, Qt::MatchExactly);
+    return rows.isEmpty() ? -1 : rows.front().row();
 }
 
 TEST_F(KeyboardInWindow, AChangedKeyWorksAndTheOldOneNoLonger) {
@@ -436,11 +443,7 @@ TEST_F(KeyboardInWindow, AChangedKeyWorksAndTheOldOneNoLonger) {
     // Ctrl+1 inside the key editor is refused without switching tabs.
     tabs_->setCurrentIndex(tabs_->count() - 1);
     QApplication::processEvents();
-    auto* sections = window_->findChild<QTabWidget*>("settingsSections");
-    ASSERT_NE(sections, nullptr);
-    sections->setCurrentWidget(page);
-    QApplication::processEvents();
-    QTableWidget* table = page->table_of("calculate");  // its card's
+    auto* table = shortcut_table(page, "calculate");
     ASSERT_NE(table, nullptr);
     const int calculate = action_row(table, "calculate");
     ASSERT_GE(calculate, 0);
@@ -474,11 +477,7 @@ TEST_F(KeyboardInWindow, ResettingARowKeepsTheFocusAndAHeldDeleteRemovesOneKey) 
     ASSERT_TRUE(open_settings());
     auto* page = window_->findChild<ShortcutsPage*>();
     ASSERT_NE(page, nullptr);
-    auto* sections = window_->findChild<QTabWidget*>("settingsSections");
-    ASSERT_NE(sections, nullptr);
-    sections->setCurrentWidget(page);
-    QApplication::processEvents();
-    QTableWidget* table = page->table_of("export_all");
+    auto* table = shortcut_table(page, "export_all");
     ASSERT_NE(table, nullptr);
     const QKeySequence custom(Qt::CTRL | Qt::SHIFT | Qt::Key_K);
     ASSERT_TRUE(page->bind("export_all", 0, custom));
@@ -658,15 +657,16 @@ TEST(Keyboard, DefaultAndSavedKeysRespectReservedKeysAndConflicts) {
         EXPECT_TRUE(listed(fixed.group));
     }
     for (const KeyAction& action : key_actions()) {
-        EXPECT_TRUE(listed(action.group)) << action.id;
-        EXPECT_FALSE(action_text(action.id).isEmpty()) << action.id;
-        EXPECT_LE(action.defaults.size(), 2U) << action.id;
+        SCOPED_TRACE(action.id);
+        EXPECT_TRUE(listed(action.group));
+        EXPECT_FALSE(action_text(action.id).isEmpty());
+        EXPECT_LE(action.defaults.size(), 2U);
         for (const QKeySequence& keys : action.defaults) {
-            EXPECT_TRUE(refused_key(keys, action.group).isEmpty())
-                << action.id << " " << keys.toString().toStdString();
-            EXPECT_FALSE(clashing_action(action.id, keys, {})) << action.id << " " << keys.toString().toStdString();
+            SCOPED_TRACE(keys.toString().toStdString());
+            EXPECT_TRUE(refused_key(keys, action.group).isEmpty());
+            EXPECT_FALSE(clashing_action(action.id, keys, {}));
             if (action.group == KeyGroup::window || action.group == KeyGroup::tabs) {
-                EXPECT_FALSE(system.contains(keys)) << action.id;
+                EXPECT_FALSE(system.contains(keys));
             }
         }
     }
@@ -833,19 +833,18 @@ TEST(Keyboard, EnterFollowsTheFocusRingInWindowsAndDialogs) {
         QPushButton* cancel = button_saying(dialog, "Cancel");
         ASSERT_NE(cancel, nullptr);
         ASSERT_NE(QApplication::focusWidget(), cancel);  // on the default, Import
+        SCOPED_TRACE(ringed ? "keyboard focus" : "unringed focus");
         if (ringed) {
             QTest::keyClick(QApplication::focusWidget(), Qt::Key_Tab);
-            ASSERT_EQ(QApplication::focusWidget(), cancel);
-            EXPECT_TRUE(keyboard::focus_visible());
         } else {
             keyboard::set_focus_visible(false);
             cancel->setFocus(Qt::OtherFocusReason);
-            ASSERT_EQ(QApplication::focusWidget(), cancel);
-            EXPECT_FALSE(keyboard::focus_visible());
         }
+        ASSERT_EQ(QApplication::focusWidget(), cancel);
+        EXPECT_EQ(keyboard::focus_visible(), ringed);
         QTest::keyClick(cancel, Qt::Key_Return);
         QApplication::processEvents();
-        EXPECT_EQ(answered, ringed ? 1 : 0) << (ringed ? "ringed" : "not ringed");
+        EXPECT_EQ(answered, ringed ? 1 : 0);
         delete dialog.data();
     }
     keyboard::set_focus_visible(false);

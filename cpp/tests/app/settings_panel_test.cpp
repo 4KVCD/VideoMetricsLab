@@ -639,6 +639,7 @@ TEST_F(SettingsPanelTest, GraphTabOrderAndAccessibleReadoutRefresh) {
     EXPECT_EQ(settings.graph_readout_corner, "lower_right");
     EXPECT_EQ(settings.readout_text, "accent");
     EXPECT_TRUE(settings.graph_readout_flip);
+    EXPECT_EQ(settings.graph_palette, "colorblind");
     EXPECT_EQ(settings.graph_line_width, "thick");
     const int before = host.saves;
     settings.graph_readout = "full";
@@ -954,30 +955,29 @@ TEST(ValueBoxGuard, NoBoxIsChangedByScrollingOrAfterAClickElsewhere) {
     const auto scroll = [&](const QPoint& at, int delta, Qt::ScrollPhase phase) {
         QTest::wheelEvent(scrolling.windowHandle(), at, QPoint(0, delta), QPoint(0, delta), Qt::NoModifier, phase);
     };
+    const auto beside = [&] { return in_window(combo, QPoint(combo->width() / 2, combo->height() + 60)); };
     for (const QWidget* box : boxes) {
         bar->setValue(0);
-        const QPoint beside = in_window(combo, QPoint(combo->width() / 2, combo->height() + 60));
         scroll(in_window(box, box->rect().center()), 0, Qt::ScrollBegin);
-        scroll(beside, -120, Qt::ScrollUpdate);
-        scroll(beside, 0, Qt::ScrollEnd);
+        const auto outside = beside();
+        scroll(outside, -120, Qt::ScrollUpdate);
+        scroll(outside, 0, Qt::ScrollEnd);
         EXPECT_GT(bar->value(), 0);
     }
     EXPECT_EQ(spin->value(), 5);
     EXPECT_EQ(combo->currentIndex(), 0);
 
     bar->setValue(0);
-    const auto click_below = [&](const QWidget* box) {
-        QTest::mouseClick(scrolling.windowHandle(), Qt::LeftButton, {},
-                          in_window(box, QPoint(box->width() / 2, box->height() + 60)));
+    const auto click = [&](QPoint at) {
+        QTest::mouseClick(scrolling.windowHandle(), Qt::LeftButton, {}, at);
         QCoreApplication::processEvents();
     };
     for (QWidget* box : boxes) {
         box->setFocus();
-        QTest::mouseClick(scrolling.windowHandle(), Qt::LeftButton, {}, in_window(box, QPoint(10, box->height() / 2)));
-        QCoreApplication::processEvents();
+        click(in_window(box, QPoint(10, box->height() / 2)));
         combo->hidePopup();
         EXPECT_EQ(scrolling.focusWidget(), box);  // a click on the box itself
-        click_below(combo);
+        click(beside());
         EXPECT_NE(scrolling.focusWidget(), box);
     }
     // The click that closes an open list: only the list is told of it.

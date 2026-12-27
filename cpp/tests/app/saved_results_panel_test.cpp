@@ -412,17 +412,23 @@ TEST_F(SavedResultsPanelTest, MissingReferencesAppearAfterListingAndBeforeDelete
     EXPECT_FALSE(missing(0));
     EXPECT_TRUE(missing(1));
 
-    QString asked;
+    int confirmations = 0;
     dialogs.message = [&](const Message& message) {
-        asked = message.text;
+        ++confirmations;
+        EXPECT_TRUE(message.text.contains("1 of them cannot be recalculated"));
+        EXPECT_TRUE(message.text.contains("not found"));
+        EXPECT_FALSE(missing(0));
+        EXPECT_TRUE(missing(1));
         return MessageAnswer{1, false};
     };
     panel.show_list({gone, here});
     table.selectAll();
     panel.delete_selected();
-    EXPECT_TRUE(asked.contains("not found"));
-    EXPECT_TRUE(missing(1));
+    EXPECT_EQ(confirmations, 1);
+    wait_for_reads();
+    EXPECT_EQ(checked.size(), 2);
     EXPECT_TRUE(deleted.empty());
+    EXPECT_TRUE(fs::exists(here.folder));
     EXPECT_TRUE(fs::exists(gone.folder));
 }
 

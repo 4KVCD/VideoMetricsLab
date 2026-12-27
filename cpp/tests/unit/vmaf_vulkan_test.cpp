@@ -1,13 +1,13 @@
-// The Vulkan engine's binding held to vulkan.json: the probe's frames on every system, and, on a PC with a GPU Vulkan
-// lists, the features, the scores and the probe.
+// Probe input bytes and GPU selection from simulated device lists.
 #include "vml/vmaf_vulkan.h"
 
 #include <gtest/gtest.h>
 
-#include <cstdlib>
+#include <optional>
 #include <string>
 
 #include "reference.h"
+#include "test_scopes.h"
 #include "vml/gpu_choice.h"
 #include "vml/sha256.h"
 
@@ -30,13 +30,30 @@ TEST(VmafVulkan, ProbeFramesAreThePythonApps) {
         const int width = expected["width"].get<int>(), height = expected["height"].get<int>();
         const int bits = expected["bits"].get<int>();
         SCOPED_TRACE(std::to_string(width) + "x" + std::to_string(height) + ", " + std::to_string(bits) + "-bit");
-        const VulkanProbeFrames frames = vulkan_probe_frames(bits, expected["count"].get<int>(), width, height);
-        ASSERT_EQ(frames.reference.size(), expected["reference"].size());
+        const int count = expected.at("count").get<int>();
+        ASSERT_GT(count, 0);
+        const auto size = static_cast<std::size_t>(count);
+        const auto& originals = expected.at("reference");
+        const auto& distorted = expected.at("distorted");
+        ASSERT_EQ(originals.size(), size);
+        ASSERT_EQ(distorted.size(), size);
+        const VulkanProbeFrames frames = vulkan_probe_frames(bits, count, width, height);
+        ASSERT_EQ(frames.reference.size(), size);
+        ASSERT_EQ(frames.distorted.size(), size);
         for (std::size_t i = 0; i < frames.reference.size(); ++i) {
-            EXPECT_EQ(sha256_of(frames.reference[i]), expected["reference"][i].get<std::string>()) << "frame " << i;
-            EXPECT_EQ(sha256_of(frames.distorted[i]), expected["distorted"][i].get<std::string>()) << "frame " << i;
+            EXPECT_EQ(sha256_of(frames.reference[i]), originals.at(i).get<std::string>()) << "frame " << i;
+            EXPECT_EQ(sha256_of(frames.distorted[i]), distorted.at(i).get<std::string>()) << "frame " << i;
         }
     }
+}
+
+std::optional<int> selected_index(const std::vector<VulkanDevice>& found, const std::optional<std::string>& name) {
+    // A numeric override takes priority over the saved choice.
+    const test::ScopedVariable override_index("VML_VMAF_VULKAN_DEVICE", "");
+    const test::ScopedVariable previous(gpu_variable, "previous selection");
+    choose_gpu(name);
+    if (const auto device = chosen_vulkan_device(found)) return device->index;
+    return std::nullopt;
 }
 
 // The GPU chosen (gpu_choice.h) is found by its whole name or a part of one,
@@ -51,24 +68,14 @@ TEST(VmafVulkan, VmafRunsOnTheGpuChosen) {
     EXPECT_EQ(chosen_among({"AMD Radeon(TM) Graphics"}, "titan"), std::nullopt);
     EXPECT_EQ(chosen_among({"AMD Radeon(TM) Graphics"}, ""), std::nullopt);
 
-    const std::vector<VulkanDevice> found{{0, "NVIDIA GeForce RTX 5090", 0x10DE, 2, true},
+    const std::vector<VulkanDevice> found{{0, "llvmpipe", 0x10005, 4, true},
                                           {1, "AMD Radeon(TM) Graphics", 0x1002, 1, true},
-                                          {2, "llvmpipe", 0x10005, 4, true},
+                                          {2, "NVIDIA GeForce RTX 5090", 0x10DE, 2, true},
                                           {3, "Intel(R) UHD Graphics 770", 0x8086, 1, false}};
-    const auto index_of = [&found] {
-        const std::optional<VulkanDevice> device = chosen_vulkan_device(found);
-        return device ? device->index : -1;
-    };
-    const std::optional<std::string> before = chosen_gpu();
-    choose_gpu(std::nullopt);
-    EXPECT_EQ(index_of(), 0);  // a discrete one first
-    choose_gpu("Radeon");
-    EXPECT_EQ(index_of(), 1);
-    choose_gpu("titan");
-    EXPECT_EQ(index_of(), -1);  // none of that name: the CPU
-    choose_gpu("Intel(R) UHD Graphics 770");
-    EXPECT_EQ(index_of(), -1);  // one Vulkan cannot use (no 64-bit integers): the CPU
-    choose_gpu(before);
+    EXPECT_EQ(selected_index(found, std::nullopt), 2);  // Prefer the discrete card even when listed later.
+    EXPECT_EQ(selected_index(found, "Radeon"), 1);
+    EXPECT_EQ(selected_index(found, "titan"), std::nullopt);
+    EXPECT_EQ(selected_index(found, "Intel(R) UHD Graphics 770"), std::nullopt);  // Unusable.
 }
 
 // A part of a name that two GPUs have names neither: each API lists the GPUs
@@ -85,11 +92,7 @@ TEST(VmafVulkan, APartOfTwoGpusNamesNamesNeither) {
 
     const std::vector<VulkanDevice> found{{0, "AMD Radeon(TM) Graphics", 0x1002, 1, true},
                                           {1, "AMD Radeon RX 7900 XTX", 0x1002, 2, true}};
-    const std::optional<std::string> before = chosen_gpu();
-    choose_gpu("radeon");
-    const std::optional<VulkanDevice> device = chosen_vulkan_device(found);
-    choose_gpu(before);
-    EXPECT_FALSE(device.has_value()) << device->name;
+    EXPECT_EQ(selected_index(found, "radeon"), std::nullopt);
 }
 
 // NVIDIA's decoder and libvmaf's CUDA code use the NVIDIA GPU chosen, by
@@ -166,14 +169,13 @@ TEST(VmafVulkan, TheSecondOfTwoGpusOfOneNameCanBeChosen) {
     EXPECT_EQ(chosen_among(directx, "rtx 3070"), std::nullopt);  // a part of two names
     EXPECT_EQ(chosen_among({"NVIDIA GeForce RTX 3070"}, "NVIDIA GeForce RTX 3070 #1"), 0u);
 
-    const std::vector<VulkanDevice> found{{0, "NVIDIA GeForce RTX 3070", 0x10DE, 2, true},
-                                          {1, "NVIDIA GeForce RTX 3070", 0x10DE, 2, true}};
-    const std::optional<std::string> before = chosen_gpu();
-    choose_gpu("NVIDIA GeForce RTX 3070 #2");
-    const std::optional<VulkanDevice> device = chosen_vulkan_device(found);
-    choose_gpu(before);
-    ASSERT_TRUE(device.has_value());
-    EXPECT_EQ(device->index, 1);
+    std::vector<VulkanDevice> found{{0, "NVIDIA GeForce RTX 3070", 0x10DE, 2, true},
+                                    {1, "AMD Radeon(TM) Graphics", 0x1002, 1, true},
+                                    {2, "NVIDIA GeForce RTX 3070", 0x10DE, 2, true}};
+    EXPECT_EQ(selected_index(found, "NVIDIA GeForce RTX 3070 #2"), 2);
+    found[0].usable = false;  // Still #1, so the other card keeps its number.
+    EXPECT_EQ(selected_index(found, "NVIDIA GeForce RTX 3070 #2"), 2);
+    EXPECT_EQ(selected_index(found, "NVIDIA GeForce RTX 3070 #1"), std::nullopt);
 }
 
 }  // namespace

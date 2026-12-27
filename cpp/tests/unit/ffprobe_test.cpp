@@ -7,6 +7,7 @@
 #include <string>
 
 #include "reference.h"
+#include "test_scopes.h"
 #include "vml/geometry.h"
 #include "vml/matroska.h"
 #include "vml/platform/system.h"
@@ -61,6 +62,22 @@ TEST(Ffprobe, FrameSizesAreReadWithoutTheirSideData) {
     EXPECT_TRUE(listed_sizes_differ("3840,2160,\n2560,1440,\n", 3840, 2160));
     EXPECT_TRUE(listed_sizes_differ("1920,1080\n", 3840, 2160));
     EXPECT_FALSE(listed_sizes_differ("", 3840, 2160));
+}
+
+TEST(Ffprobe, RejectsDecodingOrderEvenIfAnAlongsideReadAlsoFailed) {
+    const test::Folder folder;
+    // No media file. The native reader declines and the child supplies both timestamp lists.
+    const auto path = folder / "misstamped.mkv";
+    bool observed = false;
+    const AlongsideProbe extra = [&](const VideoInfo& video, const CancelToken&) {
+        observed = video.path == path && video.codec_name == "hevc";
+        throw ProbeError("secondary failure");
+    };
+    const auto error = test::rejection<ProbeError>([&] {
+        probe_video(path, VML_TEST_CHILD, {}, RateSample::later, nullptr, {extra});
+    });
+    EXPECT_TRUE(observed);
+    EXPECT_NE(error.find("misstamped.mkv has its timestamps in decoding order"), std::string::npos) << error;
 }
 
 TEST(Ffprobe, TimestampsInDecodingOrderAreToldFromRightOnes) {

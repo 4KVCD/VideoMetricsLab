@@ -539,6 +539,10 @@ TEST(ContentAlignment, AlignmentReadsDecodeOnTheGpuByTheirSize) {
     EXPECT_EQ(intel.test, std::nullopt);
     EXPECT_EQ(alignment_decoders(pc, GpuVendor::intel, hd, hd).reference, std::nullopt);
 
+    const AlignmentDecoders amd = alignment_decoders(pc, GpuVendor::amd, small, hd);
+    EXPECT_FALSE(amd.reference);
+    EXPECT_EQ(amd.test, "d3d11va");
+
     DecodingCapabilities mac;
     mac.hwaccels = {"videotoolbox"};
     mac.videotoolbox_codecs = {"h264", "hevc"};
@@ -549,6 +553,40 @@ TEST(ContentAlignment, AlignmentReadsDecodeOnTheGpuByTheirSize) {
     auto scaled = large;
     scaled.scaled_to = std::pair{1920, 1080};
     EXPECT_FALSE(alignment_decoders(mac, GpuVendor::automatic, scaled, small).reference);
+}
+
+TEST(ContentAlignment, OneLinearReadRestoresWindowOrderAndKeepsTheBackupBeforeEof) {
+    const test::Folder folder;
+    const test::ScopedVariable no_seeks{"VML_RANGE_SEEK", "0"};
+    auto video = video_of(32.4);  // Estimated end 324, actual end 322.
+    video.path = folder / "windows.mkv";
+    video.pix_fmt = "yuv420p";
+    video.color_range = "pc";
+    video.scaled_to = std::pair{320, 180};  // A size change requires the FFmpeg reader.
+    const auto reader = video_fingerprints(VML_TEST_CHILD, VML_TEST_CHILD, video, video, {}, {});
+    const auto got = reader(AlignSide::test, {{320, 4, 3}, {2, 2}, {319, 2}, {3, 3}}, 1, 1, {}, {}, {});
+    ASSERT_EQ(got.size(), 4u);
+    // The child emits the frame number modulo 256. Only the first request crosses EOF.
+    const auto check = [](const Fingerprints& block, long long first, std::vector<std::uint8_t> levels, bool eof) {
+        SCOPED_TRACE(first);
+        EXPECT_EQ(block.first, first);
+        EXPECT_EQ(block.luma, levels);
+        EXPECT_EQ(block.reached_end, eof);
+    };
+    check(got[0], 320, {64, 65}, true);
+    check(got[1], 2, {2, 3}, false);
+    check(got[2], 319, {63, 64}, false);
+    check(got[3], 3, {3, 4, 5}, false);
+
+    // With whole reads disabled a deep window can only come from the cache.
+    const auto cached =
+        video_fingerprints(VML_TEST_CHILD, VML_TEST_CHILD, video, video, {}, CropBox{300, 160, 8, 4}, false);
+    const std::vector<FrameSpan> tail{{317, 2}, {320, 4}};
+    const auto kept = cached(AlignSide::reference, tail, 1, 1, {}, {}, {});
+    ASSERT_EQ(kept.size(), 2u);
+    check(kept[0], 317, {61, 62}, false);
+    check(kept[1], 320, {64, 65}, true);
+    EXPECT_THROW(cached(AlignSide::test, tail, 1, 1, {}, {}, {}), WholeReadNeeded);
 }
 
 TEST(ContentAlignment, PrintsAreTheMeansOfSmallPictures) {

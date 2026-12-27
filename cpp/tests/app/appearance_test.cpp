@@ -146,6 +146,18 @@ protected:
         EXPECT_EQ(drawn_unscaled(*toolbar).pixelColor(60, 20), theme::modern_colour("raised", dark));
     }
 
+    static constexpr auto dark_unavailable =
+        "This platform does not take the app's dark (Qt's offscreen one): run with VML_TEST_ON_SCREEN=1.";
+
+    static bool draw_dark(const QString& look) {
+        theme::apply_theme("dark", "light", look);
+        if (!theme::is_dark()) return false;
+        theme::apply_appearance(accent);
+        check_look(true);
+        draw_tabs("modern-" + look);
+        return true;
+    }
+
     static void draw_tabs(const QString& name) {
         const StyleDiagnostics diagnostics;
         const auto folder = qEnvironmentVariable("VML_UI_SNAPSHOTS");
@@ -155,16 +167,19 @@ protected:
             if (folder.isEmpty()) QApplication::sendPostedEvents(nullptr, QEvent::LayoutRequest);
             else QApplication::processEvents();
             const auto image = window_->grab().toImage();
-            // A blank tab still gives a non-null grab. Sample inside its page.
             auto* page = tabs_->currentWidget();
-            bool painted = false;
+            ASSERT_TRUE(page->isVisible());
+            ASSERT_FALSE(image.isNull());
             const auto origin = page->mapTo(window_, QPoint(0, 0));
-            const auto at = [&](int x, int y) { return image.pixelColor((origin + QPoint(x, y)) * image.devicePixelRatio()); };
-            if (!image.isNull() && page->isVisible()) {
-                const auto ground = at(8, 8);
-                for (int y = 12; y < page->height() - 12 && !painted; y += 13) {
-                    for (int x = 12; x < page->width() - 12 && !painted; x += 17) painted = at(x, y) != ground;
-                }
+            const auto at = [&](int x, int y) { return image.pixel((origin + QPoint(x, y)) * image.devicePixelRatio()); };
+            const auto ground = at(8, 8);
+            // The empty Worst Frames page may have just one line of centered text.
+            // A sparse grid can miss every glyph at 175% scaling. Start at the center and stop at the first mark.
+            const int height = page->height() - 24;
+            bool painted = false;
+            for (int row = 0; row < height && !painted; ++row) {
+                const int y = 12 + (row + height / 2) % height;
+                for (int x = 12; x < page->width() - 12 && !painted; ++x) painted = at(x, y) != ground;
             }
             EXPECT_TRUE(painted) << tabs_->tabText(index).toStdString();
             if (!folder.isEmpty()) {
@@ -617,10 +632,10 @@ TEST_F(Appearance, PointerControls) {
     const QRect arrow = style->subControlRect(QStyle::CC_ComboBox, &option, QStyle::SC_ComboBoxArrow, combo);
     EXPECT_TRUE(field.adjusted(1, 1, -1, -1).contains(arrow)) << arrow.x() << "," << arrow.y();
     EXPECT_EQ(arrow.right(), field.right() - 1);
-    EXPECT_NE(hovered.copy(arrow), drawn_unscaled(*combo).copy(arrow));
+    const QImage drawn = drawn_unscaled(*combo);
+    EXPECT_NE(hovered.copy(arrow), drawn.copy(arrow));
     const QRect text = style->subControlRect(QStyle::CC_ComboBox, &option, QStyle::SC_ComboBoxEditField, combo);
     EXPECT_LT(text.right(), arrow.left());
-    const QImage drawn = drawn_unscaled(*combo);
     const QColor background = theme::modern_colour("field", false);
     const int chevron = first_ink(drawn, arrow, background);
     EXPECT_GE(chevron, arrow.left() + 2);
@@ -650,12 +665,10 @@ TEST_F(Appearance, PointerControls) {
     combo->showPopup();
     QApplication::processEvents();
     const int field_top = combo->mapToGlobal(QPoint(0, 0)).y();
-    if (combo->mapToGlobal(QPoint(0, combo->height())).y() + list->height() > screen.bottom()) {
-        EXPECT_LE(list->geometry().bottom(), field_top - 1);
-        EXPECT_GE(list->geometry().bottom(), field_top - 4);
-    } else {
-        ADD_FAILURE() << "the field is not near enough the screen's bottom";
-    }
+    EXPECT_GT(field_top + combo->height() + list->height(), screen.bottom())
+        << "the field is not near enough the screen's bottom";
+    EXPECT_LE(list->geometry().bottom(), field_top - 1);
+    EXPECT_GE(list->geometry().bottom(), field_top - 4);
     combo->hidePopup();
     QStyleOptionSpinBox spin_option;
     spin_option.initFrom(spin);
@@ -714,24 +727,12 @@ TEST_F(Appearance, NarrowDropDownElidesTheTextAndExpandsItsTooltip) {
 
 TEST_F(Appearance, ModernDark) {
     const StyleDiagnostics diagnostics;
-    theme::apply_theme("dark");
-    if (!theme::is_dark()) {
-        GTEST_SKIP() << "This platform does not take the app's dark (Qt's offscreen one): run with VML_TEST_ON_SCREEN=1.";
-    }
-    theme::apply_appearance(accent);
-    check_look(true);
-    draw_tabs("modern-dark");
+    if (!draw_dark("dark")) GTEST_SKIP() << dark_unavailable;
 }
 
 TEST_F(Appearance, ModernMocha) {
     const StyleDiagnostics diagnostics;
-    theme::apply_theme("dark", "light", "mocha");
-    if (!theme::is_dark()) {
-        GTEST_SKIP() << "This platform does not take the app's dark (Qt's offscreen one): run with VML_TEST_ON_SCREEN=1.";
-    }
-    theme::apply_appearance(accent);
-    check_look(true);
-    draw_tabs("modern-mocha");
+    if (!draw_dark("mocha")) GTEST_SKIP() << dark_unavailable;
     EXPECT_EQ(theme::look(), "mocha");
     EXPECT_EQ(theme::modern_colour("card", true), QColor("#251c16"));
     EXPECT_NE(theme::modern_colour("card", true), theme::modern_colour("card", false));
