@@ -791,7 +791,15 @@ TEST_F(BitratePanelTest, FollowsTheVideosList) {
     for (const std::filesystem::path& path : {reference, first, second, by_hand}) {
         std::ofstream(path) << platform::path_text(path);
     }
-    panel->add_and_analyze({info_of(reference), info_of(first)});
+    VideoInfo latest = info_of(reference);
+    latest.width = 1920;
+    panel->add_and_analyze({info_of(reference), info_of(first), latest});
+    ASSERT_EQ(panel->table->rowCount(), 2);
+    EXPECT_EQ(entry(*panel, 0).path, reference);
+    EXPECT_TRUE(entry(*panel, 0).reference);
+    ASSERT_TRUE(entry(*panel, 0).info);
+    EXPECT_EQ(entry(*panel, 0).info->width, 1920);
+    EXPECT_EQ(entry(*panel, 1).path, first);
     panel->add_and_analyze({info_of(reference), info_of(second)});
     panel->add_files({by_hand});
     for (const std::filesystem::path& path : {reference, first, second, by_hand}) {

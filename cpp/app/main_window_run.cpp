@@ -925,14 +925,16 @@ std::optional<int> MainWindow::on_job_finished(int index, const ComparisonResult
     // Forward finished files to the Bitrate Viewer (cached per file; resolution
     // tests have no separate distorted file).
     if (final) {
-        std::vector<VideoInfo> bitrate_infos{result.source_info};
+        std::vector<VideoInfo> bitrate_infos;
+        bitrate_infos.reserve(result.resample_target ? 1 : 2);
+        bitrate_infos.push_back(result.source_info);
         if (!result.resample_target) {
             bitrate_infos.push_back(result.distorted_info);
         }
         for (VideoInfo& info : bitrate_infos) {
             rows_.take_current_rate(info);
         }
-        bitrate_panel_->add_and_analyze(bitrate_infos);
+        bitrate_panel_->add_and_analyze(std::move(bitrate_infos));
     }
     if (!rows_.reference() || !same_path(rows_.reference()->path, result.source)) {
         if (final) {

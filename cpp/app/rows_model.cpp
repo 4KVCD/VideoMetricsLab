@@ -177,6 +177,7 @@ std::vector<VideoInfo> RowsModel::scored_files(const RowData& row) const {
     if (!reference_) {
         return files;
     }
+    files.reserve(row.options.resample_test || !row.video_info ? 1 : 2);
     files.push_back(*reference_);
     if (!row.options.resample_test && row.video_info) {
         VideoInfo test = *row.video_info;

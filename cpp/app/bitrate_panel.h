@@ -114,9 +114,9 @@ public:
 
     // Adds unique file paths to the table; with `analyze`, queues new or unread files for scanning.
     void add_files(const std::vector<std::filesystem::path>& paths,
-                   const std::map<std::filesystem::path, VideoInfo>& infos = {}, bool analyze = false);
+                   std::map<std::filesystem::path, VideoInfo> infos = {}, bool analyze = false);
     // Adds pre-probed videos (first is treated as reference) and starts scanning them.
-    void add_and_analyze(const std::vector<VideoInfo>& infos);
+    void add_and_analyze(std::vector<VideoInfo> infos);
     // Syncs run-added entries with `listed`, stashing removed entries in `set_aside_` so re-adding
     // them avoids re-scanning. If `everything` is true (Start over), clears all entries and cache.
     void follow_videos(const std::vector<std::filesystem::path>& listed, bool everything = false);

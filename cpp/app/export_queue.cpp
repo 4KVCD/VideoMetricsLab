@@ -101,12 +101,12 @@ void ExportQueue::queue(PendingBundle bundle) {
         window_.show_saving({});
     }
     // Trigger BitratePanel analysis for any unread or modified files needed by this bundle.
-    const std::vector<VideoInfo> files = bitrate_files(bundle.reference, bundle.videos, bundle.saved_bitrate);
+    std::vector<VideoInfo> files = bitrate_files(bundle.reference, bundle.videos, bundle.saved_bitrate);
     const bool unread = std::any_of(files.begin(), files.end(), [this](const VideoInfo& file) {
         return window_.bitrate.wants_reading(file.path);
     });
     if (unread) {
-        window_.bitrate.add_and_analyze(files);
+        window_.bitrate.add_and_analyze(std::move(files));
     }
     pending_.push_back(std::move(bundle));
     write_ready();
