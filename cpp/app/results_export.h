@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "graph_bundle.h"
+#include "vml/bitrate_stats.h"
 #include "vml/results.h"
 #include "vml/run_record.h"
 #include "vml/settings.h"
@@ -52,6 +53,7 @@ struct ExportedRun {
     std::optional<bool> from_saved_scores{};
     // Folder of the saved comparison (Saved Results), or nullopt for Videos-tab rows.
     std::optional<std::filesystem::path> saved_folder{};
+    std::optional<BitrateStats> test_bitrate{};
 };
 
 // Looks up bitrate statistics for `file` (either the reference or test video of `result`,
@@ -67,37 +69,17 @@ std::optional<std::filesystem::path> bitrate_file(const ComparisonResult& result
 // Returns the deduplicated list of reference and test files whose bitrates an export needs.
 std::vector<std::filesystem::path> bitrate_files_of(
     const std::vector<std::pair<const ComparisonResult*, std::optional<std::filesystem::path>>>& results);
-// Returns bitrate statistics for the `video`-th entry's reference or test file.
-using VideoBitrate = std::function<std::optional<BitrateStats>(std::size_t video, bool reference)>;
-
-// Captures the arguments for a single BitrateLookup call.
-struct BitrateQuery {
-    std::filesystem::path file;
-    bool reference = false;
-    const ComparisonResult* result = nullptr;
-    std::optional<std::filesystem::path> saved_folder{};
+// A summary needs both readings for each comparison, in the original video order.
+struct SummaryBitrates {
+    std::optional<BitrateStats> test;
+    std::optional<BitrateStats> reference;
 };
-// Invokes `bitrate` with `query`.
-std::optional<BitrateStats> looked_up(const BitrateLookup& bitrate, const BitrateQuery& query);
-// Bitrate queries for a comparison's test video (nullopt for resolution tests) and reference.
-struct VideoQueries {
-    std::optional<BitrateQuery> test;
-    BitrateQuery reference;
-};
-VideoQueries video_queries(const ComparisonResult& result, const std::optional<std::filesystem::path>& test_file,
-                           const std::optional<std::filesystem::path>& saved_folder);
-// Evaluates `queries` against `live` on the UI thread now and returns a thread-safe
-// lookup backed by those cached answers for use on background export threads.
-// Logs an error and returns nullopt if an unqueried key is requested later.
-BitrateLookup frozen_bitrate(const BitrateLookup& live, const std::vector<BitrateQuery>& queries);
 
 // Builds the combined JSON results document for `runs` against `reference`, including
 // aggregated run/machine metadata and any available bitrate statistics.
 nlohmann::ordered_json export_document(const std::optional<VideoInfo>& reference, const std::vector<ExportedRun>& runs,
-                                       const MachineFacts& machine, const BitrateLookup& bitrate = {});
-// Returns all BitrateQueries that export_document() will perform for `reference` and `runs`.
-std::vector<BitrateQuery> document_lookups(const std::optional<VideoInfo>& reference,
-                                           const std::vector<ExportedRun>& runs);
+                                       const MachineFacts& machine,
+                                       const std::optional<BitrateStats>& reference_bitrate = {});
 
 // Two-stage document builder: PrepareDocument snapshots UI-thread state (bitrates, machine
 // facts) and returns a thread-safe MakeDocument closure that serializes the JSON off-thread.
@@ -182,10 +164,7 @@ std::vector<BundleFile> export_files(const Settings& settings, const std::vector
                                      const std::filesystem::path& reference,
                                      const std::function<nlohmann::ordered_json()>& document, const SegmentRules& rules,
                                      bool several, const QString& name, std::vector<FrameFiles>& frames,
-                                     std::optional<WeakCondition>& taken, const VideoBitrate& bitrate = {});
-
-// Returns true if export_files() will emit a results or score-summary report (which needs bitrate data).
-bool export_files_report(const Settings& settings, const std::vector<BundleVideo>& videos);
+                                     std::optional<WeakCondition>& taken, const std::vector<SummaryBitrates>& rates = {});
 
 // Returns the fallback weak-segment condition export_files() would use, or nullopt if none is needed.
 std::optional<WeakCondition> export_files_condition(const Settings& settings, const std::vector<BundleVideo>& videos,

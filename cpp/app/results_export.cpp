@@ -1,15 +1,12 @@
 #include "results_export.h"
 
 #include <algorithm>
-#include <map>
 #include <memory>
 #include <numeric>
 #include <set>
-#include <tuple>
 
 #include "i18n.h"
 #include "window_helpers.h"
-#include "vml/app_log.h"
 #include "vml/score_summary.h"
 #include "vml/export_csv.h"
 #include "vml/metrics.h"
@@ -26,23 +23,6 @@ namespace vml::app {
 namespace {
 
 using Json = nlohmann::ordered_json;
-
-const app_log::Logger logger("vml.results_export");
-
-// Finds the first run matching `reference` to anchor its bitrate lookup (including any saved folder).
-std::optional<BitrateQuery> reference_query(const std::optional<VideoInfo>& reference,
-                                            const std::vector<ExportedRun>& runs) {
-    if (!reference) {
-        return std::nullopt;
-    }
-    const auto of_it = std::find_if(runs.begin(), runs.end(), [&reference](const ExportedRun& run) {
-        return same_path(run.result->source, reference->path);
-    });
-    if (of_it == runs.end()) {
-        return std::nullopt;
-    }
-    return BitrateQuery{reference->path, true, of_it->result.get(), of_it->saved_folder};
-}
 
 // Returns metric keys that have at least one scored sample in `results`, in canonical order.
 std::vector<std::string> scored_keys(const std::vector<const ComparisonResult*>& results) {
@@ -71,16 +51,13 @@ MetricSummaries summaries_of(const ComparisonResult& result) {
 }
 
 // Converts an ExportedRun into a ResultsEntry matching the CLI --json schema.
-ResultsEntry entry_of(const ExportedRun& run, const MetricSummaries& summaries, const BitrateLookup& bitrate) {
+ResultsEntry entry_of(const ExportedRun& run, const MetricSummaries& summaries) {
     const ComparisonResult& result = *run.result;
     // Every requested metric either succeeded or failed (checked by settled_for_export).
     ResultsEntry entry{result.distorted, result.source, run.label.toStdString(),
                        results_status(run.failures.empty(), true, !run.failures.empty(), false)};
     entry.info = &result.distorted_info;
-    if (const std::optional<BitrateQuery> test = video_queries(result, run.variant_of, run.saved_folder).test;
-        test && bitrate) {
-        entry.bitrate = looked_up(bitrate, *test);
-    }
+    entry.bitrate = run.test_bitrate;
     for (const auto& [key, why] : run.failures) {
         entry.failures.push_back({key, why.toStdString(), ""});
     }
@@ -180,7 +157,7 @@ std::vector<std::filesystem::path> bitrate_files_of(
 }
 
 Json export_document(const std::optional<VideoInfo>& reference, const std::vector<ExportedRun>& runs,
-                     const MachineFacts& machine, const BitrateLookup& bitrate) {
+                     const MachineFacts& machine, const std::optional<BitrateStats>& reference_bitrate) {
     std::vector<MetricSummaries> summaries;  // Entries hold raw pointers into this vector; build completely first
     summaries.reserve(runs.size());
     for (const ExportedRun& run : runs) {
@@ -189,74 +166,37 @@ Json export_document(const std::optional<VideoInfo>& reference, const std::vecto
     std::vector<ResultsEntry> entries;
     entries.reserve(runs.size());
     for (std::size_t i = 0; i < runs.size(); ++i) {
-        entries.push_back(entry_of(runs[i], summaries[i], bitrate));
+        entries.push_back(entry_of(runs[i], summaries[i]));
     }
     const RunRecord record = runs_record(runs, machine);
-    // Look up the reference's bitrate via the first matching run.
-    std::optional<BitrateStats> reference_bitrate;
-    if (const std::optional<BitrateQuery> query = reference_query(reference, runs); query && bitrate) {
-        reference_bitrate = looked_up(bitrate, *query);
-    }
     return results_document(reference ? &*reference : nullptr, entries, false, &record, reference_bitrate);
-}
-
-std::vector<BitrateQuery> document_lookups(const std::optional<VideoInfo>& reference,
-                                           const std::vector<ExportedRun>& runs) {
-    // Collect queries made by entry_of(), plus the reference query from export_document().
-    std::vector<BitrateQuery> queries;
-    for (const ExportedRun& run : runs) {
-        if (std::optional<BitrateQuery> test = video_queries(*run.result, run.variant_of, run.saved_folder).test) {
-            queries.push_back(std::move(*test));
-        }
-    }
-    if (std::optional<BitrateQuery> query = reference_query(reference, runs)) {
-        queries.push_back(std::move(*query));
-    }
-    return queries;
 }
 
 PrepareDocument document_preparer(std::optional<VideoInfo> reference, std::vector<ExportedRun> runs,
                                   std::function<MachineFacts()> machine, BitrateLookup bitrate) {
     return [reference = std::move(reference), runs = std::move(runs), machine = std::move(machine),
             bitrate = std::move(bitrate)] {
-        return MakeDocument([reference, runs, machine = machine(),
-                             bitrate = frozen_bitrate(bitrate, document_lookups(reference, runs))] {
-            return export_document(reference, runs, machine, bitrate);
-        });
-    };
-}
-
-std::optional<BitrateStats> looked_up(const BitrateLookup& bitrate, const BitrateQuery& query) {
-    return bitrate(query.file, query.reference, *query.result, query.saved_folder);
-}
-
-VideoQueries video_queries(const ComparisonResult& result, const std::optional<std::filesystem::path>& test_file,
-                           const std::optional<std::filesystem::path>& saved_folder) {
-    VideoQueries queries{std::nullopt, {result.source, true, &result, saved_folder}};
-    if (std::optional<std::filesystem::path> test = bitrate_file(result, test_file)) {
-        queries.test = BitrateQuery{std::move(*test), false, &result, saved_folder};
-    }
-    return queries;
-}
-
-BitrateLookup frozen_bitrate(const BitrateLookup& live, const std::vector<BitrateQuery>& queries) {
-    if (!live) {
-        return {};
-    }
-    using Key = std::tuple<std::filesystem::path, bool, const ComparisonResult*, std::optional<std::filesystem::path>>;
-    auto answers = std::make_shared<std::map<Key, std::optional<BitrateStats>>>();
-    for (const BitrateQuery& query : queries) {
-        answers->try_emplace(Key{query.file, query.reference, query.result, query.saved_folder},
-                             looked_up(live, query));
-    }
-    return [answers](const std::filesystem::path& file, bool reference, const ComparisonResult& result,
-                     const std::optional<std::filesystem::path>& saved_folder) -> std::optional<BitrateStats> {
-        const auto found = answers->find(Key{file, reference, &result, saved_folder});
-        if (found == answers->end()) {
-            logger.error("The bitrate of " + platform::path_text(file) + " was not read for the export");
-            return std::nullopt;
+        auto snapshot = runs;
+        std::optional<BitrateStats> reference_rate;
+        if (bitrate) {
+            for (auto& run : snapshot) {
+                if (const auto file = bitrate_file(*run.result, run.variant_of)) {
+                    run.test_bitrate = bitrate(*file, false, *run.result, run.saved_folder);
+                }
+            }
+            // A document has one reference. Its first matching run owns the saved reading.
+            if (reference) {
+                for (const auto& run : snapshot) {
+                    if (same_path(run.result->source, reference->path)) {
+                        reference_rate = bitrate(reference->path, true, *run.result, run.saved_folder);
+                        break;
+                    }
+                }
+            }
         }
-        return found->second;
+        return MakeDocument([reference, snapshot = std::move(snapshot), machine = machine(), reference_rate] {
+            return export_document(reference, snapshot, machine, reference_rate);
+        });
     };
 }
 
@@ -483,7 +423,7 @@ std::vector<BundleFile> export_files(const Settings& settings, const std::vector
                                      const std::filesystem::path& reference, const std::function<Json()>& document,
                                      const SegmentRules& rules, bool several, const QString& name,
                                      std::vector<FrameFiles>& frames, std::optional<WeakCondition>& taken,
-                                     const VideoBitrate& bitrate) {
+                                     const std::vector<SummaryBitrates>& rates) {
     const std::vector<std::string> items = exported_items(settings);
     const auto wanted = [&items](std::string_view key) {
         return std::find(items.begin(), items.end(), key) != items.end();
@@ -495,7 +435,7 @@ std::vector<BundleFile> export_files(const Settings& settings, const std::vector
     std::vector<BundleFile> files;
     frames.clear();
     taken.reset();
-    if (wanted("results")) {
+    if (wanted("results") && (json || csv)) {
         const Json made = document();
         const std::string stem = file_safe(name + QStringLiteral(" - results")).toStdString();
         if (json) {
@@ -516,9 +456,10 @@ std::vector<BundleFile> export_files(const Settings& settings, const std::vector
                 ScoreSummaryEntry& entry = entries.emplace_back(
                     ScoreSummaryEntry{video.label.toStdString(), video.path, own,
                                       score_summary(*video.result, settings.cvvdp_presets_json, video.saved)});
-                if (bitrate) {
-                    entry.test_bitrate = bitrate(i, false);
-                    entry.reference_bitrate = bitrate(i, true);
+                if (!rates.empty()) {
+                    const auto& rate = rates.at(i);
+                    entry.test_bitrate = rate.test;
+                    entry.reference_bitrate = rate.reference;
                 }
             }
             if (json) {
@@ -602,11 +543,6 @@ std::vector<BundleFile> export_files(const Settings& settings, const std::vector
         }
     }
     return files;
-}
-
-bool export_files_report(const Settings& settings, const std::vector<BundleVideo>& videos) {
-    const std::vector<std::string> items = exported_items(settings);
-    return json_or_csv(settings) && (listed(items, "results") || (listed(items, "score_summary") && !videos.empty()));
 }
 
 std::optional<WeakCondition> export_files_condition(const Settings& settings, const std::vector<BundleVideo>& videos,

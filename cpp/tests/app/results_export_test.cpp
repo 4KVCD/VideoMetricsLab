@@ -282,9 +282,11 @@ TEST(ResultsExport, AScoreSummaryForEachReference) {
                                           {scored("Y:/x/refA.mkv"), QStringLiteral("c"), "c.mkv"},
                                           {scored("Y:/y/refA.mkv"), QStringLiteral("d"), "d.mkv"}};
     const QString name = QStringLiteral("Saved Results");
+    std::vector<SummaryBitrates> rates(videos.size());
+    rates[2] = {BitrateStats{1.0, 1, 42}, BitrateStats{1.0, 1, 84}};
     const std::vector<BundleFile> files = export_files(settings, videos, "Y:/x/refA.mkv",
                                                        [&document] { return document; }, SegmentRules{}, true, name,
-                                                       frames, taken);
+                                                       frames, taken, rates);
     std::vector<std::string> names;
     for (const BundleFile& file : files) {
         names.push_back(file.first);
@@ -292,6 +294,10 @@ TEST(ResultsExport, AScoreSummaryForEachReference) {
     EXPECT_EQ(names, (std::vector<std::string>{"refA - score summary.json", "refA - score summary.csv",
                                                "refB - score summary.json", "refB - score summary.csv",
                                                "refA (2) - score summary.json", "refA (2) - score summary.csv"}));
+    const auto group = nlohmann::json::parse(files.at(0).second).at("comparisons");
+    EXPECT_TRUE(group.at(0).at("bitrate").at("test").is_null());
+    EXPECT_EQ(group.at(1).at("bitrate").at("test").at("bytes"), 42);
+    EXPECT_EQ(group.at(1).at("bitrate").at("reference").at("bytes"), 84);
     const auto references = [&files](std::size_t at) {
         std::vector<std::string> found;
         const nlohmann::json json = nlohmann::json::parse(files.at(at).second);
@@ -481,13 +487,9 @@ TEST(ResultsExport, WeakSegmentsLeaveOutAMetricNotScored) {
     EXPECT_EQ(json["segments"][0]["first_frame"], 1);
 }
 
-// The reports are made off the window's thread from the files' bitrate
-// asked for beforehand (frozen_bitrate, of document_lookups and
-// summary_lookups): every look-up they make is among those, or a file's
-// bitrate would go missing from the report. A saved comparison, a
-// companion row's (another file's bitrate), and a reference spelled
-// otherwise than the runs name it.
-TEST(ResultsExport, ReportsMadeFromTheFrozenBitrateAreAsTheLiveOnesMakeThem) {
+// The writer must not call the GUI for bitrate data, even when a companion
+// row shares the original filename with an earlier saved comparison.
+TEST(ResultsExport, DocumentsAndSummariesKeepTheirOwnBitrateReadings) {
     const auto compared = [](const char* test) {
         auto result = std::make_shared<ComparisonResult>();
         result->source = "Y:/x/ref.mkv";
@@ -500,26 +502,44 @@ TEST(ResultsExport, ReportsMadeFromTheFrozenBitrateAreAsTheLiveOnesMakeThem) {
     runs[1] = {compared("Y:/x/a cvvdp.mkv"), QStringLiteral("b")};
     runs[1].variant_of = "Y:/x/a.mkv";
     std::optional<VideoInfo> reference(std::in_place);
-    reference->path = "Y:/x/REF.mkv";
-    // Statistics of its own for each look-up, so a wrong or missing one shows.
-    const BitrateLookup live = [](const std::filesystem::path& file, bool is_reference, const ComparisonResult&,
-                                  const std::optional<std::filesystem::path>& saved_folder) {
-        const std::string key = platform::path_text(file) + (is_reference ? "|r|" : "|t|") +
-                                (saved_folder ? platform::path_text(*saved_folder) : std::string());
-        const auto bytes = static_cast<long long>(std::hash<std::string>{}(key) >> 8);
-        return std::optional<BitrateStats>(BitrateStats{1.0, 1, bytes});
+#ifdef _WIN32
+    reference->path = "Y:/x/REF.mkv";  // Same reference with a different spelling.
+#else
+    reference->path = runs.front().result->source;
+#endif
+    int calls = 0;
+    const BitrateLookup live = [&](const std::filesystem::path& file, bool is_reference, const ComparisonResult& result,
+                                   const std::optional<std::filesystem::path>& folder) {
+        ++calls;
+        if (calls == 3) {
+            EXPECT_EQ(&result, runs.front().result.get());
+        }
+        EXPECT_EQ(folder, &result == runs[0].result.get() ? runs[0].saved_folder : std::nullopt);
+        EXPECT_EQ(file, is_reference ? (calls == 3 ? reference->path : result.source) : runs[0].result->distorted);
+        return std::optional<BitrateStats>(BitrateStats{1.0, 1, calls});
     };
-    const nlohmann::ordered_json made = document_preparer(reference, runs, [] { return MachineFacts{}; }, live)()();
-    EXPECT_EQ(made.dump(), export_document(reference, runs, MachineFacts{}, live).dump());
+    const auto document = document_preparer(reference, runs, [] { return MachineFacts{}; }, live)();
+    EXPECT_EQ(calls, 3);
+    const auto made = document();
+    EXPECT_EQ(calls, 3);
+    EXPECT_EQ(made.at("videos").at(0).at("bitrate").at("bytes"), 1);
+    EXPECT_EQ(made.at("videos").at(1).at("bitrate").at("bytes"), 2);
+    EXPECT_EQ(made.at("reference").at("bitrate").at("bytes"), 3);
 
     std::vector<ExportItem> items;
     for (const ExportedRun& run : runs) {
         items.push_back({{run.result, run.label, run.variant_of.value_or(run.result->distorted)},
                          run.result->source, {}, run.saved_folder});
     }
-    const std::vector<std::string>& columns = score_summary_column_keys();
-    EXPECT_EQ(summary_bytes(summary_entries(items, "", frozen_bitrate(live, summary_lookups(items))), columns, false),
-              summary_bytes(summary_entries(items, "", live), columns, false));
+    const auto summary = summary_maker(std::move(items), Settings{}, live);
+    EXPECT_EQ(calls, 7);
+    const auto entries = summary();
+    EXPECT_EQ(calls, 7);
+    ASSERT_EQ(entries.size(), 2U);
+    EXPECT_EQ(entries[0].test_bitrate, (BitrateStats{1.0, 1, 4}));
+    EXPECT_EQ(entries[0].reference_bitrate, (BitrateStats{1.0, 1, 5}));
+    EXPECT_EQ(entries[1].test_bitrate, (BitrateStats{1.0, 1, 6}));
+    EXPECT_EQ(entries[1].reference_bitrate, (BitrateStats{1.0, 1, 7}));
 }
 
 }  // namespace

@@ -148,11 +148,9 @@ PrepareDocument saved_results_document(const std::vector<LoadedSavedResult>& res
                                        std::function<MachineFacts()> machine, BitrateLookup bitrate);
 // Returns the video file paths whose bitrates are needed to export `items`.
 std::vector<std::filesystem::path> bitrate_files_of(const std::vector<ExportItem>& items);
-// Builds score-summary rows for `items`, resolving CVVDP display names from `presets_json` and bitrates via `bitrate`.
-std::vector<ScoreSummaryEntry> summary_entries(const std::vector<ExportItem>& items, const std::string& presets_json,
-                                               const BitrateLookup& bitrate = {});
-// Returns the bitrate lookup queries needed by summary_entries() for `items`.
-std::vector<BitrateQuery> summary_lookups(const std::vector<ExportItem>& items);
+// Read bitrate on the GUI thread and leave the per-metric summaries to the writer.
+std::function<std::vector<ScoreSummaryEntry>()> summary_maker(std::vector<ExportItem> items,
+                                                              const Settings& settings, const BitrateLookup& bitrate);
 // Returns true if Settings > Exports include selects graphs or weak segments (which require a single reference).
 bool needs_one_reference(const Settings& settings);
 // Serializes an export results document or score summary table to JSON or CSV bytes.
