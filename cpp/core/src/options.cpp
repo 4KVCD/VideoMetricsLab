@@ -118,17 +118,16 @@ ResampleTarget resample_target_of_width(int width) {
     return {width, std::to_string(width) + "w"};
 }
 
+bool ticked_metric(const VmafOptions& options, const std::set<std::string>& extra, const MetricDefinition& metric) {
+    const auto& owner = metric.is_plane() ? metric_definition(metric.plane_of) : metric;
+    return (owner.kind == MetricKind::frame && asks_for(options, owner)) ||
+           (!extra.empty() && extra.contains(std::string(owner.key)));
+}
+
 std::vector<std::string> ticked_metrics(const VmafOptions& options, const std::set<std::string>& extra) {
-    const std::vector<std::string> ffmpeg = options.requested_metrics();
     std::vector<std::string> ticked;
-    const auto has = [](const std::vector<std::string>& keys, std::string_view key) {
-        return std::find(keys.begin(), keys.end(), key) != keys.end();
-    };
-    for (const MetricDefinition& metric : metrics()) {
-        const std::string key(metric.key);
-        if (metric.is_plane() ? has(ticked, metric.plane_of) : has(ffmpeg, key) || extra.contains(key)) {
-            ticked.push_back(key);
-        }
+    for (const auto& metric : metrics()) {
+        if (ticked_metric(options, extra, metric)) ticked.emplace_back(metric.key);
     }
     return ticked;
 }

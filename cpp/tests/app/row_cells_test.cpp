@@ -35,6 +35,20 @@ TEST_F(Cells, AnotherVshipBuildsScoreIsMarkedAndNotCompared) {
     EXPECT_FALSE(look.score.has_value());
 }
 
+TEST_F(Cells, TicksBelongToMetricsEvenWhenImportedWithPlaneKeys) {
+    RowData row;
+    row.options.set_metric_enabled("vmaf", false);
+    row.extra_metric_keys = {"psnr_yuv_y"};
+    EXPECT_FALSE(row_metric_enabled(row, col_psnr_yuv_y));
+    EXPECT_TRUE(selected_metrics(row).empty());
+    EXPECT_EQ(metrics.row_state(row), RowState::no_metrics);
+    EXPECT_FALSE(metrics.has_requested_results(row));
+    row.extra_metric_keys = {"psnr_yuv", "cvvdp"};
+    EXPECT_TRUE(row_metric_enabled(row, col_cvvdp));
+    EXPECT_TRUE(row_metric_enabled(row, col_psnr_yuv_y));
+    EXPECT_TRUE(row_metric_enabled(row, col_psnr_yuv));
+}
+
 // A ticked metric that failed on the last run says so, and why.
 TEST_F(Cells, AFailedTickSaysFailedAndWhy) {
     RowData row;

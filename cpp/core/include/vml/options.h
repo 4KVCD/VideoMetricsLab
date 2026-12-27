@@ -173,6 +173,9 @@ struct VmafOptions {
 // Non-plane metric keys controlled by MetricSwitches (all FFmpeg/libvmaf metrics, excluding planes).
 const std::vector<std::string_view>& switched_metrics();
 
+// Plane columns inherit the parent's tick. Hidden or temporarily unavailable ticks remain selected.
+bool ticked_metric(const VmafOptions& options, const std::set<std::string>& extra, const MetricDefinition& metric);
+
 // All enabled metric keys across `options` and `extra` (perceptual metrics),
 // including child planes, in registry order.
 std::vector<std::string> ticked_metrics(const VmafOptions& options, const std::set<std::string>& extra);

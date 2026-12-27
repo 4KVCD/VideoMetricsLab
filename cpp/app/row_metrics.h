@@ -47,6 +47,7 @@ public:
     QString cvvdp_note(const RowData& row_data) const;
 
 private:
+    RowState score_state(const RowData& row_data) const;
     // Overload taking a precomputed requested_metrics() list.
     std::vector<std::string> reusable_metric_keys(const RowData& row_data,
                                                   const std::vector<std::string>& requested) const;

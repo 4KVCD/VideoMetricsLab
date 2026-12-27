@@ -221,12 +221,12 @@ MetricCellLook metric_cell_look(const RowData& row_data, const MetricColumn& met
     // Scored metrics display only the numeric score (no checkbox, since unchecking would
     // imply discarding the measurement). Unscored metrics display a checkbox in place.
     MetricCellLook look;
+    const auto& definition = metric_definition(metric.key);
     CompletedRun* run = row_data.completed_run.get();
     const std::optional<double> score = run != nullptr ? score_of(*run, metric.column) : std::nullopt;
     if (score) {
         // Scored: display the value, tagging scores produced by a different backend or Vship build.
         look.kind = MetricCellLook::Kind::score;
-        const MetricDefinition& definition = metric_definition(metric.key);
         const FrameMetricResult* frame_metric = run->result.metric_results.frame(metric.key);
         const SequenceMetricResult* sequence_metric = run->result.metric_results.sequence(metric.key);
         look.text = qt_text(definition.format_value(*score));
@@ -260,15 +260,15 @@ MetricCellLook metric_cell_look(const RowData& row_data, const MetricColumn& met
         look.text = "n/a";
         look.tooltip = *unavailable;
         look.foreground = brushed("faint");
-    } else if (metric_definition(metric.key).is_plane()) {
+    } else if (definition.is_plane()) {
         // YUV plane columns have no checkbox; they are computed alongside their parent metric.
         look.kind = MetricCellLook::Kind::plane;
-        const MetricDefinition& parent = metric_definition(metric_definition(metric.key).plane_of);
+        const MetricDefinition& parent = metric_definition(definition.plane_of);
         look.tooltip = app::tr("Calculated with {metric}.", {{"metric", qt_text(parent.label)}});
     } else {
         // Unscored: show checkbox, plus red "Failed" label and error tooltip if the last run failed.
         look.kind = MetricCellLook::Kind::tick;
-        look.ticked = row_metric_enabled(row_data, metric.column);
+        look.ticked = ticked_metric(row_data.options, row_data.extra_metric_keys, definition);
         const bool failed = look.ticked && (row_data.analysis_status == RowState::failed ||
                                             row_data.analysis_status == RowState::partly_failed);
         look.text = failed ? app::tr("Failed") : QString();

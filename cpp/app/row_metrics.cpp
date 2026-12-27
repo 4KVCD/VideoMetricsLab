@@ -73,8 +73,7 @@ std::optional<QString> RowMetrics::metric_unavailable_reason(const RowData& row_
 }
 
 bool row_metric_enabled(const RowData& row_data, int column) {
-    const std::vector<std::string> selected = selected_metrics(row_data);
-    return std::find(selected.begin(), selected.end(), metric_column_of(column)->key) != selected.end();
+    return ticked_metric(row_data.options, row_data.extra_metric_keys, metric_definition(metric_column_of(column)->key));
 }
 
 bool RowMetrics::metric_shown(std::string_view key) const {
@@ -82,17 +81,15 @@ bool RowMetrics::metric_shown(std::string_view key) const {
 }
 
 RowState RowMetrics::row_state(const RowData& row_data) const {
-    // Prefer explicit lifecycle states (reading, running, failed, stale) over derived score state.
-    if (row_data.analysis_status) {
-        return *row_data.analysis_status;
-    }
-    if (requested_metrics(row_data).empty()) {
-        return RowState::no_metrics;
-    }
-    if (has_requested_results(row_data)) {
-        return RowState::complete;
-    }
-    return row_data.completed_run ? RowState::partial : RowState::not_calculated;
+    return row_data.analysis_status ? *row_data.analysis_status : score_state(row_data);
+}
+
+RowState RowMetrics::score_state(const RowData& row_data) const {
+    const auto requested = requested_metrics(row_data);
+    if (requested.empty()) return RowState::no_metrics;
+    if (!row_data.completed_run) return RowState::not_calculated;
+    // Reusability filters the request in order, so a complete row keeps exactly those keys.
+    return reusable_metric_keys(row_data, requested) == requested ? RowState::complete : RowState::partial;
 }
 
 void RowMetrics::drop_hidden_planes(MetricResultSet& scores) const {
@@ -160,14 +157,7 @@ MetricResultSet RowMetrics::kept_saved_scores(const RowData& row_data) const {
 }
 
 bool RowMetrics::has_requested_results(const RowData& row_data) const {
-    const std::vector<std::string> requested = requested_metrics(row_data);
-    if (requested.empty()) {
-        return false;
-    }
-    const std::vector<std::string> kept = reusable_metric_keys(row_data, requested);
-    return std::all_of(requested.begin(), requested.end(), [&kept](const std::string& key) {
-        return std::find(kept.begin(), kept.end(), key) != kept.end();
-    });
+    return row_data.completed_run && score_state(row_data) == RowState::complete;
 }
 
 bool backend_matches(const RowData& row_data, const std::string& key, const MetricProvenance& provenance) {
