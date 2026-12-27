@@ -7,14 +7,11 @@
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
 
-#include <algorithm>
-#include <filesystem>
 #include <map>
 #include <string>
 #include <vector>
 
-#include "reference.h"
-#include "vml/platform/system.h"
+#include "preview_reference.h"
 
 namespace vml {
 namespace {
@@ -28,65 +25,15 @@ TEST(VideoPlayback, SeekAndPresentationAgreeAtHalfFrameTies) {
     EXPECT_EQ(playback_frame_at_ns(2'260'000'000, 25), 56);
 }
 
-VideoInfo video_from(const Json& data) {
-    VideoInfo info;
-    info.path = platform::path_from_text(data.at("path").get<std::string>());
-    info.width = data.at("width");
-    info.height = data.at("height");
-    info.fps = *test::reference_number(data.at("fps"));
-    info.codec_name = data.at("codec_name");
-    info.pix_fmt = data.at("pix_fmt");
-    info.color_primaries = data.at("color_primaries");
-    info.color_space = data.at("color_space");
-    info.color_transfer = data.at("color_transfer");
-    info.color_range = data.at("color_range");
-    info.start_offset = *test::reference_number(data.at("start_offset"));
-    return info;
-}
-
-FrameComparison comparison_from(const Json& data) {
-    FrameComparison comparison;
-    comparison.source_info = video_from(data.at("source"));
-    comparison.distorted_info = video_from(data.at("distorted"));
-    comparison.source_crop = test::crop_from(data.at("source_crop"));
-    comparison.distorted_crop = test::crop_from(data.at("distorted_crop"));
-    comparison.scale_direction = data.at("scale_direction") == "distorted_to_source"
-                                     ? ScaleDirection::distorted_to_source
-                                     : ScaleDirection::source_to_distorted;
-    comparison.scale_algorithm = data.at("scale_algorithm");
-    comparison.fps = *test::reference_number(data.at("fps"));
-    comparison.frame_count = data.at("frame_count");
-    comparison.auto_crop_pending = data.at("auto_crop_pending");
-    return comparison;
-}
-
 std::optional<std::string> accel_from(const Json& data) {
     return data.is_null() ? std::nullopt : std::optional(data.get<std::string>());
-}
-
-// The reference's command, its input as this system completes it: the reference's paths are Windows paths, which are no
-// absolute paths elsewhere (and which each standard library completes its own way).
-std::vector<std::string> wanted_command(const Json& expected, [[maybe_unused]] const std::filesystem::path& input) {
-    std::vector<std::string> wanted = expected.get<std::vector<std::string>>();
-#ifndef _WIN32
-    *(std::find(wanted.begin(), wanted.end(), "-i") + 1) = platform::path_text(std::filesystem::weakly_canonical(input));
-#endif
-    return wanted;
 }
 
 TEST(VideoPlayback, DecodesEachVideoAsThePythonAppDoes) {
     const Json reference = test::load_reference("playback.json");
     std::map<std::string, PreviewColorSettings> colours;
     for (const Json& item : reference.at("colours")) {
-        PreviewColorSettings settings;
-        settings.mode = preview_color_mode_from(item.at("mode").get<std::string>());
-        if (!item.at("hdr").is_null()) {
-            settings.display_hdr_enabled = item.at("hdr").get<bool>();
-        }
-        if (!item.at("white").is_null()) {
-            settings.display_sdr_white_nits = item.at("white").get<double>();
-        }
-        colours[item.at("name")] = settings;
+        colours[item.at("name")] = test::preview_colours(item);
     }
     const std::map<std::string, PlaybackProcessing> modes{{"interop", PlaybackProcessing::interop},
                                                           {"transfer", PlaybackProcessing::transfer},
@@ -98,25 +45,24 @@ TEST(VideoPlayback, DecodesEachVideoAsThePythonAppDoes) {
         SCOPED_TRACE(item.at("name").get<std::string>());
         // The source as the view plays it: native or scaled down.
         const Json& played = item.at("played");
-        const FrameComparison comparison =
-            played.is_null() ? comparison_from(item.at("comparison"))
-                             : source_playback_comparison(comparison_from(item.at("comparison")), played == "native");
+        auto comparison = test::preview_comparison(item.at("comparison"), test::Preview::playback);
+        if (!played.is_null()) comparison = source_playback_comparison(comparison, played == "native");
         const HardwareDecoding plan{accel_from(item.at("plan")[0]), accel_from(item.at("plan")[1])};
         const std::optional<Size> maximum =
             item.at("maximum").is_null() ? std::nullopt : std::optional(Size{item.at("maximum")[0], item.at("maximum")[1]});
         const FrameSide side = item.at("side") == "source" ? FrameSide::source : FrameSide::distorted;
         EXPECT_EQ(build_playback_command("<ffmpeg>", comparison, side, item.at("start_frame"),
                                          colours.at(item.at("colour")), plan, maximum, modes.at(item.at("processing"))),
-                  wanted_command(item.at("command"), frame_input_path(comparison, side)));
+                  test::preview_command(item.at("command"), frame_input_path(comparison, side)));
         EXPECT_EQ(playback_dimensions(comparison, maximum), (Size{item.at("size")[0], item.at("size")[1]}));
     }
 
     const Json& audio = reference.at("audio");
     ASSERT_FALSE(audio.empty());
     for (const Json& item : audio) {
-        const FrameComparison comparison = comparison_from(item.at("comparison"));
+        const auto comparison = test::preview_comparison(item.at("comparison"), test::Preview::playback);
         EXPECT_EQ(build_audio_command("C:\\tools\\ffplay.exe", comparison, item.at("frame")),
-                  wanted_command(item.at("command"), frame_input_path(comparison, FrameSide::source)));
+                  test::preview_command(item.at("command"), frame_input_path(comparison, FrameSide::source)));
     }
 
     const Json& neighbours = reference.at("neighbours");

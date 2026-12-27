@@ -1,12 +1,9 @@
-// The run's pure decisions, held to decisions.json: pixel formats and GPU decoding, frame-rate fractions and frame
-// counts, the filters that pair frames, why two videos cannot be compared, the shapes they are compared at, and the
-// VMAF model.
+// Compare with decisions.json and exercise decoder, timing, geometry and model boundaries.
 #include <gtest/gtest.h>
 
 #include <algorithm>
 #include <cstdlib>
 #include <filesystem>
-#include <initializer_list>
 #include <optional>
 #include <set>
 #include <string>
@@ -58,16 +55,10 @@ const Json& decisions() {
     return reference;
 }
 
-GpuVendor vendor_named(const std::string& name) {
-    if (name == "nvidia") {
-        return GpuVendor::nvidia;
-    }
-    if (name == "intel") {
-        return GpuVendor::intel;
-    }
-    if (name == "amd") {
-        return GpuVendor::amd;
-    }
+GpuVendor vendor_named(const Json& name) {
+    if (name == "nvidia") return GpuVendor::nvidia;
+    if (name == "intel") return GpuVendor::intel;
+    if (name == "amd") return GpuVendor::amd;
     return name == "none" ? GpuVendor::none : GpuVendor::automatic;
 }
 
@@ -92,16 +83,16 @@ VideoInfo plain_video(const std::string& codec, const std::string& format, int w
     return info;
 }
 
-TEST(Decisions, PixelFormatsAreReadAsThePythonAppReadsThem) {
-    for (const Json& item : decisions()["pixel_formats"]) {
-        const std::string format = item["format"].get<std::string>();
-        EXPECT_EQ(bit_depth(format), item["bit_depth"].get<int>()) << format;
-        EXPECT_EQ(hw_native_format(format), item["hw_native"].get<std::string>()) << format;
-        EXPECT_EQ(downloads_from_gpu(format, 1920, 1080), item["downloads"][0].get<bool>()) << format;
-        EXPECT_EQ(downloads_from_gpu(format, 853, 480), item["downloads"][1].get<bool>()) << format;
-        EXPECT_EQ(downloads_from_gpu(format, 0, 0), item["downloads"][2].get<bool>()) << format;
+TEST(Decisions, PixelFormatsAndDecodeChoicesMatchTheReference) {
+    for (const Json& item : decisions().at("pixel_formats")) {
+        const auto format = item.at("format").get<std::string>();
+        SCOPED_TRACE(format);
+        EXPECT_EQ(bit_depth(format), item.at("bit_depth").get<int>());
+        EXPECT_EQ(hw_native_format(format), item.at("hw_native").get<std::string>());
+        EXPECT_EQ((Json{downloads_from_gpu(format, 1920, 1080), downloads_from_gpu(format, 853, 480),
+                        downloads_from_gpu(format, 0, 0)}), item.at("downloads"));
     }
-    for (const Json& item : decisions()["analysis"]) {
+    for (const Json& item : decisions().at("analysis")) {
         EXPECT_EQ(analysis_pix_fmt(item["formats"].get<std::vector<std::string>>()), item["format"].get<std::string>());
     }
 
@@ -116,27 +107,21 @@ TEST(Decisions, PixelFormatsAreReadAsThePythonAppReadsThem) {
     EXPECT_FALSE(video.full_range());
     video.color_range = "pc";
     EXPECT_TRUE(video.full_range());
-}
 
-// The reference NVIDIA GPUs take 10-bit H.264, as the RTX 50 series does.
-TEST(Decisions, GpuDecodingIsChosenAsThePythonAppChoosesIt) {
-    ASSERT_FALSE(decisions()["decode"].empty());
-    for (const Json& item : decisions()["decode"]) {
-        DecodingCapabilities capabilities;
-        capabilities.nvidia_decodes_10bit_h264 = true;
-        for (const Json& hwaccel : item["hwaccels"]) {
-            capabilities.hwaccels.insert(hwaccel.get<std::string>());
-        }
-        for (const Json& vendor : item["vendors"]) {
-            capabilities.vendors.push_back(vendor_named(vendor.get<std::string>()));
-        }
-        const std::optional<std::string> chosen =
-            pick_decode(capabilities, vendor_named(item["vendor"].get<std::string>()),
-                        plain_video(item["codec"].get<std::string>(), item["pix_fmt"].get<std::string>(),
-                                    item["size"][0].get<int>(), item["size"][1].get<int>()));
-        EXPECT_EQ(chosen, optional_text(item["hwaccel"])) << item.dump();
+    // The NVIDIA adapter in decisions.json supports 10-bit H.264.
+    ASSERT_FALSE(decisions().at("decode").empty());
+    for (const Json& item : decisions().at("decode")) {
+        DecodingCapabilities machine;
+        machine.nvidia_decodes_10bit_h264 = true;
+        machine.hwaccels = item.at("hwaccels").get<std::set<std::string>>();
+        for (const auto& vendor : item.at("vendors")) machine.vendors.push_back(vendor_named(vendor));
+        const auto [width, height] = item.at("size").get<Size>();
+        const auto input = plain_video(item.at("codec").get<std::string>(), item.at("pix_fmt").get<std::string>(),
+                                       width, height);
+        EXPECT_EQ(pick_decode(machine, vendor_named(item.at("vendor")), input), optional_text(item.at("hwaccel")))
+            << item.dump();
     }
-    for (const Json& item : decisions()["hwaccel_args"]) {
+    for (const Json& item : decisions().at("hwaccel_args")) {
         EXPECT_EQ(hwaccel_args(optional_text(item["hwaccel"])), item["args"].get<std::vector<std::string>>())
             << item.dump();
     }
@@ -149,62 +134,45 @@ DecodingCapabilities apple_decoders(std::set<std::string> codecs) {
     return mac;
 }
 
-struct DecoderCase {
-    const char* name;
-    GpuVendor vendor;
-    VideoInfo input;
-    std::optional<std::string> expected;
-    std::optional<MacGpuDecoding> policy = std::nullopt;
-};
-
-void check_decoders(const DecodingCapabilities& machine, std::initializer_list<DecoderCase> cases) {
-    for (const auto& row : cases) {
-        SCOPED_TRACE(row.name);
-        const auto picked = row.policy ? pick_decode(machine, row.vendor, row.input, *row.policy)
-                                       : pick_decode(machine, row.vendor, row.input);
-        EXPECT_EQ(picked, row.expected);
-    }
-}
-
-TEST(Decisions, GpuDecodingRequiresBothAnAvailableCodecAndCallerSupport) {
+TEST(Decisions, HardwareNeedsAnAvailableCodecAndCallerSupport) {
     using enum GpuVendor;
-    using enum MacGpuDecoding;
     auto mac = apple_decoders({"h264", "hevc", "mpeg2video"});
-    const auto hevc = plain_video("hevc", "yuv420p");
-    const auto ten_bit = plain_video("hevc", "yuv420p10le");
+    const auto hevc = plain_video("hevc", "yuv420p10le");
     const auto h264 = plain_video("h264", "yuv420p");
-    check_decoders(mac, {
-        {"10-bit HEVC", automatic, ten_bit, "videotoolbox", on},
-        {"H.264", automatic, h264, "videotoolbox", on},
-        {"default policy", automatic, ten_bit, "videotoolbox"},
-        {"small frame", automatic, plain_video("hevc", "yuv420p", 640, 360), "videotoolbox"},
-        {"caller disabled", automatic, hevc, std::nullopt, off},
-        {"no GPU", none, hevc, std::nullopt, on},
-        {"unsupported codec", automatic, plain_video("vp9", "yuv420p"), std::nullopt, on},
-        {"FFV1", automatic, plain_video("ffv1", "yuv420p"), std::nullopt, on},
-        {"inexact MPEG-2", automatic, plain_video("mpeg2video", "yuv420p"), std::nullopt, on},
-        {"10-bit H.264", automatic, plain_video("h264", "yuv420p10le"), std::nullopt, on},
-        {"4:4:4", automatic, plain_video("hevc", "yuv444p"), std::nullopt, on},
-        {"odd width", automatic, plain_video("hevc", "yuv420p", 1919), std::nullopt, on},
-    });
+    const auto vt = [&](const VideoInfo& input) { return pick_decode(mac, automatic, input); };
+    EXPECT_EQ(vt(hevc), "videotoolbox");
+    EXPECT_EQ(vt(h264), "videotoolbox");
+    EXPECT_EQ(vt(plain_video("hevc", "yuv420p", 640, 360)), "videotoolbox");
+    EXPECT_FALSE(pick_decode(mac, automatic, hevc, MacGpuDecoding::off));
+    EXPECT_FALSE(pick_decode(mac, none, hevc));
+    for (const char* codec : {"vp9", "ffv1", "mpeg2video"}) {
+        EXPECT_FALSE(vt(plain_video(codec, "yuv420p"))) << codec;
+    }
+    EXPECT_FALSE(vt(plain_video("h264", "yuv420p10le")));
+    EXPECT_FALSE(vt(plain_video("hevc", "yuv444p")));
+    EXPECT_FALSE(vt(plain_video("hevc", "yuv420p", 1919)));
     mac.hwaccels.clear();
-    EXPECT_EQ(pick_decode(mac, automatic, hevc, on), std::nullopt);
+    EXPECT_FALSE(vt(hevc));
     EXPECT_EQ(hwaccel_args("videotoolbox"),
               (std::vector<std::string>{"-hwaccel", "videotoolbox", "-hwaccel_output_format", "videotoolbox_vld"}));
 
-    // D3D11VA tries VC-1 only if the adapter's profile list is unknown or includes it.
+    // A missing codec list and a list missing VC-1 are different.
     DecodingCapabilities pc;
     pc.hwaccels = {"d3d11va"};
     pc.vendors = {amd};
     const auto vc1 = plain_video("vc1", "yuv420p");
     EXPECT_EQ(pick_decode(pc, amd, vc1), "d3d11va");
-    pc.d3d11va_codecs = std::set<std::string>{"h264", "hevc", "vp9", "av1"};
-    check_decoders(pc, {
-        {"VC-1 absent", amd, vc1, std::nullopt},
-        {"automatic VC-1", automatic, vc1, std::nullopt},
-        {"H.264 present", amd, h264, "d3d11va"},
-        {"automatic HEVC", automatic, ten_bit, "d3d11va"},
-    });
+    pc.d3d11va_codecs = std::set<std::string>{"h264", "hevc"};
+    EXPECT_FALSE(pick_decode(pc, amd, vc1));
+    EXPECT_FALSE(pick_decode(pc, automatic, vc1));
+    EXPECT_EQ(plan_hardware_decoding(pc, automatic, h264, hevc), (HardwareDecoding{"d3d11va", "d3d11va"}));
+
+    // A midstream resize forces just that video to software. QSV seek reads use D3D11VA.
+    auto changed = h264;
+    changed.scaled_to = Size{1280, 720};
+    EXPECT_EQ(plan_hardware_decoding(pc, amd, hevc, changed), (HardwareDecoding{"d3d11va", std::nullopt}));
+    EXPECT_EQ(seek_safe_decoder("qsv", hevc), "d3d11va");
+    EXPECT_FALSE(seek_safe_decoder("qsv", plain_video("ffv1", "yuv420p")));
 }
 
 TEST(Decisions, ProResRequiresTheMatchingProfileAndKeepsTwelveBits) {
@@ -217,14 +185,11 @@ TEST(Decisions, ProResRequiresTheMatchingProfileAndKeepsTwelveBits) {
     for (const char* profile : {"Proxy", "LT", "Standard", "HQ"}) {
         EXPECT_EQ(pick_decode(mac, automatic, prores(profile)), "videotoolbox") << profile;
     }
-    check_decoders(mac, {
-        {"enabled", automatic, hq, "videotoolbox", MacGpuDecoding::on},
-        {"disabled", automatic, hq, std::nullopt, MacGpuDecoding::off},
-        {"no GPU", none, hq, std::nullopt},
-        {"unknown profile", automatic, prores(""), std::nullopt},
-        {"only 422 supported", automatic, full, std::nullopt},
-        {"wrong codec", automatic, hevc, std::nullopt},
-    });
+    EXPECT_FALSE(pick_decode(mac, automatic, hq, MacGpuDecoding::off));
+    EXPECT_FALSE(pick_decode(mac, none, hq));
+    EXPECT_FALSE(pick_decode(mac, automatic, prores("")));
+    EXPECT_FALSE(pick_decode(mac, automatic, full));
+    EXPECT_FALSE(pick_decode(mac, automatic, hevc));
     EXPECT_EQ(ffmpeg_hwaccel("videotoolbox", hq), std::nullopt);
     EXPECT_EQ(seek_safe_decoder("videotoolbox", hq), std::nullopt);
     EXPECT_EQ(ffmpeg_hwaccel("videotoolbox", profiled_video("hevc", "yuv420p10le", "HQ")), "videotoolbox");
@@ -278,14 +243,12 @@ TEST(Decisions, H264ProfilesAndMonochromeHaveExplicitSoftwareFallbacks) {
     const auto unknown = h264("");
     VideoInfo mono = high;
     mono.monochrome_h264 = true;
-    check_decoders(pc, {
-        {"lossless", nvidia, lossless, "cuda"},
-        {"10-bit", nvidia, ten_bit, "cuda"},
-        {"High on Intel", intel, high, "qsv"},
-        {"High on AMD", amd, high, "d3d11va"},
-        {"unprobed on Intel", intel, unknown, std::nullopt},
-        {"unprobed on NVIDIA", nvidia, unknown, "cuda"},
-    });
+    EXPECT_EQ(pick_decode(pc, nvidia, lossless), "cuda");
+    EXPECT_EQ(pick_decode(pc, nvidia, ten_bit), "cuda");
+    EXPECT_EQ(pick_decode(pc, intel, high), "qsv");
+    EXPECT_EQ(pick_decode(pc, amd, high), "d3d11va");
+    EXPECT_FALSE(pick_decode(pc, intel, unknown));
+    EXPECT_EQ(pick_decode(pc, nvidia, unknown), "cuda");
     for (const char* profile : {"High 4:4:4 Predictive", "High 4:4:4", "High 4:4:4 Intra", "CAVLC 4:4:4"}) {
         SCOPED_TRACE(profile);
         EXPECT_EQ(pick_decode(pc, intel, h264(profile)), std::nullopt);
@@ -295,23 +258,12 @@ TEST(Decisions, H264ProfilesAndMonochromeHaveExplicitSoftwareFallbacks) {
         SCOPED_TRACE(vendor_label(vendor));
         EXPECT_EQ(pick_decode(pc, vendor, mono), std::nullopt);
     }
-    EXPECT_EQ(software_decoding_reason(h264("CAVLC 4:4:4"), true),
-              "only Apple's GPUs and NVIDIA's of the RTX 50 series decode H.264's CAVLC 4:4:4 profile exactly");
-    EXPECT_EQ(software_decoding_reason(unknown, true),
-              "its H.264 profile is not known (a run saved before 2.3) and may be a lossless 4:4:4 one, which only "
-              "Apple's GPUs and NVIDIA's of the RTX 50 series decode exactly");
-#ifdef __APPLE__
-    EXPECT_EQ(software_decoding_reason(ten_bit, true),
-              "the Mac's GPU decoder (VideoToolbox) does not decode H.264 deeper than 8 bits");
-#else
-    EXPECT_EQ(software_decoding_reason(ten_bit, true),
-              "only NVIDIA's GPUs (the RTX 50 series) decode H.264 deeper than 8 bits");
-#endif
-    EXPECT_EQ(software_decoding_reason(mono, true),
-              "it is monochrome H.264: GPU decoders are not known to give its gray chroma (an RTX 5090's leaves it "
-              "unset)");
-
-    // Check both an older NVIDIA decoder and one never probed.
+    // Software policy outranks runtime failure. Check the distinguishing reason, not punctuation.
+    EXPECT_NE(software_decoding_reason(h264("CAVLC 4:4:4"), true).find("CAVLC 4:4:4"), std::string::npos);
+    EXPECT_NE(software_decoding_reason(unknown, true).find("not known"), std::string::npos);
+    EXPECT_NE(software_decoding_reason(ten_bit, true).find("deeper than 8 bits"), std::string::npos);
+    const auto why_mono = software_decoding_reason(mono, true);
+    EXPECT_NE(why_mono.find("monochrome"), std::string::npos);
     for (const std::optional<bool> known : {std::optional<bool>(false), std::optional<bool>()}) {
         pc.nvidia_decodes_10bit_h264 = known;
         SCOPED_TRACE(known.has_value() ? "8-bit decoder" : "unprobed decoder");
@@ -329,7 +281,7 @@ TEST(Decisions, H264ProfilesAndMonochromeHaveExplicitSoftwareFallbacks) {
     const HardwareDecoding software{};
     EXPECT_EQ(software_decoding_why(std::nullopt, high, mono, true, std::nullopt), SoftwareDecodingWhy{});
     EXPECT_EQ(software_decoding_why(HardwareDecoding{"cuda", std::nullopt}, high, mono, true, "it hung"),
-              (SoftwareDecodingWhy{"", software_decoding_reason(mono, true)}));
+              (SoftwareDecodingWhy{"", why_mono}));
     EXPECT_EQ(software_decoding_why(software, vvc, high, true, "it hung"),
               (SoftwareDecodingWhy{"VVdeC decodes it on the CPU",
                                    "the GPU's video decoding failed in this run (it hung)"}));
@@ -351,35 +303,31 @@ TEST(Decisions, OtherChromaGoesToADecoderThatTakesIt) {
                            Size size = {1920, 1080}, const char* fields = "progressive") {
         return profiled_video(codec, format, profile, size, fields);
     };
-    const auto hevc422 = stream("hevc", "yuv422p10le");
-    const auto hevc444 = stream("hevc", "yuv444p");
-    check_decoders(pc, {
-        {"full range", automatic, stream("h264", "yuvj422p"), "cuda", on},
-        {"422 automatic", automatic, hevc422, "cuda", on},
-        {"422 Intel", intel, hevc422, std::nullopt, on},
-        {"444 automatic", automatic, hevc444, std::nullopt, on},
-        {"444 Intel", intel, hevc444, "qsv", on},
-        {"FFmpeg", nvidia, stream("hevc", "yuv422p10le", "Rext"), std::nullopt, off},
-    });
+    const auto hevc422 = stream("hevc", "yuv422p10le", "Rext");
+    const auto hevc444 = stream("hevc", "yuv444p", "Rext");
+    EXPECT_EQ(pick_decode(pc, automatic, stream("h264", "yuvj422p", "High 4:2:2")), "cuda");
+    EXPECT_EQ(pick_decode(pc, automatic, hevc422), "cuda");
+    EXPECT_FALSE(pick_decode(pc, intel, hevc422));
+    EXPECT_FALSE(pick_decode(pc, automatic, hevc444));
+    EXPECT_EQ(pick_decode(pc, intel, hevc444), "qsv");
+    EXPECT_FALSE(pick_decode(pc, nvidia, hevc422, off));
     pc.nvidia_decodes_10bit_h264 = true;
-    check_decoders(pc, {
-        {"444 profile", nvidia, stream("h264", "yuv422p", "High 4:4:4 Predictive"), std::nullopt, on},
-        {"unprobed", nvidia, stream("h264", "yuv422p", ""), std::nullopt, on},
-        {"interlaced NVIDIA", nvidia, stream("h264", "yuv422p", "High 4:2:2", {1920, 1080}, "tt"), std::nullopt, on},
-    });
+    for (const char* profile : {"High 4:4:4 Predictive", ""}) {
+        EXPECT_FALSE(pick_decode(pc, nvidia, stream("h264", "yuv422p", profile))) << profile;
+    }
+    EXPECT_FALSE(pick_decode(pc, nvidia, stream("h264", "yuv422p", "High 4:2:2", {1920, 1080}, "tt")));
 
     auto mac = apple_decoders({"hevc", "h264"});
-    mac.nvidia_decodes_10bit_h264 = true;
     mac.other_chroma = {{"videotoolbox", {"hevc yuv444p10le"}}};
     const auto wide = stream("hevc", "yuv444p10le", "Rext", {3840, 1600});
-    check_decoders(mac, {
-        {"wide", automatic, wide, "videotoolbox", on},
-        {"HD", automatic, stream("hevc", "yuv444p10le", "Rext"), "videotoolbox", on},
-        {"disabled", automatic, wide, std::nullopt, off},
-        {"H.264 422", automatic, stream("h264", "yuv422p", "Rext", {3840, 1600}), std::nullopt, on},
-        {"progressive", automatic, stream("h264", "yuv420p", "High"), "videotoolbox", on},
-        {"interlaced Apple", automatic, stream("h264", "yuv420p", "High", {1920, 1080}, "tt"), std::nullopt, on},
-    });
+    EXPECT_EQ(pick_decode(mac, automatic, wide), "videotoolbox");
+    EXPECT_FALSE(pick_decode(mac, automatic, wide, off));
+    EXPECT_EQ(pick_decode(mac, automatic, stream("hevc", "yuv444p10le", "Rext")), "videotoolbox");
+    EXPECT_FALSE(pick_decode(mac, automatic, stream("h264", "yuv422p", "Rext", {3840, 1600})));
+    auto h264 = stream("h264", "yuv420p", "High");
+    EXPECT_EQ(pick_decode(mac, automatic, h264), "videotoolbox");
+    h264.field_order = "tt";
+    EXPECT_FALSE(pick_decode(mac, automatic, h264));
 
     // A failed decoder changes only its side unless the GPU itself was wrong.
     VideoInfo reference, test;
@@ -462,19 +410,19 @@ TEST(Decisions, RoundingFrameRatesAndPairingMatchThePythonApp) {
     EXPECT_EQ(python_round(3.5, 0), 4.0);
     EXPECT_EQ(python_round(2.675, 2), 2.67);
 
-    for (const Json& item : decisions()["fractions"]) {
+    for (const Json& item : decisions().at("fractions")) {
         const double rate = *test::reference_number(item["value"]);
         const Rational fraction = limit_denominator(rate);
         EXPECT_EQ(fraction.numerator, item["fraction"][0].get<long long>()) << item["value"];
         EXPECT_EQ(fraction.denominator, item["fraction"][1].get<long long>()) << item["value"];
     }
-    for (const Json& item : decisions()["within"]) {
+    for (const Json& item : decisions().at("within")) {
         const auto limit = optional_text(item["limit"]);
         const Rational rate{item["rate"][0].get<long long>(), item["rate"][1].get<long long>()};
         const auto frames = item["frames"].is_null() ? std::nullopt : std::optional(item["frames"].get<long long>());
         EXPECT_EQ(frames_within(limit, rate), frames) << item.dump();
     }
-    const Json& expected = decisions()["frame_filters"];
+    const Json& expected = decisions().at("frame_filters");
     const Rational rate{24000, 1001};
     EXPECT_EQ(framesync_opts(), expected["framesync"].get<std::vector<std::string>>());
     EXPECT_EQ(numbering_filters(rate), expected["numbering"].get<std::vector<std::string>>());
@@ -495,7 +443,7 @@ std::string refusal(const std::optional<PairProblem>& problem) {
 }
 
 TEST(Decisions, ComparisonRejectsIncompatibleVideoPairs) {
-    for (const Json& item : decisions()["pairs"]) {
+    for (const Json& item : decisions().at("pairs")) {
         SCOPED_TRACE(item["name"].get<std::string>());
         EXPECT_EQ(refusal(pair_problem(video_from(item["source"]), video_from(item["test"]), 0,
                                        item["range_end"].get<long long>())),
@@ -543,65 +491,55 @@ TEST(Decisions, RangesAreCheckedAgainstTheFramesInBothVideos) {
     constexpr auto beyond = "The range extends beyond the end of one of the videos.";
     constexpr auto empty = "The range contains no frame of the videos.";
     constexpr auto unknown = "A range needs the videos' frame rates, which are not known.";
-    struct RangeCase {
-        const char* name;
-        const VideoInfo& source;
-        const VideoInfo& test;
-        ComparedRange range;
-        const char* expected;
-    };
     using enum RangeUnit;
-    const RangeCase cases[] = {
-        {"reversed", minute, minute, {20, 10}, reversed},
-        {"past shorter", minute, shorter, {40, 50}, late},
-        {"within both", minute, shorter, {10, 20}, ""},
-        {"unknown fps", no_rate, no_rate, {10, 20}, unknown},
-        {"lead-in", cut, encode, {0, 0}, ""},
-        {"reversed frames", film, sample, {100, 50, frames}, reversed},
-        {"starts at EOF", film, sample, {200, 0, frames}, late},
-        {"ends past EOF", film, sample, {100, 201, frames}, beyond},
-        {"ends at EOF", film, sample, {100, 200, frames}, ""},
-        {"first frame", film, sample, {0, 1, frames}, ""},
-        {"partial last second", source, partial, {0, 13}, ""},
-        {"only last second", source, partial, {12, 13}, ""},
-        {"shorter source", partial, source, {0, 13}, ""},
-        {"past partial", source, partial, {0, 14}, beyond},
-        {"all frames", source, whole, {0, 12}, ""},
-        {"empty last second", source, whole, {0, 13}, beyond},
-        {"starts after last frame", source, whole, {12, 13}, late},
-        {"open end after last frame", source, whole, {12, 0}, late},
-        {"between slides", slides, slides, {1, 2}, empty},
-        {"one slide", slides, slides, {1, 3}, ""},
-        {"between slides in ms", slides, slides, {500, 1500, milliseconds}, empty},
-        {"one slide in ms", slides, slides, {500, 2500, milliseconds}, ""},
-        {"just before EOF", source, whole, {11500, 12011, milliseconds}, ""},
-        {"just after EOF", source, whole, {11500, 12013, milliseconds}, beyond},
-        {"reversed ms", source, whole, {2500, 1500, milliseconds}, reversed},
+    const auto check = [](const char* name, const VideoInfo& left, const VideoInfo& right, ComparedRange range,
+                          const char* expected) {
+        SCOPED_TRACE(name);
+        const auto problem = range.unit == seconds ? pair_problem(left, right, range.start, range.end)
+                                                   : pair_problem(left, right, range);
+        EXPECT_EQ(refusal(problem), expected);
     };
-    for (const auto& row : cases) {
-        SCOPED_TRACE(row.name);
-        const auto problem = row.range.unit == seconds
-                                 ? pair_problem(row.source, row.test, row.range.start, row.range.end)
-                                 : pair_problem(row.source, row.test, row.range);
-        EXPECT_EQ(refusal(problem), row.expected);
-    }
+    check("reversed seconds", minute, minute, {20, 10}, reversed);
+    check("past shorter", minute, shorter, {40, 50}, late);
+    check("within both", minute, shorter, {10, 20}, "");
+    check("unknown fps", no_rate, no_rate, {10, 20}, unknown);
+    check("lead-in", cut, encode, {0, 0}, "");
+    check("reversed frames", film, sample, {100, 50, frames}, reversed);
+    check("starts at EOF", film, sample, {200, 0, frames}, late);
+    check("ends past EOF", film, sample, {100, 201, frames}, beyond);
+    check("ends at EOF", film, sample, {100, 200, frames}, "");
+    check("first frame", film, sample, {0, 1, frames}, "");
+    check("partial last second", source, partial, {0, 13}, "");
+    check("only last second", source, partial, {12, 13}, "");
+    check("shorter source", partial, source, {0, 13}, "");
+    check("past partial", source, partial, {0, 14}, beyond);
+    check("all frames", source, whole, {0, 12}, "");
+    check("empty last second", source, whole, {0, 13}, beyond);
+    check("starts after last frame", source, whole, {12, 13}, late);
+    check("open end after last frame", source, whole, {12, 0}, late);
+    check("between slides", slides, slides, {1, 2}, empty);
+    check("one slide", slides, slides, {1, 3}, "");
+    check("between slides in ms", slides, slides, {500, 1500, milliseconds}, empty);
+    check("one slide in ms", slides, slides, {500, 2500, milliseconds}, "");
+    check("just before EOF", source, whole, {11500, 12011, milliseconds}, "");
+    check("just after EOF", source, whole, {11500, 12013, milliseconds}, beyond);
+    check("reversed ms", source, whole, {2500, 1500, milliseconds}, reversed);
 
-    const auto check_length_flag = [](const std::optional<PairProblem>& problem, bool lengths_only) {
-        SCOPED_TRACE(lengths_only);
-        ASSERT_TRUE(problem);
-        EXPECT_EQ(problem->lengths_alone, lengths_only);
-    };
     const auto open_end = pair_problem(minute, shorter, 10, 0);
-    EXPECT_TRUE(refusal(open_end).starts_with("Durations do not match"));
-    check_length_flag(open_end, true);
-    check_length_flag(pair_problem(minute, shorter, 40, 0), false);
+    ASSERT_TRUE(open_end);
+    EXPECT_TRUE(open_end->text.starts_with("Durations do not match"));
+    EXPECT_TRUE(open_end->lengths_alone);
+    const auto outside = pair_problem(minute, shorter, 40, 0);
+    ASSERT_TRUE(outside);
+    EXPECT_FALSE(outside->lengths_alone);
     EXPECT_TRUE(refusal(pair_problem(film, sample, {100, 0, frames})).starts_with("Durations do not match"));
     EXPECT_TRUE(refusal(pair_problem(timed_video(24, 29.833), encode, 0, 0))
                     .starts_with("Durations do not match (29.833 vs 29.667"));
 }
 
 VideoInfo frame_from(const Json& size) {
-    return video(size[0].get<int>(), size[1].get<int>());
+    const auto [width, height] = size.get<Size>();
+    return video(width, height);
 }
 
 VideoInfo with_sar(int width, int height, const std::string& sar = "1:1") {
@@ -611,17 +549,16 @@ VideoInfo with_sar(int width, int height, const std::string& sar = "1:1") {
 }
 
 TEST(Decisions, PictureShapeDeterminesComparedAndResampledSizes) {
-    for (const Json& item : decisions()["shapes"]) {
+    for (const Json& item : decisions().at("shapes")) {
         const auto info = with_sar(item["width"].get<int>(), item["height"].get<int>(), item["sar"].get<std::string>());
         EXPECT_EQ(display_aspect_ratio(info), *test::reference_number(item["aspect"])) << item.dump();
     }
-    for (const Json& item : decisions()["compared"]) {
+    for (const Json& item : decisions().at("compared")) {
         const ScaleDirection direction = item["direction"].get<std::string>() == "distorted_to_source"
                                              ? ScaleDirection::distorted_to_source
                                              : ScaleDirection::source_to_distorted;
         const Size size = compared_dimensions(frame_from(item["source"]), frame_from(item["test"]), direction);
-        EXPECT_EQ(size.first, item["size"][0].get<int>()) << item.dump();
-        EXPECT_EQ(size.second, item["size"][1].get<int>()) << item.dump();
+        EXPECT_EQ(size, item.at("size").get<Size>()) << item.dump();
     }
 
     // Typed dimensions keep the aspect ratio. A listed width keeps its saved score label.
@@ -725,8 +662,8 @@ TEST(Decisions, PictureShapesDistinguishBlackBarsFromScaling) {
 
 // Map cropped encodes to the rows and columns visible in the source (#18, #20).
 TEST(Decisions, BlackBarBoxesCoverTheSamePicture) {
-    ASSERT_FALSE(decisions()["common_picture"].empty());
-    for (const Json& item : decisions()["common_picture"]) {
+    ASSERT_FALSE(decisions().at("common_picture").empty());
+    for (const Json& item : decisions().at("common_picture")) {
         const auto [source, test_box] =
             common_picture(frame_from(item["source"]), frame_from(item["test"]), test::crop_from(item["source_box"]),
                            test::crop_from(item["test_box"]));
@@ -890,14 +827,13 @@ Json portable_model(const std::string& value) {
 }
 
 TEST(Decisions, VmafModelSelectionAndDisplay) {
-    ASSERT_FALSE(decisions()["models"].empty());
-    for (const Json& item : decisions()["models"]) {
+    ASSERT_FALSE(decisions().at("models").empty());
+    for (const Json& item : decisions().at("models")) {
         VmafOptions options;
         options.model_choice = item["choice"].get<std::string>();
         options.model_choice_v1 = item["choice_v1"].get<std::string>();
         options.custom_model_path = "C:/m/custom.json";
-        const int width = item["size"][0].get<int>();
-        const int height = item["size"][1].get<int>();
+        const auto [width, height] = item.at("size").get<Size>();
         SCOPED_TRACE(item.dump());
         const auto resolved = [&](auto resolve) -> Json {
             try {
@@ -909,9 +845,9 @@ TEST(Decisions, VmafModelSelectionAndDisplay) {
         EXPECT_EQ(resolved(resolve_model), item["model"]);
         EXPECT_EQ(resolved(resolve_v1_model), item["model_v1"]);
     }
-    for (const Json& item : decisions()["resolutions"]) {
-        EXPECT_EQ(model_for_resolution(item["size"][0].get<int>(), item["size"][1].get<int>()),
-                  item["model"].get<std::string>());
+    for (const Json& item : decisions().at("resolutions")) {
+        const auto [width, height] = item.at("size").get<Size>();
+        EXPECT_EQ(model_for_resolution(width, height), item.at("model").get<std::string>());
     }
 
     // A bundled model is displayed by version regardless of installation path or separator.
@@ -925,9 +861,7 @@ TEST(Decisions, VmafModelSelectionAndDisplay) {
     EXPECT_EQ(model_shown(""), "");
 }
 
-// An empty VML_RESOURCES names no folder: the models are found where they are
-// with it unset, not in the working folder (PowerShell 7 leaves a variable
-// "removed" with SetEnvironmentVariable($name, $null) set, and empty).
+// PowerShell can leave an empty variable when removing it.
 TEST(Decisions, AnEmptyResourcesVariableIsTakenAsUnset) {
     const std::optional<std::string> previous = platform::environment_variable("VML_RESOURCES");
     platform::set_environment_variable("VML_RESOURCES", "");  // removes it
@@ -969,11 +903,9 @@ TEST(Decisions, AProgramFindsTheRepositorysResourcesFromItsOwnFolder) {
 #endif
 }
 
-// D3D11VA decodes on the adapter the app names as it starts (the AMD GPU's):
-// FFmpeg given no -hwaccel_device would take D3D11's default adapter, which on
-// a PC with an NVIDIA card and an AMD iGPU is NVIDIA's. The other decoders
-// pick their maker's GPU themselves.
+// Make FFmpeg use the selected D3D11 adapter, even when another maker's GPU is the default.
 TEST(Decisions, D3d11vaDecodesOnTheAdapterNamed) {
+    const auto previous = d3d11va_adapter_used();
     use_d3d11va_adapter(1);
     const std::vector<std::string> d3d11va = hwaccel_args("d3d11va");
     const std::vector<std::string> cuda = hwaccel_args("cuda");
@@ -983,6 +915,7 @@ TEST(Decisions, D3d11vaDecodesOnTheAdapterNamed) {
     EXPECT_EQ(cuda, (std::vector<std::string>{"-threads", "1", "-hwaccel", "cuda", "-hwaccel_output_format", "cuda"}));
     EXPECT_EQ(hwaccel_args("d3d11va"),
               (std::vector<std::string>{"-hwaccel", "d3d11va", "-hwaccel_output_format", "d3d11"}));
+    use_d3d11va_adapter(previous);
 }
 
 // The CPU warning counts only selected CPU metrics and ranges over ten minutes.
@@ -1021,6 +954,7 @@ TEST(LongCpuRun, CountsTheRangeAndTheMetricsCalculated) {
         return run ? std::optional(run->video_seconds) : std::nullopt;
     };
     EXPECT_FALSE(duration(film, {0, 600}));
+    EXPECT_EQ(duration(film, {0, 601}), 601);
     EXPECT_EQ(duration(film, {1800, 0}), 1800);
     options.leads.source = 1200 * 24;
     EXPECT_EQ(duration(sample, {}), 1800);

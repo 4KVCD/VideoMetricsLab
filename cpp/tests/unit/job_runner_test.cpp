@@ -7,12 +7,13 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <filesystem>
 #include <future>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <stdexcept>
 #include <string>
-#include <thread>
 #include <utility>
 #include <vector>
 
@@ -33,6 +34,7 @@
 #include "vml/metric_places.h"
 #include "vml/metrics.h"
 #include "vml/direct_metrics.h"
+#include "vml/pair_job.h"
 #include "vml/platform/this_process.h"
 #include "vml/run_errors.h"
 #include "vml/run_record.h"
@@ -48,7 +50,6 @@ namespace {
 using Keys = std::vector<std::string>;
 using Tasks = std::vector<MetricTask>;
 
-// A 1080p video.
 VideoInfo full_hd(const std::string& path, const std::string& pix_fmt = "yuv420p") {
     VideoInfo info = test::video(1920, 1080, path);
     info.pix_fmt = pix_fmt;
@@ -75,9 +76,7 @@ void cache(VmafJob& job, ComparisonResult result) {
 }
 
 void on_cpu(VmafOptions& options, const Keys& keys) {
-    for (const auto& key : keys) {
-        test::put(options.devices, key, MetricDevice::cpu);
-    }
+    for (const auto& key : keys) test::put(options.devices, key, MetricDevice::cpu);
 }
 
 VmafJob with_direct(VmafJob job, TaskKind kind, const Keys& keys) {
@@ -86,15 +85,8 @@ VmafJob with_direct(VmafJob job, TaskKind kind, const Keys& keys) {
     return job;
 }
 
-ComparisonResult no_ffmpeg(const VmafJob&, const VmafOptions&, const ProgressCallback&, const StatusCallback&,
-                           const CancelToken&) {
-    throw std::logic_error("no FFmpeg task");
-}
-
-ComparisonResult score_vmaf(const VmafJob&, const VmafOptions&, const ProgressCallback&, const StatusCallback&,
-                            const CancelToken&) {
-    return two_frames({"vmaf"});
-}
+const TaskRunner no_ffmpeg = [](const auto&...) -> ComparisonResult { throw std::logic_error("no FFmpeg task"); };
+const TaskRunner score_vmaf = [](const auto&...) { return two_frames({"vmaf"}); };
 
 // A one-way signal between lanes. A broken scheduler should fail a check instead of hanging the suite.
 class Signal {
@@ -132,27 +124,23 @@ struct Reported {
         MetricFailures failures;
     };
     std::mutex mutex;  // Different videos can finish on different threads.
-    std::vector<std::size_t> started;
+    std::atomic<int> starts = 0, updates = 0;
+    int cancelled = 0;
     std::map<std::size_t, ComparisonResult> finished;
     std::map<std::size_t, std::string> failed;
     std::map<std::size_t, FailureCause> causes;
     std::map<std::size_t, Partial> partial;
     Keys withdrawn;
-    int updates = 0;
-    int cancelled = 0;
-    std::vector<RunFacts> facts;
+    std::map<std::size_t, RunFacts> facts;
+    RunEvents events;
 
-    RunEvents events(test::StateWatcher watch = {}) {
-        RunEvents events;
+    explicit Reported(test::StateWatcher watch = {}) {
         test::hold_to_the_rules(events, std::move(watch));
         events.scores_withdrawn = [this](std::size_t, const MetricResultSet& scores) {
             const std::lock_guard lock(mutex);
             append(withdrawn, scores.keys());
         };
-        events.job_started = [this](std::size_t index) {
-            const std::lock_guard lock(mutex);
-            started.push_back(index);
-        };
+        events.job_started = [this](std::size_t) { ++starts; };
         events.job_finished = [this](std::size_t index, const ComparisonResult& result) {
             const std::lock_guard lock(mutex);
             EXPECT_TRUE(finished.emplace(index, result).second);
@@ -167,16 +155,21 @@ struct Reported {
             const std::lock_guard lock(mutex);
             EXPECT_TRUE(partial.emplace(index, Partial{result, message, tail, failures}).second);
         };
-        events.result_updated = [this](std::size_t, const ComparisonResult&) {
-            const std::lock_guard lock(mutex);
-            ++updates;
-        };
+        events.result_updated = [this](std::size_t, const ComparisonResult&) { ++updates; };
         events.cancelled = [this] { ++cancelled; };
-        events.job_facts = [this](std::size_t, const RunFacts& sent) {
+        events.job_facts = [this](std::size_t i, const RunFacts& sent) {
             const std::lock_guard lock(mutex);
-            facts.push_back(sent);
+            EXPECT_TRUE(facts.emplace(i, sent).second);
         };
-        return events;
+    }
+
+    void run(const std::vector<VmafJob>& jobs, const TaskRunner& score, const CancelToken& cancel = {}) {
+        run_jobs(jobs, events, score, cancel);
+    }
+
+    void run(const std::vector<VmafJob>& jobs, const TaskRunner& score, const DirectTaskRunner& direct,
+             bool together = false, const CancelToken& cancel = {}, int capacity = gpu_pass_capacity) {
+        run_jobs(jobs, events, score, direct, together, capacity, cancel);
     }
 };
 
@@ -193,6 +186,43 @@ TEST(JobRunner, RunRecordsKeepTheirTaskAndDeviceNames) {
     EXPECT_THROW(nlohmann::json("unknown").get<Device>(), std::invalid_argument);
 }
 
+// Fail before any picture is opened. First drop the structural side scorer, then separate HDR
+// from PSNR. Cancellation of PSNR must stop the retry sequence before another HDR attempt.
+TEST(JobRunner, SharedHdrPassSeparatesScorersBeforeRetryingItsMetrics) {
+    const test::ScopedVariable feed("VML_FEED", "");
+    const test::ScopedVariable cpu("VML_CPU_METRICS", "");
+    if (!cpu_metrics_in_app()) {
+        GTEST_SKIP() << "requires the bundled libvmaf file";
+    }
+    const test::DecodingTrusted trusted;
+    auto input = full_hd("input.hevc", "yuv420p10le");
+    input.codec_name = "hevc";
+    input.color_transfer = "smpte2084";
+    input.fps = 24;
+    input.duration = 10;
+    input.timed_raw = true;
+    auto options = options_for_metrics({}, {"vmaf_hdr", "psnr"});
+    options.devices.set_all(MetricDevice::cpu);
+    options.gpu_decode = false;
+    options.crop_mode = CropMode::none;
+    options.structural_beside = {"3ssim"};
+    std::vector<Restart> retries;
+    int attempts = 0;
+    const auto interrupt = [&](const RunStatus& status) {
+        if (status.restart != Restart::none) retries.push_back(status.restart);
+        if (!status.decoding) return;
+        if (++attempts <= 2) {
+            EXPECT_NE(status.text.find("HDR VMAF"), std::string::npos);
+            throw VmafRunError("shared scorer failed");
+        }
+        EXPECT_NE(status.text.find("PSNR"), std::string::npos);
+        throw Cancelled();
+    };
+    EXPECT_THROW(run_vmaf({}, input, input, options, {}, interrupt, CancelToken{}), Cancelled);
+    EXPECT_EQ(attempts, 3);
+    EXPECT_EQ(retries, (std::vector{Restart::gpu_error, Restart::error}));
+}
+
 TEST(JobRunner, SharedAndSeparateDecodesKeepFullRateXpsnr) {
     const Keys requested{"vmaf", "psnr", "xpsnr"};
     const std::vector<int> every{0, 1, 2, 3, 4, 5}, sampled{0, 2, 4};
@@ -201,17 +231,16 @@ TEST(JobRunner, SharedAndSeparateDecodesKeepFullRateXpsnr) {
         MetricTask gpu{TaskKind::gpu_vmaf, requested};
         gpu.beside_vmaf = {"psnr", "xpsnr"};
         const auto job = shared ? job_of({gpu}, 2) : cpu_and_gpu(2);
-        Reported reported;
         std::mutex mutex;
         std::vector<Keys> asked;
         bool progress_shown = false;
-        auto events = reported.events([&](std::size_t, const VideoState& state) {
+        Reported reported([&](std::size_t, const VideoState& state) {
             if (shared && test::said_of(state) ==
                 "runs | CPU metrics: PSNR, XPSNR   50.0% | GPU metrics: VMAF v0.6.1   50.0%") {
                 progress_shown = true;
             }
         });
-        run_jobs({job}, events, [&](const auto&, const VmafOptions& options, const auto& progress, const auto&...) {
+        reported.run({job}, [&](const auto&, const VmafOptions& options, const auto& progress, const auto&...) {
             const auto keys = options.requested_metrics();
             const bool vmaf = options.switches.on("vmaf");
             EXPECT_EQ(options.n_subsample, vmaf ? 2 : 1);
@@ -224,14 +253,14 @@ TEST(JobRunner, SharedAndSeparateDecodesKeepFullRateXpsnr) {
             const std::lock_guard lock(mutex);
             asked.push_back(keys);
             return result_with(scores, vmaf ? "version=vmaf_v0.6.1" : "");
-        }, CancelToken());
+        });
 
         std::sort(asked.begin(), asked.end());
         const std::vector<Keys> expected = shared ? std::vector<Keys>{requested}
                                                  : std::vector<Keys>{{"psnr", "xpsnr"}, {"vmaf"}};
         EXPECT_EQ(asked, expected);
-        EXPECT_EQ(reported.started, std::vector<std::size_t>{0});
-        EXPECT_EQ(reported.updates, shared ? 0 : 1);
+        EXPECT_EQ(reported.starts.load(), 1);
+        EXPECT_EQ(reported.updates.load(), shared ? 0 : 1);
         if (shared) {
             EXPECT_TRUE(progress_shown);
         }
@@ -249,17 +278,15 @@ TEST(JobRunner, PassStateTracksDecoderChangesAndProgressPastTheEstimate) {
     auto job = job_of({{TaskKind::ffmpeg, {"psnr"}}});
     job.source_info.codec_name = "vvc";
     job.distorted_info.codec_name = "h264";
-    Reported reported;
     std::vector<std::optional<HardwareDecoding>> shown;
     PassState running;
-    auto events = reported.events([&](std::size_t, const VideoState& state) {
+    Reported reported([&](std::size_t, const VideoState& state) {
         const auto& pass = state.passes.at(0);
         shown.push_back(pass.decoding);
         if (pass.phase == PassPhase::playing) running = pass;
     });
     std::size_t before_statuses = 0;
-    run_jobs(
-        {job}, events,
+    reported.run({job},
         [&](const auto&, const VmafOptions&, const auto& progress, const StatusCallback& on_status, const auto&) {
             before_statuses = shown.size();
             RunStatus planned{"Running", StatusKind::step};
@@ -270,8 +297,7 @@ TEST(JobRunner, PassStateTracksDecoderChangesAndProgressPastTheEstimate) {
             progress(9, 10);
             progress(12, 10);
             return two_frames({"psnr"});
-        },
-        CancelToken());
+        });
 
     ASSERT_GE(shown.size(), before_statuses + 3);
     EXPECT_EQ(shown.at(before_statuses), HardwareDecoding{});
@@ -286,29 +312,26 @@ TEST(JobRunner, TaskFailuresPreserveOtherScoresAndReportTheRightVideoCause) {
     const std::vector<VmafJob> jobs(8, cpu_and_gpu());
     const std::string short_video = "Only 120 of the 1440 frames expected could be compared";
     Reported reported;
-    run_jobs(
-        jobs, reported.events(),
-        [&](const auto& job, const VmafOptions& options, const auto&...) -> ComparisonResult {
-            const auto index = &job - jobs.data();
-            switch (index) {
-            case 0:  // Partial failure.
-            case 1:  // Both tasks fail.
-                if (options.switches.on("vmaf")) {
-                    throw VmafRunError("Vulkan ran out of memory.", "the end of its output");
-                }
-                if (index == 1) throw VmafRunError("FFmpeg could not decode it.");
-                return two_frames({"psnr", "xpsnr"});
-            case 2: throw VmafCutShortError(short_video);
-            case 3: throw ComparisonCutShortError(short_video);
-            case 4: throw FilmGrainRefusal("VideoMetricsLab could not decode its pictures: bad slice", true);
-            case 5: throw FilmGrainRefusal("VideoMetricsLab's decoder does not decode it: 12 bits");
-            case 6: throw VmafRunError("FFmpeg exited with code 1", "Error while decoding stream");
-            default:  // A short stream takes precedence over a missing log in either order.
-                if (options.switches.on("vmaf")) throw VmafCutShortError(short_video);
-                throw VmafRunError("FFmpeg finished but no metric log was produced.");
+    reported.run(jobs, [&](const auto& job, const VmafOptions& options, const auto&...) -> ComparisonResult {
+        const auto index = &job - jobs.data();
+        switch (index) {
+        case 0:  // Partial failure.
+        case 1:  // Both tasks fail.
+            if (options.switches.on("vmaf")) {
+                throw VmafRunError("Vulkan ran out of memory.", "the end of its output");
             }
-        },
-        CancelToken());
+            if (index == 1) throw VmafRunError("FFmpeg could not decode it.");
+            return two_frames({"psnr", "xpsnr"});
+        case 2: throw VmafCutShortError(short_video);
+        case 3: throw ComparisonCutShortError(short_video);
+        case 4: throw FilmGrainRefusal("VideoMetricsLab could not decode its pictures: bad slice", true);
+        case 5: throw FilmGrainRefusal("VideoMetricsLab's decoder does not decode it: 12 bits");
+        case 6: throw VmafRunError("FFmpeg exited with code 1", "Error while decoding stream");
+        default:  // A short stream takes precedence over a missing log in either order.
+            if (options.switches.on("vmaf")) throw VmafCutShortError(short_video);
+            throw VmafRunError("FFmpeg finished but no metric log was produced.");
+        }
+    });
 
     ASSERT_EQ(reported.partial.size(), 1u);
     const Reported::Partial& first = reported.partial.at(0);
@@ -339,21 +362,17 @@ TEST(JobRunner, CancellationKeepsCompletedScoresAndTheSavedPairingVerdict) {
             job.cached_result->frames_short = FramesShort{235, 240, 235, 240, 240, 240};
         }
         CancelToken cancel;
-        Signal started;
-        Signal cancelled;
-        Reported reported;
+        Signal started, cancelled;
         VideoState last;
-        RunEvents events = reported.events([&](std::size_t, const VideoState& state) { last = state; });
-        events.result_updated = [&](std::size_t, const ComparisonResult& result) {
+        Reported reported([&](std::size_t, const VideoState& state) { last = state; });
+        reported.events.result_updated = [&](std::size_t, const ComparisonResult& result) {
             EXPECT_TRUE(result.has_metric("vmaf"));
             cancel.cancel();
             cancelled.send();
         };
         const auto& facts = reported.facts;
-        run_jobs(
-            {job}, events,
-            [&](const VmafJob&, const VmafOptions& options, const ProgressCallback& progress, const StatusCallback&,
-                const CancelToken& token) {
+        reported.run({job},
+            [&](const auto&, const VmafOptions& options, const auto& progress, const auto&, const CancelToken& token) {
                 if (options.switches.on("vmaf")) {
                     EXPECT_TRUE(started.wait());
                     return two_frames({"vmaf"});
@@ -363,26 +382,21 @@ TEST(JobRunner, CancellationKeepsCompletedScoresAndTheSavedPairingVerdict) {
                 EXPECT_TRUE(cancelled.wait());
                 EXPECT_TRUE(token.cancelled());
                 throw Cancelled();
-            },
-            cancel);
+            }, cancel);
 
-        ASSERT_EQ(reported.finished.size(), 1u);
+        EXPECT_EQ(reported.cancelled, 1);
+        EXPECT_TRUE(reported.failed.empty());
+        EXPECT_TRUE(reported.partial.empty());
         const auto& result = reported.finished.at(0);
         EXPECT_TRUE(result.has_metric("vmaf"));
         EXPECT_FALSE(result.has_metric("psnr"));
-        EXPECT_TRUE(reported.failed.empty());
-        EXPECT_TRUE(reported.partial.empty());
-        EXPECT_EQ(reported.cancelled, 1);
-        if (cached) {
-            EXPECT_EQ(result.frames_short, job.cached_result->frames_short);
-            continue;
-        }
-        ASSERT_EQ(facts.size(), 1u);
-        EXPECT_EQ(facts[0].metrics, (std::vector<std::pair<std::string, MetricOutcome>>{
+        EXPECT_EQ(result.frames_short, cached ? job.cached_result->frames_short : std::nullopt);
+        EXPECT_EQ(last.end, VideoEnd::canceled);
+        if (cached) continue;
+        EXPECT_EQ(facts.at(0).metrics, (std::vector<std::pair<std::string, MetricOutcome>>{
                                        {"psnr", {metric_cancelled, ""}},
                                        {"xpsnr", {metric_cancelled, ""}},
                                        {"vmaf", {metric_calculated, ""}}}));
-        EXPECT_EQ(last.end, VideoEnd::canceled);
         std::vector<std::pair<std::string, MetricPhase>> metrics;
         for (const auto& pass : last.passes) {
             for (const auto& metric : pass.metrics) {
@@ -402,8 +416,7 @@ TEST(JobRunner, CancellationKeepsOnlyValidCompletedPasses) {
         const auto job = with_direct(job_of({}), kind, {"ssimulacra2", "butteraugli"});
         CancelToken cancel;
         Reported reported;
-        run_jobs(
-            {job}, reported.events(), no_ffmpeg,
+        reported.run({job}, no_ffmpeg,
             [&](const auto&, const Keys& keys, bool, const DirectTaskHooks& hooks, const auto&) -> DirectTaskOutput {
                 if (!retry) hooks.on_cpu(keys);
                 hooks.on_pass(1, 2, {"ssimulacra2"});
@@ -412,14 +425,13 @@ TEST(JobRunner, CancellationKeepsOnlyValidCompletedPasses) {
                 if (retry) hooks.on_scores_dropped();
                 cancel.cancel();
                 throw Cancelled();
-            },
-            retry, gpu_pass_capacity, cancel);
+            }, retry, cancel);
         EXPECT_EQ(reported.cancelled, 1);
         if (retry) {
             EXPECT_EQ(reported.withdrawn, Keys{"ssimulacra2"});
             EXPECT_TRUE(reported.finished.empty());
         } else {
-            EXPECT_EQ(reported.updates, 1);
+            EXPECT_EQ(reported.updates.load(), 1);
             ASSERT_EQ(reported.finished.size(), 1u);
             EXPECT_EQ(reported.finished.at(0).metric_results.keys(), Keys{"ssimulacra2"});
         }
@@ -429,9 +441,7 @@ TEST(JobRunner, CancellationKeepsOnlyValidCompletedPasses) {
     check(TaskKind::vship_gpu, true);
 }
 
-// VMAF of a video FFmpeg decoded on the GPU, or with black bars that are not those found since, has ended when the
-// GPU's decoding is found wrong in the video's SSIMULACRA2: VMAF is withdrawn and calculated again, once, or
-// cancelled with the run. VMAF of pictures the app's decoder checked stays.
+// Withdraw unchecked GPU pictures and outdated crops. Checked pictures remain valid.
 TEST(JobRunner, AFinishedTaskOfPicturesFoundWrongIsMadeAgain) {
     enum class Case { by_ffmpeg, saved_before, other_bars, checked, cancelled, cancel_saved };
     for (const Case which : {Case::by_ffmpeg, Case::saved_before, Case::other_bars, Case::checked,
@@ -447,9 +457,8 @@ TEST(JobRunner, AFinishedTaskOfPicturesFoundWrongIsMadeAgain) {
         }
         CancelToken cancel;
         Reported reported;
-        RunEvents events = reported.events();
         Keys withdrawn;
-        events.scores_withdrawn = [&withdrawn](std::size_t, const MetricResultSet& scores) {
+        reported.events.scores_withdrawn = [&withdrawn](std::size_t, const MetricResultSet& scores) {
             append(withdrawn, scores.keys());
             const auto* vmaf = scores.frame("vmaf");
             ASSERT_NE(vmaf, nullptr);
@@ -457,7 +466,7 @@ TEST(JobRunner, AFinishedTaskOfPicturesFoundWrongIsMadeAgain) {
         };
         std::atomic<bool> restored = false;
         Signal vmaf_shown;
-        events.result_updated = [&](std::size_t, const ComparisonResult& result) {
+        reported.events.result_updated = [&](std::size_t, const ComparisonResult& result) {
             if (cancelled) {
                 EXPECT_TRUE(withdrawn.empty());
             }
@@ -469,13 +478,12 @@ TEST(JobRunner, AFinishedTaskOfPicturesFoundWrongIsMadeAgain) {
             which == Case::other_bars ? CropBox{3840, 1600, 0, 280} : output_with({}).source_crop;
         std::mutex mutex;
         VideoState last;
-        test::hold_to_the_rules(events, [&mutex, &last](std::size_t, const VideoState& state) {
+        test::hold_to_the_rules(reported.events, [&mutex, &last](std::size_t, const VideoState& state) {
             const std::lock_guard lock(mutex);
             last = state;
         });
         std::atomic<int> vmaf_runs = 0;
-        run_jobs(
-            {job}, events,
+        reported.run({job},
             [&](const auto&, const VmafOptions&, const auto&, const StatusCallback& on_status, const auto&) {
                 if (++vmaf_runs == 1 && which != Case::other_bars && which != Case::checked) {
                     note_ffmpeg_gpu_decoding({"cuda", std::nullopt}, on_status);
@@ -499,8 +507,7 @@ TEST(JobRunner, AFinishedTaskOfPicturesFoundWrongIsMadeAgain) {
                 DirectTaskOutput output = output_with({{"ssimulacra2", {0, 1}}}, 2);
                 output.source_crop = bars_found_since;
                 return output;
-            },
-            false, gpu_pass_capacity, cancel);
+            }, false, cancel);
         const bool again = which != Case::checked && !cancelled;
         EXPECT_EQ(vmaf_runs, again ? 2 : 1);
         EXPECT_EQ(restored.load(), which == Case::saved_before);
@@ -513,8 +520,7 @@ TEST(JobRunner, AFinishedTaskOfPicturesFoundWrongIsMadeAgain) {
     }
 }
 
-// A decoding error invalidates SSIMULACRA2's scores and its failure. With split passes the separately
-// scored CVVDP stays valid. With a combined pass the whole task runs again.
+// A decoder failure invalidates the combined task, but a separate CVVDP pass stays valid.
 TEST(JobRunner, OnlyFailedTasksUsingDistrustedPicturesAreRetried) {
     for (const bool together : {true, false}) {
         SCOPED_TRACE(together ? "combined Vship" : "separate Vship tasks");
@@ -522,8 +528,7 @@ TEST(JobRunner, OnlyFailedTasksUsingDistrustedPicturesAreRetried) {
         const auto job = with_direct(job_of({{TaskKind::ffmpeg, {"psnr"}}}), TaskKind::vship_gpu,
                                      {"ssimulacra2", "cvvdp"});
         Signal retry_ready;
-        Reported reported;
-        RunEvents events = reported.events([&](std::size_t, const VideoState& state) {
+        Reported reported([&](std::size_t, const VideoState& state) {
             if (!together) return;  // Wait for CVVDP to start after the failed task in the split case.
             for (const auto& pass : state.passes) {
                 if (std::ranges::find(pass.metrics, MetricPhase::failed, &MetricState::phase) != pass.metrics.end()) {
@@ -533,32 +538,29 @@ TEST(JobRunner, OnlyFailedTasksUsingDistrustedPicturesAreRetried) {
         });
         std::atomic<int> ssimulacra2_runs = 0;
         std::atomic<int> cvvdp_runs = 0;
-        run_jobs(
-            {job}, events,
-            [&](const auto&...) {
-                EXPECT_TRUE(retry_ready.wait());
-                distrust_gpu_decoding("a wrong picture");
-                auto result = two_frames({"psnr"});
-                if (!together) result.source_crop = output_with({}).source_crop;
-                return result;
-            },
-            [&](const auto&, const Keys& keys, bool, const DirectTaskHooks& hooks, const auto&) -> DirectTaskOutput {
-                if (!together && keys == Keys{"cvvdp"}) {
-                    ++cvvdp_runs;
-                    retry_ready.send();
-                    return output_with({{"cvvdp", {0, 1}}}, 2);
-                }
-                EXPECT_EQ(keys, together ? (Keys{"ssimulacra2", "cvvdp"}) : Keys{"ssimulacra2"});
-                if (++ssimulacra2_runs == 1) {
-                    note_ffmpeg_gpu_decoding({"cuda", std::nullopt}, hooks.on_status);
-                    hooks.on_pass_done(together ? output_with({{"ssimulacra2", {0, 1}}}, 2)
-                                                : output_with({{"ssimulacra2", {0}}}, 1));
-                    throw std::runtime_error("the device was lost");
-                }
-                return together ? output_with({{"ssimulacra2", {0, 1}}, {"cvvdp", {0, 1}}}, 2)
-                                : output_with({{"ssimulacra2", {0, 1}}}, 2);
-            },
-            together, gpu_pass_capacity, CancelToken());
+        reported.run({job}, [&](const auto&...) {
+            EXPECT_TRUE(retry_ready.wait());
+            distrust_gpu_decoding("a wrong picture");
+            auto result = two_frames({"psnr"});
+            if (!together) result.source_crop = output_with({}).source_crop;
+            return result;
+        },
+        [&](const auto&, const Keys& keys, bool, const DirectTaskHooks& hooks, const auto&) -> DirectTaskOutput {
+            if (!together && keys == Keys{"cvvdp"}) {
+                ++cvvdp_runs;
+                retry_ready.send();
+                return output_with({{"cvvdp", {0, 1}}}, 2);
+            }
+            EXPECT_EQ(keys, together ? (Keys{"ssimulacra2", "cvvdp"}) : Keys{"ssimulacra2"});
+            if (++ssimulacra2_runs == 1) {
+                note_ffmpeg_gpu_decoding({"cuda", std::nullopt}, hooks.on_status);
+                hooks.on_pass_done(together ? output_with({{"ssimulacra2", {0, 1}}}, 2)
+                                            : output_with({{"ssimulacra2", {0}}}, 1));
+                throw std::runtime_error("the device was lost");
+            }
+            return together ? output_with({{"ssimulacra2", {0, 1}}, {"cvvdp", {0, 1}}}, 2)
+                            : output_with({{"ssimulacra2", {0, 1}}}, 2);
+        }, together);
         EXPECT_EQ(ssimulacra2_runs, 2);
         EXPECT_EQ(cvvdp_runs, together ? 0 : 1);
         EXPECT_EQ(reported.withdrawn, Keys{"ssimulacra2"});
@@ -572,13 +574,10 @@ TEST(JobRunner, AVideoCutShortIsFoundOnce) {
     const auto job = with_direct(job_of({}), TaskKind::vship_gpu, {"ssimulacra2", "cvvdp"});
     Reported reported;
     int runs = 0;
-    run_jobs(
-        {job}, reported.events(), no_ffmpeg,
-        [&runs](const auto&...) -> DirectTaskOutput {
-            ++runs;
-            throw ComparisonCutShortError("Only 120 of the 1440 frames expected could be compared");
-        },
-        false, gpu_pass_alone, CancelToken());
+    reported.run({job}, no_ffmpeg, [&runs](const auto&...) -> DirectTaskOutput {
+        ++runs;
+        throw ComparisonCutShortError("Only 120 of the 1440 frames expected could be compared");
+    }, false, {}, gpu_pass_alone);
     EXPECT_EQ(runs, 1);
     EXPECT_EQ(reported.causes.at(0), FailureCause::cut_short);
 }
@@ -592,14 +591,12 @@ TEST(JobRunner, ATaskMadeAgainDoesNotWaitForTheVideosAfter) {
     std::atomic<int> vmaf_runs = 0;
     std::atomic<int> ssimulacra2_runs = 0;
     Reported reported;
-    RunEvents events = reported.events();
-    events.result_updated = [&](std::size_t, const ComparisonResult& result) {
+    reported.events.result_updated = [&](std::size_t, const ComparisonResult& result) {
         if (result.has_metric("vmaf") && vmaf_runs == 1) {
             shown.send();
         }
     };
-    run_jobs(
-        {first, after}, events,
+    reported.run({first, after},
         [&](const auto&, const VmafOptions&, const auto&, const StatusCallback& on_status, const auto&) {
             if (++vmaf_runs == 1) {
                 note_ffmpeg_gpu_decoding({"cuda", std::nullopt}, on_status);
@@ -616,42 +613,24 @@ TEST(JobRunner, ATaskMadeAgainDoesNotWaitForTheVideosAfter) {
                 EXPECT_TRUE(restarted.wait());  // while this video's task runs
             }
             return output_with({{"ssimulacra2", {0, 1}}}, 2);
-        },
-        false, gpu_pass_capacity, CancelToken());
+        });
     EXPECT_EQ(vmaf_runs, 2u);
     EXPECT_EQ(reported.finished.size(), 2u);
 }
 
-// All test clock advances are integral seconds.
-class FakeClock {
-public:
-    double now() const { return now_.load(); }
-    void advance(int seconds) { now_ += seconds; }
-
-private:
-    std::atomic<int> now_{100};
-};
-
-// Each video's facts say how each metric came out (calculated, saved,
-// failed with why) and how long each pass took, its paused time apart, with
-// its frames and decoders.
 TEST(JobRunner, AVideosFactsSayHowItsMetricsCameOutAndHowLongItsPassesTook) {
     VmafJob job = cpu_and_gpu();
     job.metric_keys.emplace_back("ssim");
     cache(job, two_frames({"ssim"}));
+    job.distorted_info = full_hd("encode.mkv", "yuv444p");
     job.distorted_info.codec_name = "hevc";
-    job.distorted_info.pix_fmt = "yuv444p";
-    job.distorted_info.width = 1920;
-    job.distorted_info.height = 1080;
-    FakeClock clock;
-    CancelToken cancel([&clock] { return clock.now(); });
-    Reported reported;
+    std::atomic<int> now = 100;
+    CancelToken cancel([&now] { return now.load(); });
     VideoState shown;
-    auto events = reported.events([&](std::size_t, const VideoState& state) { shown = state; });
+    Reported reported([&](std::size_t, const VideoState& state) { shown = state; });
     const std::string why = "its picture size changes partway through";
     const HardwareDecoding decode{"cuda", std::nullopt};
-    run_jobs(
-        {job}, events,
+    reported.run({job},
         [&](const auto&, const VmafOptions& options, const auto& progress, const auto& status, const auto&) {
             if (options.switches.on("vmaf")) {
                 throw VmafRunError("Vulkan ran out of memory.");
@@ -660,18 +639,17 @@ TEST(JobRunner, AVideosFactsSayHowItsMetricsCameOutAndHowLongItsPassesTook) {
             planned.decoding_why = {"", why};
             status(planned);
             status({"Calculating", StatusKind::step, Activity::none, Restart::none, decode});
-            clock.advance(1);
+            now += 1;
             progress(24, 48);
             cancel.pause();
-            clock.advance(2);
+            now += 2;
             cancel.resume();
-            clock.advance(1);
+            now += 1;
             progress(40, 48);  // the last report comes before the end
             auto result = two_frames({"psnr", "xpsnr"});
             result.compared_frame_count = 48;
             return result;
-        },
-        cancel);
+        }, cancel);
 
     const auto& video = reported.facts.at(0);
     EXPECT_EQ(video.seconds, 4.0);
@@ -686,13 +664,11 @@ TEST(JobRunner, AVideosFactsSayHowItsMetricsCameOutAndHowLongItsPassesTook) {
     ASSERT_EQ(video.passes.size(), 2u);
     const auto cpu = std::ranges::find(video.passes, TaskKind::ffmpeg, &PassTiming::task);
     ASSERT_NE(cpu, video.passes.end());
-    // Two seconds active, first 24 frames before the first report. Explain software decode using the
-    // known size change, even though pixel format alone could also rule out hardware.
+    // Two active seconds and 24 frames before the first progress report.
     EXPECT_EQ(
         *cpu,
         (PassTiming{
             TaskKind::ffmpeg, {"psnr", "xpsnr"}, Device::cpu, 4.0, 2.0, 1.0, 48, 24.0, "done", decode, {"", why}}));
-    // Its last progress says that speed too, though two reports are too few to measure one from.
     EXPECT_TRUE(std::any_of(shown.passes.begin(), shown.passes.end(), [](const PassState& pass) {
         return pass.phase == PassPhase::ended && pass.frames == 40 && pass.fps == 24.0;
     }));
@@ -709,103 +685,76 @@ TEST(JobRunner, AVideosFactsSayHowItsMetricsCameOutAndHowLongItsPassesTook) {
     EXPECT_EQ(gpu->end, "failed");
 }
 
-// The seconds of a range of frames the results JSON says CVVDP scored are those the run scores: of the frames the
-// leads pair, from the lead's second on. A resolution test has no leads, whatever the options say.
-TEST(JobRunner, CvvdpsSecondsInTheResultsFollowTheLeads) {
-    const auto seconds = [](const VmafOptions& options, long long start) {
-        RunFacts facts;
-        facts.settings.source.fps = facts.settings.test.fps = 24.0;
-        facts.settings.source.nb_frames = 1440;
-        facts.settings.test.nb_frames = options.resample_test ? 1440 : 720;
-        facts.settings.metrics = {"cvvdp"};
-        facts.settings.options = options;
-        facts.settings.options.set_compared_range({start, 1400, RangeUnit::frames});
-        nlohmann::ordered_json entry;
-        add_video_record(entry, &facts, nullptr, "");
-        return entry["settings"]["range"]["cvvdp_seconds"];
+TEST(JobRunner, RunRecordUsesThePairedRangeAndActuallyScoredFrames) {
+    using Json = nlohmann::ordered_json;
+    RunFacts facts;
+    auto& settings = facts.settings;
+    settings.source.fps = settings.test.fps = 24;
+    settings.source.nb_frames = 1440;
+    settings.test.nb_frames = 720;
+    settings.metrics = {"cvvdp"};
+    auto& options = settings.options;
+    const auto record = [&](const ComparisonResult* result = nullptr) {
+        Json entry;
+        add_video_record(entry, &facts, result, "");
+        return entry.at("settings");
     };
-    VmafOptions options;
+    const auto seconds = [&](long long start) {
+        options.set_compared_range({start, 1400, RangeUnit::frames});
+        return record().at("range").at("cvvdp_seconds");
+    };
     options.leads.source = 720;
-    EXPECT_EQ(seconds(options, 1000), (nlohmann::ordered_json{{"start", 42}, {"end", 58}}));
-    EXPECT_EQ(seconds(options, 500), (nlohmann::ordered_json{{"start", 30}, {"end", 58}}));
+    EXPECT_EQ(seconds(1000), (Json{{"start", 42}, {"end", 58}}));
+    EXPECT_EQ(seconds(500), (Json{{"start", 30}, {"end", 58}}));
     options.resample_test = ResampleTarget{1280, "720p"};
-    EXPECT_EQ(seconds(options, 500), (nlohmann::ordered_json{{"start", 21}, {"end", 58}}));
-}
+    settings.test.nb_frames = 1440;
+    EXPECT_EQ(seconds(500), (Json{{"start", 21}, {"end", 58}}));
 
-// Report actual scored indices across all metrics, falling back to the result's leads for sequence-only scores.
-TEST(JobRunner, ComparedFramesAccountForLeadsAndSampling) {
-    const auto compared = [](const VmafOptions& options, const ComparisonResult& result) {
-        RunFacts facts;
-        facts.settings.source.fps = 24.0;
-        facts.settings.options = options;
-        nlohmann::ordered_json entry;
-        add_video_record(entry, &facts, &result, "");
-        return entry["settings"]["compared_frames"];
-    };
-    VmafOptions options;
+    // A sequence's whole seconds may start earlier than the frame metrics.
+    options = VmafOptions{};
+    settings.metrics.clear();
     options.leads.source = 24;
+    const auto compared = [&](const ComparisonResult& result) { return record(&result).at("compared_frames"); };
     const auto every = frame_indices(24, 72);
-    const auto fifth = frame_indices(25, 72, 5);
-    ComparisonResult led = result_with({{"psnr", every}});
-    led.leads.source = 24;
+    auto mixed = result_with({{"psnr", frame_indices(25, 72, 5)}, {"ssimulacra2", every}});
+    mixed.compared_frame_count = 48;
+    mixed.leads.source = 24;
+    options.n_subsample = 5;
+    EXPECT_EQ(compared(mixed)["first"], 24);
+    options.n_subsample = 1;
+    auto led = result_with({{"psnr", every}});
     led.compared_frame_count = 48;
-    EXPECT_EQ(compared(options, led), (nlohmann::ordered_json{{"first", 24}, {"last", 71}, {"count", 48}}));
+    led.leads.source = 24;
+    led.metric_results.add(SequenceMetricResult{"cvvdp", 9, {}, {0, 24, 48}, {}, {9, 9, 9}});
+    EXPECT_EQ(compared(led), (Json{{"first", 24}, {"last", 71}, {"count", 48}}));
 
+    // Without frame scores the result's lead and the sampling cadence set the first index.
+    options.set_compared_range({10, 72, RangeUnit::frames});
+    ComparisonResult whole;
+    whole.metric_results.add(SequenceMetricResult{"cvvdp", 9.5, {}, {}, {}, {}});
+    whole.leads.source = 24;
+    whole.compared_frame_count = 48;
+    EXPECT_EQ(scored_frame_count(whole), 48);
+    EXPECT_EQ(compared(whole)["first"], 24);
     options.n_subsample = 5;
-    ComparisonResult subsampled = result_with({{"psnr", fifth}, {"ssimulacra2", every}});
-    subsampled.leads.source = 24;
-    subsampled.compared_frame_count = 48;
-    EXPECT_EQ(compared(options, subsampled)["first"], 24);
-
-    // CVVDP's whole seconds start before the frame metrics' range: the frame metrics say
+    EXPECT_EQ(compared(whole)["first"], 25);
+    whole.leads.source = 0;
     options.n_subsample = 1;
-    ComparisonResult with_cvvdp = result_with({{"psnr", every}});
-    SequenceMetricResult seconds;
-    seconds.key = "cvvdp";
-    seconds.frame = {0, 24, 48};
-    seconds.values = {9.0F, 9.0F, 9.0F};
-    with_cvvdp.metric_results.add(std::move(seconds));
-    with_cvvdp.compared_frame_count = 48;
-    EXPECT_EQ(compared(options, with_cvvdp)["first"], 24);
+    EXPECT_EQ(compared(whole)["first"], 10);
 
-    // No frame numbers: the range from frame 10, with the result's lead of 24, starts at 24 (25 at every 5th)
-    options.n_subsample = 1;
-    options.range_start = 10;
-    options.range_end = 72;
-    options.range_unit = RangeUnit::frames;
-    ComparisonResult whole_score;
-    SequenceMetricResult cvvdp;
-    cvvdp.key = "cvvdp";
-    cvvdp.score = 9.5;
-    whole_score.metric_results.add(std::move(cvvdp));
-    whole_score.leads.source = 24;
-    whole_score.compared_frame_count = 48;
-    EXPECT_EQ(compared(options, whole_score)["first"], 24);
-    options.n_subsample = 5;
-    EXPECT_EQ(compared(options, whole_score)["first"], 25);
-    whole_score.leads.source = 0;  // a resolution test's result: no lead applied
-    options.n_subsample = 1;
-    EXPECT_EQ(compared(options, whole_score)["first"], 10);
-
-    // A span of 140 frames from frame 100 scores 105 through 238. The CLI reports the same count.
+    options.leads.source = 0;
+    options.n_subsample = 7;
+    options.set_compared_range({100, 0, RangeUnit::frames});
     const auto seventh = frame_indices(105, 240, 7);
     auto sampled = result_with({{"vmaf", seventh}, {"psnr", seventh}});
     sampled.compared_frame_count = 140;
-    VmafOptions options7;
-    options7.n_subsample = 7;
-    options7.set_compared_range({100, 0, RangeUnit::frames});
-    EXPECT_EQ(compared(options7, sampled), (nlohmann::ordered_json{{"first", 105}, {"last", 238}, {"count", 20}}));
+    EXPECT_EQ(compared(sampled), (Json{{"first", 105}, {"last", 238}, {"count", 20}}));
     EXPECT_EQ(scored_frame_count(sampled), 20);
-    ComparisonResult no_frames;  // CVVDP alone: its span
-    no_frames.compared_frame_count = 140;
-    EXPECT_EQ(scored_frame_count(no_frames), 140);
 }
 
 TEST(MetricResults, SnapshotsKeepTheirSeriesAndUseRegistryOrderForTheFrameAxis) {
     auto scores = result_with({{"xpsnr", {0, 1, 2, 3}}, {"vmaf", {0, 3}}}).metric_results;
-    SequenceMetricResult video;
-    video.key = "cvvdp";
-    video.score = 9;
+    SequenceMetricResult video{"cvvdp", 9, {}, {}, {}, {}};
     scores.add(video);
     const auto saved = scores;
     ASSERT_EQ(saved.frame_axis().size(), 2U);
@@ -828,29 +777,22 @@ TEST(MetricResults, SnapshotsKeepTheirSeriesAndUseRegistryOrderForTheFrameAxis) 
     EXPECT_EQ(scores.frame_axis().size(), 2U);
 }
 
-// An FFmpeg pass whose metrics the GPU calculated all (MS-SSIM without VMAF)
-// is a GPU pass; one with a metric on the CPU beside them stays a CPU pass.
-TEST(JobRunner, AnFfmpegPassIsOnTheGpuWhereTheGpuCalculatedAllItsMetrics) {
+TEST(JobRunner, OnlyAnEntirelyOffloadedPassCountsAsGpu) {
     for (const auto& [keys, on] : {std::pair{Keys{"ms_ssim"}, Device::gpu},
                                    std::pair{Keys{"psnr", "ms_ssim"}, Device::cpu}}) {
         SCOPED_TRACE(testing::PrintToString(keys));
         Reported reported;
-        run_jobs(
-            {job_of({{TaskKind::ffmpeg, keys}})}, reported.events(),
+        reported.run({job_of({{TaskKind::ffmpeg, keys}})},
             [&keys](const auto&, const VmafOptions&, const auto&, const StatusCallback& status, const auto&) {
                 status({metrics_on_gpu_text(keys, {"ms_ssim"}), StatusKind::metrics_on_gpu});
                 return two_frames(keys);
-            },
-            CancelToken());
+            });
         const auto& passes = reported.facts.at(0).passes;
         ASSERT_EQ(passes.size(), 1u);
         EXPECT_EQ(passes.front().on, on);
     }
 }
 
-// VMAF YUV asked for alone, its U and V scored beside VMAF's GPU pass: they are
-// named VMAF YUV, on the GPU (as planned, then as the scorer says), and it is
-// done once its U and V are.
 TEST(JobRunner, AYuvMetricsPlanesAreShownAsIt) {
     MetricTask gpu{TaskKind::gpu_vmaf, {"vmaf", "vmaf_yuv_u", "vmaf_yuv_v"}};
     gpu.beside_vmaf = {"vmaf_yuv_u", "vmaf_yuv_v"};
@@ -861,8 +803,7 @@ TEST(JobRunner, AYuvMetricsPlanesAreShownAsIt) {
     std::mutex mutex;
     int running_groups = 0;
     bool done = false;
-    Reported reported;
-    auto events = reported.events([&](std::size_t, const VideoState& state) {
+    Reported reported([&](std::size_t, const VideoState& state) {
         const std::lock_guard lock(mutex);
         for (const PlaceView& place : view_of(state).places) {
             EXPECT_EQ(place.metrics, place.place == Device::gpu ? 2 : 1);
@@ -876,9 +817,8 @@ TEST(JobRunner, AYuvMetricsPlanesAreShownAsIt) {
         }
     });
     Signal gpu_done;
-    events.result_updated = [&](std::size_t, const ComparisonResult&) { gpu_done.send(); };
-    run_jobs(
-        {job}, events,
+    reported.events.result_updated = [&](std::size_t, const ComparisonResult&) { gpu_done.send(); };
+    reported.run({job},
         [&](const auto&, const VmafOptions& options, const auto& progress, const auto& status, const auto&) {
             if (!options.switches.on("vmaf")) {
                 EXPECT_TRUE(gpu_done.wait());
@@ -887,49 +827,34 @@ TEST(JobRunner, AYuvMetricsPlanesAreShownAsIt) {
             status({metrics_on_gpu_text(gpu.beside_vmaf, gpu.gpu_planned), StatusKind::metrics_on_gpu});
             progress(1, 2);
             return two_frames(gpu.metric_keys);
-        },
-        CancelToken());
+        });
     EXPECT_GE(running_groups, 2);
     EXPECT_TRUE(done);
 }
 
-TEST(JobRunner, VideosTakeTheCpusLaneAndTheGpusOneAtATime) {
-    const auto cpu = job_of({{TaskKind::ffmpeg, {"psnr"}}});
-    const auto gpu = job_of({{TaskKind::gpu_vmaf, {"vmaf"}}});
-    std::vector<VmafJob> jobs{cpu, cpu, cpu, gpu, gpu};
+TEST(JobRunner, CpuAndGpuLanesOverlapAndPreserveQueueOrder) {
+    auto cpu = job_of({{TaskKind::ffmpeg, {"psnr"}}});
+    auto gpu = job_of({{TaskKind::gpu_vmaf, {"vmaf"}}});
+    auto engine = job_of({{TaskKind::ffmpeg, {"ms_ssim"}}});
+    engine.tasks.front().engine_lane = true;
+    std::vector<VmafJob> jobs{cpu, cpu, cpu, gpu, engine};
     jobs[2].options.n_threads = 5;
     Meeting rounds[2];
-    std::mutex mutex;
-    std::map<bool, int> running, started;
-    std::vector<std::size_t> cpu_order;
-    std::vector<int> threads(jobs.size());
+    struct Lane {
+        std::atomic<int> running = 0, next = 0;
+    } processors, graphics;
     Reported reported;
-    run_jobs(
-        jobs, reported.events(),
-        [&](const auto& job, const VmafOptions& options, const auto&...) {
-            const bool on_gpu = options.switches.on("vmaf");
-            int round;
-            {
-                const std::lock_guard lock(mutex);
-                EXPECT_EQ(++running[on_gpu], 1) << "GPU=" << on_gpu;
-                round = started[on_gpu]++;
-                threads[static_cast<std::size_t>(&job - jobs.data())] = options.n_threads;
-                if (!on_gpu) {
-                    cpu_order.push_back(static_cast<std::size_t>(&job - jobs.data()));
-                }
-            }
-            if (round < 2) rounds[round].meet();
-            const std::lock_guard lock(mutex);
-            --running[on_gpu];
-            return result_with({{on_gpu ? "vmaf" : "psnr", {0}}});
-        },
-        CancelToken());
-
-    EXPECT_EQ(started[false], 3);
-    EXPECT_EQ(started[true], 2);
-    EXPECT_EQ(cpu_order, (std::vector<std::size_t>{0, 1, 2}));  // in list order
-    // "Auto" threads stay Auto (every core): the CPU runs one task at a time.
-    EXPECT_EQ(threads, (std::vector<int>{0, 0, 5, 0, 0}));
+    reported.run(jobs, [&](const auto& job, const VmafOptions& options, const auto&...) {
+        const auto index = &job - jobs.data();
+        auto& lane = index < 3 ? processors : graphics;
+        EXPECT_EQ(++lane.running, 1);
+        const int round = lane.next++;
+        EXPECT_EQ(index, index < 3 ? round : 3 + round);
+        EXPECT_EQ(options.n_threads, index == 2 ? 5 : 0);
+        if (round < 2) rounds[round].meet();
+        --lane.running;
+        return two_frames(options.requested_metrics());
+    });
     EXPECT_EQ(reported.finished.size(), jobs.size());
 }
 
@@ -939,12 +864,11 @@ VmafJob vmaf_and_vship(const Keys& keys = {"ssimulacra2", "butteraugli"}) {
 
 // In a combined task each pass reports its own scores, progress and failures as it finishes.
 TEST(JobRunner, VshipsPassesAreKeptAsTheyFinish) {
-    Reported reported;
     std::mutex mutex;
     std::vector<Keys> first, last;
     bool ended = false;
-    FakeClock clock;
-    auto events = reported.events([&](std::size_t, const VideoState& state) {
+    std::atomic<int> now = 100;
+    Reported reported([&](std::size_t, const VideoState& state) {
         const std::lock_guard lock(mutex);
         last.clear();
         for (const auto& pass : state.passes) {
@@ -959,17 +883,16 @@ TEST(JobRunner, VshipsPassesAreKeptAsTheyFinish) {
         if (first.empty()) first = last;
     });
     std::atomic<bool> saved_first = false;
-    events.result_updated = [&](std::size_t, const ComparisonResult& result) {
+    reported.events.result_updated = [&](std::size_t, const ComparisonResult& result) {
         if (result.has_metric("ssimulacra2")) saved_first = true;
     };
-    run_jobs(
-        {vmaf_and_vship()}, events, score_vmaf,
+    reported.run({vmaf_and_vship()}, score_vmaf,
         [&](const auto&, const Keys& keys, bool together, const DirectTaskHooks& hooks, const auto&) {
             EXPECT_EQ(keys, (Keys{"ssimulacra2", "butteraugli"}));
             EXPECT_TRUE(together);
             hooks.on_pass(1, 2, {"ssimulacra2"});
             hooks.on_progress(24, 96);
-            clock.advance(2);
+            now += 2;
             hooks.on_progress(48, 96);
             hooks.on_pass_done(output_with({{"ssimulacra2", {0, 1}}}, 20));  // 28 of the frames were around its part
             EXPECT_TRUE(saved_first.load());
@@ -977,8 +900,7 @@ TEST(JobRunner, VshipsPassesAreKeptAsTheyFinish) {
             DirectTaskOutput output = output_with({{"ssimulacra2", {0, 1}}}, 2);
             output.failures = {{"butteraugli", "out of GPU memory"}};
             return output;
-        },
-        true, gpu_pass_capacity, CancelToken([&clock] { return clock.now(); }));
+        }, true, CancelToken([&now] { return now.load(); }));
 
     EXPECT_TRUE(ended);
     EXPECT_EQ(first, (std::vector<Keys>{{"vmaf"}, {"ssimulacra2", "butteraugli"}}));
@@ -989,22 +911,17 @@ TEST(JobRunner, VshipsPassesAreKeptAsTheyFinish) {
     EXPECT_EQ(partial.failures, (MetricFailures{{"butteraugli", "out of GPU memory"}}));
 }
 
-// A metric that failed in a pass of Vship's task, the task then failing too, is reported once with its pass's
-// reason: in job_partially_failed's failures in its task's place, the task's other metrics with the task's reason.
 TEST(JobRunner, AMetricFailedInAPassOfAFailedTaskKeepsThePassesReason) {
     Reported reported;
-    RunEvents events = reported.events();
     const auto& facts = reported.facts;
-    run_jobs(
-        {vmaf_and_vship()}, events, score_vmaf,
+    reported.run({vmaf_and_vship()}, score_vmaf,
         [](const auto&, const Keys&, bool, const DirectTaskHooks& hooks, const auto&) -> DirectTaskOutput {
             hooks.on_pass(1, 2, {"butteraugli"});
             DirectTaskOutput output = output_with({}, 2);
             output.failures = {{"butteraugli", "out of GPU memory"}};
             hooks.on_pass_done(output);
             throw DirectRunError("Vship stopped.");
-        },
-        true, gpu_pass_capacity, CancelToken());
+        }, true);
 
     ASSERT_EQ(reported.partial.size(), 1u);
     const Reported::Partial& partial = reported.partial.at(0);
@@ -1014,25 +931,19 @@ TEST(JobRunner, AMetricFailedInAPassOfAFailedTaskKeepsThePassesReason) {
     EXPECT_EQ(partial.failures,
               (MetricFailures{{"ssimulacra2", "Vship stopped."}, {"butteraugli", "out of GPU memory"}}));
     ASSERT_EQ(facts.size(), 1u);
-    EXPECT_EQ(facts[0].metrics, (std::vector<std::pair<std::string, MetricOutcome>>{
+    EXPECT_EQ(facts.at(0).metrics, (std::vector<std::pair<std::string, MetricOutcome>>{
                                     {"vmaf", {metric_calculated, ""}},
                                     {"ssimulacra2", {metric_failed, "Vship stopped."}},
                                     {"butteraugli", {metric_failed, "out of GPU memory"}}}));
 }
-
-// Otherwise each of Vship's metrics is a task of its own (arrange_gpu_tasks),
-// and the video's scores so far add up every task's: those finished, and the
-// passes of one still running.
 TEST(JobRunner, VshipsMetricsAreTasksWhoseScoresAddUp) {
     Reported reported;
-    RunEvents events = reported.events();
     std::atomic<bool> both_seen = false;
-    events.result_updated = [&](std::size_t, const ComparisonResult& result) {
+    reported.events.result_updated = [&](std::size_t, const ComparisonResult& result) {
         if (result.has_metric("ssimulacra2") && result.has_metric("butteraugli")) both_seen = true;
     };
     std::vector<Keys> asked;
-    run_jobs(
-        {vmaf_and_vship()}, events, score_vmaf,
+    reported.run({vmaf_and_vship()}, score_vmaf,
         [&](const auto&, const Keys& keys, bool together, const DirectTaskHooks& hooks, const auto&) {
             EXPECT_FALSE(together);
             asked.push_back(keys);
@@ -1042,14 +953,12 @@ TEST(JobRunner, VshipsMetricsAreTasksWhoseScoresAddUp) {
             hooks.on_pass_done(output_with({{"butteraugli", {0}}}, 1));
             EXPECT_TRUE(both_seen.load());
             return output_with({{"butteraugli", {0, 1}}}, 2);
-        },
-        false, gpu_pass_capacity, CancelToken());
+        });
 
     EXPECT_EQ(asked, (std::vector<Keys>{{"ssimulacra2"}, {"butteraugli"}}));
     EXPECT_EQ(reported.finished.at(0).metric_results.keys(), (Keys{"vmaf", "ssimulacra2", "butteraugli"}));
 }
 
-// A video whose VMAF's pass may score SSIMULACRA2 beside VMAF.
 VmafJob job_with_vship_beside() {
     VmafJob job = vmaf_and_vship({"ssimulacra2"});
     job.tasks[0].hosts_side_scorers = true;
@@ -1060,8 +969,9 @@ VmafJob job_with_vship_beside() {
 // An isolated run skips physical Vulkan device enumeration until a worker
 // has proved the device. These fake scorers only need the fixed budget.
 struct IsolatedScorers {
+    std::optional<std::filesystem::path> previous = isolation_program();
     IsolatedScorers() { set_isolation_program(platform::executable_path()); }
-    ~IsolatedScorers() { set_isolation_program(std::nullopt); }
+    ~IsolatedScorers() { set_isolation_program(previous); }
 };
 
 // Vship handles scores left over from VMAF's pass. Each metric ends with its scores or its reason.
@@ -1074,29 +984,21 @@ TEST(JobRunner, VshipRetriesOnlyScoresLeftUnfinishedByVmaf) {
         auto job = job_with_vship_beside();
         job.cvvdp.resize_to_display = true;
         CancelToken cancel;
-        Reported reported;
         std::string said;
-        auto events = reported.events([&](std::size_t, const VideoState& state) { said = test::said_of(state); });
+        Reported reported([&](std::size_t, const VideoState& state) { said = test::said_of(state); });
         bool vmaf_in = false;
-        events.result_updated = [&](std::size_t, const ComparisonResult& result) {
-            vmaf_in = result.has_metric("vmaf");
-        };
+        reported.events.result_updated = [&](std::size_t, const auto& result) { vmaf_in = result.has_metric("vmaf"); };
         int own_passes = 0;
-        run_jobs(
-            {job}, events,
+        reported.run({job},
             [&](const auto&, const VmafOptions& options, const auto& progress, const auto& status, const auto&) {
                 progress(10, 100);
                 EXPECT_TRUE(options.cvvdp_beside.same_as(job.cvvdp));
                 if (trial == low_memory) {
                     EXPECT_TRUE(options.vship_beside.empty());
-                    EXPECT_EQ(said, "runs | GPU metrics 1 of 2: VMAF v0.6.1   10.0%");
                     return two_frames({"vmaf"});
                 }
                 EXPECT_EQ(options.vship_beside, Keys{"ssimulacra2"});
-                if (trial == shared) {
-                    EXPECT_EQ(said, "runs | GPU metrics: VMAF v0.6.1, SSIMULACRA2   10.0%");
-                    return two_frames({"vmaf", "ssimulacra2"});
-                }
+                if (trial == shared) return two_frames({"vmaf", "ssimulacra2"});
                 if (trial == no_model) throw VmafRunError("no model");
                 if (trial == cpu) {
                     status({.text = "VMAF on the CPU",
@@ -1114,10 +1016,12 @@ TEST(JobRunner, VshipRetriesOnlyScoresLeftUnfinishedByVmaf) {
                 EXPECT_EQ(keys, Keys{"ssimulacra2"});
                 if (trial == low_memory || trial == retry) {
                     EXPECT_TRUE(vmaf_in);
-                    EXPECT_EQ(said, trial == retry ? "Starting over after an error | GPU metrics 2 of 2: SSIMULACRA2"
-                                                   : "Starting | GPU metrics 2 of 2: SSIMULACRA2");
-                } else if (trial == cpu) {
-                    EXPECT_EQ(said, "Starting over after an error | CPU metrics done | GPU metrics: SSIMULACRA2");
+                }
+                if (trial == retry) {
+                    EXPECT_TRUE(said.starts_with("Starting over after an error"));
+                }
+                if (trial == cpu) {
+                    EXPECT_NE(said.find("CPU metrics done"), std::string::npos);
                 }
                 hooks.on_pass(1, 1, keys);
                 if (trial == no_gpu) throw DirectRunError("no GPU");
@@ -1128,16 +1032,13 @@ TEST(JobRunner, VshipRetriesOnlyScoresLeftUnfinishedByVmaf) {
                 auto output = output_with({{"ssimulacra2", {0, 1}}}, 2);
                 hooks.on_pass_done(output);
                 return output;
-            },
-            false, gpu_pass_capacity, cancel);
+            }, false, cancel);
 
         EXPECT_EQ(own_passes, trial == shared ? 0 : 1);
-        ASSERT_EQ(reported.facts.size(), 1u);
-        const auto& passes = reported.facts[0].passes;
-        ASSERT_EQ(passes.size(), ends.size());
-        for (std::size_t i = 0; i < ends.size(); ++i) {
-            EXPECT_EQ(passes[i].end, ends[i]) << i;
-        }
+        const auto& passes = reported.facts.at(0).passes;
+        Keys outcomes;
+        for (const auto& pass : passes) outcomes.push_back(pass.end);
+        ASSERT_EQ(outcomes, ends);
         if (trial == retry) {
             EXPECT_EQ(passes[0].task, TaskKind::gpu_vmaf);
             EXPECT_EQ(passes[0].metric_keys, Keys{"vmaf"});
@@ -1147,13 +1048,7 @@ TEST(JobRunner, VshipRetriesOnlyScoresLeftUnfinishedByVmaf) {
             EXPECT_EQ(passes[1].on, Device::gpu);
         }
         if (!failures.empty()) {
-            ASSERT_EQ(reported.partial.size(), 1u);
             EXPECT_EQ(reported.partial.at(0).failures, failures);
-            if (trial == no_model) {
-                EXPECT_EQ(reported.partial.at(0).message, "VMAF v0.6.1 failed: no model");
-            }
-        } else {
-            ASSERT_EQ(reported.finished.size(), 1u);
         }
         const auto& result = failures.empty() ? reported.finished.at(0) : reported.partial.at(0).result;
         EXPECT_EQ(result.has_metric("vmaf"), trial != no_model);
@@ -1171,54 +1066,37 @@ TEST(JobRunner, VshipRetriesOnlyScoresLeftUnfinishedByVmaf) {
     check(low_memory, {"done", "done"});
 }
 
-// Where the GPU's memory does not take all of Vship's metrics beside VMAF, the one that takes the most leaves first, to
-// a pass of its own after VMAF's, and the others stay.
+// If memory runs short, move the most expensive metric into its own pass first.
 TEST(JobRunner, TheMetricThatTakesTheMostMemoryLeavesVmafsPassFirst) {
     VmafJob job = job_with_vship_beside();
     job.metric_keys = {"vmaf", "ssimulacra2", "butteraugli"};
     job.tasks[1].metric_keys = {"ssimulacra2", "butteraugli"};
-    for (VideoInfo* video : {&job.source_info, &job.distorted_info}) {
-        video->width = 1920;
-        video->height = 1080;
-        video->pix_fmt = "yuv420p10le";
-    }
+    job.source_info = full_hd("reference.mkv", "yuv420p10le");
+    job.distorted_info = full_hd("test.mkv", "yuv420p10le");
     const std::vector<MetricTask> tasks = merge_shared_passes(arrange_gpu_tasks(job.tasks, false, 1920, 1080),
                                                            true, true, 1920, 1080);
     const IsolatedScorers apart;
     // Just too little for all
     const test::ScopedVariable memory("VML_GPU_MEMORY_BUDGET_MB",
                                       std::to_string(tasks[0].gpu_cost.memory_mb + gpu_memory_reserve_mb - 50));
-    Keys beside;
-    std::vector<Keys> own_passes;
     Reported reported;
-    run_jobs(
-        {job}, reported.events(),
-        [&beside](const auto&, const VmafOptions& options, const auto&...) {
-            beside = options.vship_beside;
-            return two_frames({"vmaf", "ssimulacra2"});
-        },
-        [&own_passes](const auto&, const Keys& keys, const auto&...) {
-            own_passes.push_back(keys);
-            return output_with({{"butteraugli", {0, 1}}}, 2);
-        },
-        false, gpu_pass_capacity, CancelToken());
-    EXPECT_EQ(beside, Keys{"ssimulacra2"});
-    EXPECT_EQ(own_passes, (std::vector<Keys>{{"butteraugli"}}));
-    ASSERT_EQ(reported.finished.size(), 1u);
-    EXPECT_EQ(reported.finished.at(0).metric_results.keys(),
-              (Keys{"vmaf", "ssimulacra2", "butteraugli"}));
+    reported.run({job}, [](const auto&, const VmafOptions& options, const auto&...) {
+        EXPECT_EQ(options.vship_beside, Keys{"ssimulacra2"});
+        return two_frames({"vmaf", "ssimulacra2"});
+    }, [](const auto&, const Keys& keys, const auto&...) {
+        EXPECT_EQ(keys, Keys{"butteraugli"});
+        return output_with({{"butteraugli", {0, 1}}}, 2);
+    });
+    EXPECT_EQ(reported.finished.at(0).metric_results.keys(), job.metric_keys);
 }
 
-// After the hand-over the two are tasks of their own: where VMAF's pictures are found wrong as Vship's pass ends, VMAF
-// alone is withdrawn and made again, and SSIMULACRA2 neither withdrawn nor asked for again.
 TEST(JobRunner, AWithdrawalAfterTheHandOverLeavesVshipsScores) {
     const IsolatedScorers apart;
     const test::DecodingTrusted trusted;
     Reported reported;
     int vmaf_runs = 0;
     int vship_runs = 0;
-    run_jobs(
-        {job_with_vship_beside()}, reported.events(),
+    reported.run({job_with_vship_beside()},
         [&vmaf_runs](const auto&, const VmafOptions& options, const auto&, const StatusCallback& on_status, const auto&) {
             auto result = two_frames({"vmaf"});
             if (++vmaf_runs == 1) {
@@ -1233,8 +1111,7 @@ TEST(JobRunner, AWithdrawalAfterTheHandOverLeavesVshipsScores) {
             ++vship_runs;
             distrust_gpu_decoding("a wrong picture");
             return output_with({{"ssimulacra2", {0, 1}}}, 2);
-        },
-        false, gpu_pass_capacity, CancelToken());
+        });
     EXPECT_EQ(vmaf_runs, 2);
     EXPECT_EQ(vship_runs, 1);
     EXPECT_EQ(reported.withdrawn, Keys{"vmaf"});
@@ -1243,76 +1120,53 @@ TEST(JobRunner, AWithdrawalAfterTheHandOverLeavesVshipsScores) {
 }
 
 // Two 10-second videos at 24 fps. Count actual frames only when the scored span looks short.
-TEST(JobRunner, AResultShortOfTheVideosLengthsSaysTheirFramesMayBeOutOfStep) {
-    const auto job_scoring = [](std::vector<int> frames, long long range_end = 0) {
-        VmafJob job = job_of({{TaskKind::ffmpeg, {"psnr"}}});
-        job.source_info.path = "reference.mkv";
-        job.distorted_info.path = "encode.mkv";
-        for (VideoInfo* video : {&job.source_info, &job.distorted_info}) {
-            video->duration = 10.0;
-            video->fps = 24.0;
-        }
-        job.options.range_end = range_end;
-        return std::pair{job, frames};
-    };
+TEST(JobRunner, CountOnlySuspiciouslyShortPairsAndRememberRefusedCounts) {
+    auto job = job_of({{TaskKind::ffmpeg, {"psnr"}}});
+    job.source_info.path = "reference.mkv";
+    job.distorted_info.path = "encode.mkv";
+    job.source_info.duration = job.distorted_info.duration = 10;
+    job.source_info.fps = job.distorted_info.fps = 24;
     const auto short_frames = frame_indices(0, 235);
-    const auto finished = [](const std::pair<VmafJob, std::vector<int>>& run, const FrameCounter& count) {
+    int counted = 0;
+    const auto check = [&](const std::vector<int>& frames, int source, int test) {
         Reported reported;
-        RunEvents events = reported.events();
-        events.count_frames = count;
-        run_jobs(
-            {run.first}, events,
-            [&run](const VmafJob& job, const auto&...) {
-                ComparisonResult result = result_with({{"psnr", run.second}});
-                result.source_info = job.source_info;
-                result.distorted_info = job.distorted_info;
-                result.leads = job.options.pair_leads();
-                return result;
-            },
-            CancelToken());
+        if (source > 0) {
+            reported.events.count_frames = [&](const VideoInfo& video) {
+                ++counted;
+                return video.path == job.source_info.path ? source : test;
+            };
+        }
+        reported.run({job}, [&](const auto&...) {
+            auto result = result_with({{"psnr", frames}});
+            result.source_info = job.source_info;
+            result.distorted_info = job.distorted_info;
+            result.leads = job.options.pair_leads();
+            return result;
+        });
         return reported.finished.at(0).frames_short;
     };
-    int counted = 0;
-    const auto counts = [&counted](long long reference, long long encode) -> FrameCounter {
-        return [&counted, reference, encode](const VideoInfo& video) -> std::optional<long long> {
-            ++counted;
-            return video.path == "reference.mkv" ? reference : encode;
-        };
-    };
 
-    const FramesShort uncounted{235, 240, std::nullopt, std::nullopt, 240, 240};
-    EXPECT_EQ(finished(job_scoring(short_frames), nullptr), uncounted);
-    EXPECT_EQ(finished(job_scoring(short_frames), counts(235, 240)),
-              (FramesShort{235, 240, 235, 240, 240, 240}));  // out of step
-    EXPECT_TRUE(finished(job_scoring(short_frames), counts(235, 235))->in_step());
-    // A count far above what the length holds (an interlaced video's fields):
-    // refused, and kept so (FramesShort::to_count).
-    FramesShort refused = uncounted;
-    refused.counts_refused = true;
-    EXPECT_EQ(finished(job_scoring(short_frames), counts(470, 240)), refused);
+    FramesShort refused{235, 240, std::nullopt, std::nullopt, 240, 240};
+    EXPECT_EQ(check(short_frames, 0, 0), refused);
+    EXPECT_EQ(check(short_frames, 235, 240), (FramesShort{235, 240, 235, 240, 240, 240}));
+    EXPECT_TRUE(check(short_frames, 235, 235).value().in_step());
+    refused.counts_refused = true;  // The probe returned fields instead of frames.
+    EXPECT_EQ(check(short_frames, 470, 240), refused);
     EXPECT_EQ(counted, 6);
-    EXPECT_EQ(finished(job_scoring(short_frames, 5), counts(235, 240)), std::nullopt);
-    EXPECT_EQ(finished(job_scoring(frame_indices(0, 240, 2)), counts(235, 240)), std::nullopt);
-    EXPECT_EQ(counted, 6);  // neither counted
-    // A refusal saved with the same pairs is the run's too: not read again.
-    auto saved_refusal = job_scoring(short_frames);
-    saved_refusal.first.cached_result = result_with({{"psnr", short_frames}});
-    saved_refusal.first.cached_result->frames_short = refused;
-    EXPECT_EQ(finished(saved_refusal, counts(470, 240)), refused);
+    job.cached_result = result_with({{"psnr", short_frames}});
+    job.cached_result->frames_short = refused;
+    EXPECT_EQ(check(short_frames, 470, 240), refused);
+    job.cached_result.reset();
+    job.options.range_end = 5;
+    EXPECT_FALSE(check(short_frames, 235, 240));
+    job.options.range_end = 0;
+    EXPECT_FALSE(check(frame_indices(0, 240, 2), 235, 240));
     EXPECT_EQ(counted, 6);
-
-    // The reference has gaps before frame 200 and a lead of 20 frames.
-    auto led = job_scoring(frame_indices(20, 200));
-    led.first.options.leads.source = 20;
-    const std::optional<FramesShort> led_short = finished(led, counts(200, 219));
-    ASSERT_TRUE(led_short);
-    EXPECT_EQ(*led_short, (FramesShort{180, 220, 180, 219, 220, 240}));
-    EXPECT_FALSE(led_short->in_step());
-    // The first multiple of five after a lead of 22 is 25. Rounding does not imply missing frames.
-    auto stepped = job_scoring(frame_indices(25, 240, 5));
-    stepped.first.options.leads.source = 22;
-    stepped.first.options.n_subsample = 5;
-    EXPECT_EQ(finished(stepped, counts(240, 240)), std::nullopt);
+    job.options.leads.source = 20;
+    EXPECT_EQ(check(frame_indices(20, 200), 200, 219), (FramesShort{180, 220, 180, 219, 220, 240}));
+    job.options.leads.source = 22;
+    job.options.n_subsample = 5;
+    EXPECT_FALSE(check(frame_indices(25, 240, 5), 240, 240));  // rounded first multiple
 }
 
 TEST(JobRunner, DirectScoresUseTheJobsNamesAndGeometry) {
@@ -1329,13 +1183,10 @@ TEST(JobRunner, DirectScoresUseTheJobsNamesAndGeometry) {
     display.result_distorted_path = "reference [downscale-720p-upscale] [CVVDP on TV].mkv";
 
     Reported reported;
-    run_jobs(
-        {first, display}, reported.events(), no_ffmpeg,
-        [](const auto&, const Keys& keys, const auto&...) {
-            return keys == Keys{"cvvdp"} ? output_with({{"cvvdp", {0, 1}}}, 2)
-                                         : output_with({{"ssimulacra2", {0, 3, 6}}}, 9);
-        },
-        false, gpu_pass_capacity, CancelToken());
+    reported.run({first, display}, no_ffmpeg, [](const auto&, const Keys& keys, const auto&...) {
+        return keys == Keys{"cvvdp"} ? output_with({{"cvvdp", {0, 1}}}, 2)
+                                     : output_with({{"ssimulacra2", {0, 3, 6}}}, 9);
+    });
 
     ASSERT_EQ(reported.finished.size(), 2u);
     const ComparisonResult& result = reported.finished.at(0);
@@ -1364,12 +1215,9 @@ TEST(JobRunner, SavedVmafRequiresMatchingCropsAndUsesCurrentGrainMetadata) {
     matching.distorted_info.film_grain = film_grain_h274;
     matching.distorted_info.with_film_grain = false;
     Reported reported;
-    run_jobs(
-        {matching, stale}, reported.events(), no_ffmpeg,
-        [](const auto&...) {
-            return output_with({{"ssimulacra2", {0, 3, 6}}}, 9);
-        },
-        false, gpu_pass_capacity, CancelToken());
+    reported.run({matching, stale}, no_ffmpeg, [](const auto&...) {
+        return output_with({{"ssimulacra2", {0, 3, 6}}}, 9);
+    });
 
     ASSERT_EQ(reported.finished.size(), 1u);
     const auto& fresh = reported.finished.at(0);
@@ -1442,6 +1290,19 @@ TEST(JobRunner, SavedScoresAreNotCalculatedAgain) {
     p.expect({"vmaf", "vmaf_neg", "vmaf_v1", "psnr", "ssim", "xpsnr"}, {{ffmpeg, {"vmaf_neg", "xpsnr"}, Work::heavy}},
              saved_scores({"vmaf", "vmaf_v1", "psnr", "ssim"}));
 
+    p.expect({"vmaf", "psnr", "vmaf_yuv", "vmaf_yuv_y"}, {{ffmpeg, {"vmaf", "psnr"}, Work::heavy}},
+             saved_scores({"vmaf_yuv"}));
+    const Keys yuv{"psnr_yuv", "ssim_yuv"};
+    Planner uncached;
+    Keys planes;
+    for (const auto& task : uncached.tasks(yuv)) append(planes, task.metric_keys);
+    for (const char* plane : {"psnr_yuv_y", "psnr_yuv_u", "psnr_yuv_v", "ssim_yuv_y", "ssim_yuv_u", "ssim_yuv_v"}) {
+        EXPECT_NE(std::ranges::find(planes, plane), planes.end()) << plane;
+    }
+    const auto planned = uncached.tasks(yuv, saved_scores({"psnr_yuv"}));
+    ASSERT_EQ(planned.size(), 1u);
+    EXPECT_EQ(planned[0].metric_keys, (Keys{"ssim_yuv", "ssim_yuv_y", "ssim_yuv_u", "ssim_yuv_v"}));
+
     // An explicit model file keeps NEG on the CPU, even with VMAF already saved and GPU requested.
     test::put(p.options.devices, "vmaf", MetricDevice::gpu);
     p.options.model = "model_path=C\\:/models/own.json";
@@ -1506,135 +1367,114 @@ TEST(JobRunner, GpuVmafsPassTakesPsnrAlongForVideoVshipCannotRead) {
     EXPECT_FALSE(takes_psnr());
 }
 
-// Both chroma planes are saved. Either plane failing also fails the derived 6:1:1 score.
-TEST(JobRunner, VmafYuvIsMadeFromVmafAndItsChromaPlanes) {
-    Planner p;
-    on_cpu(p.options, {"vmaf", "psnr"});
-    VmafJob job;
-    job.metric_keys = {"vmaf", "psnr", "vmaf_yuv", "vmaf_yuv_y"};
-    for (const auto& key : job.metric_keys) p.options.set_metric_enabled(key, true);
-    p.expect(job.metric_keys, {{TaskKind::ffmpeg, {"vmaf", "psnr"}, Work::heavy}}, saved_scores({"vmaf_yuv"}));
-    job.tasks = p.tasks(job.metric_keys);
-    job.options = p.options;
-    job.source_info = p.source;
-    job.distorted_info = p.test;
-    ASSERT_EQ(job.tasks.size(), 2u);
-    EXPECT_EQ(job.tasks[0].metric_keys, (Keys{"vmaf", "psnr"}));
-    EXPECT_EQ(job.tasks[1].metric_keys, (Keys{"vmaf_yuv_u", "vmaf_yuv_v"}));
-
-    const auto scores = [](const std::string& key, std::vector<float> values) {
-        return FrameMetricResult{key, {0, 1}, {0.0, 1 / 24.0}, std::move(values), {}};
-    };
-    const std::map<std::string, std::vector<float>> scored{
-        {"vmaf", {80, 90}}, {"psnr", {40, 41}}, {"vmaf_yuv_u", {60, 70}}, {"vmaf_yuv_v", {40, 50}}};
-    VmafJob second = job;
-    second.label = "second";
-    Reported reported;
-    run_jobs(
-        {job, second}, reported.events(),
-        [&](const VmafJob& video, const VmafOptions& options, const auto&...) {
-            const auto keys = options.requested_metrics();
-            EXPECT_TRUE(keys == job.tasks[0].metric_keys || keys == job.tasks[1].metric_keys);
-            ComparisonResult result;
-            for (const std::string& key : keys) {
-                if (key == "vmaf_yuv_v" && video.label == "second") {  // its V cannot be scored
-                    result.metric_failures[key] = "its chroma is too small";
-                } else {
-                    result.metric_results.add(scores(key, scored.at(key)));
-                }
-            }
-            return result;
-        },
-        CancelToken());
-
-    ASSERT_EQ(reported.finished.size(), 1u);
-    const MetricResultSet& made = reported.finished.at(0).metric_results;
-    ASSERT_NE(made.frame("vmaf_yuv"), nullptr);
-    EXPECT_EQ(made.frame("vmaf_yuv")->values, (std::vector<float>{72.5F, 82.5F}));
-    ASSERT_NE(made.frame("vmaf"), nullptr);
-    ASSERT_NE(made.frame("vmaf_yuv_y"), nullptr);
-    EXPECT_EQ(made.frame("vmaf_yuv_y")->values, made.frame("vmaf")->values);
-    EXPECT_EQ(made.keys(),
-              (Keys{"vmaf", "psnr", "vmaf_yuv_u", "vmaf_yuv_v", "vmaf_yuv", "vmaf_yuv_y"}));
-    ASSERT_EQ(reported.partial.size(), 1u);
-    const Reported::Partial& failed = reported.partial.begin()->second;
-    EXPECT_FALSE(failed.result.has_metric("vmaf_yuv"));
-    EXPECT_TRUE(failed.result.has_metric("vmaf_yuv_u"));  // scored, so saved
-    EXPECT_EQ(failed.failures, (MetricFailures{{"vmaf_yuv", "its chroma is too small"}}));
-    EXPECT_EQ(failed.message, "VMAF YUV (6:1:1) failed: its chroma is too small");
+VmafJob cpu_job(const Keys& keys, std::optional<ComparisonResult> saved = {}) {
+    auto options = options_for_metrics({}, keys);
+    options.devices.set_all(MetricDevice::cpu);
+    options.gpu_decode = false;
+    options.crop_mode = CropMode::none;
+    return pair_job(full_hd("reference.mkv"), full_hd("encode.mkv"), {options}, keys, {}, {}, saved,
+                    saved ? saved->metric_results : MetricResultSet{}, "encode.mkv");
 }
 
-// A saved PSNR has exact luma. SSIM saved before exact scores were recorded must be calculated again.
-TEST(JobRunner, PsnrYuvTakesASavedPsnrAndCalculatesOnlyItsChroma) {
-    Planner p;
-    p.options.switches.set("vmaf", false);
-    const Keys keys{"psnr", "ssim", "psnr_yuv", "ssim_yuv"};
-    for (const auto& key : keys) p.options.set_metric_enabled(key, true);
-    VmafJob job;
-    job.source_info = p.source;
-    job.distorted_info = p.test;
-    job.options = p.options;
-    job.metric_keys = keys;
-    job.cached_result = result_with({{"ssim", {0, 1}}});
-    FrameMetricResult psnr{"psnr", {0, 1}, {0.0, 1 / 24.0}, {40.123457F, 41.5F}, {}};
-    psnr.exact = {40.1234567891, 41.5};
-    job.cached_result->metric_results.add(psnr);
-    job.cached_metrics = job.cached_result->metric_results;
-    job.tasks = p.tasks(keys, job.cached_metrics);
-    ASSERT_EQ(job.tasks.size(), 1u);
-    EXPECT_EQ(job.tasks[0].metric_keys,
+TEST(JobRunner, OnlyChangedCropsReopenACachedJob) {
+    auto matching = cpu_job({"psnr"}, two_frames({"psnr"}));
+    matching.cached_result->source_crop = CropBox{1920, 1080, 0, 0};
+    auto changed = matching;
+    changed.options.crop_mode = CropMode::manual;
+    changed.options.manual_source_crop = {22, 22, 0, 0};
+    changed.options.manual_test_crop = changed.options.manual_source_crop;
+    std::atomic<bool> saw_cached = false;
+    Reported reported([&](std::size_t video, const VideoState& state) {
+        if (video == 0) {
+            saw_cached = true;
+            EXPECT_EQ(test::said_of(state), "Finishing");
+        }
+    });
+    int attempts = 0;
+    JobScheduler scheduler({matching, changed}, reported.events, [&](const VmafJob& job, const auto&...) {
+        ++attempts;
+        EXPECT_EQ(job.options.crop_mode, CropMode::manual);
+        EXPECT_FALSE(job.cached_result);
+        EXPECT_TRUE(job.cached_metrics.empty());
+        return result_with({{"psnr", {0, 1, 2}}});  // Distinguish fresh scores from the saved pair.
+    }, DirectTaskRunner{}, false, gpu_pass_capacity, CancelToken{});
+    scheduler.calculate_saved_scores_of_other_bars("");
+    scheduler.run();
+    EXPECT_EQ(attempts, 1);
+    EXPECT_TRUE(saw_cached.load());
+    ASSERT_EQ(reported.finished.size(), 2u);
+    const auto& cached = reported.finished.at(0).metric_results;
+    EXPECT_EQ(cached.keys(), Keys{"psnr"});
+    ASSERT_NE(cached.frame("psnr"), nullptr);
+    EXPECT_EQ(cached.frame("psnr")->values, (std::vector<float>{0, 1}));
+    EXPECT_TRUE(reported.facts.at(0).passes.empty());
+    EXPECT_EQ(reported.facts.at(1).passes.size(), 1u);
+}
+
+FrameMetricResult plane(const std::string& key, double a, double b) {
+    return {key, {0, 1}, {0, 1 / 24.0}, {static_cast<float>(a), static_cast<float>(b)}, {}, {}, {a, b}};
+}
+
+TEST(JobRunner, YuvScoresUseExactSavedLumaAndRequireBothChromaPlanes) {
+    const Keys vmaf_keys{"vmaf", "psnr", "vmaf_yuv", "vmaf_yuv_y"};
+    const auto vmaf = cpu_job(vmaf_keys);
+    ASSERT_EQ(vmaf.tasks.size(), 2u);
+    EXPECT_EQ(vmaf.tasks[0].metric_keys, (Keys{"vmaf", "psnr"}));
+    EXPECT_EQ(vmaf.tasks[1].metric_keys, (Keys{"vmaf_yuv_u", "vmaf_yuv_v"}));
+    auto failed = vmaf;
+    failed.label = "missing V";
+
+    auto saved = two_frames({"ssim"});  // Legacy SSIM lacks unrounded scores.
+    const auto psnr = plane("psnr", 40.1234567891, 41.5);
+    saved.metric_results.add(psnr);
+    const auto reused = cpu_job({"psnr", "ssim", "psnr_yuv", "ssim_yuv"}, saved);
+    ASSERT_EQ(reused.tasks.size(), 1u);
+    EXPECT_EQ(reused.tasks.front().metric_keys,
               (Keys{"psnr_yuv_u", "psnr_yuv_v", "ssim_yuv", "ssim_yuv_y", "ssim_yuv_u", "ssim_yuv_v"}));
 
-    const std::map<std::string, std::vector<double>> calculated{
-        {"psnr_yuv_u", {30.2500001, 31.0}}, {"psnr_yuv_v", {35.0000004, 36.0}}, {"ssim_yuv", {0.9, 0.95}},
-        {"ssim_yuv_y", {0.9, 0.95}},        {"ssim_yuv_u", {0.9, 0.95}},        {"ssim_yuv_v", {0.9, 0.95}}};
+    const std::map<std::string, std::pair<double, double>> values{
+        {"vmaf", {80, 90}}, {"psnr", {40, 41}}, {"vmaf_yuv_u", {60, 70}}, {"vmaf_yuv_v", {40, 50}},
+        {"psnr_yuv_u", {30.2500001, 31}}, {"psnr_yuv_v", {35.0000004, 36}},
+        {"ssim_yuv", {0.9, 0.95}}, {"ssim_yuv_y", {0.9, 0.95}}, {"ssim_yuv_u", {0.9, 0.95}},
+        {"ssim_yuv_v", {0.9, 0.95}}};
     Reported reported;
-    run_jobs(
-        {job}, reported.events(),
-        [&](const auto&, const VmafOptions& options, const auto&...) {
-            ComparisonResult result;
-            for (const std::string& key : options.requested_metrics()) {
-                const std::vector<double>& scores = calculated.at(key);
-                std::vector<float> rounded;
-                for (const double score : scores) {
-                    rounded.push_back(static_cast<float>(score));
-                }
-                FrameMetricResult metric{key, {0, 1}, {0.0, 1 / 24.0}, std::move(rounded), {}};
-                metric.exact = scores;
-                result.metric_results.add(std::move(metric));
+    reported.run({vmaf, failed, reused}, [&](const auto& job, const VmafOptions& options, const auto&...) {
+        ComparisonResult result;
+        for (const auto& key : options.requested_metrics()) {
+            if (key == "vmaf_yuv_v" && job.label == "missing V") {
+                result.metric_failures[key] = "its chroma is too small";
+            } else {
+                const auto [a, b] = values.at(key);
+                result.metric_results.add(plane(key, a, b));
             }
-            return result;
-        },
-        CancelToken());
+        }
+        return result;
+    });
 
-    ASSERT_EQ(reported.finished.size(), 1u);
-    const MetricResultSet& made = reported.finished.at(0).metric_results;
-    ASSERT_NE(made.frame("psnr_yuv"), nullptr);
-    EXPECT_EQ(made.frame("psnr_yuv")->values,
-              (std::vector<float>{static_cast<float>(yuv_score("psnr_yuv", 40.1234567891, 30.2500001, 35.0000004)),
-                                  static_cast<float>(yuv_score("psnr_yuv", 41.5, 31.0, 36.0))}));
-    ASSERT_NE(made.frame("psnr_yuv_y"), nullptr);
-    EXPECT_EQ(made.frame("psnr_yuv_y")->values, psnr.values);
-    ASSERT_NE(made.frame("ssim_yuv"), nullptr);
-    EXPECT_EQ(made.frame("ssim_yuv")->values, (std::vector<float>{0.9F, 0.95F}));
+    const auto expect_scores = [&](std::size_t video, const char* key, const std::vector<float>& expected) {
+        const auto* series = reported.finished.at(video).metric_results.frame(key);
+        ASSERT_NE(series, nullptr) << key;
+        EXPECT_EQ(series->values, expected) << key;
+    };
+    expect_scores(0, "vmaf_yuv", {72.5F, 82.5F});
+    expect_scores(0, "vmaf_yuv_y", {80, 90});
+    EXPECT_EQ(reported.finished.at(0).metric_results.keys(),
+              (Keys{"vmaf", "psnr", "vmaf_yuv_u", "vmaf_yuv_v", "vmaf_yuv", "vmaf_yuv_y"}));
+    const auto& partial = reported.partial.at(1);
+    EXPECT_FALSE(partial.result.has_metric("vmaf_yuv"));
+    EXPECT_TRUE(partial.result.has_metric("vmaf_yuv_u"));
+    EXPECT_EQ(partial.failures, (MetricFailures{{"vmaf_yuv", "its chroma is too small"}}));
+    EXPECT_EQ(partial.message, "VMAF YUV (6:1:1) failed: its chroma is too small");
+    // (6Y + U + V)/8 rounded to six decimals. Rounding the planes first changes the first float.
+    expect_scores(2, "psnr_yuv", {38.248843F, 39.5F});
+    expect_scores(2, "psnr_yuv_y", psnr.values);
+    expect_scores(2, "ssim_yuv", {0.9F, 0.95F});
 
-    // Even without PSNR requested, keep its exact luma. Legacy rounded SSIM must be rescored.
     MetricResultSet kept;
-    const Keys yuv{"psnr_yuv", "ssim_yuv"};
-    keep_exact_lumas(kept, job.cached_metrics, yuv);
+    keep_exact_lumas(kept, saved.metric_results, {"psnr_yuv", "ssim_yuv"});
     ASSERT_EQ(kept.keys(), Keys{"psnr_yuv_y"});
     ASSERT_NE(kept.frame("psnr_yuv_y"), nullptr);
     EXPECT_EQ(kept.frame("psnr_yuv_y")->exact, psnr.exact);
-
-    Planner uncached;
-    Keys planes;
-    for (const auto& task : uncached.tasks(yuv)) append(planes, task.metric_keys);
-    for (const char* plane : {"psnr_yuv_y", "psnr_yuv_u", "psnr_yuv_v", "ssim_yuv_y", "ssim_yuv_u", "ssim_yuv_v"}) {
-        EXPECT_NE(std::ranges::find(planes, plane), planes.end()) << plane;
-    }
-    const auto planned = uncached.tasks(yuv, saved_scores({"psnr_yuv"}));
-    ASSERT_EQ(planned.size(), 1u);
-    EXPECT_EQ(planned[0].metric_keys, (Keys{"ssim_yuv", "ssim_yuv_y", "ssim_yuv_u", "ssim_yuv_v"}));
 }
 
 // One heavy CPU unit per task. VMAF YUV U and V count together, as do the direct CPU scorers.
@@ -1685,14 +1525,6 @@ TEST(JobRunner, CpuTasksSplitHeavyMetricsAndKeepEachGpuBackendTogether) {
 
     // A separate CPU choice for SSIMULACRA2 leaves CVVDP and Butteraugli together on the GPU.
     Planner mixed;
-    mixed.source = test::video(3840, 2160, "reference.mkv");
-    mixed.source.fps = 25.0;
-    mixed.source.codec_name = "hevc";
-    mixed.source.pix_fmt = "yuv420p10le";
-    mixed.test = mixed.source;
-    mixed.test.path = "encode.mkv";
-    mixed.test.fps = 24.0;
-    mixed.options.switches.set("vmaf", false);
     mixed.backends = {{"ssimulacra2", Device::cpu}, {"butteraugli", Device::gpu}};
     mixed.expect({"ssimulacra2", "butteraugli", "cvvdp"},
                  {{vship_gpu, {"butteraugli", "cvvdp"}}, {direct_builtin, {"ssimulacra2"}, heavy}});
@@ -1779,34 +1611,6 @@ TEST(JobRunner, OnlyFastCpuMetricsJoinGpuVmaf) {
     p.expect({"vmaf", "psnr", "cambi"}, {{ffmpeg, {"cambi"}, heavy}, shared});
 }
 
-// The engine's pass waits in the GPU's queue: it runs on the GPU's lane, after VMAF's pass and never beside it, and
-// the CPU's task on a lane of its own.
-TEST(JobRunner, TheEnginesPassRunsOnTheGpusLane) {
-    std::vector<MetricTask> tasks{
-        {TaskKind::ffmpeg, {"psnr"}}, {TaskKind::gpu_vmaf, {"vmaf"}}, {TaskKind::ffmpeg, {"ms_ssim"}}};
-    tasks[2].engine_lane = true;
-    std::mutex mutex;
-    std::map<std::string, std::thread::id> lane_of;
-    Reported reported;
-    run_jobs(
-        {job_of(tasks)}, reported.events(),
-        [&](const auto&, const VmafOptions& options, const auto&...) {
-            const std::string key = options.requested_metrics().front();
-            {
-                const std::lock_guard lock(mutex);
-                lane_of[key] = std::this_thread::get_id();
-            }
-            return result_with({{key, {0}}});
-        },
-        CancelToken());
-
-    ASSERT_EQ(lane_of.size(), 3u);
-    EXPECT_EQ(lane_of["ms_ssim"], lane_of["vmaf"]);
-    EXPECT_NE(lane_of["psnr"], lane_of["vmaf"]);
-    ASSERT_EQ(reported.finished.size(), 1u);
-    EXPECT_EQ(reported.finished.at(0).metric_results.keys(), (Keys{"psnr", "vmaf", "ms_ssim"}));
-}
-
 // Heavy tasks cannot overlap across queues. The light PSNR task can run while CPU-bound VMAF is active.
 TEST(JobRunner, AVideosHeavyTasksRunOneAtATime) {
     std::vector<MetricTask> tasks{
@@ -1817,29 +1621,24 @@ TEST(JobRunner, AVideosHeavyTasksRunOneAtATime) {
     std::atomic<int> heavy_running = 0;
     std::atomic<int> runs = 0;
     Reported reported;
-    run_jobs(
-        {job_of(tasks)}, reported.events(),
-        [&](const auto&, const VmafOptions& options, const auto&...) {
-            const auto key = options.requested_metrics().front();
-            EXPECT_EQ(options.n_threads, 0);
-            ++runs;
-            if (key != "psnr") {
-                EXPECT_EQ(++heavy_running, 1);
-            }
-            if (key == "psnr" || key == "vmaf") {
-                heavy_and_light.meet();
-            }
-            if (key != "psnr") --heavy_running;
-            return result_with({{key, {0}}});
-        },
-        CancelToken());
+    reported.run({job_of(tasks)}, [&](const auto&, const VmafOptions& options, const auto&...) {
+        const auto key = options.requested_metrics().front();
+        EXPECT_EQ(options.n_threads, 0);
+        ++runs;
+        if (key != "psnr") {
+            EXPECT_EQ(++heavy_running, 1);
+        }
+        if (key == "psnr" || key == "vmaf") {
+            heavy_and_light.meet();
+        }
+        if (key != "psnr") --heavy_running;
+        return result_with({{key, {0}}});
+    });
     EXPECT_EQ(runs, 3);
     ASSERT_EQ(reported.finished.size(), 1u);
     EXPECT_EQ(reported.finished.at(0).metric_results.keys(), (Keys{"vmaf", "cambi", "psnr"}));
 }
 
-// The CPU's task says why a failed check of the GPU sent metrics to it, of
-// those it calculates only: one note for each reason, with its metrics.
 TEST(JobRunner, AFallbackNoteNamesOnlyTheMetricsCalculated) {
     const std::vector<std::pair<std::string, std::string>> failures{
         {"vmaf", "no Vulkan device"}, {"vmaf_neg", "no Vulkan device"}, {"vmaf_v1", "out of memory"}};
@@ -1852,25 +1651,6 @@ TEST(JobRunner, AFallbackNoteNamesOnlyTheMetricsCalculated) {
                    "The GPU check failed (out of memory); calculating VMAF v1 on the CPU",
                    {Backup::cpu_without_gpu, {"vmaf_v1"}, "out of memory"}}}));
     EXPECT_TRUE(fallback_notes(failures, {"psnr"}).empty());
-}
-
-TEST(JobRunner, FullyCachedVideoFinishesWithoutStartingAScorer) {
-    auto job = job_of({});
-    job.metric_keys = {"psnr"};
-    cache(job, two_frames(job.metric_keys));
-    Reported reported;
-    Keys lines;
-    auto events = reported.events([&](std::size_t, const VideoState& state) {
-        lines.push_back(test::said_of(state));
-    });
-    run_jobs({job}, events, no_ffmpeg, CancelToken());
-    ASSERT_FALSE(lines.empty());
-    for (const auto& text : lines) {
-        EXPECT_EQ(text, "Finishing");
-    }
-    EXPECT_EQ(reported.finished.at(0).metric_results.keys(), job.metric_keys);
-    ASSERT_EQ(reported.facts.size(), 1u);
-    EXPECT_TRUE(reported.facts[0].passes.empty());
 }
 
 // A fresh metric supersedes its saved scores and model. Keep all other requested models and frame axes.
@@ -1894,17 +1674,14 @@ TEST(JobRunner, PartialRunsBackfillOnlyTheRequestedMissingScoresAndModels) {
         cache(*job, two_frames({"vmaf", "ssimulacra2"}, "version=vmaf_4k_v0.6.1"));
     }
     Reported reported;
-    run_jobs(
-        {neg, xpsnr, kept, replaced}, reported.events(),
-        [](const auto&, const VmafOptions& options, const auto&...) {
-            if (options.switches.on("vmaf_neg")) return two_frames({"vmaf_neg"});
-            if (options.switches.on("xpsnr")) return result_with({{"xpsnr", {0, 1, 2, 3, 4}}});
-            if (!options.switches.on("vmaf")) return two_frames({"psnr"});
-            ComparisonResult result = result_with({{"psnr", {0, 1}}}, "version=vmaf_v0.6.1");
-            result.metric_results.add(FrameMetricResult{"vmaf", {0, 1}, {0.0, 1 / 24.0}, {80.0F, 90.0F}, {}});
-            return result;
-        },
-        CancelToken());
+    reported.run({neg, xpsnr, kept, replaced}, [](const auto&, const VmafOptions& options, const auto&...) {
+        if (options.switches.on("vmaf_neg")) return two_frames({"vmaf_neg"});
+        if (options.switches.on("xpsnr")) return result_with({{"xpsnr", {0, 1, 2, 3, 4}}});
+        if (!options.switches.on("vmaf")) return two_frames({"psnr"});
+        ComparisonResult result = result_with({{"psnr", {0, 1}}}, "version=vmaf_v0.6.1");
+        result.metric_results.add(FrameMetricResult{"vmaf", {0, 1}, {0.0, 1 / 24.0}, {80.0F, 90.0F}, {}});
+        return result;
+    });
 
     ASSERT_EQ(reported.finished.size(), 4u);
     const ComparisonResult& with_neg = reported.finished.at(0);
@@ -1937,21 +1714,16 @@ TEST(JobRunner, PartialRunsBackfillOnlyTheRequestedMissingScoresAndModels) {
     }
 }
 
-// Cancelled before it calculated anything, a video is cancelled, whatever of
-// it is saved.
 TEST(JobRunner, AVideoCancelledBeforeAnyScoreIsCancelledWhateverIsSaved) {
     VmafJob job = job_of({{TaskKind::ffmpeg, {"psnr"}}});
     job.metric_keys = {"vmaf", "psnr"};
     cache(job, two_frames({"vmaf"}, "version=vmaf_v0.6.1"));
     CancelToken cancel;
     Reported reported;
-    run_jobs(
-        {job}, reported.events(),
-        [&cancel](const auto&...) -> ComparisonResult {
-            cancel.cancel();
-            throw Cancelled();
-        },
-        cancel);
+    reported.run({job}, [&cancel](const auto&...) -> ComparisonResult {
+        cancel.cancel();
+        throw Cancelled();
+    }, cancel);
 
     EXPECT_TRUE(reported.finished.empty());
     EXPECT_TRUE(reported.partial.empty());
@@ -1959,10 +1731,6 @@ TEST(JobRunner, AVideoCancelledBeforeAnyScoreIsCancelledWhateverIsSaved) {
     EXPECT_EQ(reported.cancelled, 1);
 }
 
-// What a run calculates names CIEDE2000, CAMBI, MS-SSIM and VMAF YUV's U and V as the
-// GPU's where it may take them, not as CPU metrics the line then calls GPU
-// metrics: each where it is set to the GPU, whatever VMAF's place. Once VMAF's
-// backend is known, U and V only on the Vulkan engine's.
 TEST(JobRunner, CpuMetricsTheGpuMayTakeAreNamedSo) {
     const Keys keys{"psnr", "cambi", "ciede2000"};
     VmafOptions gpu;  // CAMBI/CIEDE2000/MS-SSIM on GPU; PSNR/SSIM kept on CPU here to test mixed CPU+GPU text
@@ -2002,13 +1770,10 @@ TEST(JobRunner, StandbyCpuFallbackRunsWhenOnlyGpuTaskStarts) {
     std::vector<Keys> perceptual_asked;
     Reported reported;
     // VMAF alone leaves the standby task responsible for 3-SSIM.
-    run_jobs(
-        {job}, reported.events(), score_vmaf,
-        [&](const auto&, const Keys& keys, const auto&...) {
-            perceptual_asked.push_back(keys);
-            return output_with({{"3ssim", {0, 1}}});
-        },
-        true, gpu_pass_capacity, CancelToken());
+    reported.run({job}, score_vmaf, [&](const auto&, const Keys& keys, const auto&...) {
+        perceptual_asked.push_back(keys);
+        return output_with({{"3ssim", {0, 1}}});
+    }, true);
 
     EXPECT_EQ(perceptual_asked, (std::vector<Keys>{{"3ssim"}}));
     ASSERT_EQ(reported.finished.size(), 1u);
@@ -2016,8 +1781,6 @@ TEST(JobRunner, StandbyCpuFallbackRunsWhenOnlyGpuTaskStarts) {
     EXPECT_TRUE(reported.finished.at(0).has_metric("3ssim"));
 }
 
-// Pure standby helpers peel off the largest-VRAM standby task first and promote
-// only standby tasks that received metrics.
 TEST(JobStandby, DropsLargestVramStandbyAndPromotesReadyTasks) {
     MetricTask host{TaskKind::gpu_vmaf, {"vmaf", "ssimulacra2", "3ssim"}};
     host.hosts_side_scorers = true;

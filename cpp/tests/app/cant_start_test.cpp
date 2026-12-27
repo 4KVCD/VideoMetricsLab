@@ -3,9 +3,11 @@
 #include <QAccessible>
 #include <QApplication>
 #include <QComboBox>
+#include <QFutureWatcher>
 #include <QLineEdit>
 #include <QPushButton>
 #include <QScopeGuard>
+#include <QScopedValueRollback>
 #include <QSignalSpy>
 #include <QSpinBox>
 #include <QTest>
@@ -13,9 +15,11 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <initializer_list>
+#include <set>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -43,16 +47,15 @@
 #include "waiting_note.h"
 
 namespace vml::app {
-
 namespace {
-
 using State = RowAlignment::State;
 using Outcome = Alignment::Outcome;
 const ComparedRange common_length{0, 390, RangeUnit::frames};
+constexpr auto reference_path = "C:/clips/reference.mkv";
 constexpr auto first_path = "C:/clips/crf20.mkv";
 constexpr auto second_path = "C:/clips/crf22.mkv";
 
-VideoInfo alignment_video(const char* path = "C:/clips/reference.mkv", double seconds = 40, double fps = 10) {
+VideoInfo alignment_video(const char* path = reference_path, double seconds = 40, double fps = 10) {
     VideoInfo info;
     info.path = path;
     info.width = 640;
@@ -93,54 +96,40 @@ TEST(Callout, SaysWhyOverTheAnchorAndClosesOnItsButtonEscOrAClickElsewhere) {
     ASSERT_TRUE(activate(&window));
 
     int fixed = 0;
-    Callout* callout = Callout::open(anchor, "Choose a reference video first", "Each test video is scored against it.",
-                                     Callout::Action{"Browse...", [&fixed] { ++fixed; }}, {{field}});
+    auto* callout = Callout::open(anchor, "Missing reference", "Text",
+                                  Callout::Action{"Browse...", [&] { ++fixed; }}, {{field}});
     ASSERT_TRUE(callout->isVisible());
-    EXPECT_EQ(Callout::current(), callout);
-    EXPECT_EQ(callout->title(), "Choose a reference video first");
-    EXPECT_EQ(callout->text(), "Each test video is scored against it.");
-    EXPECT_EQ(callout->accessibleName(), callout->title());  // said to a screen reader
-    // Over the anchor, the arrow's tip just above it.
-    const int anchor_top = anchor->mapToGlobal(QPoint(0, 0)).y();
-    EXPECT_LT(callout->geometry().center().y(), anchor_top);
-    EXPECT_GE(callout->geometry().bottom(), anchor_top);  // its shadow's room, below the arrow's tip
-    EXPECT_LE(callout->geometry().bottom(), anchor_top + 12);
+    EXPECT_EQ(callout->accessibleName(), callout->title());
     EXPECT_EQ(QApplication::focusWidget(), callout->action_button());
-    const std::vector<QWidget*> marks = callout->outlines();
-    ASSERT_EQ(marks.size(), 2U);
-    EXPECT_TRUE(edges(marks[0], anchor));
-    EXPECT_TRUE(edges(marks[1], field));
+    const int top = anchor->mapToGlobal(QPoint()).y();
+    EXPECT_LT(callout->geometry().center().y(), top);
+    EXPECT_GE(callout->geometry().bottom(), top);
+    EXPECT_LE(callout->geometry().bottom(), top + 12);  // space for the shadow
+    ASSERT_EQ(callout->outlines().size(), 2U);
+    EXPECT_TRUE(edges(callout->outlines()[0], anchor));
+    EXPECT_TRUE(edges(callout->outlines()[1], field));
 
-    // Its button: closed, the marks gone, then the fix done.
     callout->action_button()->click();
-    EXPECT_EQ(fixed, 0);  // not under the popup
+    EXPECT_EQ(fixed, 0);
     settle();
     EXPECT_EQ(fixed, 1);
     EXPECT_EQ(Callout::current(), nullptr);
-    EXPECT_EQ(window.findChildren<QWidget*>(Qt::FindDirectChildrenOnly).size(), 2);  // the field and the anchor
+    EXPECT_EQ(window.findChildren<QWidget*>(Qt::FindDirectChildrenOnly).size(), 2);
 
-    // Esc, with no button: nothing done.
-    callout = Callout::open(anchor, "No smaller size to test", "Text.");
-    EXPECT_EQ(callout->action_button(), nullptr);
-    QTest::keyClick(callout, Qt::Key_Escape);
-    settle();
-    EXPECT_EQ(Callout::current(), nullptr);
-
-    // A press outside it.
-    callout = Callout::open(anchor, "Title", "Text.");
-    QTest::mouseClick(callout, Qt::LeftButton, {}, QPoint(-30, -30));
-    settle();
-    EXPECT_EQ(Callout::current(), nullptr);
-    EXPECT_EQ(fixed, 1);
-
-    // A press on the anchor: closed, and the anchor clicked, once.
     QSignalSpy clicked(anchor, &QPushButton::clicked);
-    callout = Callout::open(anchor, "Title", "Text.");
-    QTest::mouseClick(callout, Qt::LeftButton, {},
-                      callout->mapFromGlobal(anchor->mapToGlobal(anchor->rect().center())));
-    settle();
-    EXPECT_EQ(Callout::current(), nullptr);
-    EXPECT_EQ(clicked.count(), 1);
+    const auto dismiss = [&](auto send, int clicks) {
+        auto* popup = Callout::open(anchor, "Title", "Text.");
+        ASSERT_EQ(popup->action_button(), nullptr);
+        send(popup);
+        settle();
+        EXPECT_EQ(Callout::current(), nullptr);
+        EXPECT_EQ(clicked.count(), clicks);
+    };
+    dismiss([](auto* p) { QTest::keyClick(p, Qt::Key_Escape); }, 0);
+    dismiss([](auto* p) { QTest::mouseClick(p, Qt::LeftButton, {}, QPoint(-30, -30)); }, 0);
+    dismiss([&](auto* p) {
+        QTest::mouseClick(p, Qt::LeftButton, {}, p->mapFromGlobal(anchor->mapToGlobal(anchor->rect().center())));
+    }, 1);
 
     // Replacing a popup disposes the old one. Long names wrap intact.
     QPointer<Callout> first(Callout::open(anchor, "First", "Text."));
@@ -158,54 +147,59 @@ TEST(Callout, SaysWhyOverTheAnchorAndClosesOnItsButtonEscOrAClickElsewhere) {
 
 class CantStartTest : public WindowTest {
 protected:
-    static void SetUpTestSuite() { make_window(Settings::load(), QSize(1400, 1000)); }
-    void SetUp() override {
-        dialogs_ = window_->dialogs_;
-        use_cache_ = window_->settings_.use_cache;
-        align_by_content_ = window_->settings_.align_by_content;
-        theme_ = window_->settings_.theme;
-        default_options_ = window_->default_options_;
-        ASSERT_TRUE(activate(window_));
-        window_->tabs_->setCurrentIndex(tab_videos);
+    static void SetUpTestSuite() {
+        Settings settings = Settings::load();
+        settings.use_cache = false;
+        settings.ffmpeg_dir = platform::path_text(empty_tools("cant-start"));
+        make_window(settings, QSize(1400, 1000));
     }
+
+    // Each test borrows the same window. Keep its choices local even on assertion failure.
+    const Dialogs saved_dialogs = window_->dialogs_;
+    const bool original_align = window_->settings_.align_by_content;
+    const std::string original_theme = window_->settings_.theme;
+    const VmafOptions defaults = window_->default_options_;
+
+    void SetUp() override {
+        ASSERT_TRUE(activate(window_));
+        tabs_->setCurrentIndex(tab_videos);
+        window_->fake_run_ = FakeRun::endless;
+    }
+
+    static void finish_run() {
+        if (!window_->run_) return;
+        window_->run_->cancel();
+        window_->run_->wait();
+        QApplication::sendPostedEvents(window_, QEvent::MetaCall);
+        EXPECT_FALSE(window_->run_);
+    }
+
     void TearDown() override {
-        if (Callout* open = Callout::current()) {
-            open->close();
-        }
-        if (QWidget* popup = QApplication::activePopupWidget()) {
-            popup->close();
-        }
+        if (auto* open = Callout::current()) open->close();
+        if (auto* popup = QApplication::activePopupWidget()) popup->close();
         settle();
-        if (window_->run_ != nullptr) {
-            window_->run_->cancel();
-        }
-        EXPECT_TRUE(QTest::qWaitFor([] { return window_->run_ == nullptr; }));  // its end told, its threads joined
+        finish_run();
         clear_rows();
-        window_->dialogs_ = dialogs_;
-        window_->settings_.use_cache = use_cache_;
-        window_->settings_.align_by_content = align_by_content_;
-        window_->settings_.theme = theme_;
-        window_->default_options_ = default_options_;
+        window_->dialogs_ = saved_dialogs;
+        window_->settings_.align_by_content = original_align;
+        window_->settings_.theme = original_theme;
+        window_->default_options_ = defaults;
         window_->fake_run_ = FakeRun::none;
     }
 
     static void clear_rows() {
+        window_->read_batches_.cancel_all();
         window_->read_batches_.batches_.clear();
         window_->remove_all_rows();
         window_->rows_.clear_reference();
-        // What else the window keeps for the next test: a path typed, which its click would read, and a lookup of
-        // saved scores still under way, which its run would wait for.
         window_->source_edit_->clear();
         (void)window_->interrupt_lookups();
     }
 
     static void set_reference(int width = 640, int height = 360) {
-        VideoInfo info;
-        info.path = "C:/clips/reference.mkv";
+        auto info = alignment_video(reference_path, 40, 30);
         info.width = width;
         info.height = height;
-        info.fps = 30;
-        info.codec_name = "h264";
         window_->rows_.set_reference(info);
     }
     static RowData& data(int row) { return *window_->rows_[static_cast<std::size_t>(row)]; }
@@ -225,8 +219,7 @@ protected:
     static QPushButton* resolution_test_button() { return window_->add_resample_button_; }
     static QPushButton* add_files_button() { return window_->add_files_button_; }
     static QPushButton* metrics_button() { return window_->metrics_button_; }
-    static std::set<std::string> hidden_metrics() { return window_->hidden_metrics_; }
-    static void set_hidden_metrics(const std::set<std::string>& hidden) { window_->hidden_metrics_ = hidden; }
+    static auto& hidden_metrics() { return window_->hidden_metrics_; }
     static void hint_not_shown_yet() {
         window_->settings_.metrics_hint_shown = false;
         window_->settings_changed();
@@ -235,14 +228,12 @@ protected:
     static QWidget* table() { return window_->videos_->table().viewport(); }
     static QComboBox* scale_combo() { return window_->options_panel_->scale_direction_combo; }
     static Dialogs& dialogs() { return window_->dialogs_; }
-    static void show_tab(int tab) { window_->tabs_->setCurrentIndex(tab); }
     static QPushButton* cancel_button() { return window_->cancel_button_; }
     static WaitingNote* reads_note() { return window_->reads_note_; }
     static QPushButton* pause_button() { return window_->pause_button_; }
 
     // Unprobed row. CPU PSNR avoids GPU and FFmpeg queries.
-    static int add_unread_row(const char* path, int batch = -1) {
-        if (batch >= 0) window_->read_batches_.batches_.at(batch).unread.insert(QString::fromUtf8(path));
+    static int add_unread_row(const char* path) {
         const int row = window_->add_table_row(window_->default_row(path));
         window_->set_row_status(row, RowState::reading);
         choose_metrics(row, "psnr");
@@ -253,48 +244,59 @@ protected:
         return row;
     }
 
-    // Queue a read without touching disk. The test supplies each answer.
+    // Use the real batch bookkeeping and answer each pending probe here.
     static ReadAnswers pending_reads(std::initializer_list<const char*> paths, bool reread = false) {
-        fake_the_run();
         set_reference();
+        QStringList pending;
+        for (const char* path : paths) {
+            pending << QString::fromUtf8(path);
+            add_unread_row(path);
+        }
         ReadAnswers callbacks;
-        const int batch = window_->read_batches_.start({},
+        window_->read_batches_.start(pending,
             {.probed = [](Probed&& probed) { window_->on_probed(std::move(probed)); },
              .lane_probed = [] { window_->on_lane_probed(); }},
             window_->read_progress(), [&](ReadAnswers answers) {
                 callbacks = std::move(answers);
-                return test_session().videos().read({}, ReadRules{});
+                return nullptr;
             });
-        for (const auto* path : paths) {
-            add_unread_row(path, batch);
-        }
-        if (reread) {
-            window_->check_rows_against_new_source(window_->rows_.reference()->path);
-        }
+        if (reread) window_->check_rows_against_new_source(window_->rows_.reference()->path);
         return callbacks;
     }
-    // `path` read as the reference's size; or not read, with `error`.
-    static Probed read(const char* path, const QString& error = QString()) {
-        Probed probed{QString::fromUtf8(path), std::nullopt, error};
-        if (error.isEmpty()) {
-            VideoInfo info = *window_->rows_.reference();
-            info.path = path;
-            probed.info = info;
-        }
-        return probed;
+
+    static Probed read(const char* path) {
+        auto info = *window_->rows_.reference();
+        info.path = path;
+        return {QString::fromUtf8(path), std::move(info), {}};
     }
-    static void finish_read(ReadAnswers& answers, Probed probed) {
+
+    static void finish_read(const ReadAnswers& answers, Probed probed) {
         answers.probed(std::move(probed));
         answers.lane_probed();
+        answers.finished();
         settle();
     }
 
-    static void fake_the_run() {
-        window_->fake_run_ = FakeRun::endless;
-        window_->settings_.use_cache = false;
+    // F5 starts a real reference read with empty tools. Join it before delivering the queued result.
+    static void finish_reference() {
+        auto& reads = window_->read_batches_;
+        if (!reads.reference_) return;  // The key release may already have delivered it.
+        const auto probe = reads.batches_.at(*reads.reference_).reads;
+        ASSERT_TRUE(probe);
+        probe->wait();
+        QApplication::sendPostedEvents(qApp, QEvent::MetaCall);
+        EXPECT_FALSE(window_->reading_videos());
     }
+
     static bool run_started() { return window_->run_ != nullptr; }
-    static bool reading_videos() { return window_->reading_videos(); }
+    static void look_for_scores(int row) { window_->start_cache_lookup({data(row).path}); }
+    static void expect_waiting(bool waiting) {
+        EXPECT_EQ(reads_note()->isVisible(), waiting);
+        EXPECT_EQ(run_button()->isEnabled(), !waiting);
+        EXPECT_EQ(cancel_button()->isEnabled(), waiting);
+        EXPECT_FALSE(run_started());
+    }
+
     // Row `row` shows PSNR from before and SSIMULACRA2 of the run under way, which is withdrawn.
     static void withdraw_the_runs_score(int row) {
         auto shown = std::make_shared<CompletedRun>();
@@ -308,7 +310,7 @@ protected:
     static void fail_the_first_video() { window_->on_job_failed(0, "the redo failed", {}); }
     static void end_the_run_cancelled() {
         window_->on_cancel_clicked();
-        EXPECT_TRUE(QTest::qWaitFor([] { return window_->run_ == nullptr; }));
+        finish_run();
     }
     static std::size_t run_videos() { return window_->run_book_.jobs().size(); }
 
@@ -342,7 +344,7 @@ protected:
         return pair;
     }
     // A made-up alignment of the 40 s reference and a 39 s test video.
-    static Alignment found(Alignment::Outcome outcome, bool safe = false) {
+    static Alignment found(Outcome outcome, bool safe = false) {
         Alignment alignment;
         alignment.outcome = outcome;
         alignment.fps = 10;
@@ -350,17 +352,16 @@ protected:
         alignment.test_frames = 390;
         WindowMatch start;
         start.place = "start";
-        start.verdict = outcome == Alignment::Outcome::uncertain && !safe ? WindowMatch::Verdict::ambiguous
-                                                                           : WindowMatch::Verdict::trusted;
-        start.offset = outcome == Alignment::Outcome::offset ? 136 : 0;
+        const bool ambiguous = outcome == Outcome::uncertain && !safe;
+        start.verdict = ambiguous ? WindowMatch::Verdict::ambiguous : WindowMatch::Verdict::trusted;
+        start.offset = outcome == Outcome::offset ? 136 : 0;
         alignment.windows.push_back(start);
         alignment.offset = start.offset;
-        if (start.verdict == WindowMatch::Verdict::trusted) {
+        if (!ambiguous) {
             alignment.checks.push_back({"start", start.offset, 0, 48, 40.0, 10.0, 10.0, true});
         }
-        if (common_length_safe(alignment)) {
-            alignment.common_frames = 390;
-        }
+        if (common_length_safe(alignment)) alignment.common_frames = 390;
+        if (outcome == Outcome::offset) alignment.common_frames = 390 - start.offset;
         return alignment;
     }
     static int check_id(int row) { return data(row).alignment.value().id; }
@@ -369,7 +370,10 @@ protected:
         window_->on_alignment_ended(id, pair_of(result), {}, false);
     }
     static ComparedRange range_of(int row) { return data(row).options.compared_range(); }
-    static QString media_info(int row) { return *window_->videos_->text(row, col_info); }
+    static void expect_info(int row, const QString& suffix) {
+        const QString info = *window_->videos_->text(row, col_info);
+        EXPECT_TRUE(info.endsWith(suffix)) << info.toStdString();
+    }
     static QString length_note() { return window_->length_note_; }
     static bool length_note_plain() { return window_->length_note_plain_; }
     static void refresh_length_note() { window_->refresh_length_note(); }
@@ -386,16 +390,13 @@ protected:
     static QString removed_note_tip() { return window_->removed_note_tip_; }
     static int add_row(const char* path = first_path, bool psnr_only = true) {
         const int row = psnr_only ? add_unread_row(path) : window_->add_table_row(window_->default_row(path));
-        VideoInfo info = *window_->rows_.reference();
-        info.path = path;
-        window_->set_row_info(row, info);
+        window_->set_row_info(row, *read(path).info);
         if (psnr_only) {
             window_->set_row_status(row, RowState::not_calculated);
         }
         return row;
     }
     static int prepare_run() {
-        fake_the_run();
         set_reference();
         return add_row();
     }
@@ -410,20 +411,16 @@ protected:
     static std::optional<FrameComparisonEntry> frame_entry(int row) {
         return frame_comparison_entry(data(row), window_->rows_.reference());
     }
-    static void start_checks() { window_->start_alignment_checks(); }
+    static void start_checks(bool closing = false) {
+        window_->closing_ = closing;
+        window_->start_alignment_checks();
+        window_->closing_ = false;
+    }
     static void import_run(const VideoInfo& reference, const std::filesystem::path& path) {
         window_->rows_.set_reference(reference);
         window_->load_saved_run(path);
     }
     static int row_count() { return static_cast<int>(window_->rows_.size()); }
-    // The run's end told while the window closes (~MainWindow's set_run_ui_active(false)), checks
-    // looked at again as it does.
-    static void run_end_told_while_closing() {
-        window_->closing_ = true;
-        window_->start_alignment_checks();
-        window_->closing_ = false;
-    }
-
     static void type_reference(const QString& path) {
         QLineEdit* edit = reference_edit();
         edit->setFocus(Qt::TabFocusReason);
@@ -450,12 +447,6 @@ protected:
     static FfmpegPresence& ffmpeg() { return *window_->ffmpeg_; }
     static RunWaits& waits() { return *window_->waits_; }
     static QLineEdit* ffmpeg_folder_edit() { return window_->settings_panel_->ffmpeg_edit; }
-
-    Dialogs dialogs_;  // the window's own, given back after each test
-    bool use_cache_ = true;  // and Settings' saved scores
-    bool align_by_content_ = true;  // and lining up by content
-    std::string theme_;
-    VmafOptions default_options_;  // what new rows start with
 };
 
 TEST_F(CantStartTest, MissingReferenceOffersBrowseAtTheClickAndTinyReferenceHasNoSmallerSize) {
@@ -464,14 +455,7 @@ TEST_F(CantStartTest, MissingReferenceOffersBrowseAtTheClickAndTinyReferenceHasN
         ++browsed;
         return QString();  // Cancel
     };
-    for (const auto& [anchor, click] : std::vector<std::pair<QWidget*, std::function<void()>>>{
-             {run_button(), [] { run_button()->click(); }},
-             {resolution_test_button(), [] { add_resolution_test(); }},
-             {scale_combo(), [] {
-                  test_both();
-                  QApplication::processEvents();  // said once the drop-down's list has closed
-              }}}) {
-        click();
+    const auto expect_browse = [](QWidget* anchor) {
         Callout* callout = Callout::current();
         ASSERT_NE(callout, nullptr) << anchor->objectName().toStdString();
         EXPECT_EQ(callout->title(), "Choose a reference video first");
@@ -484,10 +468,17 @@ TEST_F(CantStartTest, MissingReferenceOffersBrowseAtTheClickAndTinyReferenceHasN
         EXPECT_TRUE(edges(marks[1], reference_edit()));
         callout->action_button()->click();
         settle();
-    }
-    EXPECT_EQ(browsed, 3);  // the reference's file dialog, each time
+    };
+    run_button()->click();
+    expect_browse(run_button());
+    add_resolution_test();
+    expect_browse(resolution_test_button());
+    test_both();
+    settle();  // waits for the scale menu to close
+    expect_browse(scale_combo());
+    EXPECT_EQ(browsed, 3);
 
-    show_tab(tab_graph);
+    tabs_->setCurrentIndex(tab_graph);
     run_button()->click();  // shortcut from another tab
     ASSERT_NE(Callout::current(), nullptr);
     EXPECT_EQ(tabs_->currentIndex(), tab_videos);
@@ -533,6 +524,7 @@ TEST_F(CantStartTest, CalculatePointsToMissingVideosUncheckedRowsThenMissingMetr
     EXPECT_TRUE(boxes.contains(marks[1]->geometry()));
     EXPECT_LT(marks[1]->width(), boxes.width() / 4);
     EXPECT_GT(marks[1]->height(), marks[1]->width());
+    ASSERT_NE(callout->action_button(), nullptr);
     callout->action_button()->click();
     settle();
     EXPECT_TRUE(videos().checked(0));
@@ -553,6 +545,7 @@ TEST_F(CantStartTest, CalculatePointsToMissingVideosUncheckedRowsThenMissingMetr
     // The fix presses Add/remove metrics, which opens its panel on the press
     // (PopupPanel::open_on_press). (Offscreen, the window taking the focus
     // back from the closed callout then closes the panel too.)
+    ASSERT_NE(callout->action_button(), nullptr);
     QSignalSpy pressed(metrics_button(), &QPushButton::pressed);
     callout->action_button()->click();
     EXPECT_EQ(pressed.count(), 0);  // not under the callout
@@ -563,18 +556,16 @@ TEST_F(CantStartTest, CalculatePointsToMissingVideosUncheckedRowsThenMissingMetr
 TEST_F(CantStartTest, TheFirstVideosAddedSayOnceThatMoreMetricsAreHidden) {
     const std::set<std::string> hidden = hidden_metrics();
     ASSERT_FALSE(hidden.empty());
-    const auto restore = qScopeGuard([&] {
-        set_hidden_metrics(hidden);
-        settings().metrics_hint_shown = true;
+    const auto restore = qScopeGuard([&hidden, shown = settings().metrics_hint_shown] {
+        hidden_metrics() = hidden;
+        settings().metrics_hint_shown = shown;
     });
     hint_not_shown_yet();
-    std::set<std::string> one_shown = hidden;
-    one_shown.erase(metrics_hidden_at_first().front());
-    set_hidden_metrics(one_shown);
+    hidden_metrics().erase(metrics_hidden_at_first().front());
     drop_videos({"a.mkv"});
     EXPECT_EQ(Callout::current(), nullptr);
 
-    set_hidden_metrics(hidden);
+    hidden_metrics() = hidden;
     drop_videos({"b.mkv"});
     Callout* callout = Callout::current();
     ASSERT_NE(callout, nullptr);
@@ -605,11 +596,8 @@ TEST_F(CantStartTest, CalculateCountsDownReadsAndKeepsThePathBeingTyped) {
     auto answers = pending_reads({first_path, second_path}, true);
     run_button()->click();
     EXPECT_EQ(Callout::current(), nullptr);  // nothing to say "no" to
-    EXPECT_FALSE(run_started());
-    EXPECT_TRUE(reads_note()->isVisible());
+    expect_waiting(true);
     EXPECT_EQ(reads_note()->text(), "Starts by itself once 2 videos are read");
-    EXPECT_FALSE(run_button()->isEnabled());
-    EXPECT_TRUE(cancel_button()->isEnabled());
 
     answers.probed(read(first_path));
     settle();
@@ -623,14 +611,27 @@ TEST_F(CantStartTest, CalculateCountsDownReadsAndKeepsThePathBeingTyped) {
     EXPECT_FALSE(reads_note()->isVisible());
 }
 
+TEST_F(CantStartTest, CalculateWaitsForSavedScoresThenStartsOnAMiss) {
+    default_options().crop_mode = CropMode::none;
+    const int row = prepare_run();
+    QScopedValueRollback<bool> cache(settings().use_cache, true);
+    look_for_scores(row);
+    run_button()->click();  // The worker's reply is still queued on this thread.
+    EXPECT_TRUE(waits().waiting_for_saved_scores());
+    EXPECT_FALSE(run_started());
+    EXPECT_FALSE(run_button()->isEnabled());
+    EXPECT_TRUE(cancel_button()->isEnabled());
+    ASSERT_TRUE(QTest::qWaitFor([] { return !waits().waiting_for_saved_scores(); }));
+    EXPECT_TRUE(run_started());
+    EXPECT_EQ(run_videos(), 1U);
+}
+
 TEST_F(CantStartTest, CancelDropsAQueuedRunAndRetrySkipsUnreadableVideos) {
     auto answers = pending_reads({first_path});
     run_button()->click();
-    ASSERT_TRUE(reads_note()->isVisible());
+    expect_waiting(true);
     cancel_button()->click();
-    EXPECT_FALSE(reads_note()->isVisible());
-    EXPECT_TRUE(run_button()->isEnabled());
-    EXPECT_FALSE(cancel_button()->isEnabled());
+    expect_waiting(false);
     finish_read(answers, read(first_path));
     EXPECT_FALSE(run_started());
 
@@ -643,7 +644,7 @@ TEST_F(CantStartTest, CancelDropsAQueuedRunAndRetrySkipsUnreadableVideos) {
     };
     run_button()->click();
     retry.probed(read(first_path));
-    finish_read(retry, read("C:/clips/broken.mkv", "Invalid data found when processing input"));
+    finish_read(retry, {"C:/clips/broken.mkv", {}, "Invalid data found when processing input"});
     ASSERT_EQ(asked.size(), 1);
     EXPECT_TRUE(asked.front().contains("broken.mkv")) << asked.front().toStdString();
     EXPECT_TRUE(run_started());
@@ -672,21 +673,22 @@ TEST_F(CantStartTest, PauseThroughAccessibilityThenRestorePriorScoresOnFailureAn
         EXPECT_EQ(data(row).completed_run->result.metric_results.keys(), std::vector<std::string>{"psnr"});
         EXPECT_TRUE(data(row).completed_run->partial);
         ends();
+        ASSERT_NE(data(row).completed_run, nullptr);
         EXPECT_FALSE(data(row).completed_run->partial);
+        EXPECT_EQ(data(row).completed_run->result.metric_results.keys(), std::vector<std::string>{"psnr"});
     }
 }
 
 TEST_F(CantStartTest, AClickWhileAVideoIsLinedUpWaitsAndScoresItsCommonLength) {
-    fake_the_run();
     const int row = shorter();
     refresh_length_note();
-    EXPECT_TRUE(media_info(row).endsWith("checking alignment...")) << media_info(row).toStdString();
+    expect_info(row, "checking alignment...");
     EXPECT_TRUE(length_note().startsWith("short.mkv is 1.000 s shorter than the reference (") &&
                 length_note().endsWith("): checking how they line up, by their content (0%)."))
         << length_note().toStdString();
     run_button()->click();
     EXPECT_EQ(Callout::current(), nullptr);
-    EXPECT_FALSE(run_started());
+    expect_waiting(true);
     EXPECT_EQ(reads_note()->text(), "Starts by itself once 1 video is lined up with the reference");
     const int id = check_id(row);
     report_progress(id, 1.0);
@@ -695,31 +697,30 @@ TEST_F(CantStartTest, AClickWhileAVideoIsLinedUpWaitsAndScoresItsCommonLength) {
     settle();
     EXPECT_TRUE(run_started());
     EXPECT_EQ(range_of(row), common_length);
-    EXPECT_TRUE(media_info(row).endsWith("lined up: common length")) << media_info(row).toStdString();
+    expect_info(row, "lined up: common length");
     EXPECT_TRUE(length_note().startsWith("short.mkv: Lines up with the reference from the start"))
         << length_note().toStdString();
 }
 
 TEST_F(CantStartTest, CancelStopsAlignmentAndIgnoresALateResult) {
-    fake_the_run();
     const int row = shorter();
     const int id = check_id(row);
     run_button()->click();
-    ASSERT_TRUE(reads_note()->isVisible());
+    expect_waiting(true);
     cancel_button()->click();
-    EXPECT_FALSE(reads_note()->isVisible());
+    expect_waiting(false);
     finish_check(id, found(Outcome::aligned));
     settle();
     EXPECT_FALSE(run_started());
     EXPECT_TRUE(range_of(row).whole());
     EXPECT_EQ(data(row).alignment.value().state, State::stopped);
-    EXPECT_TRUE(media_info(row).endsWith("alignment check stopped")) << media_info(row).toStdString();
+    expect_info(row, "alignment check stopped");
 }
 
 TEST_F(CantStartTest, ClosingSkipsDeferredChecksAndAManualRangeReleasesPendingRuns) {
     const int deferred = shorter(State::put_off);
     const int id = check_id(deferred);
-    run_end_told_while_closing();
+    start_checks(true);  // run ended while the window was closing
     EXPECT_EQ(check_id(deferred), id);
     EXPECT_EQ(data(deferred).alignment.value().state, State::put_off);
 
@@ -728,7 +729,7 @@ TEST_F(CantStartTest, ClosingSkipsDeferredChecksAndAManualRangeReleasesPendingRu
     EXPECT_FALSE(data(deferred).alignment);
 
     clear_rows();
-    fake_the_run();
+
     const int row = shorter();
     run_button()->click();
     ASSERT_FALSE(run_started());
@@ -746,7 +747,7 @@ TEST_F(CantStartTest, UncertainAlignmentOffersCommonLengthOnlyWhereSafeAndRespec
         const int row = shorter(State::done, "C:/clips/unsure.mkv", found(Outcome::uncertain, true));
         if (kind != Variant::none) {
             ASSERT_EQ(add_other_direction(row), 1);
-            EXPECT_TRUE(media_info(1).endsWith("not lined up"));
+            expect_info(1, "not lined up");
             if (kind == Variant::manual) {
                 data(1).options.leads.test = 5;
                 refresh_length_note();
@@ -788,7 +789,7 @@ TEST_F(CantStartTest, AVariantSharesItsVideosPendingCheckOrCompletedOffset) {
     const int pending = shorter();
     const int other = add_other_direction(pending);
     ASSERT_NE(other, pending);
-    EXPECT_TRUE(media_info(other).endsWith("checking alignment..."));
+    expect_info(other, "checking alignment...");
     EXPECT_EQ(check_id(other), check_id(pending));
     finish_check(check_id(pending), found(Outcome::aligned));
     EXPECT_EQ(range_of(pending), common_length);
@@ -796,9 +797,7 @@ TEST_F(CantStartTest, AVariantSharesItsVideosPendingCheckOrCompletedOffset) {
     clear_rows();
 
     const int row = shorter(State::checking, "C:/clips/offset.mkv");
-    Alignment offset = found(Outcome::offset);
-    offset.common_frames = 254;
-    finish_check(check_id(row), offset);
+    finish_check(check_id(row), found(Outcome::offset));
     EXPECT_EQ(data(row).options.leads.source, 0);
     EXPECT_TRUE(length_note_plain());
     EXPECT_TRUE(length_note().contains("Starts 13.6 s later than the reference")) << length_note().toStdString();
@@ -807,7 +806,7 @@ TEST_F(CantStartTest, AVariantSharesItsVideosPendingCheckOrCompletedOffset) {
     for (int each : {row, variant}) {
         EXPECT_EQ(range_of(each), (ComparedRange{0, 254, RangeUnit::frames}));
         EXPECT_EQ(data(each).options.leads.test, 136);
-        EXPECT_TRUE(media_info(each).endsWith("lined up: offset")) << media_info(each).toStdString();
+        expect_info(each, "lined up: offset");
     }
     another_reference();
     for (const int each : {row, variant}) {
@@ -843,7 +842,7 @@ TEST_F(CantStartTest, AlignedRowsDescribeTheRangeOrRelease) {
             data(row).options.set_compared_range({0, 39, RangeUnit::seconds});
             refresh_length_note();
         }
-        EXPECT_TRUE(media_info(row).endsWith(suffix)) << media_info(row).toStdString();
+        expect_info(row, suffix);
         clear_rows();
     }
 }
@@ -853,9 +852,7 @@ TEST_F(CantStartTest, ManualLeadsSurviveLateChecksAndExposeTheLastReferenceFrame
     const int id = check_id(pending);
     data(pending).options.leads.test = 5;
     start_checks();
-    Alignment offset = found(Outcome::offset);
-    offset.common_frames = 254;
-    finish_check(id, offset);  // even if the original worker reports back
+    finish_check(id, found(Outcome::offset));  // even if the original worker reports back
     EXPECT_EQ(data(pending).options.leads.test, 5);
     EXPECT_TRUE(range_of(pending).whole());
     clear_rows();
@@ -876,9 +873,7 @@ TEST_F(CantStartTest, ImportedLeadStaysUntilTheReferenceChanges) {
     result.source = reference.path;
     result.source_info = reference;
     result.distorted = "C:/clips/late.mkv";
-    result.distorted_info = reference;
-    result.distorted_info.path = result.distorted;
-    result.distorted_info.duration = 43.6;
+    result.distorted_info = alignment_video("C:/clips/late.mkv", 43.6);
     result.fps = 10;
     result.compared_frame_count = 400;
     result.leads.test = 36;
@@ -913,28 +908,22 @@ TEST_F(CantStartTest, ImportedLeadStaysUntilTheReferenceChanges) {
 }
 
 TEST_F(CantStartTest, F5RejectsMissingAndUnreadablePathsInsteadOfUsingThePreviousReference) {
-    const int row = prepare_run();
-    videos().set_checked(row, true);
+    videos().set_checked(prepare_run(), true);
     QLineEdit* reference = reference_edit();
-    ASSERT_NO_FATAL_FAILURE(type_reference("Y:/no such folder/reference.mkv"));
+    const test::Folder folder;
+    ASSERT_NO_FATAL_FAILURE(type_reference(QString::fromStdString(platform::path_text(folder / "missing.mkv"))));
     QTest::keyClick(reference, Qt::Key_F5);
     EXPECT_FALSE(run_started());
     EXPECT_EQ(reference->text(), "C:/clips/reference.mkv");  // the reference's again, as for Enter
 
-    const test::Folder folder;
     const std::filesystem::path text = folder / "notes.txt";
     std::ofstream(text) << "not a video\n";
-    // Read by empty tools, which fail at once: a test of milliseconds, with FFmpeg or without.
-    const auto restore = qScopeGuard([dir = settings().ffmpeg_dir] { settings().ffmpeg_dir = dir; });
-    settings().ffmpeg_dir = platform::path_text(empty_tools("unreadable reference"));
     ASSERT_NO_FATAL_FAILURE(type_reference(QString::fromStdString(platform::path_text(text))));
     QTest::keyClick(reference, Qt::Key_F5);
     ASSERT_FALSE(run_started());
-    ASSERT_TRUE(QTest::qWaitFor([] { return !reading_videos(); }));
+    ASSERT_NO_FATAL_FAILURE(finish_reference());
     settle();
-    EXPECT_FALSE(run_started());
-    EXPECT_FALSE(reads_note()->isVisible());
-    EXPECT_TRUE(run_button()->isEnabled());
+    expect_waiting(false);
     EXPECT_EQ(reference->text(), "C:/clips/reference.mkv");
 }
 
@@ -957,65 +946,64 @@ TEST_F(CantStartTest, ASettingsEditKeepsTheOptionsChosenForNewRows) {
     settings_edited();
 }
 
-// FFmpeg checked off the window's thread, in a window whose FFmpeg folder
-// holds empty tools, found unusable as it was made: what the window does
-// meanwhile (what the check itself does: ffmpeg_presence_test.cpp).
+// Use empty tools so the real Settings and Calculate paths see a failed check.
 class FfmpegCheckTest : public CantStartTest {
 protected:
     static void SetUpTestSuite() {
-        const std::filesystem::path folder = empty_tools("first");
+        const auto folder = empty_tools("first");
         Settings settings = Settings::load();
+        settings.use_cache = false;
         settings.ffmpeg_dir = platform::path_text(folder);
-        make_window(settings, QSize(1400, 1000), {});  // its own check of FFmpeg, not tools_found's answer
+        make_window(settings, QSize(1400, 1000), {});
         EXPECT_TRUE(uses_tools_in(ffmpeg().tools(), folder));
-        show_tab(tab_settings);  // the Settings tab built, its FFmpeg folder with it
+        tabs_->setCurrentIndex(tab_settings);
+        settle();
+    }
+
+    static void deliver_check() {
+        for (auto* check : ffmpeg().findChildren<QFutureWatcherBase*>()) {
+            check->waitForFinished();
+            QApplication::sendPostedEvents(check);
+        }
+        EXPECT_FALSE(ffmpeg().checking());
         settle();
     }
 };
 
-TEST_F(FfmpegCheckTest, ReturnInTheFolderChecksItOffTheWindowsThread) {
-    const std::filesystem::path second = empty_tools("second");
-    QLineEdit* folder = ffmpeg_folder_edit();  // built with the Settings tab (SetUpTestSuite), Return taken unshown
-    std::vector<std::string> told;
-    platform::watch_blocking_calls(std::this_thread::get_id(),
-                                   [&told](std::string_view what) { told.emplace_back(what); });
+TEST_F(FfmpegCheckTest, ReturnChecksOffThreadAndOnlyAnUncancelledRequestResumes) {
+    const auto second = empty_tools("second");
+    auto* folder = ffmpeg_folder_edit();
     folder->setFocus();
     folder->setText(QString::fromStdString(platform::path_text(second)));
-    QTest::keyClick(folder, Qt::Key_Return);
-    platform::watch_blocking_calls({}, {});
-    for (const std::string& what : told) {
-        ADD_FAILURE() << "Blocking call on the window's thread: " << what;
+    {
+        platform::watch_blocking_calls(std::this_thread::get_id(),
+            [](std::string_view what) { ADD_FAILURE() << "Blocked the window on " << what; });
+        const auto restore = qScopeGuard([] { platform::watch_blocking_calls({}, {}); });
+        QTest::keyClick(folder, Qt::Key_Return);
     }
-    EXPECT_TRUE(QTest::qWaitFor([] { return !ffmpeg().checking(); }));
+    deliver_check();
     EXPECT_TRUE(uses_tools_in(ffmpeg().tools(), second));
-}
 
-TEST_F(FfmpegCheckTest, CancelDropsAQueuedRunAndANewRequestWaitsForTheNextCheck) {
     prepare_run();
-    ffmpeg().recheck();
-    run_button()->click();
-    ASSERT_TRUE(waits().waiting_for_ffmpeg_check());
-    cancel_button()->click();
-    EXPECT_FALSE(waits().waiting_for_ffmpeg_check());
-    EXPECT_TRUE(run_button()->isEnabled());
-    ASSERT_TRUE(QTest::qWaitFor([] { return !ffmpeg().checking(); }));
-    settle();
-    EXPECT_FALSE(run_started());
-
-    ffmpeg().recheck();
-    run_button()->click();
-    EXPECT_FALSE(run_started());
-    EXPECT_TRUE(waits().waiting_for_ffmpeg_check());
-    EXPECT_FALSE(run_button()->isEnabled());
-    EXPECT_TRUE(cancel_button()->isEnabled());
-    ASSERT_TRUE(QTest::qWaitFor([] { return run_started(); }));
-    EXPECT_FALSE(waits().waiting_for_ffmpeg_check());
+    for (bool cancel : {true, false}) {
+        ffmpeg().recheck();
+        run_button()->click();
+        ASSERT_TRUE(waits().waiting_for_ffmpeg_check());
+        EXPECT_FALSE(run_started());
+        EXPECT_FALSE(run_button()->isEnabled());
+        EXPECT_TRUE(cancel_button()->isEnabled());
+        if (cancel) {
+            cancel_button()->click();
+            EXPECT_FALSE(waits().waiting_for_ffmpeg_check());
+            EXPECT_TRUE(run_button()->isEnabled());
+        }
+        deliver_check();
+        EXPECT_FALSE(waits().waiting_for_ffmpeg_check());
+        ASSERT_EQ(run_started(), !cancel);
+    }
 }
 
 namespace {
-
-constexpr auto reference_path = "C:/clips/reference.mkv";
-
 RowData longer_video(double fps = 24) {
     RowData row;
     row.path = "C:/clips/longer.mkv";
@@ -1158,46 +1146,38 @@ TEST(SettleAlignment, AVariantSharesOnlyAnAnswerToTheSameQuestion) {
     video.alignment->found.emplace();
     video.alignment->found->common = common;
     video.alignment->found->leads = Leads{0, 48};
-    const auto variant_of = [&](const ComparedRange& range, long long lead) {
-        RowData variant;
-        variant.path = "C:/clips/longer [downscale-source-to-distorted].mkv";
-        variant.media_path = video.path;
-        variant.video_info = video.video_info;
-        variant.options.set_compared_range(range);
-        variant.options.leads.test = lead;
-        return variant;
-    };
-
-    RowData equal = variant_of(common, 48);
-    share_alignment(video, equal, *reference, true);
-    ASSERT_TRUE(equal.alignment.has_value());
+    // Each variant starts as an unaligned view of the same clip.
+    RowData variant;
+    variant.path = "C:/clips/longer [downscale-source-to-distorted].mkv";
+    variant.media_path = video.path;
+    variant.video_info = video.video_info;
+    RowData equal = variant;
+    equal.options.set_compared_range(common);
+    equal.options.leads.test = 48;
+    ASSERT_TRUE(share_alignment(video, equal, *reference, true));
+    ASSERT_TRUE(equal.alignment);
     EXPECT_EQ(equal.alignment->applied, common);
     const AlignmentStep kept = settle_alignment(equal, reference, {}, false);
     EXPECT_FALSE(kept.start || kept.apply || kept.cleared);
 
-    RowData whole = variant_of({}, 0);
-    share_alignment(video, whole, *reference, true);
-    EXPECT_TRUE(settle_alignment(whole, reference, {}, false).apply) << "given the common length next";
+    RowData whole = variant;
+    ASSERT_TRUE(share_alignment(video, whole, *reference, true));
+    EXPECT_TRUE(settle_alignment(whole, reference, {}, false).apply);
 
-    RowData own = variant_of({24, 48, RangeUnit::frames}, 48);
-    share_alignment(video, own, *reference, true);
-    EXPECT_FALSE(own.alignment.has_value());
-    EXPECT_FALSE(settle_alignment(own, reference, {}, false).start);
-
-    RowData other_crops = variant_of({}, 0);
-    other_crops.options.crop_mode = CropMode::none;
-    ASSERT_NE(video.options.crop_mode, CropMode::none);
-    share_alignment(video, other_crops, *reference, true);
-    EXPECT_FALSE(other_crops.alignment.has_value());
-    EXPECT_TRUE(settle_alignment(other_crops, reference, {}, false).start) << "checked as it is cut";
-
-    // A variant with a lead alone or a different whole-read policy is independent.
-    RowData manual = variant_of({}, 5);
-    EXPECT_FALSE(share_alignment(video, manual, *reference, true));
-    EXPECT_FALSE(manual.alignment);
-    RowData partial = variant_of({}, 0);
-    EXPECT_FALSE(share_alignment(video, partial, *reference, false));
-    EXPECT_FALSE(partial.alignment);
+    auto independent = [&](RowData row, bool whole_reads, bool recheck) {
+        EXPECT_FALSE(share_alignment(video, row, *reference, whole_reads));
+        EXPECT_FALSE(row.alignment);
+        EXPECT_EQ(settle_alignment(row, reference, {}, false).start, recheck);
+    };
+    independent(variant, false, true);
+    RowData cropped = variant;
+    cropped.options.crop_mode = CropMode::none;
+    independent(cropped, true, true);
+    variant.options.leads.test = 5;
+    independent(variant, true, false);
+    variant.options.leads.test = 48;
+    variant.options.set_compared_range({24, 48, RangeUnit::frames});
+    independent(variant, true, false);
 }
 
 TEST(ListedOrder, TheListsOrderThenTheRest) {

@@ -4,15 +4,12 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
-#include <iterator>
 #include <limits>
 #include <map>
-#include <stdexcept>
 #include <string>
 #include <vector>
 
-#include "reference.h"
-#include "vml/platform/system.h"
+#include "preview_reference.h"
 #include "vml/video_playback.h"
 
 namespace vml {
@@ -21,46 +18,7 @@ namespace {
 using Json = nlohmann::json;
 using Command = std::vector<std::string>;
 
-template <class Args>
-auto option(Args& command, const std::string& name) {
-    const auto pos = std::find(command.begin(), command.end(), name);
-    if (pos == command.end() || std::next(pos) == command.end()) {
-        throw std::runtime_error("Missing argument for " + name + " in " + Json(command).dump());
-    }
-    return std::next(pos);
-}
-
-std::string argument(const Command& command, const std::string& name) {
-    return *option(command, name);
-}
-
-VideoInfo video_from(const Json& data) {
-    VideoInfo info;
-    info.path = platform::path_from_text(data.at("path").get<std::string>());
-    info.width = data.at("width");
-    info.height = data.at("height");
-    info.fps = test::reference_number(data.at("fps")).value();
-    info.sar = data.at("sar");
-    info.pix_fmt = data.at("pix_fmt");
-    info.color_primaries = data.at("color_primaries");
-    info.color_space = data.at("color_space");
-    info.color_transfer = data.at("color_transfer");
-    info.color_range = data.at("color_range");
-    info.start_offset = test::reference_number(data.at("start_offset")).value();
-    return info;
-}
-
-PreviewColorSettings colours_from(const Json& data) {
-    PreviewColorSettings colours;
-    colours.mode = preview_color_mode_from(data.at("mode").get<std::string>());
-    if (!data.at("hdr").is_null()) {
-        colours.display_hdr_enabled = data.at("hdr").get<bool>();
-    }
-    if (!data.at("white").is_null()) {
-        colours.display_sdr_white_nits = data.at("white").get<double>();
-    }
-    return colours;
-}
+using test::argument;
 
 TEST(FrameExtract, PreparesFramesAsThePythonAppDoes) {
     const Json reference = test::load_reference("frame_extract.json");
@@ -68,7 +26,7 @@ TEST(FrameExtract, PreparesFramesAsThePythonAppDoes) {
     const Json& colour_cases = reference.at("colours");
     ASSERT_FALSE(colour_cases.empty());
     for (const Json& item : colour_cases) {
-        const PreviewColorSettings settings = colours_from(item);
+        const PreviewColorSettings settings = test::preview_colours(item);
         EXPECT_EQ(preview_color_mode_value(settings.mode), item.at("mode").get<std::string>());
         EXPECT_EQ(settings.target_nits(), test::reference_number(item.at("target_nits")).value()) << item.at("name");
         colours[item.at("name")] = settings;
@@ -78,21 +36,7 @@ TEST(FrameExtract, PreparesFramesAsThePythonAppDoes) {
     ASSERT_FALSE(comparisons.empty());
     for (const Json& item : comparisons) {
         SCOPED_TRACE(item.at("name").get<std::string>());
-        FrameComparison comparison;
-        comparison.source_info = video_from(item.at("source"));
-        comparison.distorted_info = video_from(item.at("distorted"));
-        comparison.source_crop = test::crop_from(item.at("source_crop"));
-        comparison.distorted_crop = test::crop_from(item.at("distorted_crop"));
-        comparison.scale_direction = item.at("scale_direction") == "distorted_to_source"
-                                         ? ScaleDirection::distorted_to_source
-                                         : ScaleDirection::source_to_distorted;
-        comparison.scale_algorithm = item.at("scale_algorithm");
-        if (!item.at("resample_width").is_null()) {
-            comparison.resample_target = ResampleTarget{item.at("resample_width").get<int>(), "test"};
-        }
-        comparison.fps = test::reference_number(item.at("fps")).value();
-        comparison.frame_count = item.at("frame_count");
-        comparison.auto_crop_pending = item.at("auto_crop_pending");
+        const auto comparison = test::preview_comparison(item, test::Preview::extraction);
         EXPECT_EQ(comparison_dimensions(comparison), (Size{item.at("dimensions")[0], item.at("dimensions")[1]}));
         for (const Json& side_case : item.at("sides")) {
             const FrameSide side = side_case.at("side") == "source" ? FrameSide::source : FrameSide::distorted;
@@ -101,26 +45,22 @@ TEST(FrameExtract, PreparesFramesAsThePythonAppDoes) {
                 EXPECT_EQ(frame_filter(comparison, side, colours.at(name)), filter.get<std::string>()) << name;
             }
             for (const auto& [frame, expected] : side_case.at("commands").items()) {
-                auto wanted = expected.get<Command>();
                 const auto command =
                     build_frame_command("<ffmpeg>", comparison, side, std::stoll(frame), colours.at("display-aware, unknown"));
-#ifndef _WIN32
-                // Resolve the Windows reference path on this platform.
-                const auto input = option(wanted, "-i");
-                *input = platform::path_text(std::filesystem::weakly_canonical(frame_input_path(comparison, side)));
-#endif
-                EXPECT_EQ(command, wanted) << "frame " << frame;
+                EXPECT_EQ(command, test::preview_command(expected, frame_input_path(comparison, side)))
+                    << "frame " << frame;
             }
         }
     }
 
     for (const Json& item : reference.at("hdr_kinds")) {
-        const std::optional<std::string> kind = hdr_kind(video_from(item.at("video")));
+        const auto kind = hdr_kind(test::preview_video(item.at("video"), test::Preview::extraction));
         EXPECT_EQ(kind.value_or("none"), item.at("kind").is_null() ? "none" : item.at("kind").get<std::string>())
             << item.at("video").at("path");
     }
     for (const Json& item : reference.at("seeks")) {
-        EXPECT_EQ(seek_seconds(video_from(item.at("video")), item.at("frame"), test::reference_number(item.at("fps")).value()),
+        const auto video = test::preview_video(item.at("video"), test::Preview::extraction);
+        EXPECT_EQ(seek_seconds(video, item.at("frame"), test::reference_number(item.at("fps")).value()),
                   test::reference_number(item.at("seconds")).value())
             << item.at("frame");
     }
@@ -277,8 +217,8 @@ TEST(FrameExtract, ExportOnlyChangesPngCompression) {
     const Command tail{"-compression_level", "0", "-pred", "none", "pipe:1"};
     ASSERT_GT(shown.size(), tail.size());
     EXPECT_TRUE(std::equal(tail.rbegin(), tail.rend(), shown.rbegin()));
-    *option(shown, "-compression_level") = "2";
-    *option(shown, "-pred") = "paeth";
+    argument(shown, "-compression_level") = "2";
+    argument(shown, "-pred") = "paeth";
     EXPECT_EQ(saved, shown);
 }
 

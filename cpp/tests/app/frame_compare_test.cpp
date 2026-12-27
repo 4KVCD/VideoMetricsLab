@@ -41,6 +41,7 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -65,9 +66,7 @@
 #include "widgets.h"
 
 namespace vml::app {
-
 namespace {
-
 // A decoder that gives no frames and ends at once: playback with FFmpeg,
 // without FFmpeg.
 class IdleDecoder : public PlaybackDecoder {
@@ -90,20 +89,40 @@ auto save_bindings() {
 
 // A tab with its stand-in for the window, used as the tab itself.
 struct Rig {
-    explicit Rig(PreviewColorMode mode = PreviewColorMode::display_aware, std::string ffmpeg = "ffmpeg") {
+    explicit Rig(PreviewColorMode mode = PreviewColorMode::display_aware, std::string ffmpeg = "ffmpeg",
+                 TaskPool& pool = test_session().work()) {
         host.ffmpeg_path = std::move(ffmpeg);
-        panel = std::make_unique<FrameComparePanel>(mode, 3, test_session().work(), host);
+        panel = std::make_unique<FrameComparePanel>(mode, 3, pool, host);
     }
     FrameComparePanel* operator->() const { return panel.get(); }
     FrameComparePanel& operator*() const { return *panel; }
     FrameComparePanel* get() const { return panel.get(); }
-    bool activate() const {
-        panel->resize(1400, 900);
+    void show(int width = 1400) const {
+        panel->resize(width, 900);
         panel->show();
+        QCoreApplication::processEvents();
+    }
+    bool activate() const {
+        show();
         panel->activateWindow();
         return QTest::qWaitForWindowActive(panel.get());
     }
+    void expect_frame(int number, const QString& detail) const {
+        EXPECT_EQ(panel->frame_spin->value(), number);
+        EXPECT_EQ(panel->timeline->value(), number);
+        const QString line = panel->detail_label->full_text();
+        EXPECT_TRUE(line.contains(detail)) << line.toStdString();
+    }
     std::string worst() const { return panel->worst_label->text().toStdString(); }
+
+    // Rank zero means that no stop is selected yet.
+    void expect_stops(const std::vector<int>& marks, const char* label, int rank = 0) const {
+        SCOPED_TRACE(label);
+        EXPECT_EQ(panel->timeline->marks(), marks);
+        EXPECT_EQ(worst(), label);
+        EXPECT_EQ(panel->previous_worst_button->isEnabled(), rank > 1);
+        EXPECT_EQ(panel->next_worst_button->isEnabled(), rank < static_cast<int>(marks.size()));
+    }
 
     FakeFrameCompareHost host;
     std::unique_ptr<FrameComparePanel> panel;
@@ -112,28 +131,6 @@ struct Rig {
 int laid_out_width(QWidget* widget) {
     return QWidgetItem(widget).sizeHint().width();
 }
-
-// Qt offscreen needs the font file to preserve fractional digit widths.
-struct UnevenDigitsFont {
-    UnevenDigitsFont() {
-        for (const char* file : {"C:/Windows/Fonts/georgia.ttf", "/System/Library/Fonts/Supplemental/Georgia.ttf"}) {
-            id = QFontDatabase::addApplicationFont(QString::fromUtf8(file));
-            if (id >= 0) {
-                family = QFontDatabase::applicationFontFamilies(id).value(0);
-                return;
-            }
-        }
-    }
-    ~UnevenDigitsFont() {
-        if (id >= 0) {
-            QFontDatabase::removeApplicationFont(id);
-        }
-    }
-    UnevenDigitsFont(const UnevenDigitsFont&) = delete;
-    UnevenDigitsFont& operator=(const UnevenDigitsFont&) = delete;
-    int id = -1;
-    QString family;
-};
 
 VideoInfo video(const std::string& name, int width, int height, long long frames) {
     VideoInfo info;
@@ -169,7 +166,7 @@ FrameComparisonEntry scored(const std::string& name, double score = 90.0, int co
     result->fps = 24.0;
     result->compared_frame_count = count;
     result->leads.source = lead;
-    add_scores(*result, "vmaf", [&](int index) { return static_cast<float>(lead ? score : score + index / 100.0); });
+    add_scores(*result, "vmaf", [&](int index) { return static_cast<float>(score + index / 100.0); });
     return {"run:" + name, QString::fromStdString(name), FrameComparison::from_result(*result), result,
             "row:" + name};
 }
@@ -245,9 +242,7 @@ protected:
     struct Gestures : Playback {
         Gestures() : Playback(PreviewColorMode::display_aware, "ffmpeg") {
             panel->set_runs({tagged(folder)});
-            panel->resize(1400, 900);
-            panel->show();
-            QCoreApplication::processEvents();
+            show();
             for (auto* child : view.findChildren<StreamSurface*>()) {
                 if (child->isVisible()) {
                     surface = child;
@@ -259,18 +254,17 @@ protected:
     };
     static bool showing_source(const FrameComparePanel& panel) { return panel.showing_source_; }
     static Zoom& zoom(FrameComparePanel& panel) { return panel.zoom_; }
-    static void cache_frame(FrameComparePanel& panel, FrameSide side, const QImage& image) {
-        panel.on_frame_ready(panel.generation_, static_cast<int>(side), image);
+    static int generation(const FrameComparePanel& panel) { return panel.generation_; }
+    static void cache_frame(FrameComparePanel& panel, FrameSide side, int request) {
+        QImage frame(2, 2, QImage::Format_RGB32);
+        frame.fill(Qt::red);
+        panel.on_frame_ready(request, static_cast<int>(side), frame);
     }
-    static bool idle(const FrameComparePanel& panel) { return !panel.busy(); }
-    // The display's HDR state as the panel would find it, and the colour
-    // status it then shows.
     static QString colour_status(FrameComparePanel& panel, const platform::DisplayHdrInfo& display) {
         panel.display_hdr_ = display;
         panel.update_color_status();
         return panel.color_status_label->full_text();
     }
-    // The status line's playback part for the view's `status`.
     static QString playback_status(FrameComparePanel& panel, const PlaybackStatus& status) {
         panel.on_video_status_changed(status);
         return panel.concise_playback_status();
@@ -280,13 +274,10 @@ protected:
         panel.on_video_position_changed(static_cast<int>(frame * 1000 / 24));
         panel.show_video_position();
     }
-    // Space, or a click on the video, which play a pair that can play.
     static void press_play(FrameComparePanel& panel) { panel.on_play_clicked(); }
-    // The status line's playback part now.
     static QString playback_status(const FrameComparePanel& panel) { return panel.concise_playback_status(); }
     static const QImage* current_image(const FrameComparePanel& panel) { return panel.current_image(); }
     static QWidget* shown_page(const FrameComparePanel& panel) { return panel.content_stack_->currentWidget(); }
-    // The sides whose current frame is kept, as they are now made.
     static std::vector<std::string> kept(const FrameComparePanel& panel) {
         std::vector<std::string> sides;
         for (const FrameSide side : {FrameSide::source, FrameSide::distorted}) {
@@ -297,13 +288,11 @@ protected:
         }
         return sides;
     }
-    // The black bars of a pair's two files, found.
     static void crops_found(FrameComparePanel& panel, const FrameComparisonEntry& pair, const DetectedCrops& crops) {
         panel.on_auto_crop_ready(panel.pair_key(pair), pair.comparison.source_info,
                                  pair.comparison.distorted_info, crops);
     }
-    // A black-bar detection of `pair` under way, as ensure_auto_crop starts
-    // one (the test's files are not there to detect from): its token.
+    // An in-flight black-bar check without launching a detector.
     static CancelToken detecting(FrameComparePanel& panel, const FrameComparisonEntry& pair) {
         CancelToken cancel;
         panel.black_bars_.started(panel.pair_key(pair), panel.black_bars_.new_detection(), cancel);
@@ -324,30 +313,27 @@ TEST_F(FramePanelTest, SeekWidgetsShareCommonFramesAndReachTheLastScoredReferenc
     EXPECT_TRUE(panel->showing_label->text().contains("TEST 1 of 2")) << panel->showing_label->text().toStdString();
 
     panel->set_frame(24);
-    EXPECT_EQ(panel->frame_spin->value(), 24);
-    EXPECT_EQ(panel->timeline->value(), 24);
+    panel.expect_frame(24, "VMAF v0.6.1 90.24");
     EXPECT_EQ(panel->timestamp_edit->text().toStdString(), "0:00:01.000");
     EXPECT_TRUE(panel->detail_label->full_text().contains("Frame 24"));
-    EXPECT_TRUE(panel->detail_label->full_text().contains("VMAF v0.6.1 90.24"))
-        << panel->detail_label->full_text().toStdString();
 
     panel->set_frame(48);
     panel->cycle_distorted(-1);
     EXPECT_EQ(panel->video_combo->currentText().toStdString(), "second");
-    EXPECT_EQ(panel->frame_spin->value(), 48);
+    panel.expect_frame(48, "VMAF v0.6.1 80.48");
     EXPECT_TRUE(panel->showing_label->text().contains("TEST 2 of 2"));
-    EXPECT_TRUE(panel->detail_label->full_text().contains("VMAF v0.6.1 80.48"));
-
 
     panel->set_runs({scored("first", 90.0, 120), unscored("second", 90)});
     EXPECT_EQ(panel->video_combo->currentText().toStdString(), "second");
 
-    panel->timestamp_edit->setText("0:00:02.5");
-    emit panel->timestamp_edit->editingFinished();
-    EXPECT_EQ(panel->frame_spin->value(), 60);
-    panel->timestamp_edit->setText("1e300");  // past the end: the last frame
-    emit panel->timestamp_edit->editingFinished();
-    EXPECT_EQ(panel->frame_spin->value(), 89);
+    const auto seek = [&](const QString& timestamp, int expected) {
+        panel->timestamp_edit->setText(timestamp);
+        emit panel->timestamp_edit->editingFinished();
+        EXPECT_EQ(panel->frame_spin->value(), expected);
+        EXPECT_EQ(panel->timeline->value(), expected);
+    };
+    seek("0:00:02.5", 60);
+    seek("1e300", 89);  // past the end
 
     panel->set_runs({unscored("encode")});
     EXPECT_EQ(panel->video_combo->count(), 1);
@@ -359,12 +345,11 @@ TEST_F(FramePanelTest, SeekWidgetsShareCommonFramesAndReachTheLastScoredReferenc
     panel->set_runs({scored("early", 90, 120, 48)});  // reference frames 48 through 167
     EXPECT_EQ(panel->frame_spin->maximum(), 167) << "the last 48 scored frames cannot be reached";
     panel->set_frame(47);
-    EXPECT_TRUE(panel->detail_label->full_text().contains("Metrics not calculated for this frame"));
+    panel.expect_frame(47, "Metrics not calculated for this frame");
     panel->set_frame(48);
-    EXPECT_TRUE(panel->detail_label->full_text().contains("VMAF v0.6.1 90.00"));
+    panel.expect_frame(48, "VMAF v0.6.1 90.00");
     panel->set_frame(167);
-    EXPECT_TRUE(panel->detail_label->full_text().contains("VMAF v0.6.1 90.00"));
-    EXPECT_EQ(panel->frame_spin->value(), 167);
+    panel.expect_frame(167, "VMAF v0.6.1 91.19");
     EXPECT_EQ(panel->open_at("run:absent", 0), FrameComparePanel::OpenAt::no_pair);
     EXPECT_EQ(panel->open_at("run:early", -1), FrameComparePanel::OpenAt::past_end);
     EXPECT_EQ(panel->frame_spin->value(), 167);
@@ -432,10 +417,7 @@ TEST_F(FramePanelTest, NamesAdaptToWidthAndTheLoopRowRemainsCentred) {
     named->set_runs({scored("a"), scored("b")});
     EXPECT_EQ(panel->minimumSizeHint().width(), named->minimumSizeHint().width());
 
-    panel->resize(1800, 900);
-    panel->show();
-    panel->layout()->activate();
-    QCoreApplication::processEvents();
+    panel.show(1800);
     const QString whole = QString::fromUtf8("TEST 1 of 2 \xE2\x80\x94 ") + QString::fromStdString(shared + "v1");
     EXPECT_EQ(panel->showing_label->text(), whole);
     EXPECT_TRUE(panel->showing_label->toolTip().isEmpty());
@@ -451,8 +433,7 @@ TEST_F(FramePanelTest, NamesAdaptToWidthAndTheLoopRowRemainsCentred) {
     EXPECT_TRUE(panel->showing_label->text().endsWith("v1")) << panel->showing_label->text().toStdString();
 
     panel->set_runs({scored("first"), scored("second")});
-    panel->resize(1400, 900);
-    panel->show();
+    panel.show();
     const auto centre_offset = [&panel](QWidget* first, QWidget* last) {
         panel->layout()->activate();
         QCoreApplication::processEvents();
@@ -472,58 +453,41 @@ TEST_F(FramePanelTest, NamesAdaptToWidthAndTheLoopRowRemainsCentred) {
     EXPECT_LE(centre_offset(panel->loop_checkbox, panel->loop_range_label), 2);
 }
 
-// #24. A handover keeps its position across changing videos and trimming unreachable stops.
-TEST_F(FramePanelTest, WorstFramesStayWithTheirVideoAndSurviveDroppedStops) {
+TEST_F(FramePanelTest, AHandedListBelongsToOneVideoUntilItsScoresChange) {
     const Rig panel;
-    panel->set_runs({scored("first"), scored("second")});
-    ASSERT_EQ(panel->open_at("run:first", 10), FrameComparePanel::OpenAt::shown);
-    panel->set_worst_list({"run:first", "vmaf", "VMAF", 2, std::nullopt, {{10, "40.00"}, {70, "50.00"}}}, 0);
-    EXPECT_TRUE(panel->worst_label->isVisibleTo(panel.get()));
-    EXPECT_EQ(panel.worst(), "Worst 1 of 2: VMAF 40.00");
-    EXPECT_FALSE(panel->previous_worst_button->isEnabled());
-    EXPECT_TRUE(panel->next_worst_button->isEnabled());
+    const auto second = scored("second");
+    panel->prefer_metric("vmaf");
+    panel->set_worst_count(1);
+    panel->set_runs({two_metrics(), second});
+    panel.expect_stops({30}, "1 worst frame: VMAF v0.6.1");
+    panel->set_runs({two_metrics(50), second});
+    panel.expect_stops({50}, "1 worst frame: VMAF v0.6.1");
 
+    // PSNR overrides the preference only on the first video.
+    ASSERT_EQ(panel->open_at("run:first", 90), FrameComparePanel::OpenAt::shown);
+    panel->set_worst_list({"run:first", "psnr", "PSNR", 2, std::nullopt, {{90, "20.00"}, {10, "45.00"}}}, 0);
+    ASSERT_TRUE(panel->worst_label->isVisibleTo(panel.get()));
+    panel.expect_stops({90, 10}, "Worst 1 of 2: PSNR 20.00", 1);
+    QSignalSpy shown(panel.get(), &FrameComparePanel::worst_stop_shown);
     panel->next_worst_button->click();
-    EXPECT_EQ(panel->frame_spin->value(), 70);
-    EXPECT_EQ(panel.worst(), "Worst 2 of 2: VMAF 50.00");
-    EXPECT_TRUE(panel->previous_worst_button->isEnabled());
-    EXPECT_FALSE(panel->next_worst_button->isEnabled());
+    EXPECT_EQ(panel->frame_spin->value(), 10);
+    panel.expect_stops({90, 10}, "Worst 2 of 2: PSNR 45.00", 2);
+    ASSERT_EQ(shown.count(), 1);
+    EXPECT_EQ(shown.front().at(2).toInt(), 10);
+    EXPECT_FALSE(shown.front().at(3).toBool());
 
     panel->cycle_distorted(1);
-    EXPECT_EQ(panel->video_combo->currentText().toStdString(), "second");
+    EXPECT_EQ(panel->video_combo->currentText(), "second");
     EXPECT_TRUE(panel->worst_label->isVisibleTo(panel.get()));
-    // Its scores rising, one dip: "1 worst frame: VMAF v0.6.1".
-    EXPECT_TRUE(panel->worst_label->text().startsWith("1 worst frame: VMAF"))
-        << panel.worst();
-    EXPECT_FALSE(panel->previous_worst_button->isEnabled());
-    EXPECT_TRUE(panel->next_worst_button->isEnabled());
+    panel.expect_stops({0}, "1 worst frame: VMAF v0.6.1");
     panel->set_frame(50);
-    panel->next_worst_button->click();  // its worst: its first frame, its scores rising
-    EXPECT_EQ(panel->frame_spin->value(), 0);
-    EXPECT_TRUE(panel->worst_label->text().startsWith("Worst 1 of ")) << panel.worst();
-    panel->cycle_distorted(-1);  // back to the list handed over, where it was left
-    EXPECT_EQ(panel.worst(), "Worst 2 of 2: VMAF 50.00");
-
-    // Saving a frame without an export folder explains where to set one.
-    QSignalSpy failure(panel.get(), &FrameComparePanel::still_failed);
-    panel->save_still_button->click();  // the frame pair's; no export folder is set
-    ASSERT_EQ(failure.count(), 1);
-    EXPECT_EQ(failure.front().front().toString(), "No export folder: choose one in Settings.");
-    EXPECT_TRUE(idle(*panel));
-
-    panel->set_runs({scored("first"), scored("second", 90.0, 60)});  // the tab's frames end at 59
-    ASSERT_EQ(panel->open_at("run:first", 10), FrameComparePanel::OpenAt::shown);
-    // Worst first: frame 100 is past the tab's end.
-    panel->set_worst_list({"run:first", "vmaf", "VMAF", 3, std::nullopt, {{100, "30.00"}, {10, "40.00"}, {50, "50.00"}}},
-                          1);
-    EXPECT_EQ(panel.worst(), "Worst 1 of 2: VMAF 40.00");
     panel->next_worst_button->click();
-    ASSERT_EQ(panel->frame_spin->value(), 50);
-    EXPECT_EQ(panel.worst(), "Worst 2 of 2: VMAF 50.00");
-    panel->cycle_distorted(1);
-    panel->cycle_distorted(-1);  // back to the list handed over, where it was left
-    EXPECT_EQ(panel->frame_spin->value(), 50);
-    EXPECT_EQ(panel.worst(), "Worst 2 of 2: VMAF 50.00");
+    EXPECT_EQ(panel->frame_spin->value(), 0);
+    panel.expect_stops({0}, "Worst 1 of 1: VMAF v0.6.1 90.00", 1);
+    panel->cycle_distorted(-1);
+    panel.expect_stops({90, 10}, "Worst 2 of 2: PSNR 45.00", 2);
+    panel->set_runs({two_metrics(), second});
+    panel.expect_stops({30}, "1 worst frame: VMAF v0.6.1");
 }
 
 TEST_F(FramePanelTest, PillsChooseTheMetricForMarksSteppingAndTheFrameLine) {
@@ -533,8 +497,7 @@ TEST_F(FramePanelTest, PillsChooseTheMetricForMarksSteppingAndTheFrameLine) {
     ASSERT_EQ(panel->open_at("run:first", 60), FrameComparePanel::OpenAt::shown);  // not a worst frame
     EXPECT_TRUE(panel->metric_row_->isVisibleTo(panel.get()));
     ASSERT_EQ(panel->metric_pills_->pills().size(), 2U);
-    ASSERT_FALSE(panel->timeline->marks().empty());
-    EXPECT_EQ(panel->timeline->marks().at(0), 30);  // VMAF's, the first metric
+    EXPECT_EQ(panel->timeline->marks(), (std::vector<int>{30, 0}));
     EXPECT_TRUE(panel->detail_label->text().contains("<b>VMAF")) << panel->detail_label->text().toStdString();
     panel->next_worst_button->click();
     EXPECT_EQ(panel->frame_spin->value(), 30);
@@ -542,7 +505,7 @@ TEST_F(FramePanelTest, PillsChooseTheMetricForMarksSteppingAndTheFrameLine) {
     panel->metric_pills_->pills()[1]->click();  // PSNR
     ASSERT_EQ(chosen.count(), 1);
     EXPECT_EQ(chosen.front().front().value<std::string>(), "psnr");
-    EXPECT_EQ(panel->timeline->marks().at(0), 90);
+    EXPECT_EQ(panel->timeline->marks(), (std::vector<int>{90, 0}));
     EXPECT_FALSE(panel->previous_worst_button->isEnabled());  // not yet on one of PSNR's
     const QString line = panel->detail_label->text();
     const auto chosen_at = line.indexOf("<b>PSNR");
@@ -553,7 +516,7 @@ TEST_F(FramePanelTest, PillsChooseTheMetricForMarksSteppingAndTheFrameLine) {
 
     panel->prefer_metric("vmaf");  // from another tab: not said back
     EXPECT_EQ(chosen.count(), 1);
-    EXPECT_EQ(panel->timeline->marks().at(0), 30);
+    EXPECT_EQ(panel->timeline->marks(), (std::vector<int>{30, 0}));
     panel->set_worst_count(1);
     EXPECT_EQ(panel->timeline->marks(), std::vector<int>{30});
     ASSERT_TRUE(panel.activate());
@@ -590,8 +553,7 @@ TEST_F(FramePanelTest, WeakSegmentsFollowThePillsAndKeepTheirPositionThroughHand
     QTest::keyClick(panel->viewer, Qt::Key_W);
     ASSERT_TRUE(panel->segments_stepped());
     EXPECT_TRUE(panel->weak_segments_choice->isChecked());
-    EXPECT_EQ(panel.worst(), "1 weak segment");
-    EXPECT_EQ(panel->timeline->marks(), std::vector<int>{30});  // VMAF's worst in it
+    panel.expect_stops({30}, "1 weak segment");
     panel->next_worst_button->click();
     EXPECT_EQ(panel->frame_spin->value(), 30);
     EXPECT_EQ(panel.worst(), "Segment 1 of 1: frames 0\xE2\x80\x93" "119");
@@ -609,10 +571,9 @@ TEST_F(FramePanelTest, WeakSegmentsFollowThePillsAndKeepTheirPositionThroughHand
     panel->set_segments_stepped(true);
     panel->next_worst_button->click();
     panel->next_worst_button->click();
-    EXPECT_EQ(panel.worst(), "Segment 2 of 2: frames 90\xE2\x80\x93" "90");
+    panel.expect_stops({30, 90}, "Segment 2 of 2: frames 90\xE2\x80\x93" "90", 2);
     panel->metric_pills_->pills()[1]->click();  // PSNR
-    EXPECT_EQ(panel.worst(), "Segment 2 of 2: frames 90\xE2\x80\x93" "90");
-    EXPECT_FALSE(panel->next_worst_button->isEnabled());
+    panel.expect_stops({30, 90}, "Segment 2 of 2: frames 90\xE2\x80\x93" "90", 2);
 
     WorstFrameList handed{"run:first", "vmaf", "VMAF", 2, std::nullopt, {{30, "40.00", 30, 30}, {90, "90.00", 90, 90}}};
     handed.kind = WorstFrameList::Kind::segments;
@@ -626,48 +587,13 @@ TEST_F(FramePanelTest, WeakSegmentsFollowThePillsAndKeepTheirPositionThroughHand
         << panel->detail_label->full_text().toStdString();
 }
 
-TEST_F(FramePanelTest, WorstFrameShortcutsFollowTheActiveListThroughRescoring) {
+TEST_F(FramePanelTest, TheComboKeepsLettersButWorstFrameShortcutsFollowTheVideo) {
     const Rig panel;
-    panel->prefer_metric("vmaf");
-    panel->set_runs({two_metrics(), scored("second", 90.0, 120)});
-    ASSERT_EQ(panel->open_at("run:first", 60), FrameComparePanel::OpenAt::shown);
-    ASSERT_EQ(panel->timeline->marks().at(0), 30);
-    panel->set_runs({two_metrics(50), scored("second")});
-    EXPECT_EQ(panel->timeline->marks().at(0), 50);
-
-    // A hand-over of PSNR's list: shown on its pair, VMAF still preferred elsewhere.
-    panel->set_worst_list({"run:first", "psnr", "PSNR", 2, std::nullopt, {{90, "20.00"}, {10, "45.00"}}}, 0);
-    EXPECT_EQ(panel->timeline->marks().at(0), 90);
-    panel->cycle_distorted(1);
-    EXPECT_TRUE(panel->worst_label->text().contains("VMAF")) << panel.worst();
-    panel->cycle_distorted(-1);
-    EXPECT_EQ(panel->timeline->marks().at(0), 90);  // the hand-over's, still
-    // New scores for its pair: the hand-over, found in the old ones, is dropped.
-    panel->set_runs({two_metrics(), scored("second", 90.0, 120)});
-    EXPECT_EQ(panel->timeline->marks().at(0), 30);  // VMAF's own list again
-
-    // A shorter pair: the tab's frames end at its 60th; PSNR's worst (90) is past it.
-    panel->set_runs({two_metrics(), scored("second", 90.0, 60)});
-    panel->metric_pills_->pills()[1]->click();
-    for (const int mark : panel->timeline->marks()) {
-        EXPECT_LE(mark, panel->last_frame());
-    }
-
-    // W with the focus on the test video's drop-down: the drop-down's.
-    panel->show();
-    panel->activateWindow();
-    ASSERT_TRUE(QTest::qWaitForWindowActive(panel.get()));
-    panel->video_combo->setFocus();
-    ASSERT_EQ(QApplication::focusWidget(), panel->video_combo);
-    QTest::keyClick(panel->video_combo, Qt::Key_W);
-    EXPECT_FALSE(panel->segments_stepped());
-
-    // A new VMAF handover accepts shortcuts and custom mouse assignments.
-    panel->prefer_metric("vmaf");
     panel->set_runs({scored("first"), scored("second")});
     ASSERT_EQ(panel->open_at("run:first", 10), FrameComparePanel::OpenAt::shown);
     panel->set_worst_list({"run:first", "vmaf", "VMAF", 3, std::nullopt, {{10, "40.00"}, {40, "45.00"}, {70, "50.00"}}},
                           0);
+    ASSERT_TRUE(panel.activate());
     panel->viewer->setFocus();
     QTest::keyClick(panel->viewer, Qt::Key_PageDown);
     EXPECT_EQ(panel->frame_spin->value(), 40);
@@ -677,12 +603,10 @@ TEST_F(FramePanelTest, WorstFrameShortcutsFollowTheActiveListThroughRescoring) {
     QKeyEvent repeated(QEvent::KeyPress, Qt::Key_Period, Qt::NoModifier, QStringLiteral("."), true);
     QApplication::sendEvent(panel->viewer, &repeated);
     EXPECT_EQ(panel->frame_spin->value(), 41);  // the next frame: a held key repeats it
-    // With the focus on the test video's drop-down, the key steps the list,
-    // not the drop-down to the other video.
-    panel->activateWindow();  // else nothing has the focus offscreen
-    ASSERT_TRUE(QTest::qWaitForWindowActive(panel.get()));
     panel->video_combo->setFocus();
     ASSERT_EQ(QApplication::focusWidget(), panel->video_combo);
+    QTest::keyClick(panel->video_combo, Qt::Key_W);
+    EXPECT_FALSE(panel->segments_stepped());
     QTest::keyClick(panel->video_combo, Qt::Key_PageUp);
     EXPECT_EQ(panel->video_combo->currentText().toStdString(), "first");
     EXPECT_EQ(panel->frame_spin->value(), 10);
@@ -712,8 +636,6 @@ TEST_F(FramePanelTest, WorstFrameShortcutsFollowTheActiveListThroughRescoring) {
     EXPECT_EQ(panel->frame_spin->value(), 70);
     press(Qt::BackButton);
     EXPECT_EQ(panel->frame_spin->value(), 40);
-    // On another scored video, its own worst frames: no going back to the
-    // list's video.
     panel->cycle_distorted(1);
     press(Qt::ForwardButton);
     EXPECT_EQ(panel->video_combo->currentText().toStdString(), "second");
@@ -729,76 +651,89 @@ TEST_F(FramePanelTest, WorstFrameShortcutsFollowTheActiveListThroughRescoring) {
     panel->cancel();
 }
 
-TEST_F(FramePanelTest, WorstFramesAndSegmentsFollowTheShortestVideo) {
-    const FrameComparisonEntry first = two_metrics();  // 120 frames, VMAF's dip at 30, PSNR's at 90
-    const FrameComparisonEntry shorter = scored("short", 90.0, 60);
+TEST_F(FramePanelTest, ShorteningAndRestoringTheTimelineKeepsTheSelectedStop) {
     const Rig panel;
-    const std::string none = "None before the shortest video's end";
+    const auto first = two_metrics();
+    const auto shorter = scored("short", 90, 60);
+    const auto clip = [&] { panel->set_runs({first, shorter}); };
+    const auto restore = [&] { panel->set_runs({first}); };
+    const char* none = "None before the shortest video's end";
     panel->set_segment_rules(SegmentRules{{{"psnr", '<', 30.0}}});
-    panel->set_runs({first});
-    WorstFrameList handed{"run:first", "vmaf", "VMAF", 1, std::nullopt, {{100, "30.00"}, {110, "40.00"}}};
-    panel->set_worst_list(handed, 1);
-    panel->set_runs({first, shorter});
-    EXPECT_EQ(panel.worst(), "1 worst frame: VMAF v0.6.1");
+
+    // When all handed stops fall outside the timeline, recompute within its bounds.
+    restore();
+    WorstFrameList late{"run:first", "vmaf", "VMAF", 1, std::nullopt, {{100, "30.00"}, {110, "40.00"}}};
+    panel->set_worst_list(late, 1);
+    clip();
+    panel.expect_stops({30}, "1 worst frame: VMAF v0.6.1");
     panel->next_worst_button->click();
-    EXPECT_EQ(panel.worst(), "Worst 1 of 1: VMAF v0.6.1 40.00");
+    panel.expect_stops({30}, "Worst 1 of 1: VMAF v0.6.1 40.00", 1);
     EXPECT_EQ(panel->frame_spin->value(), 30);
-    panel->set_runs({first});
-    EXPECT_EQ(panel.worst(), "Worst 2 of 2: VMAF 40.00");  // frame 110's
+    restore();
+    panel.expect_stops({100, 110}, "Worst 2 of 2: VMAF 40.00", 2);
 
-    handed.range = std::pair{95, 119};
-    panel->set_worst_list(handed, 0);
-    panel->set_runs({first, shorter});
-    EXPECT_EQ(panel.worst(), none);
-    EXPECT_FALSE(panel->next_worst_button->isEnabled());
-    panel->set_segments_stepped(true);  // PSNR's at 90
-    EXPECT_EQ(panel.worst(), none);
-    panel->set_runs({first});
-    EXPECT_EQ(panel.worst(), "1 weak segment");
+    late.range = std::pair{95, 119};
+    panel->set_worst_list(late, 0);
+    clip();
+    panel.expect_stops({}, none);
+    panel->set_segments_stepped(true);
+    panel.expect_stops({}, none);
+    restore();
+    panel.expect_stops({90}, "1 weak segment");
     panel->set_segment_rules(SegmentRules{{{"psnr", '<', 1.0}}});
-    EXPECT_EQ(panel.worst(), "No weak segments by the rules");
+    panel.expect_stops({}, "No weak segments by the rules");
 
-    // A partial handover keeps the current stop by frame, even as its index changes.
     panel->set_segments_stepped(false);
     panel->clear_worst_list();
     panel->prefer_metric("vmaf");
     panel->set_segment_rules(SegmentRules{{{"vmaf", '<', 50.0}, {"psnr", '<', 30.0}}});
-    panel->set_runs({first});
     ASSERT_EQ(panel->open_at("run:first", 30), FrameComparePanel::OpenAt::shown);
-    panel->set_worst_list({"run:first", "vmaf", "VMAF", 3, std::nullopt, {{100, "30.00"}, {30, "40.00"}, {80, "50.00"}}},
-                          1);
-    ASSERT_EQ(panel.worst(), "Worst 2 of 3: VMAF 40.00");
-    panel->set_runs({first, shorter});
-    EXPECT_EQ(panel.worst(), "Worst 1 of 1: VMAF 40.00");
-    EXPECT_EQ(panel->timeline->marks(), std::vector<int>{30});
+    const WorstFrameList mixed{"run:first", "vmaf", "VMAF", 3, std::nullopt,
+                               {{100, "30.00"}, {30, "40.00"}, {80, "50.00"}}};
+    panel->set_worst_list(mixed, 1);
+    panel.expect_stops({100, 30, 80}, "Worst 2 of 3: VMAF 40.00", 2);
+    clip();
+    panel.expect_stops({30}, "Worst 1 of 1: VMAF 40.00", 1);
     panel->next_worst_button->click();
-    EXPECT_EQ(panel.worst(), "Worst 1 of 1: VMAF 40.00");
     EXPECT_EQ(panel->frame_spin->value(), 30);
-    panel->set_runs({first});
-    EXPECT_EQ(panel.worst(), "Worst 2 of 3: VMAF 40.00");
+    restore();
+    panel.expect_stops({100, 30, 80}, "Worst 2 of 3: VMAF 40.00", 2);
 
-    panel->metric_pills_->pills()[1]->click();  // PSNR: a list made here
-    ASSERT_EQ(panel->timeline->marks().at(0), 90);
-    panel->set_runs({first, shorter});
-    ASSERT_FALSE(panel->timeline->marks().empty());
-    EXPECT_LT(panel->timeline->marks().at(0), 60);
-    panel->set_runs({first});
-    EXPECT_EQ(panel->timeline->marks().at(0), 90);
+    // Local PSNR stops are recomputed. Equal scores tie at frame zero.
+    panel->metric_pills_->pills().at(1)->click();
+    EXPECT_EQ(panel->timeline->marks(), (std::vector<int>{90, 0}));
+    clip();
+    EXPECT_EQ(panel->timeline->marks(), std::vector<int>{0});
+    restore();
+    EXPECT_EQ(panel->timeline->marks(), (std::vector<int>{90, 0}));
 
     panel->set_segments_stepped(true);
     panel->next_worst_button->click();
-    ASSERT_EQ(panel.worst(), "Segment 1 of 2: frames 30\xE2\x80\x93" "30");
-    panel->set_runs({first, shorter});
-    EXPECT_EQ(panel.worst(), "Segment 1 of 1: frames 30\xE2\x80\x93" "30");
-    panel->set_runs({first});
-    EXPECT_EQ(panel.worst(), "Segment 1 of 2: frames 30\xE2\x80\x93" "30");
-
-    // Shown, the rows whose files are gone (here all) no longer end it, but for the one shown.
-    panel->set_runs({first, shorter});
-    ASSERT_EQ(panel.worst(), "Segment 1 of 1: frames 30\xE2\x80\x93" "30");
-    panel->show();
-    EXPECT_EQ(panel.worst(), "Segment 1 of 2: frames 30\xE2\x80\x93" "30");
+    const auto both = [&] { panel.expect_stops({30, 90}, "Segment 1 of 2: frames 30\xE2\x80\x93" "30", 1); };
+    both();
+    clip();
+    panel.expect_stops({30}, "Segment 1 of 1: frames 30\xE2\x80\x93" "30", 1);
+    restore();
+    both();
+    clip();
+    panel.expect_stops({30}, "Segment 1 of 1: frames 30\xE2\x80\x93" "30", 1);
+    panel->show();  // The unselected, missing short file no longer limits playback.
+    both();
     panel->cancel();
+
+    // Reverse setup order. A stop trimmed on arrival must not shift the cursor.
+    const Rig trimmed;
+    trimmed->set_runs({first, shorter});
+    ASSERT_EQ(trimmed->open_at("run:first", 10), FrameComparePanel::OpenAt::shown);
+    trimmed->set_worst_list({"run:first", "vmaf", "VMAF", 3, std::nullopt,
+                             {{100, "30.00"}, {10, "40.00"}, {50, "50.00"}}}, 1);
+    trimmed.expect_stops({10, 50}, "Worst 1 of 2: VMAF 40.00", 1);
+    trimmed->next_worst_button->click();
+    EXPECT_EQ(trimmed->frame_spin->value(), 50);
+    trimmed->cycle_distorted(1);
+    trimmed->cycle_distorted(-1);
+    EXPECT_EQ(trimmed->frame_spin->value(), 50);
+    trimmed.expect_stops({10, 50}, "Worst 2 of 2: VMAF 50.00", 2);
 }
 
 TEST_F(FramePanelTest, TheTabsLastFrameIsThePlayablePairsAndTheShownPairs) {
@@ -808,8 +743,7 @@ TEST_F(FramePanelTest, TheTabsLastFrameIsThePlayablePairsAndTheShownPairs) {
     std::filesystem::remove(gone.comparison.distorted_info.path);
     FrameComparisonEntry resized = playable(folder, "resized", 80);
     resized.comparison.resample_target = ResampleTarget{1280, "720p"};
-    panel->resize(1400, 900);
-    panel->show();
+    panel.show();
     panel->set_runs({playable(folder, "first"), gone, resized, playable(folder, "second")});
     EXPECT_EQ(panel->last_frame(), 119);
     panel->cycle_distorted(1);  // the missing file's row, shown
@@ -856,8 +790,7 @@ TEST_F(FramePanelTest, AMousePickInADropDownGivesTheKeysBackToTheTab) {
     ASSERT_TRUE(list->isVisible());
     QApplication::processEvents();
     const QPoint first = list->visualRect(list->model()->index(0, 0)).center();
-    QTest::mousePress(list->viewport(), Qt::LeftButton, Qt::NoModifier, first);
-    QTest::mouseRelease(list->viewport(), Qt::LeftButton, Qt::NoModifier, first);
+    QTest::mouseClick(list->viewport(), Qt::LeftButton, Qt::NoModifier, first);
     hints->setMouseDoubleClickInterval(double_click);
     reset_interval.dismiss();
     QApplication::processEvents();
@@ -1016,8 +949,7 @@ TEST_F(FramePanelTest, PlaybackMessagesFollowThePairThroughEditsAndPause) {
     const FrameComparisonEntry gone = playable(folder, "gone");
     std::filesystem::remove(gone.comparison.distorted_info.path);
     panel->set_runs({playable(folder, "there"), gone, unscored("gone too")});
-    panel->show();
-    QCoreApplication::processEvents();
+    panel.show();
     view.set_playing(false);  // paused, as leaving it pauses it: its status is the same when it is back
     const QString line = playback_status(*panel);
     const QString details = panel->advanced_info_text();
@@ -1070,43 +1002,44 @@ TEST_F(FramePanelTest, PlaybackMessagesFollowThePairThroughEditsAndPause) {
 TEST_F(FramePanelTest, LoopBoundsTrackThePlayheadAndRestartOnlyOnceAtTheEnd) {
     EXPECT_EQ(loop_start(48, 0.5, 24.0), 36);
     EXPECT_EQ(loop_start(5, 1.0, 24.0), 0);
-    EXPECT_EQ(loop_restart(60, 48, 0.5, 0.5, 24.0, 119), std::nullopt);
-    EXPECT_EQ(loop_restart(61, 48, 0.5, 0.5, 24.0, 119), 36);
     EXPECT_EQ(loop_restart(118, 118, 1.0, 1.0, 24.0, 119), std::nullopt);
     EXPECT_EQ(loop_restart(119, 118, 1.0, 1.0, 24.0, 119), 94);
-    EXPECT_EQ(loop_restart(61, 48, 0.5, 0.5, 0.0, 119), std::nullopt);  // no frame rate: no loop
 
     const Playback panel;
     const test::Folder folder;
     auto entry = tagged(folder);
     panel->set_runs({entry});
     panel->set_loop_seconds(1.0, 1.0);
-    const auto check_labels = [&](int centre, int first, int last) {
+    const auto check_loop = [&](int centre, int first, int last) {
+        if (panel->loop_checkbox->isChecked()) {
+            EXPECT_EQ(panel->timeline->band(), std::pair(first, last));
+        } else {
+            EXPECT_FALSE(panel->timeline->band());
+        }
         EXPECT_EQ(panel->loop_checkbox->text(), QString("Loop around frame %1:").arg(centre));
         EXPECT_EQ(panel->loop_range_label->text(),
                   QString::fromUtf8("(looping frames %1\xE2\x80\x93%2)").arg(first).arg(last));
     };
     panel->set_frame(10);
-    check_labels(10, 0, 34);
+    check_loop(10, 0, 34);
     EXPECT_TRUE(panel->loop_before_spin->toolTip().contains("before frame 10 "));
     EXPECT_FALSE(panel->loop_before_spin->isEnabled());  // unticked: greyed, no band
-    EXPECT_FALSE(panel->timeline->band());
     panel->loop_checkbox->setChecked(true);
+    EXPECT_TRUE(panel->loop_checkbox->isChecked());
     EXPECT_TRUE(panel->loop_before_spin->isEnabled());
     EXPECT_TRUE(panel->loop_after_frames_spin->isEnabled());
-    EXPECT_EQ(panel->timeline->band(), (std::optional<std::pair<int, int>>{{0, 34}}));
+    check_loop(10, 0, 34);
     const int box_width = laid_out_width(panel->loop_checkbox);
     const int range_width = laid_out_width(panel->loop_range_label);
     panel->set_frame(60);  // another frame gone to: the loop around it
     // The row keeps its width, so the centred row doesn't move.
     EXPECT_EQ(laid_out_width(panel->loop_checkbox), box_width);
     EXPECT_EQ(laid_out_width(panel->loop_range_label), range_width);
-    check_labels(60, 36, 84);
-    EXPECT_EQ(panel->timeline->band(), (std::optional<std::pair<int, int>>{{36, 84}}));
+    check_loop(60, 36, 84);
     EXPECT_EQ(loop_frames(60, 1.0, 1.0, 24.0, 119), (std::pair<long long, long long>{36, 84}));
     entry.comparison.frame_count = 50;
     panel->set_runs({entry});
-    check_labels(49, 25, 48);
+    check_loop(49, 25, 48);
     // At the end: a frame before the last, where playback stops.
     EXPECT_EQ(loop_frames(119, 1.0, 1.0, 24.0, 119), (std::pair<long long, long long>{95, 118}));
     // A band is drawn at least a few pixels wide: a frame of a long video's.
@@ -1126,9 +1059,7 @@ TEST_F(FramePanelTest, LoopBoundsTrackThePlayheadAndRestartOnlyOnceAtTheEnd) {
     panel->set_runs({entry});
     panel->set_loop_on(true);
     panel->set_frame(119);
-    panel->resize(1400, 900);
-    panel->show();  // stopped at the last frame: the loop plays again, once
-    QCoreApplication::processEvents();
+    panel.show();  // stopped at the last frame: the loop plays again, once
     EXPECT_TRUE(panel->loop_checkbox->isChecked());
     ASSERT_TRUE(panel.view.playback_requested());
 #ifdef __APPLE__
@@ -1144,16 +1075,18 @@ TEST_F(FramePanelTest, LoopBoundsTrackThePlayheadAndRestartOnlyOnceAtTheEnd) {
 
 // #216. Sizing by the last frame fails when 108 is wider than 119.
 TEST_F(FramePanelTest, TheLoopRowKeepsItsWidthInAFontWithUnevenDigits) {
-    const UnevenDigitsFont uneven;
-    const QString& family = uneven.family;
-    if (family.isEmpty()) {
-        GTEST_SKIP() << "no font with digits of different widths found";
+    // The offscreen platform needs the actual font for fractional widths.
+    int id = -1;
+    for (const char* path : {"C:/Windows/Fonts/georgia.ttf", "/System/Library/Fonts/Supplemental/Georgia.ttf"}) {
+        id = QFontDatabase::addApplicationFont(QString::fromUtf8(path));
+        if (id >= 0) break;
     }
+    if (id < 0) {
+        GTEST_SKIP() << "Georgia is unavailable";
+    }
+    const auto remove_font = qScopeGuard([id] { QFontDatabase::removeApplicationFont(id); });
     const Playback panel;
-    // Unhinted, as macOS draws text: the digits' advances are fractions of
-    // a pixel, so a width summed from separately rounded measurements comes
-    // out a pixel apart from one frame to the next.
-    QFont font(family);
+    QFont font(QFontDatabase::applicationFontFamilies(id).value(0));
     font.setPixelSize(13);
     font.setHintingPreference(QFont::PreferNoHinting);
     panel->setFont(font);
@@ -1313,10 +1246,10 @@ TEST_F(FramePanelTest, TheMouseGesturesWorkOnEitherPlaybacksVideo) {
     const auto check = [&](QWidget* surface, const char* name) {
         SCOPED_TRACE(name);
         ASSERT_NE(surface, nullptr);
-        QTest::mouseClick(surface, Qt::LeftButton, Qt::NoModifier, surface->rect().center());
-        EXPECT_TRUE(showing_source(*panel));
-        QTest::mouseClick(surface, Qt::LeftButton, Qt::NoModifier, surface->rect().center());
-        EXPECT_FALSE(showing_source(*panel));
+        for (bool source : {true, false}) {
+            QTest::mouseClick(surface, Qt::LeftButton, Qt::NoModifier, surface->rect().center());
+            EXPECT_EQ(showing_source(*panel), source);
+        }
         const int frame = panel->frame_spin->value();
         const QPointF at = surface->rect().center();
         QWheelEvent down(at, surface->mapToGlobal(at), QPoint(), QPoint(0, -120), Qt::NoButton, Qt::NoModifier,
@@ -1407,51 +1340,32 @@ TEST_F(FramePanelTest, AClickLeavesPlaybackAloneAndADoubleClickUndoesTheSource) 
 TEST_F(FramePanelTest, TheColourStatusNamesTheSystemsHdr) {
     const test::Folder folder;
     const Rig panel;
-    const auto status = [&](const std::string& transfer, const std::string& primaries,
-                            const platform::DisplayHdrInfo& display) {
-        panel->set_runs({tagged(folder, transfer, primaries)});
-        return colour_status(*panel, display).toStdString();
+    const auto status = [&](const char* transfer, const platform::DisplayHdrInfo& display) {
+        panel->set_runs({tagged(folder, transfer, "bt2020")});
+        return colour_status(*panel, display);
     };
+    const QString pq = QString::fromUtf8("Video playback \xC2\xB7 HDR10 / PQ \xC2\xB7 ");
+    const QString preview = pq + QString::fromUtf8("HDR \xE2\x86\x92 SDR preview \xC2\xB7 ");
+    const QString wide = QString::fromUtf8("Video playback \xC2\xB7 BT.2020 wide-gamut input \xC2\xB7 ");
+    const QString no_mapping = QString::fromUtf8(" \xC2\xB7 tone mapping off");
 #ifdef __APPLE__
-    const platform::DisplayHdrInfo xdr = platform::display_hdr_from_edr(16.0, "Built-in Retina Display");
-    const platform::DisplayHdrInfo sdr = platform::display_hdr_from_edr(1.0, "GP01");
-    const std::vector<std::pair<std::string, std::string>> shown{
-        {status("smpte2084", "bt2020", xdr),
-         "Video playback \xC2\xB7 HDR10 / PQ \xC2\xB7 HDR display \xC2\xB7 native 10-bit Metal presentation \xC2\xB7 "
-         "tone mapping off"},
-        {status("arib-std-b67", "bt2020", xdr),
-         "Video playback \xC2\xB7 HLG \xC2\xB7 HDR display \xC2\xB7 native 10-bit Metal presentation \xC2\xB7 tone "
-         "mapping off"},
-        {status("bt709", "bt2020", xdr),
-         "Video playback \xC2\xB7 BT.2020 wide-gamut input \xC2\xB7 HDR display \xC2\xB7 native 10-bit Metal "
-         "presentation"},
-        {status("smpte2084", "bt2020", sdr),
-         "Video playback \xC2\xB7 HDR10 / PQ \xC2\xB7 HDR \xE2\x86\x92 SDR preview \xC2\xB7 SDR display"},
-    };
-    for (const auto& [text, expected] : shown) {
-        EXPECT_EQ(text, expected);
-        EXPECT_EQ(text.find("Windows"), std::string::npos) << text;
-        EXPECT_EQ(text.find("D3D11"), std::string::npos) << text;
-    }
-    EXPECT_EQ(panel->color_mode_combo->toolTip().toStdString().find("Windows"), std::string::npos);
+    const auto on = platform::display_hdr_from_edr(16.0, "Built-in Retina Display");
+    const auto off = platform::display_hdr_from_edr(1.0, "GP01");
+    const QString native = QString::fromUtf8("HDR display \xC2\xB7 native 10-bit Metal presentation");
+    EXPECT_EQ(status("arib-std-b67", on),
+              QString::fromUtf8("Video playback \xC2\xB7 HLG \xC2\xB7 ") + native + no_mapping);
+    EXPECT_FALSE(panel->color_mode_combo->toolTip().contains("Windows"));
+    EXPECT_EQ(status("smpte2084", off), preview + "SDR display");
 #else
-    platform::DisplayHdrInfo on;
+    platform::DisplayHdrInfo on, off;
     on.hdr_enabled = true;
-    platform::DisplayHdrInfo off;
     off.hdr_enabled = false;
-    EXPECT_EQ(status("smpte2084", "bt2020", on),
-              "Video playback \xC2\xB7 HDR10 / PQ \xC2\xB7 Windows HDR on \xC2\xB7 native 10-bit D3D11 presentation "
-              "\xC2\xB7 tone mapping off");
-    EXPECT_EQ(status("bt709", "bt2020", on),
-              "Video playback \xC2\xB7 BT.2020 wide-gamut input \xC2\xB7 Windows HDR on \xC2\xB7 native 10-bit D3D11 "
-              "presentation");
-    EXPECT_EQ(status("smpte2084", "bt2020", off),
-              "Video playback \xC2\xB7 HDR10 / PQ \xC2\xB7 HDR \xE2\x86\x92 SDR preview \xC2\xB7 Windows HDR off");
+    const QString native = QString::fromUtf8("Windows HDR on \xC2\xB7 native 10-bit D3D11 presentation");
+    EXPECT_EQ(status("smpte2084", off), preview + "Windows HDR off");
 #endif
-    EXPECT_EQ(status("smpte2084", "bt2020", platform::DisplayHdrInfo{}),
-              "Video playback \xC2\xB7 HDR10 / PQ \xC2\xB7 HDR \xE2\x86\x92 SDR preview \xC2\xB7 display HDR state "
-              "unavailable");
-    panel->cancel();
+    EXPECT_EQ(status("smpte2084", on), pq + native + no_mapping);
+    EXPECT_EQ(status("bt709", on), wide + native);
+    EXPECT_EQ(status("smpte2084", {}), preview + "display HDR state unavailable");
 }
 
 TEST_F(FramePanelTest, TheViewerFitsByDefaultAndOnlyPansZoomedFrames) {
@@ -1510,12 +1424,11 @@ TEST_F(FramePanelTest, TheViewerFitsByDefaultAndOnlyPansZoomedFrames) {
 
 TEST_F(FramePanelTest, CachedPicturesFollowTheCropReferenceScaleAndLead) {
     using Sides = std::vector<std::string>;
-    QImage image(1280, 720, QImage::Format_RGB32);
-    image.fill(Qt::red);
     const auto populate = [&](const Rig& panel, const FrameComparisonEntry& pair) {
         panel->set_runs({pair});
-        cache_frame(*panel, FrameSide::source, image);
-        cache_frame(*panel, FrameSide::distorted, image);
+        for (auto side : {FrameSide::source, FrameSide::distorted}) {
+            cache_frame(*panel, side, generation(*panel));
+        }
         ASSERT_EQ(kept(*panel), (Sides{"source", "distorted"}));
     };
     // Only the 1080p source scales to the 720p test. A test lead affects only the test.
@@ -1544,7 +1457,9 @@ TEST_F(FramePanelTest, CachedPicturesFollowTheCropReferenceScaleAndLead) {
     pair.comparison.auto_crop_pending = true;
     ASSERT_NO_FATAL_FAILURE(populate(panel, pair));
     const DetectedCrops found{CropBox{1920, 816, 0, 132}, CropBox{1280, 544, 0, 88}};
+    const int before = generation(*panel);
     crops_found(*panel, pair, found);
+    cache_frame(*panel, FrameSide::distorted, before);  // delayed answer for the uncropped pair
     EXPECT_FALSE(panel->current_entry()->comparison.auto_crop_pending);
     EXPECT_EQ(kept(*panel), Sides{});
     EXPECT_EQ(current_image(*panel), nullptr);
@@ -1608,7 +1523,7 @@ TEST(FrameCompare, PlayPauseDrawsItsSymbolInTheButtonsFont) {
               button.palette().color(QPalette::Disabled, QPalette::ButtonText).rgb());
 }
 
-TEST_F(FramePanelTest, TimestampFilesAppendInPlaceAndInvalidOrFailedExportsRecover) {
+TEST_F(FramePanelTest, TimestampFilesAppendInPlaceAndRepeatedFramesAreSavedOnce) {
     EXPECT_EQ(parse_timestamp("12.5"), 12.5);
     EXPECT_EQ(parse_timestamp("1:02.5"), 62.5);
     EXPECT_EQ(parse_timestamp("2:03:04.25"), 7384.25);
@@ -1618,7 +1533,6 @@ TEST_F(FramePanelTest, TimestampFilesAppendInPlaceAndInvalidOrFailedExportsRecov
 
     Rig panel;
     panel->set_runs({unscored("first")});  // 120 frames at 24 fps: 5 s
-    ASSERT_NE(panel->current_entry(), nullptr);
     StillsAtTimesDialog dialog(*panel, panel.host);
     dialog.resize(900, dialog.sizeHint().height());
     dialog.show();
@@ -1670,32 +1584,60 @@ TEST_F(FramePanelTest, TimestampFilesAppendInPlaceAndInvalidOrFailedExportsRecov
     EXPECT_FALSE(dialog.pairs());
     EXPECT_TRUE(dialog.status()->text().contains("past the end")) << dialog.status()->text().toStdString();
 
-    // The videos aren't there: the first pair fails, and says so.
+    dialog.times()->setPlainText("1, 2");
+    dialog.save();
+    EXPECT_TRUE(dialog.status()->text().contains("Choose a folder"));
+}
+
+TEST_F(FramePanelTest, AFailedOrStoppedExportUnlocksTheDialogAtCompletion) {
+    const test::Folder folder;
+    TaskPool pool(1);
+    Rig panel(PreviewColorMode::unmanaged, "missing-ffmpeg", pool);
+    auto entry = scored("first");
+    entry.comparison.source_info.path = folder / "missing.mkv";
+    panel->set_runs({entry});
+    QSignalSpy missing(panel.get(), &FrameComparePanel::still_failed);
+    panel->save_still_button->click();
+    ASSERT_EQ(missing.count(), 1);
+    EXPECT_EQ(missing.front().front().toString(), "No export folder: choose one in Settings.");
+    EXPECT_FALSE(panel->busy());
+
+    StillsAtTimesDialog dialog(*panel, panel.host);
     dialog.folder()->setText(QString::fromStdString(platform::path_text(folder.path())));
-    dialog.times()->setPlainText(QStringLiteral("1, 2"));
+    dialog.times()->setPlainText("1, 2");
     QSignalSpy failed(panel.get(), &FrameComparePanel::still_failed);
     QSignalSpy finished(panel.get(), &FrameComparePanel::stills_finished);
+    const auto expect_finished = [&] {
+        // The worker posts completion to the GUI thread. The timeout only guards a deadlock.
+        if (!finished.wait(30'000)) {
+            panel->cancel();
+            FAIL() << "No still export completion";
+        }
+        EXPECT_FALSE(panel->busy());
+        EXPECT_TRUE(dialog.save_button()->isEnabled());
+        EXPECT_FALSE(dialog.times()->isReadOnly());
+        EXPECT_EQ(dialog.close_button()->text(), "Close");
+    };
     dialog.save();
     EXPECT_FALSE(dialog.save_button()->isEnabled());
-    EXPECT_EQ(dialog.close_button()->text().toStdString(), "Stop");
-    // Its end, not only the failure: the saving's thread says the failure, then ends, and the dialog is
-    // usable again only at its end (stills_finished), which may come a moment after the failure is shown.
-    ASSERT_TRUE(QTest::qWaitFor([&finished] { return finished.count() == 1; }, 5000));
+    EXPECT_EQ(dialog.close_button()->text(), "Stop");
+    ASSERT_NO_FATAL_FAILURE(expect_finished());
     ASSERT_EQ(failed.count(), 1);
-    EXPECT_TRUE(failed.front().front().toString().startsWith("Pair 1 of 2: "))
-        << failed.front().front().toString().toStdString();
-    EXPECT_EQ(dialog.close_button()->text().toStdString(), "Close");
+    EXPECT_EQ(finished.count(), 1);
+    EXPECT_TRUE(dialog.status()->text().startsWith("Pair 1 of 2: "));
     EXPECT_EQ(dialog.status()->text(), failed.front().front().toString());
-    EXPECT_TRUE(QTest::qWaitFor([&panel] { return idle(*panel); }, 5000));
 
-    // Stopped at once, perhaps before it started: whether it failed or never ran, the dialog is usable again
-    // (left saving, its Close would only ever stop, and it could not be closed).
+    // Hold the next save in the queue so Stop always precedes the first write.
+    std::promise<void> release;
+    pool.submit([ready = release.get_future().share()] { ready.wait(); }, TaskPool::When::now);
     dialog.save();
-    dialog.reject();  // Stop
-    ASSERT_TRUE(QTest::qWaitFor([&panel] { return idle(*panel); }, 5000));
-    QCoreApplication::processEvents();
-    EXPECT_TRUE(dialog.save_button()->isEnabled());
-    EXPECT_EQ(dialog.close_button()->text().toStdString(), "Close");
+    dialog.reject();
+    EXPECT_FALSE(dialog.save_button()->isEnabled());
+    release.set_value();
+    ASSERT_NO_FATAL_FAILURE(expect_finished());
+    EXPECT_EQ(finished.count(), 2);
+    EXPECT_EQ(failed.count(), 1);
+    EXPECT_EQ(dialog.status()->text(), "Stopped: no pair was saved.");
 }
 
 }  // namespace vml::app

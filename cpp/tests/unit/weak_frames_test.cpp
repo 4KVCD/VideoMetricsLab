@@ -47,50 +47,26 @@ std::vector<int> every(int step, int last) {
 
 ScoreSamples samples_of(const FrameMetricResult& metric) { return {metric.frame, metric.time, metric.values, false}; }
 
-// worst_frames as it was first written, for comparison: every sample sorted,
-// worst first (a stable sort: equal scores in frame order), then each one
-// out of 1 s (or a step) of the dips found so far is a new dip.
-std::vector<WorstFrame> worst_frames_sorting_all(const ScoreSamples& samples, MetricDirection direction,
-                                                 std::size_t count) {
-    std::vector<std::size_t> order;
-    for (std::size_t i = 0; i < samples.values.size(); ++i) {
-        if (!std::isnan(samples.values[i])) {
-            order.push_back(i);
+// In this gapless 10 fps series, a dip is the first worst value in a window
+// extending ten frames either way. Rank only those local extrema, ties in time order.
+std::vector<std::size_t> local_dips(const std::vector<float>& scores, MetricDirection direction) {
+    const auto worse = [direction](float a, float b) {
+        return direction == MetricDirection::higher_is_better ? a < b : a > b;
+    };
+    constexpr int reach = static_cast<int>(fps);
+    const int size = static_cast<int>(scores.size());
+    std::vector<std::size_t> dips;
+    for (int i = 0; i < size; ++i) {
+        const auto first = scores.begin() + std::max(0, i - reach);
+        const auto end = scores.begin() + std::min(size, i + reach + 1);
+        if (std::min_element(first, end, worse) == scores.begin() + i) {
+            dips.push_back(static_cast<std::size_t>(i));
         }
     }
-    const bool high_is_worse = direction == MetricDirection::lower_is_better;
-    std::stable_sort(order.begin(), order.end(), [&samples, high_is_worse](std::size_t a, std::size_t b) {
-        return high_is_worse ? samples.values[a] > samples.values[b] : samples.values[a] < samples.values[b];
+    std::stable_sort(dips.begin(), dips.end(), [&](std::size_t a, std::size_t b) {
+        return worse(scores[a], scores[b]);
     });
-    const std::size_t size = samples.values.size();
-    const double step = size > 1 ? (samples.time[size - 1] - samples.time[0]) / static_cast<double>(size - 1) : 0.0;
-    const double reach = std::max(1.0, step) + 1e-6;
-    std::vector<std::pair<double, double>> covered;  // a list, not a map: few spans in a test
-    std::vector<WorstFrame> found;
-    for (const std::size_t i : order) {
-        const double time = samples.time[i];
-        double start = time;
-        double end = time;
-        bool joined = false;
-        for (auto span = covered.begin(); span != covered.end();) {
-            if (span->first <= time + reach && span->second >= time - reach) {
-                start = std::min(start, span->first);
-                end = std::max(end, span->second);
-                span = covered.erase(span);
-                joined = true;
-            } else {
-                ++span;
-            }
-        }
-        if (!joined) {
-            if (found.size() == count) {
-                break;
-            }
-            found.push_back({samples.frame[i], time, samples.values[i]});
-        }
-        covered.emplace_back(start, end);
-    }
-    return found;
+    return dips;
 }
 
 std::vector<std::pair<int, int>> spans(const std::vector<WeakSegment>& segments) {
@@ -118,7 +94,7 @@ TEST(WeakFrames, WorstFramesGivesEachDipsWorstFrame) {
     // Frame 45 is within 1 s of 40, 58 is not of 45; every frame scoring 95 is
     // within 1 s of a worse one.
     const std::vector<WorstFrame> worst = worst_frames(samples_of(vmaf), MetricDirection::higher_is_better, 10);
-    EXPECT_EQ(frames_of(worst), (std::vector<int>{12, 40, 58}));
+    ASSERT_EQ(frames_of(worst), (std::vector<int>{12, 40, 58}));
     EXPECT_DOUBLE_EQ(worst[0].score, 40.0);
     EXPECT_DOUBLE_EQ(worst[0].time, 1.2);
     EXPECT_EQ(frames_of(worst_frames(samples_of(vmaf), MetricDirection::higher_is_better, 2)),
@@ -126,16 +102,15 @@ TEST(WeakFrames, WorstFramesGivesEachDipsWorstFrame) {
     const std::vector<FrameInterval> late{{30, 59}};
     EXPECT_EQ(frames_of(worst_frames(samples_of(vmaf), MetricDirection::higher_is_better, 10, late)),
               (std::vector<int>{40, 58}));
+    const std::vector<FrameInterval> missing{{30, 30}};
+    EXPECT_TRUE(worst_frames(samples_of(vmaf), MetricDirection::higher_is_better, 1, missing).empty());
     // Butteraugli's worst frames are its highest.
     const FrameMetricResult butteraugli = frame_metric("butteraugli", every(1, 59), 1.0F, {{20, 5.0F}, {50, 3.0F}});
     EXPECT_EQ(frames_of(worst_frames(samples_of(butteraugli), MetricDirection::lower_is_better, 2)),
               (std::vector<int>{20, 50}));
 }
 
-// The dips are those a sort of every frame finds, the same ones in the same
-// order, where many frames score alike and where long stretches of the worst
-// score (each frame within reach of the last) come before the next dip.
-TEST(WeakFrames, WorstFramesAreThoseOfEveryFrameSorted) {
+TEST(WeakFrames, WorstFramesRankLocalExtremaAndBreakTiesByTime) {
     std::mt19937 random(11);
     std::uniform_int_distribution<int> score(0, 7);
     for (const bool stretches : {false, true}) {
@@ -149,13 +124,13 @@ TEST(WeakFrames, WorstFramesAreThoseOfEveryFrameSorted) {
             }
         }
         for (const MetricDirection direction : {MetricDirection::higher_is_better, MetricDirection::lower_is_better}) {
-            for (const std::size_t count : {1, 10, 40}) {
-                const std::vector<WorstFrame> found = worst_frames(samples_of(metric), direction, count);
-                const std::vector<WorstFrame> expected = worst_frames_sorting_all(samples_of(metric), direction, count);
-                ASSERT_EQ(found.size(), expected.size());
+            const auto expected = local_dips(metric.values, direction);
+            for (const std::size_t count : {0U, 1U, 10U, 40U}) {
+                const auto found = worst_frames(samples_of(metric), direction, count);
+                ASSERT_EQ(found.size(), std::min(count, expected.size()));
                 for (std::size_t i = 0; i < found.size(); ++i) {
-                    EXPECT_EQ(found[i].frame, expected[i].frame) << "dip " << i << " of " << count;
-                    EXPECT_EQ(found[i].score, expected[i].score);
+                    EXPECT_EQ(found[i].frame, metric.frame[expected[i]]) << "dip " << i << " of " << count;
+                    EXPECT_EQ(found[i].score, metric.values[expected[i]]);
                 }
             }
         }

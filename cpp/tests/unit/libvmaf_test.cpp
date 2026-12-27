@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -38,12 +39,28 @@ TEST(PackedFrame, LumaOnlyViewsDoNotExposeChroma) {
     }
 }
 
+class BundledLibvmaf : public ::testing::Test {
+    void SetUp() override {
+        if (!std::filesystem::exists(libvmaf_folder() / platform::shared_library_name("libvmaf"))) {
+            GTEST_SKIP() << "the app ships no libvmaf-fast for this system yet";
+        }
+    }
+};
+
+// Write a packed 10-bit 4:2:0 picture in FFmpeg's little-endian order.
+std::vector<std::uint8_t> picture10(int width, int height, const auto& sample_at) {
+    std::vector<std::uint8_t> bytes(PackedFrame(width, height, 10).bytes());
+    for (std::size_t i = 0; i < bytes.size() / 2; ++i) {
+        const auto sample = sample_at(i);
+        bytes[2 * i] = static_cast<std::uint8_t>(sample);
+        bytes[2 * i + 1] = static_cast<std::uint8_t>(sample >> 8);
+    }
+    return bytes;
+}
+
 // The bundled libvmaf predicts the scores of reference/predict.json from its features, to the last digit: they are the
 // same library's numbers, kept to 6 decimals.
-TEST(Libvmaf, PredictsVmafFromFeaturesAsThePythonApp) {
-    if (!std::filesystem::exists(libvmaf_folder() / platform::shared_library_name("libvmaf"))) {
-        GTEST_SKIP() << "the app ships no libvmaf-fast for this system yet";
-    }
+TEST_F(BundledLibvmaf, PredictsVmafFromFeaturesAsThePythonApp) {
     // The headers in third_party/libvmaf-fast are release v1.6's. A local
     // build after it ("v1.6-2-g...") has the same while the fork keeps
     // libvmaf's headers as they are; another release needs its own.
@@ -76,43 +93,26 @@ TEST(Libvmaf, PredictsVmafFromFeaturesAsThePythonApp) {
 // The CPU's metrics score planes read where a decoder holds them, rows
 // padded with whatever its memory holds, as they score the same frames
 // packed: only each row's samples are read.
-TEST(Libvmaf, CpuMetricsReadPaddedPlanesAsPackedOnes) {
-    if (!std::filesystem::exists(libvmaf_folder() / platform::shared_library_name("libvmaf"))) {
-        GTEST_SKIP() << "the app ships no libvmaf-fast for this system yet";
+TEST_F(BundledLibvmaf, CpuMetricsReadPaddedPlanesAsPackedOnes) {
+    constexpr int width = 66, height = 40, frames = 3;
+    constexpr std::size_t row_bytes = width * 2, padded = row_bytes + 30;
+    CpuScorer packed(width, height, 10, {"psnr", "ssim"}, 1, {.threads = 1});
+    CpuScorer planes(width, height, 10, {"psnr", "ssim"}, 1, {.threads = 1});
+    for (std::size_t index = 0; index < frames; ++index) {
+        const auto reference = picture10(width, height, [=](std::size_t i) { return (i * 7 + index * 13) % 1024; });
+        const auto test = picture10(width, height, [=](std::size_t i) { return (i * 7 + index * 13 + i % 5) % 1024; });
+        packed.add(reference, test);
+
+        // Only luma, with different noise in the gaps on each side.
+        std::vector<std::uint8_t> reference_luma(padded * height, 0xa5), test_luma(padded * height, 0x5a);
+        for (std::size_t row = 0; row < height; ++row) {
+            std::copy_n(reference.data() + row * row_bytes, row_bytes, reference_luma.data() + row * padded);
+            std::copy_n(test.data() + row * row_bytes, row_bytes, test_luma.data() + row * padded);
+        }
+        planes.add_planes(FramePlanes{Plane{reference_luma.data(), padded}},
+                          FramePlanes{Plane{test_luma.data(), padded}});
     }
-    constexpr int width = 66, height = 40, bit_depth = 10, frames = 3;
-    const PackedFrame packed(width, height, bit_depth);
-    constexpr std::size_t rows = height, row_bytes = width * 2, padded = row_bytes + 30;
-    const auto frame = [&](int index, int test) {
-        std::vector<std::uint8_t> bytes(packed.bytes());
-        for (std::size_t i = 0; i < bytes.size() / 2; ++i) {
-            const auto sample = static_cast<std::uint16_t>((i * 7 + index * 13 + test * (i % 5)) % 1024);
-            bytes[2 * i] = static_cast<std::uint8_t>(sample);
-            bytes[2 * i + 1] = static_cast<std::uint8_t>(sample >> 8);
-        }
-        return bytes;
-    };
-    const auto scored = [&](bool as_planes) {
-        CpuScorer scorer(width, height, bit_depth, {"psnr", "ssim"}, 1, {.threads = 1});
-        for (int index = 0; index < frames; ++index) {
-            const std::vector<std::uint8_t> reference = frame(index, 0), test = frame(index, 1);
-            if (!as_planes) {
-                scorer.add(reference, test);
-                continue;
-            }
-            // The lumas, their rows spaced out, the gaps filled with noise.
-            std::vector<std::uint8_t> reference_luma(padded * rows, 0xa5), test_luma(padded * rows, 0x5a);
-            for (std::size_t row = 0; row < rows; ++row) {
-                std::copy_n(reference.data() + row * row_bytes, row_bytes, reference_luma.data() + row * padded);
-                std::copy_n(test.data() + row * row_bytes, row_bytes, test_luma.data() + row * padded);
-            }
-            const auto stride = static_cast<std::ptrdiff_t>(padded);
-            scorer.add_planes(FramePlanes{Plane{reference_luma.data(), stride}},
-                              FramePlanes{Plane{test_luma.data(), stride}});
-        }
-        return scorer.finish();
-    };
-    const PairScores from_frames = scored(false), from_planes = scored(true);
+    const auto from_frames = packed.finish(), from_planes = planes.finish();
     ASSERT_EQ(from_frames.frames.size(), static_cast<std::size_t>(frames));
     EXPECT_EQ(from_planes.frames, from_frames.frames);
     EXPECT_EQ(from_planes.by_metric, from_frames.by_metric);
@@ -121,27 +121,22 @@ TEST(Libvmaf, CpuMetricsReadPaddedPlanesAsPackedOnes) {
 // A 10-bit 4:2:0 pair of an odd size, packed as FFmpeg writes it: chroma
 // rounded up. `same_chroma` gives the test the reference's chroma.
 constexpr int yuv_width = 65, yuv_height = 39;
+constexpr std::size_t luma_samples = yuv_width * yuv_height;
 
-std::pair<std::vector<std::uint8_t>, std::vector<std::uint8_t>> yuv_pair(int index, bool same_chroma) {
-    const PackedFrame packed(yuv_width, yuv_height, 10);
-    std::vector<std::uint8_t> reference(packed.bytes()), test(packed.bytes());
-    const std::size_t luma_samples = static_cast<std::size_t>(yuv_width) * yuv_height;
-    for (std::size_t i = 0; i < reference.size() / 2; ++i) {
-        const auto sample = static_cast<std::uint16_t>((i * 7 + index * 13) % 1024);
-        const bool keep = same_chroma && i >= luma_samples;
-        const auto changed = static_cast<std::uint16_t>(keep ? sample : (sample + i % 5 + (i % 3) * 9) % 1024);
-        reference[2 * i] = static_cast<std::uint8_t>(sample);
-        reference[2 * i + 1] = static_cast<std::uint8_t>(sample >> 8);
-        test[2 * i] = static_cast<std::uint8_t>(changed);
-        test[2 * i + 1] = static_cast<std::uint8_t>(changed >> 8);
-    }
-    return {reference, test};
+int yuv_sample(std::size_t frame, std::size_t i, bool changed) {
+    const auto noise = changed ? i % 5 + (i % 3) * 9 : 0;
+    return static_cast<int>((i * 7 + frame * 13 + noise) % 1024);
 }
 
 PairScores score_yuv_pairs(const std::vector<std::string>& metrics, bool same_chroma) {
     CpuScorer scorer(yuv_width, yuv_height, 10, metrics, 1, {.threads = 1});
-    for (int index = 0; index < 2; ++index) {
-        const auto [reference, test] = yuv_pair(index, same_chroma);
+    for (std::size_t frame = 0; frame < 2; ++frame) {
+        const auto reference = picture10(yuv_width, yuv_height, [frame](std::size_t i) {
+            return yuv_sample(frame, i, false);
+        });
+        const auto test = picture10(yuv_width, yuv_height, [=](std::size_t i) {
+            return yuv_sample(frame, i, !same_chroma || i < luma_samples);
+        });
         scorer.add(reference, test);
     }
     return scorer.finish();
@@ -151,7 +146,9 @@ PairScores score_yuv_pairs(const std::vector<std::string>& metrics, bool same_ch
 // this returns for a reference to the temporary key.)
 const std::vector<double>& scores_of(const PairScores& scores, const std::string& key) {
     const auto found = std::ranges::find(scores.by_metric, key, &std::pair<std::string, std::vector<double>>::first);
-    EXPECT_NE(found, scores.by_metric.end()) << key;
+    if (found == scores.by_metric.end() || found->second.size() != scores.frames.size()) {
+        throw std::runtime_error("Missing or incomplete scores for " + key);
+    }
     return found->second;
 }
 
@@ -159,39 +156,31 @@ const std::vector<double>& scores_of(const PairScores& scores, const std::string
 // avg. MSE the PSNR of (6 Y + Cb + Cr) / 8 of their MSEs, each worked out
 // here from the samples: the chroma's whole samples only (32 x 19 of the 33 x
 // 20 an odd 65 x 39 frame has), at the 10-bit peak of 1023.
-TEST(Libvmaf, PsnrYuvWeighsTheLumaSixTimesTheChroma) {
-    if (!std::filesystem::exists(libvmaf_folder() / platform::shared_library_name("libvmaf"))) {
-        GTEST_SKIP() << "the app ships no libvmaf-fast for this system yet";
-    }
-    const PackedFrame packed(yuv_width, yuv_height, 10);
+TEST_F(BundledLibvmaf, PsnrYuvWeighsTheLumaSixTimesTheChroma) {
     const PairScores scores = score_yuv_pairs({"psnr_yuv", "psnr_yuv_mse"}, false);
     const std::vector<double> yuv = scores_of(scores, "psnr_yuv"), yuv_mse = scores_of(scores, "psnr_yuv_mse");
     ASSERT_EQ(yuv.size(), 2U);
     ASSERT_EQ(yuv_mse.size(), 2U);
-    for (int index = 0; index < 2; ++index) {
-        const auto [reference, test] = yuv_pair(index, false);
-        const FramePlanes reference_planes = packed.planes(reference.data()), test_planes = packed.planes(test.data());
-        const auto plane_mse = [&](int plane, int columns, int rows) {
+    for (std::size_t frame = 0; frame < 2; ++frame) {
+        SCOPED_TRACE(frame);
+        const auto plane_mse = [frame](std::size_t start, int stride, int columns, int rows) {
             double sse = 0;
             for (int row = 0; row < rows; ++row) {
-                const auto* a = reinterpret_cast<const std::uint16_t*>(reference_planes[plane].data +
-                                                                       row * reference_planes[plane].stride);
-                const auto* b = reinterpret_cast<const std::uint16_t*>(test_planes[plane].data +
-                                                                       row * test_planes[plane].stride);
                 for (int column = 0; column < columns; ++column) {
-                    const double difference = static_cast<double>(a[column]) - b[column];
+                    const auto i = start + static_cast<std::size_t>(row * stride + column);
+                    const double difference = yuv_sample(frame, i, false) - yuv_sample(frame, i, true);
                     sse += difference * difference;
                 }
             }
             return sse / (columns * rows);
         };
         const auto psnr = [](double mse) { return 10.0 * std::log10(1023.0 * 1023.0 / mse); };
-        const double y = plane_mse(0, yuv_width, yuv_height), cb = plane_mse(1, yuv_width / 2, yuv_height / 2),
-                     cr = plane_mse(2, yuv_width / 2, yuv_height / 2);
-        const auto frame = static_cast<std::size_t>(index);
-        EXPECT_NEAR(yuv[frame], (6 * psnr(y) + psnr(cb) + psnr(cr)) / 8, 1e-6) << "frame " << index;
-        EXPECT_NEAR(yuv_mse[frame], psnr((6 * y + cb + cr) / 8), 1e-6) << "frame " << index;
-        EXPECT_LT(yuv_mse[frame], yuv[frame]) << "frame " << index;
+        const double y = plane_mse(0, yuv_width, yuv_width, yuv_height);
+        const double cb = plane_mse(luma_samples, 33, 32, 19);
+        const double cr = plane_mse(luma_samples + 33 * 20, 33, 32, 19);
+        EXPECT_NEAR(yuv[frame], (6 * psnr(y) + psnr(cb) + psnr(cr)) / 8, 1e-6);
+        EXPECT_NEAR(yuv_mse[frame], psnr((6 * y + cb + cr) / 8), 1e-6);
+        EXPECT_LT(yuv_mse[frame], yuv[frame]);
     }
 }
 
@@ -199,22 +188,19 @@ TEST(Libvmaf, PsnrYuvWeighsTheLumaSixTimesTheChroma) {
 // takes PSNR's place with XPSNR on), and chroma that matches counts as SSIM 1
 // and as PSNR's 72 dB ceiling at 10 bits, in PSNR YUV (avg. MSE) as that
 // ceiling's error.
-TEST(Libvmaf, YuvMetricsLeaveTheLumaScoresAsTheyWere) {
-    if (!std::filesystem::exists(libvmaf_folder() / platform::shared_library_name("libvmaf"))) {
-        GTEST_SKIP() << "the app ships no libvmaf-fast for this system yet";
-    }
+TEST_F(BundledLibvmaf, YuvMetricsLeaveTheLumaScoresAsTheyWere) {
     const PairScores luma = score_yuv_pairs({"psnr", "ssim"}, true);
     const PairScores all = score_yuv_pairs({"psnr", "ssim", "xpsnr", "psnr_yuv", "psnr_yuv_mse", "ssim_yuv"}, true);
-    EXPECT_EQ(scores_of(all, "psnr"), scores_of(luma, "psnr"));
-    EXPECT_EQ(scores_of(all, "ssim"), scores_of(luma, "ssim"));
-    const std::vector<double> psnr = scores_of(luma, "psnr"), ssim = scores_of(luma, "ssim");
-    const std::vector<double> psnr_yuv = scores_of(all, "psnr_yuv"), ssim_yuv = scores_of(all, "ssim_yuv");
+    const auto psnr = scores_of(luma, "psnr"), ssim = scores_of(luma, "ssim");
+    EXPECT_EQ(scores_of(all, "psnr"), psnr);
+    EXPECT_EQ(scores_of(all, "ssim"), ssim);
+    const auto psnr_yuv = scores_of(all, "psnr_yuv"), ssim_yuv = scores_of(all, "ssim_yuv");
+    const auto yuv_mse = scores_of(all, "psnr_yuv_mse");
     ASSERT_EQ(psnr_yuv.size(), psnr.size());
     for (std::size_t i = 0; i < psnr.size(); ++i) {
         EXPECT_NEAR(psnr_yuv[i], (6 * psnr[i] + 2 * 72.0) / 8, 1e-6);
         const auto error = [](double db) { return std::pow(10.0, -db / 10); };
-        EXPECT_NEAR(scores_of(all, "psnr_yuv_mse")[i], -10 * std::log10((6 * error(psnr[i]) + 2 * error(72.0)) / 8),
-                    1e-6);
+        EXPECT_NEAR(yuv_mse[i], -10 * std::log10((6 * error(psnr[i]) + 2 * error(72.0)) / 8), 1e-6);
         EXPECT_NEAR(ssim_yuv[i], (6 * ssim[i] + 2.0) / 8, 1e-6);
     }
 }
@@ -223,10 +209,7 @@ TEST(Libvmaf, YuvMetricsLeaveTheLumaScoresAsTheyWere) {
 // read in its pass: they leave the metric as it was, Y is the luma's score,
 // and (6 Y + U + V) / 8 gives the 6:1:1 metric back. A plane is refused
 // where its metric is.
-TEST(Libvmaf, PlanesAreTheirMetricsPlanes) {
-    if (!std::filesystem::exists(libvmaf_folder() / platform::shared_library_name("libvmaf"))) {
-        GTEST_SKIP() << "the app ships no libvmaf-fast for this system yet";
-    }
+TEST_F(BundledLibvmaf, PlanesAreTheirMetricsPlanes) {
     const PairScores alone = score_yuv_pairs({"psnr", "ssim", "psnr_yuv", "ssim_yuv", "psnr_hvs"}, false);
     const PairScores planes = score_yuv_pairs({"psnr", "ssim", "psnr_yuv", "psnr_yuv_y", "psnr_yuv_u", "psnr_yuv_v",
                                                "ssim_yuv", "ssim_yuv_y", "ssim_yuv_u", "ssim_yuv_v", "psnr_hvs",
@@ -254,38 +237,30 @@ TEST(Libvmaf, PlanesAreTheirMetricsPlanes) {
 // VMAF YUV's U and V are the run's VMAF model applied to each chroma plane:
 // with only the test's U changed, V scores as identical planes do and U lower.
 // Chroma below VMAF's 32 x 32 is refused.
-TEST(Libvmaf, VmafOfEachChromaPlaneReadsThatPlane) {
-    if (!std::filesystem::exists(libvmaf_folder() / platform::shared_library_name("libvmaf"))) {
-        GTEST_SKIP() << "the app ships no libvmaf-fast for this system yet";
-    }
+TEST_F(BundledLibvmaf, VmafOfEachChromaPlaneReadsThatPlane) {
     constexpr int width = 128, height = 96, frames = 2;
-    const PackedFrame packed(width, height, 10);
-    const std::size_t luma = static_cast<std::size_t>(width) * height, chroma = luma / 4;
-    const auto picture = [&](int index, bool change_u) {
-        std::vector<std::uint8_t> bytes(packed.bytes());
-        for (std::size_t i = 0; i < bytes.size() / 2; ++i) {
-            auto sample = static_cast<std::uint16_t>(64 + (i * 7 + index * 13 + (i / width) * 3) % 800);
-            if (change_u && i >= luma && i < luma + chroma) {
-                sample = 512;  // a flat U: all its detail lost
-            }
-            bytes[2 * i] = static_cast<std::uint8_t>(sample);
-            bytes[2 * i + 1] = static_cast<std::uint8_t>(sample >> 8);
-        }
-        return bytes;
+    constexpr std::size_t luma = width * height, chroma = luma / 4;
+    const auto picture = [](std::size_t index, bool change_u) {
+        return picture10(width, height, [=](std::size_t i) {
+            if (change_u && i >= luma && i < luma + chroma) return std::size_t{512};  // flat U
+            return 64 + (i * 7 + index * 13 + (i / width) * 3) % 800;
+        });
     };
     const auto scored = [&](bool change_u) {
         CpuScorer scorer(width, height, 10, {"vmaf_yuv_u", "vmaf_yuv_v"}, 1,
                          {.threads = 1, .vmaf_model = "version=vmaf_v0.6.1"});
-        for (int index = 0; index < frames; ++index) {
+        for (std::size_t index = 0; index < frames; ++index) {
             scorer.add(picture(index, false), picture(index, change_u));
         }
         return scorer.finish();
     };
     const PairScores same = scored(false), u_changed = scored(true);
-    ASSERT_EQ(scores_of(u_changed, "vmaf_yuv_u").size(), static_cast<std::size_t>(frames));
+    const auto flat = scores_of(u_changed, "vmaf_yuv_u"), original = scores_of(same, "vmaf_yuv_u");
+    ASSERT_EQ(flat.size(), static_cast<std::size_t>(frames));
+    ASSERT_EQ(original.size(), flat.size());
     EXPECT_EQ(scores_of(u_changed, "vmaf_yuv_v"), scores_of(same, "vmaf_yuv_v"));
     for (std::size_t i = 0; i < frames; ++i) {
-        EXPECT_LT(scores_of(u_changed, "vmaf_yuv_u")[i], scores_of(same, "vmaf_yuv_u")[i]) << "frame " << i;
+        EXPECT_LT(flat[i], original[i]) << "frame " << i;
     }
     EXPECT_EQ(cpu_metrics_unfit({"vmaf_yuv_u", "vmaf_yuv_v"}, 62, 96, 8, {}).size(), 2U);
     EXPECT_TRUE(cpu_metrics_unfit({"vmaf_yuv_u", "vmaf_yuv_v"}, 64, 64, 8, {}).empty());
@@ -294,10 +269,7 @@ TEST(Libvmaf, VmafOfEachChromaPlaneReadsThatPlane) {
 // VMAF and NEG scored by one scorer keep each model's own scores (libvmaf
 // keeps them by the model's name), as each alone gives them: of a test
 // picture with its contrast raised, NEG's gain limits score lower.
-TEST(Libvmaf, VmafModelsScoredTogetherKeepTheirOwnScores) {
-    if (!std::filesystem::exists(libvmaf_folder() / platform::shared_library_name("libvmaf"))) {
-        GTEST_SKIP() << "the app ships no libvmaf-fast for this system yet";
-    }
+TEST_F(BundledLibvmaf, VmafModelsScoredTogetherKeepTheirOwnScores) {
     constexpr int width = 128, height = 96, frames = 2;
     const PackedFrame packed(width, height, 8);
     const auto picture = [&](int index, double contrast) {
@@ -352,18 +324,9 @@ TEST(Libvmaf, MetricsThatCannotScoreAComparisonAreRefusedAlone) {
 // CAMBI's score is found under the name libvmaf gives it for its options (an
 // 8-bit test video of a smaller size, PQ), so a wrong name fails the scoring;
 // and CIEDE2000 of identical pictures (libvmaf's +inf) is a difference of 0.
-TEST(Libvmaf, CambiWithItsOptionsAndCiedeOfIdenticalPicturesAreScored) {
-    if (!std::filesystem::exists(libvmaf_folder() / platform::shared_library_name("libvmaf"))) {
-        GTEST_SKIP() << "the app ships no libvmaf-fast for this system yet";
-    }
+TEST_F(BundledLibvmaf, CambiWithItsOptionsAndCiedeOfIdenticalPicturesAreScored) {
     constexpr int width = 320, height = 240;
-    const PackedFrame packed(width, height, 10);
-    std::vector<std::uint8_t> picture(packed.bytes());
-    for (std::size_t i = 0; i < picture.size() / 2; ++i) {
-        const auto sample = static_cast<std::uint16_t>(64 + (i / 7) % 512);  // a slow ramp: bands
-        picture[2 * i] = static_cast<std::uint8_t>(sample);
-        picture[2 * i + 1] = static_cast<std::uint8_t>(sample >> 8);
-    }
+    const auto picture = picture10(width, height, [](std::size_t i) { return 64 + (i / 7) % 512; });  // bands
     for (const CambiInput& cambi : {CambiInput{256, 192, 8, true}, CambiInput{width, height, 10, true}}) {
         CpuScorer scorer(width, height, 10, {"cambi", "ciede2000"}, 1, {.threads = 1, .cambi = cambi});
         scorer.add(picture, picture);
@@ -460,10 +423,7 @@ TEST(Libvmaf, MsSsimAloneLeavesAQuarterOfTheThreadsOfCoresThatRunTwo) {
 // Two pictures taken from libvmaf's pool go back to it when the work on them fails, and once scored are libvmaf's. This
 // pool holds two pairs, as libvmaf keeps the last source picture scored until the next: one pair never given back would
 // leave a later one, and libvmaf's end, waiting for ever (the test then runs into its time limit).
-TEST(Libvmaf, APairOfThePoolGoesBackWhenItsWorkFails) {
-    if (!std::filesystem::exists(libvmaf_folder() / platform::shared_library_name("libvmaf"))) {
-        GTEST_SKIP() << "the app ships no libvmaf-fast for this system yet";
-    }
+TEST_F(BundledLibvmaf, APairOfThePoolGoesBackWhenItsWorkFails) {
     const Libvmaf& library = libvmaf();
     LibvmafHandles handles(library);
     handles.start(0, 1);
@@ -490,10 +450,7 @@ TEST(Libvmaf, APairOfThePoolGoesBackWhenItsWorkFails) {
 }
 
 // A model libvmaf does not have is an error that says what failed.
-TEST(Libvmaf, AnUnknownModelIsAnError) {
-    if (!std::filesystem::exists(libvmaf_folder() / platform::shared_library_name("libvmaf"))) {
-        GTEST_SKIP() << "the app ships no libvmaf-fast for this system yet";
-    }
+TEST_F(BundledLibvmaf, AnUnknownModelIsAnError) {
     try {
         predict_scores("vmaf_no_such_model", {0}, {});
         FAIL() << "no error";
