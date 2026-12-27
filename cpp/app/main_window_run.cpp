@@ -921,40 +921,37 @@ std::optional<int> MainWindow::on_job_finished(int index, const ComparisonResult
     if (!row) {
         return std::nullopt;  // Row was removed during the run.
     }
-    const QString label = text_of(row_data.path.stem());
-    // Forward finished files to the Bitrate Viewer (cached per file; resolution
-    // tests have no separate distorted file).
-    if (final) {
-        std::vector<VideoInfo> bitrate_infos;
-        bitrate_infos.reserve(result.resample_target ? 1 : 2);
-        bitrate_infos.push_back(result.source_info);
-        if (!result.resample_target) {
-            bitrate_infos.push_back(result.distorted_info);
-        }
-        for (VideoInfo& info : bitrate_infos) {
-            rows_.take_current_rate(info);
-        }
-        bitrate_panel_->add_and_analyze(result.source_info.path, std::move(bitrate_infos));
-    }
+    std::optional<RowState> stale;
     if (!rows_.reference() || !same_path(rows_.reference()->path, result.source)) {
-        if (final) {
-            set_row_status(*row, RowState::for_previous_source);
+        stale = RowState::for_previous_source;
+    } else if (started.options != row_data.options || !started.cvvdp.same_as(row_data.cvvdp) ||
+               film_grain_route_identity(result.source_info) != film_grain_route_identity(*rows_.reference()) ||
+               (row_data.video_info &&
+                film_grain_route_identity(result.distorted_info) != film_grain_route_identity(*row_data.video_info))) {
+        stale = RowState::for_previous_settings;
+    }
+
+    const auto run = stale ? nullptr : make_completed_run(row_data, result, final);
+    if (final) {
+        // The viewer follows finished files even when the scores no longer fit the row.
+        // Accepted results already have the bitrates sampled during the run.
+        const auto& scored = run ? run->result : result;
+        std::vector<VideoInfo> files;
+        files.reserve(scored.resample_target ? 1 : 2);
+        files.push_back(scored.source_info);
+        if (!scored.resample_target) files.push_back(scored.distorted_info);
+        if (stale) {
+            for (VideoInfo& info : files) rows_.take_current_rate(info);
         }
+        bitrate_panel_->add_and_analyze(scored.source_info.path, std::move(files));
+    }
+    if (stale) {
+        if (final) set_row_status(*row, *stale);
         return std::nullopt;
     }
-    const bool grain_changed =
-        film_grain_route_identity(result.source_info) != film_grain_route_identity(*rows_.reference()) ||
-        (row_data.video_info &&
-         film_grain_route_identity(result.distorted_info) != film_grain_route_identity(*row_data.video_info));
-    if (started.options != row_data.options || !started.cvvdp.same_as(row_data.cvvdp) || grain_changed) {
-        // Settings changed after the job started; don't attach mismatched scores.
-        if (final) {
-            set_row_status(*row, RowState::for_previous_settings);
-        }
-        return std::nullopt;
+    if (const auto& previous = row_data.completed_run; previous && !previous->partial) {
+        graph_panel_->remove_by_identities({previous->graph_identity}, {row_data.path});
     }
-    const std::shared_ptr<CompletedRun> run = make_completed_run(row_data, result, label, final);
-    rows_.take_current_rates(run->result);  // Pick up bitrates sampled after job start.
     if (final) {
         run->facts = started.facts;  // Received just before JobScores.
         run->record = run_book_.record();
@@ -1009,22 +1006,14 @@ void MainWindow::add_run_folders(int run, std::vector<std::filesystem::path> fol
 // Construct a CompletedRun for `result`, preserving unticked metrics from any
 // previous run and keeping the same graph identity when updating a partial run.
 std::shared_ptr<CompletedRun> MainWindow::make_completed_run(const RowData& row_data, const ComparisonResult& result,
-                                                             const QString& label, bool final) {
-    const std::shared_ptr<CompletedRun> previous = row_data.completed_run;
-    // Update the existing graph line in place when continuing a partial result.
-    const bool continuing = previous && previous->partial;
-    if (previous && !continuing) {
-        graph_panel_->remove_by_identities({previous->graph_identity}, {row_data.path});
-    }
+                                                             bool final) {
     auto run = std::make_shared<CompletedRun>();
     run->result = result;
-    run->label = label;
+    rows_.take_current_rates(run->result);
+    run->label = text_of(row_data.path.stem());
     run->partial = !final;
-    if (continuing) {
-        // Reuse graph_identity so line colour and visibility stay intact.
-        run->graph_identity = previous->graph_identity;
-    }
-    if (previous) {
+    if (const auto& previous = row_data.completed_run) {
+        if (previous->partial) run->graph_identity = previous->graph_identity;
         run->result.metric_results.add_missing_from(previous->result.metric_results, metrics_.requested_metrics(row_data));
     }
     // Plane metrics are saved to disk, but only shown if their columns are visible.

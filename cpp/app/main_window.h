@@ -568,7 +568,7 @@ private:
     void complete_run_record();
     MachineFacts current_machine() const;
     std::shared_ptr<CompletedRun> make_completed_run(const RowData& row_data, const ComparisonResult& result,
-                                                     const QString& label, bool final);
+                                                     bool final);
     void on_job_partially_failed(int index, const ComparisonResult& result, const QString& message,
                                  const QString& stderr_tail, const MetricFailures& failures);
     void on_job_failed(int index, const QString& message, const QString& stderr_tail);
