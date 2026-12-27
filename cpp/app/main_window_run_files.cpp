@@ -165,17 +165,18 @@ void MainWindow::load_saved_run(const std::filesystem::path& path) {
                                {{"name", name_of(result.distorted)}}))) {
         return;
     }
-    const bool same_reference =
-        !reading_reference() && rows_.reference() && same_file(rows_.reference()->path, result.source) &&
-        film_grain_route_identity(*rows_.reference()) == film_grain_route_identity(result.source_info);
     const auto pending = read_batches_.pending_reference();
     const auto chosen = !pending.isEmpty() ? path_of(pending)
                       : rows_.reference() ? rows_.reference()->path : std::filesystem::path();
-    if (!chosen.empty() && !same_file(chosen, result.source)) {
+    const bool same_path_as_run = !chosen.empty() && same_file(chosen, result.source);
+    const bool same_reference =
+        pending.isEmpty() && rows_.reference() && same_path_as_run &&
+        film_grain_route_identity(*rows_.reference()) == film_grain_route_identity(result.source_info);
+    if (!chosen.empty() && !same_path_as_run) {
         if (!offer_to_switch_source(result, chosen)) {
             return;
         }
-    } else if (reading_reference() || !rows_.reference()) {
+    } else if (!pending.isEmpty() || !rows_.reference()) {
         // No conflicting reference: adopt the run's reference automatically.
         adopt_source_from_run(result);
     } else if (!offer_to_take_reference_film_grain(result)) {
@@ -218,36 +219,20 @@ void MainWindow::load_saved_run(const std::filesystem::path& path) {
 void MainWindow::read_details_of_loaded_run(const ComparisonResult& result) {
     // Backfill stream metadata absent from run files (start_offset for Video
     // Compare alignment, and H.264/VVC codec profile for pre-2.3 files) in the background.
-    QStringList paths;
-    paths.append(text_of(result.source_info.path));
-    if (!paths.contains(text_of(result.distorted_info.path))) {
-        paths.append(text_of(result.distorted_info.path));
-    }
+    QStringList paths{text_of(result.source_info.path), text_of(result.distorted_info.path)};
     const auto add = [&paths](const VideoInfo& info) {
-        if (h264_profile_unknown(info) && !paths.contains(text_of(info.path))) {
-            paths.append(text_of(info.path));
-        }
+        if (h264_profile_unknown(info)) paths.append(text_of(info.path));
     };
-    if (rows_.reference()) {
-        add(*rows_.reference());
+    if (rows_.reference()) add(*rows_.reference());
+    for (const auto& row : rows_) {
+        if (row->video_info) add(*row->video_info);
     }
-    for (const std::shared_ptr<RowData>& row_data : rows_) {
-        if (row_data->video_info) {
-            add(*row_data->video_info);
-        }
-    }
-    if (paths.isEmpty()) {
-        return;
-    }
+    paths.removeDuplicates();  // Retain source-first order, including files shared by several rows.
     start_read(paths, StreamScan::h264_and_vvc,
-               {.probed = [this](const Probed& probed) { take_read_details_of_file(probed); },
+               {.probed = [this](const Probed& probed) {
+                    if (probed.info && rows_.take_read_details(*probed.info)) result_tabs_->sync_frame_compare_soon();
+                },
                 .lane_probed = [this] { on_lane_probed(); }});
-}
-
-void MainWindow::take_read_details_of_file(const Probed& probed) {
-    if (probed.info && rows_.take_read_details(*probed.info)) {
-        result_tabs_->sync_frame_compare();
-    }
 }
 
 void MainWindow::adopt_source_from_run(const ComparisonResult& result) {

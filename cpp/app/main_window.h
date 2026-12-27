@@ -501,7 +501,6 @@ private:
     void remove_replaced_row(const std::filesystem::path& path);
     void adopt_source_from_run(const ComparisonResult& result);
     void read_details_of_loaded_run(const ComparisonResult& result);
-    void take_read_details_of_file(const Probed& probed);
     bool offer_to_switch_source(const ComparisonResult& result, const std::filesystem::path& chosen);
     bool offer_to_take_reference_film_grain(const ComparisonResult& result);
 
