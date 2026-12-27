@@ -16,6 +16,7 @@
 #include <string>
 #include <vector>
 
+#include "reference.h"
 #include "vml/colour.h"
 #include "vml/direct_metrics.h"
 
@@ -81,13 +82,8 @@ TEST(CpuPairScorer, Ssimulacra2sScoreIsTheDecimalsItsToolPrints) {
     // How a NaN is printed differs: "-nan(ind)" on Windows, "-nan" or "nan" elsewhere
     for (const double score : {nan, std::copysign(nan, -1.0), std::numeric_limits<double>::infinity()}) {
         SCOPED_TRACE(score);
-        try {
-            as_printed_by_ssimulacra2(score);
-            ADD_FAILURE() << "no error";
-        } catch (const DirectRunError& error) {
-            EXPECT_TRUE(std::string(error.what()).starts_with("ssimulacra2 did not produce a numeric score: "))
-                << error.what();
-        }
+        const auto message = test::rejection<DirectRunError>([&] { as_printed_by_ssimulacra2(score); });
+        EXPECT_TRUE(message.starts_with("ssimulacra2 did not produce a numeric score: ")) << message;
     }
 }
 

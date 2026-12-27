@@ -1,900 +1,426 @@
 {
-  "comparisons": [
-    {
-      "name": "hdr source, sdr encode",
-      "source": {
-        "path": "C:\\clips\\source hdr.mkv",
-        "width": 3840,
-        "height": 2160,
-        "fps": "0x1.7f9dcb5112287p+4",
-        "sar": "1:1",
-        "pix_fmt": "yuv420p10le",
-        "color_primaries": "bt2020",
-        "color_space": "bt2020nc",
-        "color_transfer": "smpte2084",
-        "color_range": "tv",
-        "start_offset": "0x1.0624dd2f1a9fcp-5"
-      },
-      "distorted": {
-        "path": "C:\\clips\\encode.mp4",
-        "width": 1920,
-        "height": 1080,
-        "fps": "0x1.7f9dcb5112287p+4",
-        "sar": "1:1",
-        "pix_fmt": "yuv420p",
-        "color_primaries": "bt709",
-        "color_space": "bt709",
-        "color_transfer": "bt709",
-        "color_range": "tv",
-        "start_offset": "0x0.0p+0"
-      },
-      "source_crop": null,
-      "distorted_crop": null,
-      "scale_direction": "source_to_distorted",
-      "scale_algorithm": "bicubic",
-      "resample_width": null,
-      "fps": "0x1.7f9dcb5112287p+4",
-      "frame_count": 1438,
-      "auto_crop_pending": false,
-      "dimensions": [1920,1080],
-      "sides": [
-        {
-          "side": "source",
-          "filters": {
-            "display-aware, Windows HDR on at 203 nits": "format=yuv420p10le,scale=1920:1080:flags=bicubic,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=203,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
-            "display-aware, Windows HDR on at 30 nits": "format=yuv420p10le,scale=1920:1080:flags=bicubic,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
-            "display-aware, Windows HDR off": "format=yuv420p10le,scale=1920:1080:flags=bicubic,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
-            "display-aware, unknown": "format=yuv420p10le,scale=1920:1080:flags=bicubic,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
-            "HDR to SDR": "format=yuv420p10le,scale=1920:1080:flags=bicubic,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
-            "unmanaged": "format=yuv420p10le,scale=1920:1080:flags=bicubic,setsar=1,format=rgb24"
-          },
-          "commands": {
-            "0": [
-              "<ffmpeg>", "-nostdin", "-hide_banner", "-loglevel", "error", "-ss", "0.026786458", "-noautorotate", "-i", "C:\\clips\\source hdr.mkv",
-              "-map", "0:V:0", "-an", "-sn", "-dn", "-vf",
-              "format=yuv420p10le,scale=1920:1080:flags=bicubic,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
-              "-frames:v", "1", "-f", "image2pipe", "-c:v", "png", "-compression_level", "0", "-pred", "none", "pipe:1"
-            ],
-            "1": [
-              "<ffmpeg>", "-nostdin", "-hide_banner", "-loglevel", "error", "-ss", "0.068494792", "-noautorotate", "-i", "C:\\clips\\source hdr.mkv",
-              "-map", "0:V:0", "-an", "-sn", "-dn", "-vf",
-              "format=yuv420p10le,scale=1920:1080:flags=bicubic,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
-              "-frames:v", "1", "-f", "image2pipe", "-c:v", "png", "-compression_level", "0", "-pred", "none", "pipe:1"
-            ],
-            "1000": [
-              "<ffmpeg>", "-nostdin", "-hide_banner", "-loglevel", "error", "-ss", "41.735119792", "-noautorotate", "-i", "C:\\clips\\source hdr.mkv",
-              "-map", "0:V:0", "-an", "-sn", "-dn", "-vf",
-              "format=yuv420p10le,scale=1920:1080:flags=bicubic,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
-              "-frames:v", "1", "-f", "image2pipe", "-c:v", "png", "-compression_level", "0", "-pred", "none", "pipe:1"
-            ]
-          }
-        },
-        {
-          "side": "distorted",
-          "filters": {
-            "display-aware, Windows HDR on at 203 nits": "format=yuv420p10le,setsar=1,format=rgb24",
-            "display-aware, Windows HDR on at 30 nits": "format=yuv420p10le,setsar=1,format=rgb24",
-            "display-aware, Windows HDR off": "format=yuv420p10le,setsar=1,format=rgb24",
-            "display-aware, unknown": "format=yuv420p10le,setsar=1,format=rgb24",
-            "HDR to SDR": "format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
-            "unmanaged": "format=yuv420p10le,setsar=1,format=rgb24"
-          },
-          "commands": {
-            "0": [
-              "<ffmpeg>", "-nostdin", "-hide_banner", "-loglevel", "error", "-ss", "0.000000000", "-noautorotate", "-i", "C:\\clips\\encode.mp4", "-map",
-              "0:V:0", "-an", "-sn", "-dn", "-vf", "format=yuv420p10le,setsar=1,format=rgb24", "-frames:v", "1", "-f", "image2pipe", "-c:v", "png",
-              "-compression_level", "0", "-pred", "none", "pipe:1"
-            ],
-            "1": [
-              "<ffmpeg>", "-nostdin", "-hide_banner", "-loglevel", "error", "-ss", "0.036494792", "-noautorotate", "-i", "C:\\clips\\encode.mp4", "-map",
-              "0:V:0", "-an", "-sn", "-dn", "-vf", "format=yuv420p10le,setsar=1,format=rgb24", "-frames:v", "1", "-f", "image2pipe", "-c:v", "png",
-              "-compression_level", "0", "-pred", "none", "pipe:1"
-            ],
-            "1000": [
-              "<ffmpeg>", "-nostdin", "-hide_banner", "-loglevel", "error", "-ss", "41.703119792", "-noautorotate", "-i", "C:\\clips\\encode.mp4",
-              "-map", "0:V:0", "-an", "-sn", "-dn", "-vf", "format=yuv420p10le,setsar=1,format=rgb24", "-frames:v", "1", "-f", "image2pipe", "-c:v",
-              "png", "-compression_level", "0", "-pred", "none", "pipe:1"
-            ]
-          }
-        }
-      ]
-    },
-    {
-      "name": "test scaled to the source",
-      "source": {
-        "path": "C:\\clips\\source hdr.mkv",
-        "width": 3840,
-        "height": 2160,
-        "fps": "0x1.7f9dcb5112287p+4",
-        "sar": "1:1",
-        "pix_fmt": "yuv420p10le",
-        "color_primaries": "bt2020",
-        "color_space": "bt2020nc",
-        "color_transfer": "smpte2084",
-        "color_range": "tv",
-        "start_offset": "0x1.0624dd2f1a9fcp-5"
-      },
-      "distorted": {
-        "path": "C:\\clips\\encode.mp4",
-        "width": 1920,
-        "height": 1080,
-        "fps": "0x1.7f9dcb5112287p+4",
-        "sar": "1:1",
-        "pix_fmt": "yuv420p",
-        "color_primaries": "bt709",
-        "color_space": "bt709",
-        "color_transfer": "bt709",
-        "color_range": "tv",
-        "start_offset": "0x0.0p+0"
-      },
-      "source_crop": null,
-      "distorted_crop": null,
-      "scale_direction": "distorted_to_source",
-      "scale_algorithm": "lanczos",
-      "resample_width": null,
-      "fps": "0x1.7f9dcb5112287p+4",
-      "frame_count": 1438,
-      "auto_crop_pending": false,
-      "dimensions": [3840,2160],
-      "sides": [
-        {
-          "side": "source",
-          "filters": {
-            "display-aware, Windows HDR on at 203 nits": "format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=203,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
-            "display-aware, Windows HDR on at 30 nits": "format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
-            "display-aware, Windows HDR off": "format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
-            "display-aware, unknown": "format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
-            "HDR to SDR": "format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
-            "unmanaged": "format=yuv420p10le,setsar=1,format=rgb24"
-          },
-          "commands": {
-            "0": [
-              "<ffmpeg>", "-nostdin", "-hide_banner", "-loglevel", "error", "-ss", "0.026786458", "-noautorotate", "-i", "C:\\clips\\source hdr.mkv",
-              "-map", "0:V:0", "-an", "-sn", "-dn", "-vf",
-              "format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
-              "-frames:v", "1", "-f", "image2pipe", "-c:v", "png", "-compression_level", "0", "-pred", "none", "pipe:1"
-            ],
-            "1": [
-              "<ffmpeg>", "-nostdin", "-hide_banner", "-loglevel", "error", "-ss", "0.068494792", "-noautorotate", "-i", "C:\\clips\\source hdr.mkv",
-              "-map", "0:V:0", "-an", "-sn", "-dn", "-vf",
-              "format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
-              "-frames:v", "1", "-f", "image2pipe", "-c:v", "png", "-compression_level", "0", "-pred", "none", "pipe:1"
-            ],
-            "1000": [
-              "<ffmpeg>", "-nostdin", "-hide_banner", "-loglevel", "error", "-ss", "41.735119792", "-noautorotate", "-i", "C:\\clips\\source hdr.mkv",
-              "-map", "0:V:0", "-an", "-sn", "-dn", "-vf",
-              "format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
-              "-frames:v", "1", "-f", "image2pipe", "-c:v", "png", "-compression_level", "0", "-pred", "none", "pipe:1"
-            ]
-          }
-        },
-        {
-          "side": "distorted",
-          "filters": {
-            "display-aware, Windows HDR on at 203 nits": "format=yuv420p10le,scale=3840:2160:flags=lanczos,setsar=1,format=rgb24",
-            "display-aware, Windows HDR on at 30 nits": "format=yuv420p10le,scale=3840:2160:flags=lanczos,setsar=1,format=rgb24",
-            "display-aware, Windows HDR off": "format=yuv420p10le,scale=3840:2160:flags=lanczos,setsar=1,format=rgb24",
-            "display-aware, unknown": "format=yuv420p10le,scale=3840:2160:flags=lanczos,setsar=1,format=rgb24",
-            "HDR to SDR": "format=yuv420p10le,scale=3840:2160:flags=lanczos,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
-            "unmanaged": "format=yuv420p10le,scale=3840:2160:flags=lanczos,setsar=1,format=rgb24"
-          },
-          "commands": {
-            "0": [
-              "<ffmpeg>", "-nostdin", "-hide_banner", "-loglevel", "error", "-ss", "0.000000000", "-noautorotate", "-i", "C:\\clips\\encode.mp4", "-map",
-              "0:V:0", "-an", "-sn", "-dn", "-vf", "format=yuv420p10le,scale=3840:2160:flags=lanczos,setsar=1,format=rgb24", "-frames:v", "1", "-f",
-              "image2pipe", "-c:v", "png", "-compression_level", "0", "-pred", "none", "pipe:1"
-            ],
-            "1": [
-              "<ffmpeg>", "-nostdin", "-hide_banner", "-loglevel", "error", "-ss", "0.036494792", "-noautorotate", "-i", "C:\\clips\\encode.mp4", "-map",
-              "0:V:0", "-an", "-sn", "-dn", "-vf", "format=yuv420p10le,scale=3840:2160:flags=lanczos,setsar=1,format=rgb24", "-frames:v", "1", "-f",
-              "image2pipe", "-c:v", "png", "-compression_level", "0", "-pred", "none", "pipe:1"
-            ],
-            "1000": [
-              "<ffmpeg>", "-nostdin", "-hide_banner", "-loglevel", "error", "-ss", "41.703119792", "-noautorotate", "-i", "C:\\clips\\encode.mp4",
-              "-map", "0:V:0", "-an", "-sn", "-dn", "-vf", "format=yuv420p10le,scale=3840:2160:flags=lanczos,setsar=1,format=rgb24", "-frames:v", "1",
-              "-f", "image2pipe", "-c:v", "png", "-compression_level", "0", "-pred", "none", "pipe:1"
-            ]
-          }
-        }
-      ]
-    },
-    {
-      "name": "cropped both",
-      "source": {
-        "path": "C:\\clips\\source hdr.mkv",
-        "width": 3840,
-        "height": 2160,
-        "fps": "0x1.7f9dcb5112287p+4",
-        "sar": "1:1",
-        "pix_fmt": "yuv420p10le",
-        "color_primaries": "bt2020",
-        "color_space": "bt2020nc",
-        "color_transfer": "smpte2084",
-        "color_range": "tv",
-        "start_offset": "0x1.0624dd2f1a9fcp-5"
-      },
-      "distorted": {
-        "path": "C:\\clips\\lost.mkv",
-        "width": 3840,
-        "height": 2160,
-        "fps": "0x1.7f9dcb5112287p+4",
-        "sar": "1:1",
-        "pix_fmt": "yuv420p10le",
-        "color_primaries": "unknown",
-        "color_space": "",
-        "color_transfer": " SMPTE2084 ",
-        "color_range": "unspecified",
-        "start_offset": "0x0.0p+0"
-      },
-      "source_crop": [3840,1600,0,280],
-      "distorted_crop": [3838,1600,2,280],
-      "scale_direction": "source_to_distorted",
-      "scale_algorithm": "bicubic",
-      "resample_width": null,
-      "fps": "0x1.7f9dcb5112287p+4",
-      "frame_count": 1438,
-      "auto_crop_pending": false,
-      "dimensions": [3838,1600],
-      "sides": [
-        {
-          "side": "source",
-          "filters": {
-            "display-aware, Windows HDR on at 203 nits": "crop=3840:1600:0:280,format=yuv420p10le,scale=3838:1600:flags=bicubic,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=203,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
-            "display-aware, Windows HDR on at 30 nits": "crop=3840:1600:0:280,format=yuv420p10le,scale=3838:1600:flags=bicubic,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
-            "display-aware, Windows HDR off": "crop=3840:1600:0:280,format=yuv420p10le,scale=3838:1600:flags=bicubic,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
-            "display-aware, unknown": "crop=3840:1600:0:280,format=yuv420p10le,scale=3838:1600:flags=bicubic,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
-            "HDR to SDR": "crop=3840:1600:0:280,format=yuv420p10le,scale=3838:1600:flags=bicubic,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
-            "unmanaged": "crop=3840:1600:0:280,format=yuv420p10le,scale=3838:1600:flags=bicubic,setsar=1,format=rgb24"
-          },
-          "commands": {
-            "0": [
-              "<ffmpeg>", "-nostdin", "-hide_banner", "-loglevel", "error", "-ss", "0.026786458", "-noautorotate", "-i", "C:\\clips\\source hdr.mkv",
-              "-map", "0:V:0", "-an", "-sn", "-dn", "-vf",
-              "crop=3840:1600:0:280,format=yuv420p10le,scale=3838:1600:flags=bicubic,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
-              "-frames:v", "1", "-f", "image2pipe", "-c:v", "png", "-compression_level", "0", "-pred", "none", "pipe:1"
-            ],
-            "1": [
-              "<ffmpeg>", "-nostdin", "-hide_banner", "-loglevel", "error", "-ss", "0.068494792", "-noautorotate", "-i", "C:\\clips\\source hdr.mkv",
-              "-map", "0:V:0", "-an", "-sn", "-dn", "-vf",
-              "crop=3840:1600:0:280,format=yuv420p10le,scale=3838:1600:flags=bicubic,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
-              "-frames:v", "1", "-f", "image2pipe", "-c:v", "png", "-compression_level", "0", "-pred", "none", "pipe:1"
-            ],
-            "1000": [
-              "<ffmpeg>", "-nostdin", "-hide_banner", "-loglevel", "error", "-ss", "41.735119792", "-noautorotate", "-i", "C:\\clips\\source hdr.mkv",
-              "-map", "0:V:0", "-an", "-sn", "-dn", "-vf",
-              "crop=3840:1600:0:280,format=yuv420p10le,scale=3838:1600:flags=bicubic,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
-              "-frames:v", "1", "-f", "image2pipe", "-c:v", "png", "-compression_level", "0", "-pred", "none", "pipe:1"
-            ]
-          }
-        },
-        {
-          "side": "distorted",
-          "filters": {
-            "display-aware, Windows HDR on at 203 nits": "crop=3838:1600:2:280,format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin= SMPTE2084 :min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=203,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
-            "display-aware, Windows HDR on at 30 nits": "crop=3838:1600:2:280,format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin= SMPTE2084 :min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
-            "display-aware, Windows HDR off": "crop=3838:1600:2:280,format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin= SMPTE2084 :min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
-            "display-aware, unknown": "crop=3838:1600:2:280,format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin= SMPTE2084 :min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
-            "HDR to SDR": "crop=3838:1600:2:280,format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin= SMPTE2084 :min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
-            "unmanaged": "crop=3838:1600:2:280,format=yuv420p10le,setsar=1,format=rgb24"
-          },
-          "commands": {
-            "0": [
-              "<ffmpeg>", "-nostdin", "-hide_banner", "-loglevel", "error", "-ss", "0.000000000", "-noautorotate", "-i", "C:\\clips\\lost.mkv", "-map",
-              "0:V:0", "-an", "-sn", "-dn", "-vf",
-              "crop=3838:1600:2:280,format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin= SMPTE2084 :min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
-              "-frames:v", "1", "-f", "image2pipe", "-c:v", "png", "-compression_level", "0", "-pred", "none", "pipe:1"
-            ],
-            "1": [
-              "<ffmpeg>", "-nostdin", "-hide_banner", "-loglevel", "error", "-ss", "0.036494792", "-noautorotate", "-i", "C:\\clips\\lost.mkv", "-map",
-              "0:V:0", "-an", "-sn", "-dn", "-vf",
-              "crop=3838:1600:2:280,format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin= SMPTE2084 :min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
-              "-frames:v", "1", "-f", "image2pipe", "-c:v", "png", "-compression_level", "0", "-pred", "none", "pipe:1"
-            ],
-            "1000": [
-              "<ffmpeg>", "-nostdin", "-hide_banner", "-loglevel", "error", "-ss", "41.703119792", "-noautorotate", "-i", "C:\\clips\\lost.mkv", "-map",
-              "0:V:0", "-an", "-sn", "-dn", "-vf",
-              "crop=3838:1600:2:280,format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin= SMPTE2084 :min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
-              "-frames:v", "1", "-f", "image2pipe", "-c:v", "png", "-compression_level", "0", "-pred", "none", "pipe:1"
-            ]
-          }
-        }
-      ]
-    },
-    {
-      "name": "a crop that keeps everything",
-      "source": {
-        "path": "C:\\clips\\hlg.mkv",
-        "width": 1920,
-        "height": 1080,
-        "fps": "0x1.7f9dcb5112287p+4",
-        "sar": "1:1",
-        "pix_fmt": "yuv420p10le",
-        "color_primaries": "bt2020",
-        "color_space": "bt2020nc",
-        "color_transfer": "arib-std-b67",
-        "color_range": "pc",
-        "start_offset": "0x0.0p+0"
-      },
-      "distorted": {
-        "path": "C:\\clips\\hlg.mkv",
-        "width": 1920,
-        "height": 1080,
-        "fps": "0x1.7f9dcb5112287p+4",
-        "sar": "1:1",
-        "pix_fmt": "yuv420p10le",
-        "color_primaries": "bt2020",
-        "color_space": "bt2020nc",
-        "color_transfer": "arib-std-b67",
-        "color_range": "pc",
-        "start_offset": "0x0.0p+0"
-      },
-      "source_crop": [1920,1080,0,0],
-      "distorted_crop": null,
-      "scale_direction": "source_to_distorted",
-      "scale_algorithm": "bicubic",
-      "resample_width": null,
-      "fps": "0x1.9000000000000p+4",
-      "frame_count": 100,
-      "auto_crop_pending": false,
-      "dimensions": [1920,1080],
-      "sides": [
-        {
-          "side": "source",
-          "filters": {
-            "display-aware, Windows HDR on at 203 nits": "format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin=arib-std-b67:min=bt2020nc:rin=pc:p=bt2020:m=bt2020nc:t=linear:npl=203,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
-            "display-aware, Windows HDR on at 30 nits": "format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin=arib-std-b67:min=bt2020nc:rin=pc:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
-            "display-aware, Windows HDR off": "format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin=arib-std-b67:min=bt2020nc:rin=pc:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
-            "display-aware, unknown": "format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin=arib-std-b67:min=bt2020nc:rin=pc:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
-            "HDR to SDR": "format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin=arib-std-b67:min=bt2020nc:rin=pc:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
-            "unmanaged": "format=yuv420p10le,setsar=1,format=rgb24"
-          },
-          "commands": {
-            "0": [
-              "<ffmpeg>", "-nostdin", "-hide_banner", "-loglevel", "error", "-ss", "0.000000000", "-noautorotate", "-i", "C:\\clips\\hlg.mkv", "-map",
-              "0:V:0", "-an", "-sn", "-dn", "-vf",
-              "format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin=arib-std-b67:min=bt2020nc:rin=pc:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
-              "-frames:v", "1", "-f", "image2pipe", "-c:v", "png", "-compression_level", "0", "-pred", "none", "pipe:1"
-            ],
-            "1": [
-              "<ffmpeg>", "-nostdin", "-hide_banner", "-loglevel", "error", "-ss", "0.035000000", "-noautorotate", "-i", "C:\\clips\\hlg.mkv", "-map",
-              "0:V:0", "-an", "-sn", "-dn", "-vf",
-              "format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin=arib-std-b67:min=bt2020nc:rin=pc:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
-              "-frames:v", "1", "-f", "image2pipe", "-c:v", "png", "-compression_level", "0", "-pred", "none", "pipe:1"
-            ],
-            "1000": [
-              "<ffmpeg>", "-nostdin", "-hide_banner", "-loglevel", "error", "-ss", "39.995000000", "-noautorotate", "-i", "C:\\clips\\hlg.mkv", "-map",
-              "0:V:0", "-an", "-sn", "-dn", "-vf",
-              "format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin=arib-std-b67:min=bt2020nc:rin=pc:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
-              "-frames:v", "1", "-f", "image2pipe", "-c:v", "png", "-compression_level", "0", "-pred", "none", "pipe:1"
-            ]
-          }
-        },
-        {
-          "side": "distorted",
-          "filters": {
-            "display-aware, Windows HDR on at 203 nits": "format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin=arib-std-b67:min=bt2020nc:rin=pc:p=bt2020:m=bt2020nc:t=linear:npl=203,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
-            "display-aware, Windows HDR on at 30 nits": "format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin=arib-std-b67:min=bt2020nc:rin=pc:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
-            "display-aware, Windows HDR off": "format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin=arib-std-b67:min=bt2020nc:rin=pc:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
-            "display-aware, unknown": "format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin=arib-std-b67:min=bt2020nc:rin=pc:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
-            "HDR to SDR": "format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin=arib-std-b67:min=bt2020nc:rin=pc:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
-            "unmanaged": "format=yuv420p10le,setsar=1,format=rgb24"
-          },
-          "commands": {
-            "0": [
-              "<ffmpeg>", "-nostdin", "-hide_banner", "-loglevel", "error", "-ss", "0.000000000", "-noautorotate", "-i", "C:\\clips\\hlg.mkv", "-map",
-              "0:V:0", "-an", "-sn", "-dn", "-vf",
-              "format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin=arib-std-b67:min=bt2020nc:rin=pc:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
-              "-frames:v", "1", "-f", "image2pipe", "-c:v", "png", "-compression_level", "0", "-pred", "none", "pipe:1"
-            ],
-            "1": [
-              "<ffmpeg>", "-nostdin", "-hide_banner", "-loglevel", "error", "-ss", "0.035000000", "-noautorotate", "-i", "C:\\clips\\hlg.mkv", "-map",
-              "0:V:0", "-an", "-sn", "-dn", "-vf",
-              "format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin=arib-std-b67:min=bt2020nc:rin=pc:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
-              "-frames:v", "1", "-f", "image2pipe", "-c:v", "png", "-compression_level", "0", "-pred", "none", "pipe:1"
-            ],
-            "1000": [
-              "<ffmpeg>", "-nostdin", "-hide_banner", "-loglevel", "error", "-ss", "39.995000000", "-noautorotate", "-i", "C:\\clips\\hlg.mkv", "-map",
-              "0:V:0", "-an", "-sn", "-dn", "-vf",
-              "format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin=arib-std-b67:min=bt2020nc:rin=pc:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
-              "-frames:v", "1", "-f", "image2pipe", "-c:v", "png", "-compression_level", "0", "-pred", "none", "pipe:1"
-            ]
-          }
-        }
-      ]
-    },
-    {
-      "name": "resolution test",
-      "source": {
-        "path": "C:\\clips\\source hdr.mkv",
-        "width": 3840,
-        "height": 2160,
-        "fps": "0x1.7f9dcb5112287p+4",
-        "sar": "1:1",
-        "pix_fmt": "yuv420p10le",
-        "color_primaries": "bt2020",
-        "color_space": "bt2020nc",
-        "color_transfer": "smpte2084",
-        "color_range": "tv",
-        "start_offset": "0x1.0624dd2f1a9fcp-5"
-      },
-      "distorted": {
-        "path": "C:\\clips\\source hdr.mkv",
-        "width": 3840,
-        "height": 2160,
-        "fps": "0x1.7f9dcb5112287p+4",
-        "sar": "1:1",
-        "pix_fmt": "yuv420p10le",
-        "color_primaries": "bt2020",
-        "color_space": "bt2020nc",
-        "color_transfer": "smpte2084",
-        "color_range": "tv",
-        "start_offset": "0x1.0624dd2f1a9fcp-5"
-      },
-      "source_crop": [3840,1600,0,280],
-      "distorted_crop": null,
-      "scale_direction": "source_to_distorted",
-      "scale_algorithm": "bicubic",
-      "resample_width": 1280,
-      "fps": "0x1.7f9dcb5112287p+4",
-      "frame_count": 1438,
-      "auto_crop_pending": false,
-      "dimensions": [3840,1600],
-      "sides": [
-        {
-          "side": "source",
-          "filters": {
-            "display-aware, Windows HDR on at 203 nits": "crop=3840:1600:0:280,format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=203,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
-            "display-aware, Windows HDR on at 30 nits": "crop=3840:1600:0:280,format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
-            "display-aware, Windows HDR off": "crop=3840:1600:0:280,format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
-            "display-aware, unknown": "crop=3840:1600:0:280,format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
-            "HDR to SDR": "crop=3840:1600:0:280,format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
-            "unmanaged": "crop=3840:1600:0:280,format=yuv420p10le,setsar=1,format=rgb24"
-          },
-          "commands": {
-            "0": [
-              "<ffmpeg>", "-nostdin", "-hide_banner", "-loglevel", "error", "-ss", "0.026786458", "-noautorotate", "-i", "C:\\clips\\source hdr.mkv",
-              "-map", "0:V:0", "-an", "-sn", "-dn", "-vf",
-              "crop=3840:1600:0:280,format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
-              "-frames:v", "1", "-f", "image2pipe", "-c:v", "png", "-compression_level", "0", "-pred", "none", "pipe:1"
-            ],
-            "1": [
-              "<ffmpeg>", "-nostdin", "-hide_banner", "-loglevel", "error", "-ss", "0.068494792", "-noautorotate", "-i", "C:\\clips\\source hdr.mkv",
-              "-map", "0:V:0", "-an", "-sn", "-dn", "-vf",
-              "crop=3840:1600:0:280,format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
-              "-frames:v", "1", "-f", "image2pipe", "-c:v", "png", "-compression_level", "0", "-pred", "none", "pipe:1"
-            ],
-            "1000": [
-              "<ffmpeg>", "-nostdin", "-hide_banner", "-loglevel", "error", "-ss", "41.735119792", "-noautorotate", "-i", "C:\\clips\\source hdr.mkv",
-              "-map", "0:V:0", "-an", "-sn", "-dn", "-vf",
-              "crop=3840:1600:0:280,format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
-              "-frames:v", "1", "-f", "image2pipe", "-c:v", "png", "-compression_level", "0", "-pred", "none", "pipe:1"
-            ]
-          }
-        },
-        {
-          "side": "distorted",
-          "filters": {
-            "display-aware, Windows HDR on at 203 nits": "format=yuv420p10le,scale=1280:720:flags=bicubic,scale=3840:1600:flags=bicubic,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=203,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
-            "display-aware, Windows HDR on at 30 nits": "format=yuv420p10le,scale=1280:720:flags=bicubic,scale=3840:1600:flags=bicubic,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
-            "display-aware, Windows HDR off": "format=yuv420p10le,scale=1280:720:flags=bicubic,scale=3840:1600:flags=bicubic,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
-            "display-aware, unknown": "format=yuv420p10le,scale=1280:720:flags=bicubic,scale=3840:1600:flags=bicubic,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
-            "HDR to SDR": "format=yuv420p10le,scale=1280:720:flags=bicubic,scale=3840:1600:flags=bicubic,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
-            "unmanaged": "format=yuv420p10le,scale=1280:720:flags=bicubic,scale=3840:1600:flags=bicubic,setsar=1,format=rgb24"
-          },
-          "commands": {
-            "0": [
-              "<ffmpeg>", "-nostdin", "-hide_banner", "-loglevel", "error", "-ss", "0.026786458", "-noautorotate", "-i", "C:\\clips\\source hdr.mkv",
-              "-map", "0:V:0", "-an", "-sn", "-dn", "-vf",
-              "format=yuv420p10le,scale=1280:720:flags=bicubic,scale=3840:1600:flags=bicubic,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
-              "-frames:v", "1", "-f", "image2pipe", "-c:v", "png", "-compression_level", "0", "-pred", "none", "pipe:1"
-            ],
-            "1": [
-              "<ffmpeg>", "-nostdin", "-hide_banner", "-loglevel", "error", "-ss", "0.068494792", "-noautorotate", "-i", "C:\\clips\\source hdr.mkv",
-              "-map", "0:V:0", "-an", "-sn", "-dn", "-vf",
-              "format=yuv420p10le,scale=1280:720:flags=bicubic,scale=3840:1600:flags=bicubic,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
-              "-frames:v", "1", "-f", "image2pipe", "-c:v", "png", "-compression_level", "0", "-pred", "none", "pipe:1"
-            ],
-            "1000": [
-              "<ffmpeg>", "-nostdin", "-hide_banner", "-loglevel", "error", "-ss", "41.735119792", "-noautorotate", "-i", "C:\\clips\\source hdr.mkv",
-              "-map", "0:V:0", "-an", "-sn", "-dn", "-vf",
-              "format=yuv420p10le,scale=1280:720:flags=bicubic,scale=3840:1600:flags=bicubic,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
-              "-frames:v", "1", "-f", "image2pipe", "-c:v", "png", "-compression_level", "0", "-pred", "none", "pipe:1"
-            ]
-          }
-        }
-      ]
-    },
-    {
-      "name": "untagged and anamorphic",
-      "source": {
-        "path": "C:\\clips\\untagged.mkv",
-        "width": 2560,
-        "height": 1440,
-        "fps": "0x1.7f9dcb5112287p+4",
-        "sar": "1:1",
-        "pix_fmt": "yuv420p10le",
-        "color_primaries": "",
-        "color_space": "",
-        "color_transfer": "",
-        "color_range": "",
-        "start_offset": "0x0.0p+0"
-      },
-      "distorted": {
-        "path": "C:\\clips\\anamorphic.mkv",
-        "width": 1440,
-        "height": 1080,
-        "fps": "0x1.7f9dcb5112287p+4",
-        "sar": "4:3",
-        "pix_fmt": "yuv420p",
-        "color_primaries": "",
-        "color_space": "",
-        "color_transfer": "bt709",
-        "color_range": "",
-        "start_offset": "0x0.0p+0"
-      },
-      "source_crop": null,
-      "distorted_crop": null,
-      "scale_direction": "source_to_distorted",
-      "scale_algorithm": "bicubic",
-      "resample_width": null,
-      "fps": "0x1.e000000000000p+5",
-      "frame_count": 600,
-      "auto_crop_pending": false,
-      "dimensions": [1440,1080],
-      "sides": [
-        {
-          "side": "source",
-          "filters": {
-            "display-aware, Windows HDR on at 203 nits": "format=yuv420p10le,scale=1440:1080:flags=bicubic,setsar=1,format=rgb24",
-            "display-aware, Windows HDR on at 30 nits": "format=yuv420p10le,scale=1440:1080:flags=bicubic,setsar=1,format=rgb24",
-            "display-aware, Windows HDR off": "format=yuv420p10le,scale=1440:1080:flags=bicubic,setsar=1,format=rgb24",
-            "display-aware, unknown": "format=yuv420p10le,scale=1440:1080:flags=bicubic,setsar=1,format=rgb24",
-            "HDR to SDR": "format=yuv420p10le,scale=1440:1080:flags=bicubic,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
-            "unmanaged": "format=yuv420p10le,scale=1440:1080:flags=bicubic,setsar=1,format=rgb24"
-          },
-          "commands": {
-            "0": [
-              "<ffmpeg>", "-nostdin", "-hide_banner", "-loglevel", "error", "-ss", "0.000000000", "-noautorotate", "-i", "C:\\clips\\untagged.mkv",
-              "-map", "0:V:0", "-an", "-sn", "-dn", "-vf", "format=yuv420p10le,scale=1440:1080:flags=bicubic,setsar=1,format=rgb24", "-frames:v", "1",
-              "-f", "image2pipe", "-c:v", "png", "-compression_level", "0", "-pred", "none", "pipe:1"
-            ],
-            "1": [
-              "<ffmpeg>", "-nostdin", "-hide_banner", "-loglevel", "error", "-ss", "0.014583333", "-noautorotate", "-i", "C:\\clips\\untagged.mkv",
-              "-map", "0:V:0", "-an", "-sn", "-dn", "-vf", "format=yuv420p10le,scale=1440:1080:flags=bicubic,setsar=1,format=rgb24", "-frames:v", "1",
-              "-f", "image2pipe", "-c:v", "png", "-compression_level", "0", "-pred", "none", "pipe:1"
-            ],
-            "1000": [
-              "<ffmpeg>", "-nostdin", "-hide_banner", "-loglevel", "error", "-ss", "16.664583333", "-noautorotate", "-i", "C:\\clips\\untagged.mkv",
-              "-map", "0:V:0", "-an", "-sn", "-dn", "-vf", "format=yuv420p10le,scale=1440:1080:flags=bicubic,setsar=1,format=rgb24", "-frames:v", "1",
-              "-f", "image2pipe", "-c:v", "png", "-compression_level", "0", "-pred", "none", "pipe:1"
-            ]
-          }
-        },
-        {
-          "side": "distorted",
-          "filters": {
-            "display-aware, Windows HDR on at 203 nits": "format=yuv420p10le,setsar=1,format=rgb24",
-            "display-aware, Windows HDR on at 30 nits": "format=yuv420p10le,setsar=1,format=rgb24",
-            "display-aware, Windows HDR off": "format=yuv420p10le,setsar=1,format=rgb24",
-            "display-aware, unknown": "format=yuv420p10le,setsar=1,format=rgb24",
-            "HDR to SDR": "format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
-            "unmanaged": "format=yuv420p10le,setsar=1,format=rgb24"
-          },
-          "commands": {
-            "0": [
-              "<ffmpeg>", "-nostdin", "-hide_banner", "-loglevel", "error", "-ss", "0.000000000", "-noautorotate", "-i", "C:\\clips\\anamorphic.mkv",
-              "-map", "0:V:0", "-an", "-sn", "-dn", "-vf", "format=yuv420p10le,setsar=1,format=rgb24", "-frames:v", "1", "-f", "image2pipe", "-c:v",
-              "png", "-compression_level", "0", "-pred", "none", "pipe:1"
-            ],
-            "1": [
-              "<ffmpeg>", "-nostdin", "-hide_banner", "-loglevel", "error", "-ss", "0.014583333", "-noautorotate", "-i", "C:\\clips\\anamorphic.mkv",
-              "-map", "0:V:0", "-an", "-sn", "-dn", "-vf", "format=yuv420p10le,setsar=1,format=rgb24", "-frames:v", "1", "-f", "image2pipe", "-c:v",
-              "png", "-compression_level", "0", "-pred", "none", "pipe:1"
-            ],
-            "1000": [
-              "<ffmpeg>", "-nostdin", "-hide_banner", "-loglevel", "error", "-ss", "16.664583333", "-noautorotate", "-i", "C:\\clips\\anamorphic.mkv",
-              "-map", "0:V:0", "-an", "-sn", "-dn", "-vf", "format=yuv420p10le,setsar=1,format=rgb24", "-frames:v", "1", "-f", "image2pipe", "-c:v",
-              "png", "-compression_level", "0", "-pred", "none", "pipe:1"
-            ]
-          }
-        }
-      ]
-    },
-    {
-      "name": "black bars still to detect",
-      "source": {
-        "path": "C:\\clips\\letterboxed.mkv",
-        "width": 1920,
-        "height": 1080,
-        "fps": "0x1.7f9dcb5112287p+4",
-        "sar": "1:1",
-        "pix_fmt": "yuv420p",
-        "color_primaries": "",
-        "color_space": "",
-        "color_transfer": "bt709",
-        "color_range": "",
-        "start_offset": "0x0.0p+0"
-      },
-      "distorted": {
-        "path": "C:\\clips\\scope.mkv",
-        "width": 1920,
-        "height": 816,
-        "fps": "0x1.7f9dcb5112287p+4",
-        "sar": "1:1",
-        "pix_fmt": "yuv420p",
-        "color_primaries": "",
-        "color_space": "",
-        "color_transfer": "bt709",
-        "color_range": "",
-        "start_offset": "0x0.0p+0"
-      },
-      "source_crop": null,
-      "distorted_crop": null,
-      "scale_direction": "source_to_distorted",
-      "scale_algorithm": "bicubic",
-      "resample_width": null,
-      "fps": "0x1.8000000000000p+4",
-      "frame_count": 240,
-      "auto_crop_pending": true,
-      "dimensions": [1920,816],
-      "sides": [
-        {
-          "side": "source",
-          "filters": {
-            "display-aware, Windows HDR on at 203 nits": "format=yuv420p,scale=1920:816:flags=bicubic:force_original_aspect_ratio=decrease,pad=1920:816:(ow-iw)/2:(oh-ih)/2,setsar=1,format=rgb24",
-            "display-aware, Windows HDR on at 30 nits": "format=yuv420p,scale=1920:816:flags=bicubic:force_original_aspect_ratio=decrease,pad=1920:816:(ow-iw)/2:(oh-ih)/2,setsar=1,format=rgb24",
-            "display-aware, Windows HDR off": "format=yuv420p,scale=1920:816:flags=bicubic:force_original_aspect_ratio=decrease,pad=1920:816:(ow-iw)/2:(oh-ih)/2,setsar=1,format=rgb24",
-            "display-aware, unknown": "format=yuv420p,scale=1920:816:flags=bicubic:force_original_aspect_ratio=decrease,pad=1920:816:(ow-iw)/2:(oh-ih)/2,setsar=1,format=rgb24",
-            "HDR to SDR": "format=yuv420p,scale=1920:816:flags=bicubic:force_original_aspect_ratio=decrease,pad=1920:816:(ow-iw)/2:(oh-ih)/2,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
-            "unmanaged": "format=yuv420p,scale=1920:816:flags=bicubic:force_original_aspect_ratio=decrease,pad=1920:816:(ow-iw)/2:(oh-ih)/2,setsar=1,format=rgb24"
-          },
-          "commands": {
-            "0": [
-              "<ffmpeg>", "-nostdin", "-hide_banner", "-loglevel", "error", "-ss", "0.000000000", "-noautorotate", "-i", "C:\\clips\\letterboxed.mkv",
-              "-map", "0:V:0", "-an", "-sn", "-dn", "-vf",
-              "format=yuv420p,scale=1920:816:flags=bicubic:force_original_aspect_ratio=decrease,pad=1920:816:(ow-iw)/2:(oh-ih)/2,setsar=1,format=rgb24",
-              "-frames:v", "1", "-f", "image2pipe", "-c:v", "png", "-compression_level", "0", "-pred", "none", "pipe:1"
-            ],
-            "1": [
-              "<ffmpeg>", "-nostdin", "-hide_banner", "-loglevel", "error", "-ss", "0.036458333", "-noautorotate", "-i", "C:\\clips\\letterboxed.mkv",
-              "-map", "0:V:0", "-an", "-sn", "-dn", "-vf",
-              "format=yuv420p,scale=1920:816:flags=bicubic:force_original_aspect_ratio=decrease,pad=1920:816:(ow-iw)/2:(oh-ih)/2,setsar=1,format=rgb24",
-              "-frames:v", "1", "-f", "image2pipe", "-c:v", "png", "-compression_level", "0", "-pred", "none", "pipe:1"
-            ],
-            "1000": [
-              "<ffmpeg>", "-nostdin", "-hide_banner", "-loglevel", "error", "-ss", "41.661458333", "-noautorotate", "-i", "C:\\clips\\letterboxed.mkv",
-              "-map", "0:V:0", "-an", "-sn", "-dn", "-vf",
-              "format=yuv420p,scale=1920:816:flags=bicubic:force_original_aspect_ratio=decrease,pad=1920:816:(ow-iw)/2:(oh-ih)/2,setsar=1,format=rgb24",
-              "-frames:v", "1", "-f", "image2pipe", "-c:v", "png", "-compression_level", "0", "-pred", "none", "pipe:1"
-            ]
-          }
-        },
-        {
-          "side": "distorted",
-          "filters": {
-            "display-aware, Windows HDR on at 203 nits": "format=yuv420p,setsar=1,format=rgb24",
-            "display-aware, Windows HDR on at 30 nits": "format=yuv420p,setsar=1,format=rgb24",
-            "display-aware, Windows HDR off": "format=yuv420p,setsar=1,format=rgb24",
-            "display-aware, unknown": "format=yuv420p,setsar=1,format=rgb24",
-            "HDR to SDR": "format=yuv420p,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
-            "unmanaged": "format=yuv420p,setsar=1,format=rgb24"
-          },
-          "commands": {
-            "0": [
-              "<ffmpeg>", "-nostdin", "-hide_banner", "-loglevel", "error", "-ss", "0.000000000", "-noautorotate", "-i", "C:\\clips\\scope.mkv", "-map",
-              "0:V:0", "-an", "-sn", "-dn", "-vf", "format=yuv420p,setsar=1,format=rgb24", "-frames:v", "1", "-f", "image2pipe", "-c:v", "png",
-              "-compression_level", "0", "-pred", "none", "pipe:1"
-            ],
-            "1": [
-              "<ffmpeg>", "-nostdin", "-hide_banner", "-loglevel", "error", "-ss", "0.036458333", "-noautorotate", "-i", "C:\\clips\\scope.mkv", "-map",
-              "0:V:0", "-an", "-sn", "-dn", "-vf", "format=yuv420p,setsar=1,format=rgb24", "-frames:v", "1", "-f", "image2pipe", "-c:v", "png",
-              "-compression_level", "0", "-pred", "none", "pipe:1"
-            ],
-            "1000": [
-              "<ffmpeg>", "-nostdin", "-hide_banner", "-loglevel", "error", "-ss", "41.661458333", "-noautorotate", "-i", "C:\\clips\\scope.mkv", "-map",
-              "0:V:0", "-an", "-sn", "-dn", "-vf", "format=yuv420p,setsar=1,format=rgb24", "-frames:v", "1", "-f", "image2pipe", "-c:v", "png",
-              "-compression_level", "0", "-pred", "none", "pipe:1"
-            ]
-          }
-        }
-      ]
-    },
-    {
-      "name": "black bars still to detect, same shape",
-      "source": {
-        "path": "C:\\clips\\encode.mp4",
-        "width": 1920,
-        "height": 1080,
-        "fps": "0x1.7f9dcb5112287p+4",
-        "sar": "1:1",
-        "pix_fmt": "yuv420p",
-        "color_primaries": "bt709",
-        "color_space": "bt709",
-        "color_transfer": "bt709",
-        "color_range": "tv",
-        "start_offset": "0x0.0p+0"
-      },
-      "distorted": {
-        "path": "C:\\clips\\letterboxed.mkv",
-        "width": 1920,
-        "height": 1080,
-        "fps": "0x1.7f9dcb5112287p+4",
-        "sar": "1:1",
-        "pix_fmt": "yuv420p",
-        "color_primaries": "",
-        "color_space": "",
-        "color_transfer": "bt709",
-        "color_range": "",
-        "start_offset": "0x0.0p+0"
-      },
-      "source_crop": null,
-      "distorted_crop": null,
-      "scale_direction": "source_to_distorted",
-      "scale_algorithm": "bicubic",
-      "resample_width": null,
-      "fps": "0x1.8000000000000p+4",
-      "frame_count": 240,
-      "auto_crop_pending": true,
-      "dimensions": [1920,1080],
-      "sides": [
-        {
-          "side": "source",
-          "filters": {
-            "display-aware, Windows HDR on at 203 nits": "format=yuv420p,setsar=1,format=rgb24",
-            "display-aware, Windows HDR on at 30 nits": "format=yuv420p,setsar=1,format=rgb24",
-            "display-aware, Windows HDR off": "format=yuv420p,setsar=1,format=rgb24",
-            "display-aware, unknown": "format=yuv420p,setsar=1,format=rgb24",
-            "HDR to SDR": "format=yuv420p,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
-            "unmanaged": "format=yuv420p,setsar=1,format=rgb24"
-          },
-          "commands": {
-            "0": [
-              "<ffmpeg>", "-nostdin", "-hide_banner", "-loglevel", "error", "-ss", "0.000000000", "-noautorotate", "-i", "C:\\clips\\encode.mp4", "-map",
-              "0:V:0", "-an", "-sn", "-dn", "-vf", "format=yuv420p,setsar=1,format=rgb24", "-frames:v", "1", "-f", "image2pipe", "-c:v", "png",
-              "-compression_level", "0", "-pred", "none", "pipe:1"
-            ],
-            "1": [
-              "<ffmpeg>", "-nostdin", "-hide_banner", "-loglevel", "error", "-ss", "0.036458333", "-noautorotate", "-i", "C:\\clips\\encode.mp4", "-map",
-              "0:V:0", "-an", "-sn", "-dn", "-vf", "format=yuv420p,setsar=1,format=rgb24", "-frames:v", "1", "-f", "image2pipe", "-c:v", "png",
-              "-compression_level", "0", "-pred", "none", "pipe:1"
-            ],
-            "1000": [
-              "<ffmpeg>", "-nostdin", "-hide_banner", "-loglevel", "error", "-ss", "41.661458333", "-noautorotate", "-i", "C:\\clips\\encode.mp4",
-              "-map", "0:V:0", "-an", "-sn", "-dn", "-vf", "format=yuv420p,setsar=1,format=rgb24", "-frames:v", "1", "-f", "image2pipe", "-c:v", "png",
-              "-compression_level", "0", "-pred", "none", "pipe:1"
-            ]
-          }
-        },
-        {
-          "side": "distorted",
-          "filters": {
-            "display-aware, Windows HDR on at 203 nits": "format=yuv420p,setsar=1,format=rgb24",
-            "display-aware, Windows HDR on at 30 nits": "format=yuv420p,setsar=1,format=rgb24",
-            "display-aware, Windows HDR off": "format=yuv420p,setsar=1,format=rgb24",
-            "display-aware, unknown": "format=yuv420p,setsar=1,format=rgb24",
-            "HDR to SDR": "format=yuv420p,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
-            "unmanaged": "format=yuv420p,setsar=1,format=rgb24"
-          },
-          "commands": {
-            "0": [
-              "<ffmpeg>", "-nostdin", "-hide_banner", "-loglevel", "error", "-ss", "0.000000000", "-noautorotate", "-i", "C:\\clips\\letterboxed.mkv",
-              "-map", "0:V:0", "-an", "-sn", "-dn", "-vf", "format=yuv420p,setsar=1,format=rgb24", "-frames:v", "1", "-f", "image2pipe", "-c:v", "png",
-              "-compression_level", "0", "-pred", "none", "pipe:1"
-            ],
-            "1": [
-              "<ffmpeg>", "-nostdin", "-hide_banner", "-loglevel", "error", "-ss", "0.036458333", "-noautorotate", "-i", "C:\\clips\\letterboxed.mkv",
-              "-map", "0:V:0", "-an", "-sn", "-dn", "-vf", "format=yuv420p,setsar=1,format=rgb24", "-frames:v", "1", "-f", "image2pipe", "-c:v", "png",
-              "-compression_level", "0", "-pred", "none", "pipe:1"
-            ],
-            "1000": [
-              "<ffmpeg>", "-nostdin", "-hide_banner", "-loglevel", "error", "-ss", "41.661458333", "-noautorotate", "-i", "C:\\clips\\letterboxed.mkv",
-              "-map", "0:V:0", "-an", "-sn", "-dn", "-vf", "format=yuv420p,setsar=1,format=rgb24", "-frames:v", "1", "-f", "image2pipe", "-c:v", "png",
-              "-compression_level", "0", "-pred", "none", "pipe:1"
-            ]
-          }
-        }
-      ]
-    },
-    {
-      "name": "black bars still to detect, nearly the same shape",
-      "source": {
-        "path": "C:\\clips\\letterboxed.mkv",
-        "width": 1920,
-        "height": 1080,
-        "fps": "0x1.7f9dcb5112287p+4",
-        "sar": "1:1",
-        "pix_fmt": "yuv420p",
-        "color_primaries": "",
-        "color_space": "",
-        "color_transfer": "bt709",
-        "color_range": "",
-        "start_offset": "0x0.0p+0"
-      },
-      "distorted": {
-        "path": "C:\\clips\\flat.mkv",
-        "width": 1920,
-        "height": 1038,
-        "fps": "0x1.7f9dcb5112287p+4",
-        "sar": "1:1",
-        "pix_fmt": "yuv420p",
-        "color_primaries": "",
-        "color_space": "",
-        "color_transfer": "bt709",
-        "color_range": "",
-        "start_offset": "0x0.0p+0"
-      },
-      "source_crop": null,
-      "distorted_crop": null,
-      "scale_direction": "source_to_distorted",
-      "scale_algorithm": "bicubic",
-      "resample_width": null,
-      "fps": "0x1.8000000000000p+4",
-      "frame_count": 240,
-      "auto_crop_pending": true,
-      "dimensions": [1920,1038],
-      "sides": [
-        {
-          "side": "source",
-          "filters": {
-            "display-aware, Windows HDR on at 203 nits": "format=yuv420p,scale=1920:1038:flags=bicubic:force_original_aspect_ratio=decrease,pad=1920:1038:(ow-iw)/2:(oh-ih)/2,setsar=1,format=rgb24",
-            "display-aware, Windows HDR on at 30 nits": "format=yuv420p,scale=1920:1038:flags=bicubic:force_original_aspect_ratio=decrease,pad=1920:1038:(ow-iw)/2:(oh-ih)/2,setsar=1,format=rgb24",
-            "display-aware, Windows HDR off": "format=yuv420p,scale=1920:1038:flags=bicubic:force_original_aspect_ratio=decrease,pad=1920:1038:(ow-iw)/2:(oh-ih)/2,setsar=1,format=rgb24",
-            "display-aware, unknown": "format=yuv420p,scale=1920:1038:flags=bicubic:force_original_aspect_ratio=decrease,pad=1920:1038:(ow-iw)/2:(oh-ih)/2,setsar=1,format=rgb24",
-            "HDR to SDR": "format=yuv420p,scale=1920:1038:flags=bicubic:force_original_aspect_ratio=decrease,pad=1920:1038:(ow-iw)/2:(oh-ih)/2,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
-            "unmanaged": "format=yuv420p,scale=1920:1038:flags=bicubic:force_original_aspect_ratio=decrease,pad=1920:1038:(ow-iw)/2:(oh-ih)/2,setsar=1,format=rgb24"
-          },
-          "commands": {
-            "0": [
-              "<ffmpeg>", "-nostdin", "-hide_banner", "-loglevel", "error", "-ss", "0.000000000", "-noautorotate", "-i", "C:\\clips\\letterboxed.mkv",
-              "-map", "0:V:0", "-an", "-sn", "-dn", "-vf",
-              "format=yuv420p,scale=1920:1038:flags=bicubic:force_original_aspect_ratio=decrease,pad=1920:1038:(ow-iw)/2:(oh-ih)/2,setsar=1,format=rgb24",
-              "-frames:v", "1", "-f", "image2pipe", "-c:v", "png", "-compression_level", "0", "-pred", "none", "pipe:1"
-            ],
-            "1": [
-              "<ffmpeg>", "-nostdin", "-hide_banner", "-loglevel", "error", "-ss", "0.036458333", "-noautorotate", "-i", "C:\\clips\\letterboxed.mkv",
-              "-map", "0:V:0", "-an", "-sn", "-dn", "-vf",
-              "format=yuv420p,scale=1920:1038:flags=bicubic:force_original_aspect_ratio=decrease,pad=1920:1038:(ow-iw)/2:(oh-ih)/2,setsar=1,format=rgb24",
-              "-frames:v", "1", "-f", "image2pipe", "-c:v", "png", "-compression_level", "0", "-pred", "none", "pipe:1"
-            ],
-            "1000": [
-              "<ffmpeg>", "-nostdin", "-hide_banner", "-loglevel", "error", "-ss", "41.661458333", "-noautorotate", "-i", "C:\\clips\\letterboxed.mkv",
-              "-map", "0:V:0", "-an", "-sn", "-dn", "-vf",
-              "format=yuv420p,scale=1920:1038:flags=bicubic:force_original_aspect_ratio=decrease,pad=1920:1038:(ow-iw)/2:(oh-ih)/2,setsar=1,format=rgb24",
-              "-frames:v", "1", "-f", "image2pipe", "-c:v", "png", "-compression_level", "0", "-pred", "none", "pipe:1"
-            ]
-          }
-        },
-        {
-          "side": "distorted",
-          "filters": {
-            "display-aware, Windows HDR on at 203 nits": "format=yuv420p,setsar=1,format=rgb24",
-            "display-aware, Windows HDR on at 30 nits": "format=yuv420p,setsar=1,format=rgb24",
-            "display-aware, Windows HDR off": "format=yuv420p,setsar=1,format=rgb24",
-            "display-aware, unknown": "format=yuv420p,setsar=1,format=rgb24",
-            "HDR to SDR": "format=yuv420p,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
-            "unmanaged": "format=yuv420p,setsar=1,format=rgb24"
-          },
-          "commands": {
-            "0": [
-              "<ffmpeg>", "-nostdin", "-hide_banner", "-loglevel", "error", "-ss", "0.000000000", "-noautorotate", "-i", "C:\\clips\\flat.mkv", "-map",
-              "0:V:0", "-an", "-sn", "-dn", "-vf", "format=yuv420p,setsar=1,format=rgb24", "-frames:v", "1", "-f", "image2pipe", "-c:v", "png",
-              "-compression_level", "0", "-pred", "none", "pipe:1"
-            ],
-            "1": [
-              "<ffmpeg>", "-nostdin", "-hide_banner", "-loglevel", "error", "-ss", "0.036458333", "-noautorotate", "-i", "C:\\clips\\flat.mkv", "-map",
-              "0:V:0", "-an", "-sn", "-dn", "-vf", "format=yuv420p,setsar=1,format=rgb24", "-frames:v", "1", "-f", "image2pipe", "-c:v", "png",
-              "-compression_level", "0", "-pred", "none", "pipe:1"
-            ],
-            "1000": [
-              "<ffmpeg>", "-nostdin", "-hide_banner", "-loglevel", "error", "-ss", "41.661458333", "-noautorotate", "-i", "C:\\clips\\flat.mkv", "-map",
-              "0:V:0", "-an", "-sn", "-dn", "-vf", "format=yuv420p,setsar=1,format=rgb24", "-frames:v", "1", "-f", "image2pipe", "-c:v", "png",
-              "-compression_level", "0", "-pred", "none", "pipe:1"
-            ]
-          }
-        }
-      ]
-    }
+  "command": [
+    "<ffmpeg>", "-nostdin", "-hide_banner", "-loglevel", "error", "-ss", "<seconds>", "-noautorotate", "-i", "<input>",
+    "-map", "0:V:0", "-an", "-sn", "-dn", "-vf", "<filter>",
+    "-frames:v", "1", "-f", "image2pipe", "-c:v", "png", "-compression_level", "0", "-pred", "none", "pipe:1"
   ],
+  "filters": {
+    "1080p pq 203": "format=yuv420p10le,scale=1920:1080:flags=bicubic,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=203,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
+    "1080p pq 100": "format=yuv420p10le,scale=1920:1080:flags=bicubic,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
+    "1080p": "format=yuv420p10le,scale=1920:1080:flags=bicubic,setsar=1,format=rgb24",
+    "10bit": "format=yuv420p10le,setsar=1,format=rgb24",
+    "10bit pq 100": "format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
+    "10bit pq 203": "format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=203,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
+    "lanczos": "format=yuv420p10le,scale=3840:2160:flags=lanczos,setsar=1,format=rgb24",
+    "lanczos pq 100": "format=yuv420p10le,scale=3840:2160:flags=lanczos,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
+    "crop and scale pq 203": "crop=3840:1600:0:280,format=yuv420p10le,scale=3838:1600:flags=bicubic,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=203,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
+    "crop and scale pq 100": "crop=3840:1600:0:280,format=yuv420p10le,scale=3838:1600:flags=bicubic,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
+    "crop and scale": "crop=3840:1600:0:280,format=yuv420p10le,scale=3838:1600:flags=bicubic,setsar=1,format=rgb24",
+    "offset crop pq 203": "crop=3838:1600:2:280,format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin= SMPTE2084 :min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=203,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
+    "offset crop pq 100": "crop=3838:1600:2:280,format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin= SMPTE2084 :min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
+    "offset crop": "crop=3838:1600:2:280,format=yuv420p10le,setsar=1,format=rgb24",
+    "hlg 203": "format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin=arib-std-b67:min=bt2020nc:rin=pc:p=bt2020:m=bt2020nc:t=linear:npl=203,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
+    "hlg 100": "format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin=arib-std-b67:min=bt2020nc:rin=pc:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
+    "crop pq 203": "crop=3840:1600:0:280,format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=203,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
+    "crop pq 100": "crop=3840:1600:0:280,format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
+    "crop": "crop=3840:1600:0:280,format=yuv420p10le,setsar=1,format=rgb24",
+    "resample pq 203": "format=yuv420p10le,scale=1280:720:flags=bicubic,scale=3840:1600:flags=bicubic,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=203,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
+    "resample pq 100": "format=yuv420p10le,scale=1280:720:flags=bicubic,scale=3840:1600:flags=bicubic,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
+    "resample": "format=yuv420p10le,scale=1280:720:flags=bicubic,scale=3840:1600:flags=bicubic,setsar=1,format=rgb24",
+    "anamorphic": "format=yuv420p10le,scale=1440:1080:flags=bicubic,setsar=1,format=rgb24",
+    "anamorphic pq 100": "format=yuv420p10le,scale=1440:1080:flags=bicubic,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
+    "pad 816": "format=yuv420p,scale=1920:816:flags=bicubic:force_original_aspect_ratio=decrease,pad=1920:816:(ow-iw)/2:(oh-ih)/2,setsar=1,format=rgb24",
+    "pad 816 pq 100": "format=yuv420p,scale=1920:816:flags=bicubic:force_original_aspect_ratio=decrease,pad=1920:816:(ow-iw)/2:(oh-ih)/2,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
+    "8bit": "format=yuv420p,setsar=1,format=rgb24",
+    "8bit pq 100": "format=yuv420p,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
+    "pad 1038": "format=yuv420p,scale=1920:1038:flags=bicubic:force_original_aspect_ratio=decrease,pad=1920:1038:(ow-iw)/2:(oh-ih)/2,setsar=1,format=rgb24",
+    "pad 1038 pq 100": "format=yuv420p,scale=1920:1038:flags=bicubic:force_original_aspect_ratio=decrease,pad=1920:1038:(ow-iw)/2:(oh-ih)/2,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24"
+  },
+  "comparisons": {
+    "$columns": [
+      "name", "source", "distorted", "source_crop", "distorted_crop", "scale_direction", "scale_algorithm",
+      "resample_width", "fps", "frame_count", "auto_crop_pending", "dimensions", "sides"
+    ],
+    "lookup": {
+      "source": {
+        "source hdr.mkv": {
+          "path": "C:\\clips\\source hdr.mkv", "width": 3840, "height": 2160, "fps": "0x1.7f9dcb5112287p+4",
+          "sar": "1:1", "pix_fmt": "yuv420p10le", "color_primaries": "bt2020", "color_space": "bt2020nc",
+          "color_transfer": "smpte2084", "color_range": "tv", "start_offset": "0x1.0624dd2f1a9fcp-5"
+        },
+        "hlg.mkv": {
+          "path": "C:\\clips\\hlg.mkv", "width": 1920, "height": 1080, "fps": "0x1.7f9dcb5112287p+4",
+          "sar": "1:1", "pix_fmt": "yuv420p10le", "color_primaries": "bt2020", "color_space": "bt2020nc",
+          "color_transfer": "arib-std-b67", "color_range": "pc", "start_offset": "0x0.0p+0"
+        },
+        "untagged.mkv": {
+          "path": "C:\\clips\\untagged.mkv", "width": 2560, "height": 1440, "fps": "0x1.7f9dcb5112287p+4",
+          "sar": "1:1", "pix_fmt": "yuv420p10le", "color_primaries": "", "color_space": "",
+          "color_transfer": "", "color_range": "", "start_offset": "0x0.0p+0"
+        },
+        "letterboxed.mkv": {
+          "path": "C:\\clips\\letterboxed.mkv", "width": 1920, "height": 1080, "fps": "0x1.7f9dcb5112287p+4",
+          "sar": "1:1", "pix_fmt": "yuv420p", "color_primaries": "", "color_space": "",
+          "color_transfer": "bt709", "color_range": "", "start_offset": "0x0.0p+0"
+        },
+        "encode.mp4": {
+          "path": "C:\\clips\\encode.mp4", "width": 1920, "height": 1080, "fps": "0x1.7f9dcb5112287p+4",
+          "sar": "1:1", "pix_fmt": "yuv420p", "color_primaries": "bt709", "color_space": "bt709",
+          "color_transfer": "bt709", "color_range": "tv", "start_offset": "0x0.0p+0"
+        }
+      },
+      "distorted": {
+        "encode.mp4": {
+          "path": "C:\\clips\\encode.mp4", "width": 1920, "height": 1080, "fps": "0x1.7f9dcb5112287p+4",
+          "sar": "1:1", "pix_fmt": "yuv420p", "color_primaries": "bt709", "color_space": "bt709",
+          "color_transfer": "bt709", "color_range": "tv", "start_offset": "0x0.0p+0"
+        },
+        "lost.mkv": {
+          "path": "C:\\clips\\lost.mkv", "width": 3840, "height": 2160, "fps": "0x1.7f9dcb5112287p+4",
+          "sar": "1:1", "pix_fmt": "yuv420p10le", "color_primaries": "unknown", "color_space": "",
+          "color_transfer": " SMPTE2084 ", "color_range": "unspecified", "start_offset": "0x0.0p+0"
+        },
+        "hlg.mkv": {
+          "path": "C:\\clips\\hlg.mkv", "width": 1920, "height": 1080, "fps": "0x1.7f9dcb5112287p+4",
+          "sar": "1:1", "pix_fmt": "yuv420p10le", "color_primaries": "bt2020", "color_space": "bt2020nc",
+          "color_transfer": "arib-std-b67", "color_range": "pc", "start_offset": "0x0.0p+0"
+        },
+        "source hdr.mkv": {
+          "path": "C:\\clips\\source hdr.mkv", "width": 3840, "height": 2160, "fps": "0x1.7f9dcb5112287p+4",
+          "sar": "1:1", "pix_fmt": "yuv420p10le", "color_primaries": "bt2020", "color_space": "bt2020nc",
+          "color_transfer": "smpte2084", "color_range": "tv", "start_offset": "0x1.0624dd2f1a9fcp-5"
+        },
+        "anamorphic.mkv": {
+          "path": "C:\\clips\\anamorphic.mkv", "width": 1440, "height": 1080, "fps": "0x1.7f9dcb5112287p+4",
+          "sar": "4:3", "pix_fmt": "yuv420p", "color_primaries": "", "color_space": "",
+          "color_transfer": "bt709", "color_range": "", "start_offset": "0x0.0p+0"
+        },
+        "scope.mkv": {
+          "path": "C:\\clips\\scope.mkv", "width": 1920, "height": 816, "fps": "0x1.7f9dcb5112287p+4",
+          "sar": "1:1", "pix_fmt": "yuv420p", "color_primaries": "", "color_space": "",
+          "color_transfer": "bt709", "color_range": "", "start_offset": "0x0.0p+0"
+        },
+        "letterboxed.mkv": {
+          "path": "C:\\clips\\letterboxed.mkv", "width": 1920, "height": 1080, "fps": "0x1.7f9dcb5112287p+4",
+          "sar": "1:1", "pix_fmt": "yuv420p", "color_primaries": "", "color_space": "",
+          "color_transfer": "bt709", "color_range": "", "start_offset": "0x0.0p+0"
+        },
+        "flat.mkv": {
+          "path": "C:\\clips\\flat.mkv", "width": 1920, "height": 1038, "fps": "0x1.7f9dcb5112287p+4",
+          "sar": "1:1", "pix_fmt": "yuv420p", "color_primaries": "", "color_space": "",
+          "color_transfer": "bt709", "color_range": "", "start_offset": "0x0.0p+0"
+        }
+      }
+    },
+    "rows": [
+      [
+        "hdr source, sdr encode", "source hdr.mkv", "encode.mp4", null, null,
+        "source_to_distorted", "bicubic", null, "0x1.7f9dcb5112287p+4", 1438, false, [1920, 1080],
+        [
+          {
+            "side": "source",
+            "input": "C:\\clips\\source hdr.mkv",
+            "graph": "1080p pq 100",
+            "seconds": {"0": "0.026786458", "1": "0.068494792", "1000": "41.735119792"},
+            "filters": {
+              "display-aware, Windows HDR on at 203 nits": "1080p pq 203",
+              "display-aware, Windows HDR on at 30 nits": "1080p pq 100",
+              "display-aware, Windows HDR off": "1080p pq 100",
+              "display-aware, unknown": "1080p pq 100",
+              "HDR to SDR": "1080p pq 100",
+              "unmanaged": "1080p"
+            }
+          },
+          {
+            "side": "distorted",
+            "input": "C:\\clips\\encode.mp4",
+            "graph": "10bit",
+            "seconds": {"0": "0.000000000", "1": "0.036494792", "1000": "41.703119792"},
+            "filters": {
+              "display-aware, Windows HDR on at 203 nits": "10bit",
+              "display-aware, Windows HDR on at 30 nits": "10bit",
+              "display-aware, Windows HDR off": "10bit",
+              "display-aware, unknown": "10bit",
+              "HDR to SDR": "10bit pq 100",
+              "unmanaged": "10bit"
+            }
+          }
+        ]
+      ],
+      [
+        "test scaled to the source", "source hdr.mkv", "encode.mp4", null, null,
+        "distorted_to_source", "lanczos", null, "0x1.7f9dcb5112287p+4", 1438, false, [3840, 2160],
+        [
+          {
+            "side": "source",
+            "input": "C:\\clips\\source hdr.mkv",
+            "graph": "10bit pq 100",
+            "seconds": {"0": "0.026786458", "1": "0.068494792", "1000": "41.735119792"},
+            "filters": {
+              "display-aware, Windows HDR on at 203 nits": "10bit pq 203",
+              "display-aware, Windows HDR on at 30 nits": "10bit pq 100",
+              "display-aware, Windows HDR off": "10bit pq 100",
+              "display-aware, unknown": "10bit pq 100",
+              "HDR to SDR": "10bit pq 100",
+              "unmanaged": "10bit"
+            }
+          },
+          {
+            "side": "distorted",
+            "input": "C:\\clips\\encode.mp4",
+            "graph": "lanczos",
+            "seconds": {"0": "0.000000000", "1": "0.036494792", "1000": "41.703119792"},
+            "filters": {
+              "display-aware, Windows HDR on at 203 nits": "lanczos",
+              "display-aware, Windows HDR on at 30 nits": "lanczos",
+              "display-aware, Windows HDR off": "lanczos",
+              "display-aware, unknown": "lanczos",
+              "HDR to SDR": "lanczos pq 100",
+              "unmanaged": "lanczos"
+            }
+          }
+        ]
+      ],
+      [
+        "cropped both", "source hdr.mkv", "lost.mkv", [3840, 1600, 0, 280], [3838, 1600, 2, 280],
+        "source_to_distorted", "bicubic", null, "0x1.7f9dcb5112287p+4", 1438, false, [3838, 1600],
+        [
+          {
+            "side": "source",
+            "input": "C:\\clips\\source hdr.mkv",
+            "graph": "crop and scale pq 100",
+            "seconds": {"0": "0.026786458", "1": "0.068494792", "1000": "41.735119792"},
+            "filters": {
+              "display-aware, Windows HDR on at 203 nits": "crop and scale pq 203",
+              "display-aware, Windows HDR on at 30 nits": "crop and scale pq 100",
+              "display-aware, Windows HDR off": "crop and scale pq 100",
+              "display-aware, unknown": "crop and scale pq 100",
+              "HDR to SDR": "crop and scale pq 100",
+              "unmanaged": "crop and scale"
+            }
+          },
+          {
+            "side": "distorted",
+            "input": "C:\\clips\\lost.mkv",
+            "graph": "offset crop pq 100",
+            "seconds": {"0": "0.000000000", "1": "0.036494792", "1000": "41.703119792"},
+            "filters": {
+              "display-aware, Windows HDR on at 203 nits": "offset crop pq 203",
+              "display-aware, Windows HDR on at 30 nits": "offset crop pq 100",
+              "display-aware, Windows HDR off": "offset crop pq 100",
+              "display-aware, unknown": "offset crop pq 100",
+              "HDR to SDR": "offset crop pq 100",
+              "unmanaged": "offset crop"
+            }
+          }
+        ]
+      ],
+      [
+        "a crop that keeps everything", "hlg.mkv", "hlg.mkv", [1920, 1080, 0, 0], null,
+        "source_to_distorted", "bicubic", null, "0x1.9000000000000p+4", 100, false, [1920, 1080],
+        [
+          {
+            "side": "source",
+            "input": "C:\\clips\\hlg.mkv",
+            "graph": "hlg 100",
+            "seconds": {"0": "0.000000000", "1": "0.035000000", "1000": "39.995000000"},
+            "filters": {
+              "display-aware, Windows HDR on at 203 nits": "hlg 203",
+              "display-aware, Windows HDR on at 30 nits": "hlg 100",
+              "display-aware, Windows HDR off": "hlg 100",
+              "display-aware, unknown": "hlg 100",
+              "HDR to SDR": "hlg 100",
+              "unmanaged": "10bit"
+            }
+          },
+          {
+            "side": "distorted",
+            "input": "C:\\clips\\hlg.mkv",
+            "graph": "hlg 100",
+            "seconds": {"0": "0.000000000", "1": "0.035000000", "1000": "39.995000000"},
+            "filters": {
+              "display-aware, Windows HDR on at 203 nits": "hlg 203",
+              "display-aware, Windows HDR on at 30 nits": "hlg 100",
+              "display-aware, Windows HDR off": "hlg 100",
+              "display-aware, unknown": "hlg 100",
+              "HDR to SDR": "hlg 100",
+              "unmanaged": "10bit"
+            }
+          }
+        ]
+      ],
+      [
+        "resolution test", "source hdr.mkv", "source hdr.mkv", [3840, 1600, 0, 280], null,
+        "source_to_distorted", "bicubic", 1280, "0x1.7f9dcb5112287p+4", 1438, false, [3840, 1600],
+        [
+          {
+            "side": "source",
+            "input": "C:\\clips\\source hdr.mkv",
+            "graph": "crop pq 100",
+            "seconds": {"0": "0.026786458", "1": "0.068494792", "1000": "41.735119792"},
+            "filters": {
+              "display-aware, Windows HDR on at 203 nits": "crop pq 203",
+              "display-aware, Windows HDR on at 30 nits": "crop pq 100",
+              "display-aware, Windows HDR off": "crop pq 100",
+              "display-aware, unknown": "crop pq 100",
+              "HDR to SDR": "crop pq 100",
+              "unmanaged": "crop"
+            }
+          },
+          {
+            "side": "distorted",
+            "input": "C:\\clips\\source hdr.mkv",
+            "graph": "resample pq 100",
+            "seconds": {"0": "0.026786458", "1": "0.068494792", "1000": "41.735119792"},
+            "filters": {
+              "display-aware, Windows HDR on at 203 nits": "resample pq 203",
+              "display-aware, Windows HDR on at 30 nits": "resample pq 100",
+              "display-aware, Windows HDR off": "resample pq 100",
+              "display-aware, unknown": "resample pq 100",
+              "HDR to SDR": "resample pq 100",
+              "unmanaged": "resample"
+            }
+          }
+        ]
+      ],
+      [
+        "untagged and anamorphic", "untagged.mkv", "anamorphic.mkv", null, null,
+        "source_to_distorted", "bicubic", null, "0x1.e000000000000p+5", 600, false, [1440, 1080],
+        [
+          {
+            "side": "source",
+            "input": "C:\\clips\\untagged.mkv",
+            "graph": "anamorphic",
+            "seconds": {"0": "0.000000000", "1": "0.014583333", "1000": "16.664583333"},
+            "filters": {
+              "display-aware, Windows HDR on at 203 nits": "anamorphic",
+              "display-aware, Windows HDR on at 30 nits": "anamorphic",
+              "display-aware, Windows HDR off": "anamorphic",
+              "display-aware, unknown": "anamorphic",
+              "HDR to SDR": "anamorphic pq 100",
+              "unmanaged": "anamorphic"
+            }
+          },
+          {
+            "side": "distorted",
+            "input": "C:\\clips\\anamorphic.mkv",
+            "graph": "10bit",
+            "seconds": {"0": "0.000000000", "1": "0.014583333", "1000": "16.664583333"},
+            "filters": {
+              "display-aware, Windows HDR on at 203 nits": "10bit",
+              "display-aware, Windows HDR on at 30 nits": "10bit",
+              "display-aware, Windows HDR off": "10bit",
+              "display-aware, unknown": "10bit",
+              "HDR to SDR": "10bit pq 100",
+              "unmanaged": "10bit"
+            }
+          }
+        ]
+      ],
+      [
+        "black bars still to detect", "letterboxed.mkv", "scope.mkv", null, null,
+        "source_to_distorted", "bicubic", null, "0x1.8000000000000p+4", 240, true, [1920, 816],
+        [
+          {
+            "side": "source",
+            "input": "C:\\clips\\letterboxed.mkv",
+            "graph": "pad 816",
+            "seconds": {"0": "0.000000000", "1": "0.036458333", "1000": "41.661458333"},
+            "filters": {
+              "display-aware, Windows HDR on at 203 nits": "pad 816",
+              "display-aware, Windows HDR on at 30 nits": "pad 816",
+              "display-aware, Windows HDR off": "pad 816",
+              "display-aware, unknown": "pad 816",
+              "HDR to SDR": "pad 816 pq 100",
+              "unmanaged": "pad 816"
+            }
+          },
+          {
+            "side": "distorted",
+            "input": "C:\\clips\\scope.mkv",
+            "graph": "8bit",
+            "seconds": {"0": "0.000000000", "1": "0.036458333", "1000": "41.661458333"},
+            "filters": {
+              "display-aware, Windows HDR on at 203 nits": "8bit",
+              "display-aware, Windows HDR on at 30 nits": "8bit",
+              "display-aware, Windows HDR off": "8bit",
+              "display-aware, unknown": "8bit",
+              "HDR to SDR": "8bit pq 100",
+              "unmanaged": "8bit"
+            }
+          }
+        ]
+      ],
+      [
+        "black bars still to detect, same shape", "encode.mp4", "letterboxed.mkv", null, null,
+        "source_to_distorted", "bicubic", null, "0x1.8000000000000p+4", 240, true, [1920, 1080],
+        [
+          {
+            "side": "source",
+            "input": "C:\\clips\\encode.mp4",
+            "graph": "8bit",
+            "seconds": {"0": "0.000000000", "1": "0.036458333", "1000": "41.661458333"},
+            "filters": {
+              "display-aware, Windows HDR on at 203 nits": "8bit",
+              "display-aware, Windows HDR on at 30 nits": "8bit",
+              "display-aware, Windows HDR off": "8bit",
+              "display-aware, unknown": "8bit",
+              "HDR to SDR": "8bit pq 100",
+              "unmanaged": "8bit"
+            }
+          },
+          {
+            "side": "distorted",
+            "input": "C:\\clips\\letterboxed.mkv",
+            "graph": "8bit",
+            "seconds": {"0": "0.000000000", "1": "0.036458333", "1000": "41.661458333"},
+            "filters": {
+              "display-aware, Windows HDR on at 203 nits": "8bit",
+              "display-aware, Windows HDR on at 30 nits": "8bit",
+              "display-aware, Windows HDR off": "8bit",
+              "display-aware, unknown": "8bit",
+              "HDR to SDR": "8bit pq 100",
+              "unmanaged": "8bit"
+            }
+          }
+        ]
+      ],
+      [
+        "black bars still to detect, nearly the same shape", "letterboxed.mkv", "flat.mkv", null, null,
+        "source_to_distorted", "bicubic", null, "0x1.8000000000000p+4", 240, true, [1920, 1038],
+        [
+          {
+            "side": "source",
+            "input": "C:\\clips\\letterboxed.mkv",
+            "graph": "pad 1038",
+            "seconds": {"0": "0.000000000", "1": "0.036458333", "1000": "41.661458333"},
+            "filters": {
+              "display-aware, Windows HDR on at 203 nits": "pad 1038",
+              "display-aware, Windows HDR on at 30 nits": "pad 1038",
+              "display-aware, Windows HDR off": "pad 1038",
+              "display-aware, unknown": "pad 1038",
+              "HDR to SDR": "pad 1038 pq 100",
+              "unmanaged": "pad 1038"
+            }
+          },
+          {
+            "side": "distorted",
+            "input": "C:\\clips\\flat.mkv",
+            "graph": "8bit",
+            "seconds": {"0": "0.000000000", "1": "0.036458333", "1000": "41.661458333"},
+            "filters": {
+              "display-aware, Windows HDR on at 203 nits": "8bit",
+              "display-aware, Windows HDR on at 30 nits": "8bit",
+              "display-aware, Windows HDR off": "8bit",
+              "display-aware, unknown": "8bit",
+              "HDR to SDR": "8bit pq 100",
+              "unmanaged": "8bit"
+            }
+          }
+        ]
+      ]
+    ]
+  },
   "colours": {
     "$columns": ["name","mode","hdr","white","target_nits"],
     "lookup": {},

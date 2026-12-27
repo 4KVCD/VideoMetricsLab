@@ -24,7 +24,7 @@ TEST(FrameExtract, PreparesFramesAsThePythonAppDoes) {
     const Json reference = test::load_reference("frame_extract.json");
     std::map<std::string, PreviewColorSettings> colours;
     const Json& colour_cases = reference.at("colours");
-    ASSERT_FALSE(colour_cases.empty());
+    ASSERT_EQ(colour_cases.size(), 6u);
     for (const Json& item : colour_cases) {
         const PreviewColorSettings settings = test::preview_colours(item);
         EXPECT_EQ(preview_color_mode_value(settings.mode), item.at("mode").get<std::string>());
@@ -32,23 +32,41 @@ TEST(FrameExtract, PreparesFramesAsThePythonAppDoes) {
         colours[item.at("name")] = settings;
     }
 
+    ASSERT_EQ(colours.size(), 6u);
+    const auto filter = [&](const Json& key) {
+        return reference.at("filters").at(key.get<std::string>()).get<std::string>();
+    };
     const Json& comparisons = reference.at("comparisons");
-    ASSERT_FALSE(comparisons.empty());
+    ASSERT_EQ(comparisons.size(), 9u);
     for (const Json& item : comparisons) {
         SCOPED_TRACE(item.at("name").get<std::string>());
         const auto comparison = test::preview_comparison(item, test::Preview::extraction);
         EXPECT_EQ(comparison_dimensions(comparison), (Size{item.at("dimensions")[0], item.at("dimensions")[1]}));
-        for (const Json& side_case : item.at("sides")) {
-            const FrameSide side = side_case.at("side") == "source" ? FrameSide::source : FrameSide::distorted;
-            SCOPED_TRACE(side_case.at("side").get<std::string>());
-            for (const auto& [name, filter] : side_case.at("filters").items()) {
-                EXPECT_EQ(frame_filter(comparison, side, colours.at(name)), filter.get<std::string>()) << name;
+        const auto& sides = item.at("sides");
+        ASSERT_EQ(sides.size(), 2u);
+        for (const auto side : {FrameSide::source, FrameSide::distorted}) {
+            const bool source = side == FrameSide::source;
+            const auto& row = sides.at(source ? 0 : 1);
+            SCOPED_TRACE(source ? "source" : "distorted");
+            EXPECT_EQ(row.at("side"), source ? "source" : "distorted");
+            EXPECT_EQ(row.at("filters").size(), colours.size());
+            for (const auto& [name, settings] : colours) {
+                EXPECT_EQ(frame_filter(comparison, side, settings), filter(row.at("filters").at(name))) << name;
             }
-            for (const auto& [frame, expected] : side_case.at("commands").items()) {
+
+            // The historical commands differ only in input, filter and seek time.
+            auto expected = reference.at("command").get<Command>();
+            argument(expected, "-vf") = filter(row.at("graph"));
+            argument(expected, "-i") = row.at("input").get<std::string>();
+            const auto path = platform::path_from_text(argument(expected, "-i"));
+            EXPECT_EQ(frame_input_path(comparison, side), path);
+            expected = test::preview_command(expected, path);
+            EXPECT_EQ(row.at("seconds").size(), 3u);
+            for (const int frame : {0, 1, 1000}) {
+                argument(expected, "-ss") = row.at("seconds").at(std::to_string(frame)).get<std::string>();
                 const auto command =
-                    build_frame_command("<ffmpeg>", comparison, side, std::stoll(frame), colours.at("display-aware, unknown"));
-                EXPECT_EQ(command, test::preview_command(expected, frame_input_path(comparison, side)))
-                    << "frame " << frame;
+                    build_frame_command("<ffmpeg>", comparison, side, frame, colours.at("display-aware, unknown"));
+                EXPECT_EQ(command, expected) << "frame " << frame;
             }
         }
     }

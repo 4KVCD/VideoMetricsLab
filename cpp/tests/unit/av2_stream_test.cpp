@@ -11,6 +11,7 @@
 
 #include "display_order.h"
 #include "packet_reader.h"
+#include "reference.h"
 #include "splot_api.h"
 #include "test_scopes.h"
 #include "vml/av2_probe.h"
@@ -467,10 +468,6 @@ TEST(Av2Stream, AnAppWithoutSplotSaysSo) {
     std::filesystem::create_directories(folder / "resources");
     write(folder / "a.ivf", ivf({key_unit, inter_unit}));
     const test::ScopedVariable resources("VML_RESOURCES", platform::path_text(folder / "resources"));
-    try {
-        av2_probe_task({{"path", platform::path_text(folder / "a.ivf")}});
-        FAIL() << "probed without splot";
-    } catch (const std::runtime_error& error) {
-        EXPECT_STREQ(error.what(), "splot is not bundled");
-    }
+    const auto path = platform::path_text(folder / "a.ivf");
+    EXPECT_EQ(test::rejection<std::runtime_error>([&] { av2_probe_task({{"path", path}}); }), "splot is not bundled");
 }

@@ -17,6 +17,7 @@
 #include <system_error>
 #include <vector>
 
+#include "reference.h"
 #include "test_scopes.h"
 #include "vml/platform/system.h"
 #include "vml/python_text.h"
@@ -209,12 +210,8 @@ TEST(TempFiles, AFileIsReplacedByARenameOnlyWhereThatKeepsWhatItIs) {
     std::error_code why;
     std::filesystem::create_directories(taken / "folder", why);
     ASSERT_TRUE(why);
-    try {
-        write_file_whole(taken / "folder" / "a.json", std::string_view("{}\n"));
-        FAIL() << "written where no folder can be";
-    } catch (const std::runtime_error& error) {
-        EXPECT_EQ(std::string(error.what()), python_os_error(why, taken / "folder"));
-    }
+    const auto write_below_file = [&] { write_file_whole(taken / "folder" / "a.json", std::string_view("{}\n")); };
+    EXPECT_EQ(test::rejection<std::runtime_error>(write_below_file), python_os_error(why, taken / "folder"));
 }
 
 // A saved score's file (write_file_durably) keeps what it held where the disk
@@ -231,12 +228,9 @@ TEST(TempFiles, AFullDiskKeepsTheOldFileADriveThatDoesNotFlushIsWrittenTo) {
     const test::Folder folder;
     const std::filesystem::path path = folder.write("context.json", "good");
     const auto held = [](const std::filesystem::path& file) { return platform::read_file(file).value(); };
-    try {
-        write_file_durably(path, "lost", [&](const std::filesystem::path&) { return full; });
-        FAIL() << "a full disk was not said";
-    } catch (const std::runtime_error& error) {
-        EXPECT_EQ(std::string(error.what()), python_os_error(full, path));
-    }
+    const auto fail_flush = [full](const std::filesystem::path&) { return full; };
+    ASSERT_EQ(test::rejection<std::runtime_error>([&] { write_file_durably(path, "lost", fail_flush); }),
+              python_os_error(full, path));
     EXPECT_EQ(held(path), "good");
     EXPECT_EQ(std::distance(std::filesystem::directory_iterator(folder.path()), {}), 1);  // no temporary file left
 

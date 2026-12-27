@@ -451,12 +451,8 @@ TEST_F(BundledLibvmaf, APairOfThePoolGoesBackWhenItsWorkFails) {
 
 // A model libvmaf does not have is an error that says what failed.
 TEST_F(BundledLibvmaf, AnUnknownModelIsAnError) {
-    try {
-        predict_scores("vmaf_no_such_model", {0}, {});
-        FAIL() << "no error";
-    } catch (const LibvmafError& error) {
-        EXPECT_EQ(std::string(error.what()).rfind("Loading the vmaf_no_such_model model failed (libvmaf error ", 0), 0u);
-    }
+    const auto message = test::rejection<LibvmafError>([] { predict_scores("vmaf_no_such_model", {0}, {}); });
+    EXPECT_TRUE(message.starts_with("Loading the vmaf_no_such_model model failed (libvmaf error ")) << message;
 }
 
 }  // namespace

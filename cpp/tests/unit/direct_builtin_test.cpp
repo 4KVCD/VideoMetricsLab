@@ -172,12 +172,8 @@ TEST(PerceptualCpu, RejectsUnsupportedInputsBeforeScoring) {
     const auto run = [&](const Strings& keys) { return run_direct_builtin_task(request, keys, {}, {}, {}, {}); };
     EXPECT_THROW(run({"cvvdp"}), std::invalid_argument);
     const auto refused = [&](const Strings& keys, const std::string& reason) {
-        try {
-            run(keys);
-            FAIL() << "expected " << reason;
-        } catch (const DirectRunError& error) {
-            EXPECT_NE(std::string(error.what()).find(reason), std::string::npos) << error.what();
-        }
+        const auto message = test::rejection<DirectRunError>([&] { run(keys); });
+        EXPECT_NE(message.find(reason), std::string::npos) << reason << " in " << message;
     };
     refused({"hdr_ssim"}, "PU21 requires two PQ videos");
     other.width = 1440;
@@ -407,12 +403,7 @@ TEST(PerceptualRouting, MissingGpuLeavesCvvdpUnscoredAndSharesTheCpuPass) {
     EXPECT_EQ(r.statuses[0].text, "Vship GPU unavailable (no supported GPU); using CPU reference metrics\xE2\x80\xA6");
     EXPECT_EQ(r.statuses[0].kind, StatusKind::step);
     EXPECT_EQ(r.statuses[0].restart, Restart::no_gpu);
-    try {
-        r.run({"cvvdp"});
-        FAIL();
-    } catch (const DirectRunError& error) {
-        EXPECT_EQ(error.what(), reason);
-    }
+    EXPECT_EQ(test::rejection<DirectRunError>([&] { r.run({"cvvdp"}); }), reason);
 
     Routing shared;
     shared.device.reset();
@@ -720,12 +711,7 @@ TEST(PerceptualRouting, RemembersOnlyTheScalingThatFinished) {
     check("once", {neither, test_only});
     check("twice", {neither, test_only, source_only});
     check("named", {neither, source_only}, true);
-    try {
-        task("always", 4);
-        FAIL();
-    } catch (const DirectRunError& error) {
-        EXPECT_EQ(std::string(error.what()), size_change_unfixed);
-    }
+    ASSERT_EQ(test::rejection<DirectRunError>([&] { task("always", 4); }), size_change_unfixed);
     EXPECT_EQ(asked, (std::vector<Marks>{neither, test_only, source_only, scaled}));
     task("always", 0);
     EXPECT_EQ(asked, std::vector<Marks>{neither});

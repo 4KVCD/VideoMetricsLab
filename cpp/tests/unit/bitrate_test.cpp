@@ -49,12 +49,8 @@ TEST(Bitrate, ReadsThePacketsAndDrawsTheGraphsAsThePythonAppDoes) {
         for (const auto& line : item.at("lines")) packets.add(line.get<std::string>());
         const auto& expected = item.at("expected");
         if (expected.contains("error")) {
-            try {
-                packets.finish("clip.mkv");
-                ADD_FAILURE() << "no error";
-            } catch (const BitrateError& error) {
-                EXPECT_EQ(expected.at("error"), std::string(error.what()));
-            }
+            EXPECT_EQ(test::rejection<BitrateError>([&] { packets.finish("clip.mkv"); }),
+                      expected.at("error").get<std::string>());
             continue;
         }
         const auto data = packets.finish("clip.mkv");

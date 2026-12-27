@@ -3,10 +3,9 @@
 
 #include <gtest/gtest.h>
 
-#include <map>
 #include <memory>
 #include <set>
-#include <string>
+#include <string_view>
 
 #include "row_cells.h"
 #include "rows_model.h"
@@ -24,17 +23,25 @@ TEST(VideosTable, EveryMetricHasAColumnOfItsOwn) {
     EXPECT_EQ(metric_column_of(col_bitrate), nullptr);
     EXPECT_EQ(metric_column_of(col_remove), nullptr);
     EXPECT_EQ(metric_column_of(column_count), nullptr);
-    std::map<std::string, int> columns_of;
+    const auto& table = metric_columns();
+    const auto registry = metrics();
+    EXPECT_EQ(table.size(), registry.size());
     std::set<int> columns;
-    for (const MetricColumn& item : metric_columns()) {
-        ++columns_of[item.key];
+    std::set<std::string_view> keys;
+    for (std::size_t i = 0; i < table.size(); ++i) {
+        SCOPED_TRACE(i);
+        const auto& item = table[i];
+        EXPECT_NE(item.key, nullptr);
+        if (!item.key) continue;
         EXPECT_TRUE(columns.insert(item.column).second) << item.key << " is in another metric's column";
+        EXPECT_TRUE(keys.insert(item.key).second) << item.key << " has more than one column";
+        if (i < registry.size()) {
+            EXPECT_EQ(item.key, registry[i].key);
+        }
     }
-    for (const MetricDefinition& metric : metrics()) {
-        EXPECT_EQ(columns_of[std::string(metric.key)], 1)
-            << metric.key << " needs a column in app/video_metric_columns.inc";
+    for (const auto& metric : registry) {
+        EXPECT_TRUE(keys.contains(metric.key)) << metric.key << " needs a column in app/video_metric_columns.inc";
     }
-    EXPECT_EQ(columns_of.size(), metrics().size());
 }
 
 // Media info's warning glyph (a length mark) comes and goes with its text

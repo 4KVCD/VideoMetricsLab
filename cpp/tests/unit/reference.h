@@ -2,15 +2,29 @@
 // with them.
 #pragma once
 
+#include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
 
 #include <optional>
+#include <string>
 #include <string_view>
 #include <vector>
 
 #include "vml/results.h"
 
 namespace vml::test {
+
+// An unexpected exception escapes to GoogleTest. A successful call fails even for an empty expected message.
+template <class Error>
+std::string rejection(const auto& action) {
+    try {
+        action();
+    } catch (const Error& error) {
+        return error.what();
+    }
+    ADD_FAILURE() << "expected an exception";
+    return {};
+}
 
 // The JSON file of that name in tests/reference.
 nlohmann::json load_reference(std::string_view file_name);

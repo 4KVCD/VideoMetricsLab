@@ -65,17 +65,15 @@ void expect_image(const Json& expected, const VshipImageFormat& image) {
 // Each decoded pixel format becomes vship.json's layout, with its frames' sizes, or its refusal.
 TEST(Vship, LaysFramesOutAsThePythonApp) {
     for (const Json& expected : vship_reference()["formats"]) {
-        SCOPED_TRACE(expected["pix_fmt"].get<std::string>());
+        const auto format = expected.at("pix_fmt").get<std::string>();
+        SCOPED_TRACE(format);
+        const auto info = plain_video(format);
         if (expected.contains("error")) {
-            try {
-                vship_image_format(plain_video(expected["pix_fmt"].get<std::string>()));
-                ADD_FAILURE() << "no error";
-            } catch (const VshipUnavailableError& error) {
-                EXPECT_EQ(error.what(), expected["error"].get<std::string>());
-            }
+            EXPECT_EQ(test::rejection<VshipUnavailableError>([&] { vship_image_format(info); }),
+                      expected.at("error").get<std::string>());
             continue;
         }
-        const VshipImageFormat image = vship_image_format(plain_video(expected["pix_fmt"].get<std::string>()));
+        const auto image = vship_image_format(info);
         expect_image(expected["image"], image);
         for (const Json& layout : expected["layouts"]) {
             const VshipImageFormat::Layout got = image.frame_layout(layout["width"].get<int>(), layout["height"].get<int>());

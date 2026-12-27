@@ -24,16 +24,13 @@ TEST(Ffprobe, ReadsTheVideosDetailsAsThePythonAppDoes) {
         SCOPED_TRACE(item["name"].get<std::string>());
         const std::filesystem::path path = platform::path_from_text(item["path"].get<std::string>());
         const Json& expected = item["expected"];
+        const auto output = item.at("output").get<std::string>();
         if (expected.contains("error")) {
-            try {
-                video_info_from_probe(path, item["output"].get<std::string>());
-                ADD_FAILURE() << "no error";
-            } catch (const ProbeError& error) {
-                EXPECT_EQ(std::string(error.what()), expected["error"].get<std::string>());
-            }
+            EXPECT_EQ(test::rejection<ProbeError>([&] { video_info_from_probe(path, output); }),
+                      expected.at("error").get<std::string>());
             continue;
         }
-        const VideoInfo info = video_info_from_probe(path, item["output"].get<std::string>());
+        const VideoInfo info = video_info_from_probe(path, output);
         EXPECT_EQ(platform::path_text(info.path), expected["path"].get<std::string>());
         EXPECT_EQ(info.width, expected["width"].get<int>());
         EXPECT_EQ(info.height, expected["height"].get<int>());

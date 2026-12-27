@@ -46,6 +46,7 @@
 #include "metric_cache_parts.h"
 #include "recorded_comparisons.h"
 #include "reference.h"
+#include "saved.h"
 #include "saved_identity.h"
 #include "saved_scores.h"
 #include "score_validity.h"
@@ -694,21 +695,22 @@ void expect_windows(const MetricResultSet& scores, vector<int> frames, vector<fl
 }
 
 TEST(MetricCache, LegacyDurationNeedsVmafMotionLookahead) {
-    const auto limited = [](int seconds, const vector<int>& frames) {
+    const auto limited = [](int seconds, const vector<int>& frames, bool with_windows = true) {
         Timeline t;
         t.request.recipe = t.range(0, seconds);
         for (auto key : {"vmaf", "psnr"}) t.add(key, frames);
-        t.windows({0, 2}, {8.5f, 9});
+        if (with_windows) t.windows({0, 2}, {8.5f, 9});
         t.store();
         return t.found();
     };
     const auto complete = limited(1, {0, 1, 2, 3});
     for (auto key : {"vmaf", "psnr"}) expect_frames(complete, key, {0, 1}, {40, 41}, "[0,2]");
     expect_windows(complete, {0}, {8.5f}, "[0,2]", pool_cvvdp_windows({{0, 2, 8.5f}}));
-    const auto short_run = limited(1, {0, 1});
+    const auto short_run = limited(1, {0, 1}, false);
     EXPECT_FALSE(short_run.has("vmaf"));
     expect_frames(short_run, "psnr", {0, 1}, {40, 41}, "[0,2]");
     const auto partial = limited(2, {0, 1, 2});
+    EXPECT_FALSE(partial.has("vmaf"));
     EXPECT_FALSE(partial.has("psnr"));
     EXPECT_TRUE(partial.has("cvvdp"));
 }
@@ -1328,20 +1330,6 @@ TEST(MetricCache, DeletingAComparisonNeverFollowsLinksOrPartlyDeletesHeldScores)
     EXPECT_TRUE(scores.list().empty());
 }
 
-TEST(MetricCache, ChosenFileComesFirstWithoutReorderingTheRest) {
-    SavedComparison row;
-    row.scores = {{"a", "vmaf", {}, 0}, {"b", "psnr", {}, 0}, {"c", "vmaf", {}, 0}, {"d", "vmaf", {}, 0}};
-    const auto order = [&](const std::map<string, fs::path>& choice) {
-        Paths paths;
-        for (const auto* file : score_files_in_load_order(row, "vmaf", choice)) paths.push_back(file->file);
-        return paths;
-    };
-    const Paths original{"a", "c", "d"};
-    EXPECT_EQ(order({}), original);
-    EXPECT_EQ(order({{"vmaf", "c"}}), (Paths{"c", "a", "d"}));
-    EXPECT_EQ(order({{"vmaf", "missing"}, {"psnr", "d"}}), original);
-}
-
 TEST(MetricCache, CancelledCountAndListingCanRetry) {
     const Cache scores;
     scores.save("a.mp4");
@@ -1663,6 +1651,15 @@ TEST(MetricCache, CancelledScanRetainsStaleMarker) {
     EXPECT_FALSE(fs::exists(pending.front()));
 }
 
+string save_test_bitrate(const Cache& scores, const fs::path& saved, const fs::path& video, long long bytes = 1000) {
+    const auto hash = saved_content_hash(saved, false);
+    SavedBitrate bitrate;
+    bitrate.info.path = video;
+    bitrate.data = bitrate_data(video, {0.0}, {1 / 24.0}, {bytes}, {true});
+    save_bitrate(scores.cache, hash, bitrate);
+    return hash;
+}
+
 TEST(MetricCache, RecoverInterruptedStaleScan) { check_stale_listing(false); }
 #ifdef _WIN32
 TEST(MetricCache, RecoverLockedStaleScan) { check_stale_listing(true); }
@@ -1682,15 +1679,6 @@ TEST(MetricCache, AChangeTheIndexCannotTakeIsReadLater) {
     EXPECT_EQ(held.at(0).keys(), Strings{"vmaf"});
     EXPECT_EQ(scores.single().keys(), Strings{"vmaf"});
     EXPECT_FALSE(fs::exists(cache / "saved_results.stale"));
-}
-
-string save_test_bitrate(const Cache& scores, const fs::path& saved, const fs::path& video) {
-    const auto hash = saved_content_hash(saved, false);
-    SavedBitrate bitrate;
-    bitrate.info.path = video;
-    bitrate.data = bitrate_data(video, {0.0}, {1 / 24.0}, {1000}, {true});
-    save_bitrate(scores.cache, hash, bitrate);
-    return hash;
 }
 
 // A failed move to .deleted must keep the entire folder and its saved bitrate.
@@ -1837,6 +1825,10 @@ struct Streams : StreamPair {
     explicit Streams(const Strings& keys = {"vmaf"}) : StreamPair(keys) {
         folder.write("s.mkv", "R/ref|mkv");
         folder.write("t.mkv", "A/a|mkv");
+        enable_stream_reads();
+    }
+
+    void enable_stream_reads() {
         set_stream_fingerprinter([this](const fs::path& file, int packets, const CancelToken& cancel) {
             reads.push_back((packets ? "prefix " : "whole ") + platform::path_text(file.filename()));
             return read_fixture_stream(file, packets, cancel);
@@ -1988,6 +1980,11 @@ TEST(MetricCache, MissingOrObsoleteStreamIdentityRequiresRecordingBeforeRemuxLoo
     EXPECT_FALSE(fs::exists(saved / "identity.json"));
     EXPECT_FALSE(scores.wanted());
     scores.confirm("t.mkv");
+    set_stream_fingerprinter(nullptr);
+    ASSERT_TRUE(scores.wanted());
+    EXPECT_FALSE(scores.record());
+    ASSERT_TRUE(scores.wanted());
+    scores.enable_stream_reads();
     EXPECT_TRUE(scores.wanted());
     scores.expect("t.mp4", "s.mkv", Remux::miss);
     ASSERT_TRUE(scores.record());
@@ -2003,8 +2000,6 @@ TEST(MetricCache, MissingOrObsoleteStreamIdentityRequiresRecordingBeforeRemuxLoo
     scores.expect("t.mp4", "s.mkv", Remux::hit);
     set_stream_fingerprinter(nullptr);
     EXPECT_FALSE(scores.with_stream("t.mp4"));
-    scores.save("new.mkv", "s.mkv");
-    EXPECT_FALSE(scores.record("new.mkv"));
 }
 
 TEST(MetricCache, ChangedTimeRequiresWholeStreamAndOnlyVerifiedCopiesAreRemembered) {
@@ -2414,7 +2409,7 @@ TEST(MetricCache, ListingRecognizesLocalSavesAndExternalChanges) {
     ASSERT_EQ(scores.directory("t copy"), local);
     const auto stamp = fs::last_write_time(root);
     const auto external = root / elsewhere.filename();
-    fs::copy(elsewhere, external);
+    fs::rename(elsewhere, external);
     fs::last_write_time(root, stamp);
     EXPECT_NE(scores.directory("u copy"), external);
     fs::last_write_time(root, stamp + 1s);
@@ -2694,47 +2689,45 @@ TEST(MetricCache, BitrateByContentDistinguishesUnknownUnreadAndLegacyFrameTypes)
 
 // The Bitrate tab reads the current file. A comparison export needs the file as scored.
 TEST(MetricCache, AComparisonsSavedBitrateIsOfItsOwnFile) {
-    const Cache scores(Strings{});
-    const auto& folder = scores.folder;
-    const auto& cache = scores.cache;
+    const Cache scores;
     const auto saved = scores.store();
-    const string hash = saved_content_hash(saved, false);
-    SavedBitrate bitrate;
-    bitrate.info.path = folder / "t.mp4";
-    bitrate.data = bitrate_data(bitrate.info.path, {0.0}, {1 / 24.0}, {1000}, {true});
-    save_bitrate(cache, hash, bitrate);
-    const auto exported = [&] {
-        return load_saved_bitrate(cache, hash, folder / "t.mp4", saved_video_identity(saved, false).files, true);
+    const auto& video = scores.distorted;
+    const auto hash = save_test_bitrate(scores, saved, video);
+    const auto stats = [&](SavedBitrateStats* memo = nullptr) {
+        return saved_bitrate_stats(scores.cache, saved, false, memo);
     };
-    // Another encode under its name since: the comparison's reading still.
-    change_time(folder / "t.mp4", 1h);
-    EXPECT_TRUE(exported());
-    EXPECT_FALSE(saved_bitrate_of_file(cache, hash, folder / "t.mp4"));  // the Bitrate tab reads the new one
-    EXPECT_TRUE(saved_bitrate_stats(cache, saved, false));
-    SavedBitrateStats known;
-    const auto stats = [&] { return saved_bitrate_stats(cache, saved, false, &known); };
+    // After a replacement, saved show still reports the original. The Bitrate tab needs a new reading.
+    change_time(video, 1h);
+    EXPECT_FALSE(saved_bitrate_of_file(scores.cache, hash, video));
+    const auto report = scores.folder / "show.json";
+    const auto request = cli::parse_arguments({"saved", "show", saved.filename().string(), "--no-settings",
+                                               "--cache-dir", platform::path_text(scores.cache),
+                                               "--json", platform::path_text(report), "--quiet"});
+    ASSERT_EQ(cli::saved(request.saved, Settings{}), cli::exit_ok);
+    const auto videos = test::read_json(report).at("videos");
+    ASSERT_EQ(videos.size(), 1U);
+    EXPECT_EQ(videos.at(0).at("bitrate").at("bytes"), 1000);
     EXPECT_EQ(stats().value().bytes, 1000);
+    SavedBitrateStats known, fresh;
+    EXPECT_EQ(stats(&known).value().bytes, 1000);
     ASSERT_EQ(known.size(), 1U);
-    bitrate.data.sizes = {2000};
-    save_bitrate(cache, hash, bitrate);
-    EXPECT_FALSE(exported());
-    EXPECT_FALSE(saved_bitrate_stats(cache, saved, false));
-    EXPECT_EQ(stats().value().bytes, 1000);  // already memoized for the original identity
-    SavedBitrateStats fresh;
-    EXPECT_FALSE(saved_bitrate_stats(cache, saved, false, &fresh));
+    save_test_bitrate(scores, saved, video, 2000);
+    EXPECT_FALSE(stats());
+    EXPECT_EQ(stats(&known).value().bytes, 1000);  // already memoized for the original identity
+    EXPECT_FALSE(stats(&fresh));
     EXPECT_TRUE(fresh.empty());  // a failed lookup must remain retryable
 
     // Same sampled hash, different file confirmation. Reuse must now find the new reading.
-    test::edit_json(saved / "identity.json", [&folder](json& identity) {
-        identity["distorted"]["confirmed"] = json::array({file_identity(folder / "t.mp4")});
+    test::edit_json(saved / "identity.json", [&video](json& identity) {
+        identity["distorted"]["confirmed"] = json::array({file_identity(video)});
     });
-    EXPECT_TRUE(saved_file_at(saved, false, folder / "t.mp4"));
-    EXPECT_TRUE(exported());
+    EXPECT_TRUE(saved_file_at(saved, false, video));
     EXPECT_EQ(stats().value().bytes, 2000);
-    EXPECT_EQ(saved_bitrate_stats(cache, saved, false, &fresh).value().bytes, 2000);
+    EXPECT_EQ(stats(&known).value().bytes, 2000);
+    EXPECT_EQ(stats(&fresh).value().bytes, 2000);
     EXPECT_EQ(known.size(), 2U);
     fs::remove(saved / "identity.json");
-    EXPECT_FALSE(stats());
+    EXPECT_FALSE(stats(&known));
 }
 
 TEST(MetricCache, ResavedScoresKeepTheirOwnBuild) {
@@ -3361,68 +3354,63 @@ TEST(Npz, RefusesAMatrixInFortranOrder) {
 }
 
 // The Videos rule overrides device and engine preferences, then falls back to the newest readable score.
-TEST(MetricCache, ASavedScoreIsPickedByTheRule) {
-    using std::chrono::hours;
-    constexpr std::chrono::system_clock::time_point now{72h};
-    const auto made = [](const char* device, const char* implementation, const char* by) {
-        MetricProvenance provenance;
-        provenance.compute_backend = device;
-        provenance.implementation = implementation;
-        provenance.made_by = by;
-        return provenance;
-    };
-    const vector<SavedScoreChoice> choices{
-        {"old_gpu_app", now - hours(48), made("gpu", "libvmaf/vulkan", "2.10 (aaaaaaaaaaaa)")},
-        {"new_cpu_ffmpeg", now - hours(1), made("cpu", "ffmpeg/libvmaf", "2.6 (bbbbbbbbbbbb)")},
-        {"newest_unreadable", now, nullopt},
-        {"mid_cpu_app", now - hours(24), made("cpu", "libvmaf", "2.9 (cccccccccccc)")}};
-    const auto pick = [&choices](const char* rule, const char* device, const char* engine,
-                                 std::function<bool(const SavedScoreChoice&)> videos = {}) {
-        return pick_saved_score(choices, SavedScoreRule{rule, device_rule_named(device), engine}, videos)
-            .value_or("none")
-            .string();
-    };
-    EXPECT_EQ(pick("newest", "any", "any"), "new_cpu_ffmpeg");          // the unreadable one never
-    EXPECT_EQ(pick("newest", "gpu", "any"), "old_gpu_app");             // the GPU's first
-    EXPECT_EQ(pick("newest", "any", "app"), "mid_cpu_app");             // the app's own first
-    EXPECT_EQ(pick("newest_app", "any", "any"), "old_gpu_app");         // 2.10 is newer than 2.9 and 2.6
-    EXPECT_EQ(pick("newest_app", "cpu", "any"), "mid_cpu_app");         // of the CPU's, the newest app's
-    EXPECT_EQ(pick("videos", "gpu", "any",
-                   [](const SavedScoreChoice& c) { return c.provenance.value().compute_backend == "cpu"; }),
-              "new_cpu_ffmpeg");  // the Videos tab's; device and engine don't apply
-    EXPECT_EQ(pick("videos", "any", "any", [](const SavedScoreChoice&) { return false; }),
-              "new_cpu_ffmpeg");  // none it would use: the newest
-    EXPECT_EQ(pick_saved_score({{"x", now, nullopt}}, SavedScoreRule{}), nullopt);
-}
-
-TEST(SavedResults, PicksAComparisonsScoreByTheRule) {
-    using std::chrono::hours;
+TEST(MetricCache, SavedScoreRulesPutTheChosenFileFirst) {
     constexpr std::chrono::system_clock::time_point now{72h};
     SavedComparison saved;
-    saved.scores = {{"vmaf_new", "vmaf", now, 0},
-                    {"vmaf_outdated_gpu", "vmaf", now - hours(1), 0},
-                    {"vmaf_old_gpu", "vmaf", now - hours(2), 0},
-                    {"psnr_only", "psnr", now, 0}};
     std::map<fs::path, SavedScore> scores;
-    for (const auto& [file, device] : {std::pair{"vmaf_new", "cpu"}, {"vmaf_outdated_gpu", "gpu"},
-                                       {"vmaf_old_gpu", "gpu"}}) {
+    const auto add = [&](const char* file, std::chrono::hours age, const char* device, const char* engine,
+                         const char* build, bool outdated = false) {
+        saved.scores.push_back({file, "vmaf", now - age});
         FrameMetricResult metric;
-        metric.provenance.compute_backend = device;
-        scores[file] = SavedScore{metric, string(file) == "vmaf_outdated_gpu"};
-    }
-    Paths read;
-    const auto score_of = [&](const fs::path& file) -> const SavedScore* {
-        read.push_back(file);
-        const auto found = scores.find(file);
-        return found == scores.end() ? nullptr : &found->second;
+        metric.provenance = {engine, {}, device, {}, {}, build};
+        scores.emplace(file, SavedScore{metric, outdated});
     };
-    EXPECT_EQ(saved_score_by_rule(saved, "vmaf", SavedScoreRule{"newest", DeviceRule::gpu, "any"}, score_of),
-              "vmaf_old_gpu");
-    EXPECT_EQ(saved_score_by_rule(saved, "vmaf", SavedScoreRule{}, score_of), "vmaf_new");
-    read.clear();
-    EXPECT_EQ(saved_score_by_rule(saved, "psnr", SavedScoreRule{}, score_of), "psnr_only");
-    EXPECT_TRUE(read.empty());
-    EXPECT_EQ(saved_score_by_rule(saved, "ssim", SavedScoreRule{}, score_of), nullopt);
+    // Deliberately out of order. The newest file is unreadable and the newer GPU score is outdated.
+    add("outdated", 2h, "gpu", "libvmaf/vulkan", "2.11", true);
+    saved.scores.push_back({"only", "psnr", now});
+    add("gpu", 48h, "gpu", "libvmaf/vulkan", "2.10 (aaaaaaaaaaaa)");
+    add("cpu", 24h, "cpu", "libvmaf", "2.9 (cccccccccccc)");
+    saved.scores.push_back({"unreadable", "vmaf", now});
+    add("ffmpeg", 1h, "cpu", "ffmpeg/libvmaf", "2.6 (bbbbbbbbbbbb)");
+
+    const auto read = [&](const fs::path& file) -> const SavedScore* {
+        EXPECT_NE(file, "only");
+        const auto it = scores.find(file);
+        return it == scores.end() ? nullptr : &it->second;
+    };
+    const auto pick = [&](const char* rule, const char* device, const char* engine,
+                          std::function<bool(const SavedScoreChoice&)> videos = {}) {
+        return saved_score_by_rule(saved, "vmaf", {rule, device_rule_named(device), engine}, read, videos);
+    };
+    EXPECT_EQ(pick("newest", "any", "any"), "ffmpeg");
+    EXPECT_EQ(pick("newest", "gpu", "any"), "gpu");
+    EXPECT_EQ(pick("newest", "any", "app"), "cpu");
+    EXPECT_EQ(pick("newest_app", "any", "any"), "gpu");  // 2.10 beats 2.9
+    EXPECT_EQ(pick("newest_app", "cpu", "any"), "cpu");
+    const auto cpu = [](const SavedScoreChoice& c) { return c.provenance.value().compute_backend == "cpu"; };
+    EXPECT_EQ(pick("videos", "gpu", "any", cpu), "ffmpeg");
+    EXPECT_EQ(pick("videos", "any", "any", [](const auto&) { return false; }), "ffmpeg");
+    EXPECT_EQ(saved_score_by_rule(saved, "vmaf", {}, read), "ffmpeg");
+    const auto no_read = [](const fs::path& file) -> const SavedScore* {
+        ADD_FAILURE() << "No competing scores, unexpectedly read " << file;
+        return nullptr;
+    };
+    EXPECT_EQ(saved_score_by_rule(saved, "psnr", {}, no_read), "only");
+    EXPECT_EQ(saved_score_by_rule(saved, "ssim", {}, no_read), nullopt);
+    EXPECT_EQ(pick_saved_score({{"x", now, nullopt}}, {}), nullopt);
+
+    const auto order = [&](const std::map<string, fs::path>& choice) {
+        Paths paths;
+        for (const auto* file : score_files_in_load_order(saved, "vmaf", choice)) paths.push_back(file->file);
+        return paths;
+    };
+    const Paths original{"outdated", "gpu", "cpu", "unreadable", "ffmpeg"};
+    EXPECT_EQ(order({}), original);
+    EXPECT_EQ(order({{"vmaf", "missing"}, {"psnr", "ffmpeg"}}), original);
+    // Videos prefers a specific CPU score here, even over the newer CPU score and the requested GPU.
+    const auto chosen = pick("videos", "gpu", "ffmpeg", [](const auto& c) { return c.file == "cpu"; });
+    ASSERT_EQ(chosen, "cpu");
+    EXPECT_EQ(order({{"vmaf", *chosen}}), (Paths{"cpu", "outdated", "gpu", "unreadable", "ffmpeg"}));
 }
 
 TEST(MetricCache, ARelocatedPathTakesTheNewFolderForTheOld) {

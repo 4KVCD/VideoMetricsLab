@@ -19,6 +19,7 @@
 #include "vml/options.h"
 #include "vml/platform/system.h"
 #include "vml/settings_transfer.h"
+#include "vml/vship.h"
 
 #ifdef _WIN32
 #include <fcntl.h>
@@ -242,44 +243,47 @@ TEST(Settings, PlaneDevicesFollowTheirParentAcrossBulkChanges) {
 }
 
 TEST(Settings, EachChangedDefaultReachesTheOptions) {
-    const auto options_of = [](const Settings& settings) {
-        VmafOptions options;
-        settings.take_default_routes(options);
-        settings.take_default_metrics(options);
-        return options;
-    };
     const Settings before;
-    const VmafOptions was = options_of(before);
-    int changes = 0;
-    // `other`: a metric whose device was chosen in Options, not the one `changed` differs in.
-    const auto expect_taken = [&](const Settings& changed, const char* other, std::string_view what) {
-        const VmafOptions now = options_of(changed);
-        VmafOptions options = was;
-        VmafOptions expected = now;
-        options.n_subsample = expected.n_subsample = 5;
-        for (VmafOptions* each : {&options, &expected}) {
-            each->devices.set(other, MetricDevice::cpu);
+    VmafOptions was;
+    before.take_default_metrics(was);
+    const auto check = [&](const Json& saved, VmafOptions expected, std::string_view other = "xpsnr") {
+        SCOPED_TRACE(saved.begin().key());
+        const auto changed = Settings::from_object_text(saved.dump());
+        VmafOptions now;
+        changed.take_default_routes(now);
+        changed.take_default_metrics(now);
+        if (expected.devices.of("cvvdp") == MetricDevice::vship && !vship_build_bundled(VshipBuild::stock)) {
+            EXPECT_EQ(now, was);
+            now.devices = changed.default_devices;  // Exercise the merge even where only Vship-fast ships.
         }
-        take_changed_defaults(options, was, now);
-        EXPECT_TRUE(options == expected) << what;
-        changes += was == now ? 0 : 1;
+        EXPECT_EQ(now, expected);
+        auto edited = was;
+        edited.n_subsample = expected.n_subsample = 5;
+        for (auto* row : {&edited, &expected}) EXPECT_TRUE(row->devices.set(other, MetricDevice::cpu));
+        take_changed_defaults(edited, was, now);
+        EXPECT_EQ(edited, expected);
+        return changed.default_extra_metrics();
     };
-    Settings decode;
-    decode.default_gpu_decode = !before.default_gpu_decode;
-    expect_taken(decode, "xpsnr", "default_gpu_decode");
+    auto expected = was;
+    expected.gpu_decode = false;
+    check({{"default_gpu_decode", false}}, expected);
     for (const auto& metric : metrics()) {
-        Settings changed;
-        if (auto* enabled = changed.default_compute(metric.key)) {
-            *enabled = !*enabled;
-            expect_taken(changed, "xpsnr", metric.key);
-        }
+        if (metric.is_plane()) continue;
+        const std::string key(metric.key);
+        SCOPED_TRACE(key);
+        const bool enabled = key == "vmaf_hdr";  // The only metric off by default.
+        expected = was;
+        auto extras = before.default_extra_metrics();
+        if (metric.has_switch()) expected.set_metric_enabled(key, enabled);
+        else EXPECT_EQ(extras.erase(key), 1u);
+        EXPECT_EQ(check({{"listed_metrics", {key}}, {"default_compute_" + key, enabled}}, expected), extras);
+
+        Json devices = before.default_devices;
+        devices.at(key) = key == "cvvdp" ? "vship" : "cpu";
+        expected = was;
+        EXPECT_TRUE(expected.devices.set(key, key == "cvvdp" ? MetricDevice::vship : MetricDevice::cpu));
+        check({{"metric_devices", devices}}, expected, key == "xpsnr" ? "cambi" : "xpsnr");
     }
-    for (const std::string_view key : metrics_with_a_device()) {
-        Settings changed;
-        changed.default_devices.set(key, key == "cvvdp" ? MetricDevice::vship : MetricDevice::cpu);
-        expect_taken(changed, key == "xpsnr" ? "cambi" : "xpsnr", key);
-    }
-    EXPECT_GE(changes, 20);
 }
 
 TEST(Settings, ConcurrentSavesMergeEditsAndOverrideImportedKeys) {

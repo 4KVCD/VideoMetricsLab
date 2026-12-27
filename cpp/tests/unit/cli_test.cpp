@@ -55,17 +55,7 @@ using Json = nlohmann::json;
 using Words = std::vector<std::string>;
 using Path = std::filesystem::path;
 using platform::path_text;
-
-template <class Error>
-std::string rejection(const auto& action) {
-    try {
-        action();
-    } catch (const Error& error) {
-        return error.what();
-    }
-    ADD_FAILURE() << "accepted an invalid request";
-    return {};
-}
+using test::rejection;
 
 Words compare_command(const Words& options) {
     Words args{"compare", "ref.mkv", "a.mkv"};
@@ -1269,7 +1259,7 @@ TEST(CommandLine, SettingsAndSavedScoresUseTheSelectedProfile) {
     EXPECT_FALSE(none.file);
     const SavedScoresUse unused = saved_scores_use(defaults.profile, none.settings);
     EXPECT_FALSE(unused.read || unused.save);
-    EXPECT_TRUE(profile_json(none, unused, {})["saved_scores"]["folder"].is_null());
+    EXPECT_TRUE(profile_json(none, unused, {}).at("saved_scores").at("folder").is_null());
 
     temporary.write("broken.json", "{\"weak_segment_min_frames\": ");
     for (const char* name : {"missing.json", "broken.json"}) {

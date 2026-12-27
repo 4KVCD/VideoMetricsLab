@@ -19,6 +19,8 @@
 
 #include <nlohmann/json.hpp>
 
+#include "reference.h"
+
 namespace vml {
 namespace {
 
@@ -155,13 +157,10 @@ TEST(BdRate, APartNeedsItsOwnBitrateAndAResolutionTestHasNone) {
     EXPECT_EQ(rate_refusal(result), RateRefusal::range);
     EXPECT_FALSE(rate_encode(result));
     EXPECT_EQ(rate_of_scores(result), 0);
-    try {
-        read_rate_file(run_file_text(result, "crf20"), "crf20.metrics.json");
-        FAIL() << "accepted a partial run without a measured bitrate";
-    } catch (const std::runtime_error& error) {
-        EXPECT_EQ(std::string(error.what()), "crf20.metrics.json: crf20.mkv not used: it was scored over part of its "
-                                             "length, and that part's bitrate has not been read");
-    }
+    const auto partial = run_file_text(result, "crf20");
+    EXPECT_EQ(test::rejection<std::runtime_error>([&] { read_rate_file(partial, "crf20.metrics.json"); }),
+              "crf20.metrics.json: crf20.mkv not used: it was scored over part of its "
+              "length, and that part's bitrate has not been read");
     result.scored_bit_rate = 1'500'000;
     EXPECT_EQ(rate_refusal(result), RateRefusal::none);
     EXPECT_EQ(rate_refusal_reason(RateRefusal::none), "");
@@ -344,12 +343,9 @@ TEST(BdRate, ResultsJsonSkipsVariantsAndUnratedRanges) {
     EXPECT_FALSE(read_rate_file(document.dump(), "results.json", "min").encodes.at(0).scores.at("vmaf"));
     EXPECT_THROW(read_rate_file("sequence,kbps,vmaf\nclip,100,90\n", "a.csv", "min"), std::runtime_error);
     EXPECT_EQ(read_rate_file("sequence,kbps,vmaf\nclip,100,90\n", "a.csv").encodes.size(), 1U);
-    try {
-        read_rate_file(nlohmann::json{{"videos", {failed}}}.dump(), "empty.json");
-        ADD_FAILURE() << "no encodes, no error";
-    } catch (const std::runtime_error& error) {
-        EXPECT_TRUE(std::string(error.what()).starts_with("empty.json: ")) << error.what();
-    }
+    const auto empty = nlohmann::json{{"videos", {failed}}}.dump();
+    const auto message = test::rejection<std::runtime_error>([&] { read_rate_file(empty, "empty.json"); });
+    EXPECT_TRUE(message.starts_with("empty.json: ")) << message;
     EXPECT_THROW(read_rate_file("{not json", "broken.json"), std::runtime_error);
 }
 
