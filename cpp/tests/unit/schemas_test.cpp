@@ -405,7 +405,13 @@ TEST(Schemas, ComparisonListsAndAlignment) {
     auto& seconds = list.entries.emplace_back(entry);
     seconds.path = "c.mkv";
     seconds.options.source_lead_near = 480.5;
-    checked_json("comparison-list", comparison_list_json(list));
+    const auto document = checked_json("comparison-list", comparison_list_json(list));
+    const auto& entries = document.at("entries");
+    ASSERT_EQ(entries.size(), 5U);
+    EXPECT_EQ(entries.at(3).at("video"), "b.mkv");
+    EXPECT_EQ(entries.at(3).at("start_offset_frames").at("test"), 36);
+    EXPECT_EQ(entries.at(4).at("video"), "c.mkv");
+    EXPECT_EQ(entries.at(4).at("start_offset_seconds").at("source"), 480.5);
 
     Alignment alignment;
     alignment.outcome = Alignment::Outcome::aligned;

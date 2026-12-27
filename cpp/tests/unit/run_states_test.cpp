@@ -3,12 +3,14 @@
 
 #include <cstddef>
 #include <functional>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
 
 #include "run_fixtures.h"
+#include "scheduler.h"
 #include "slower_progress.h"
 #include "vml/job_runner.h"
 #include "vml/run_errors.h"
@@ -75,10 +77,15 @@ TEST(RunStates, HeavyMetricsWithoutAGpuAreTheCpus) {
     }
 }
 
+// Both videos need the CPU for PSNR and the GPU for VMAF.
+std::vector<VmafJob> queued_jobs() {
+    const auto job = job_of({{TaskKind::ffmpeg, {"psnr"}}, {TaskKind::gpu_vmaf, {"vmaf"}}});
+    return {job, job};
+}
+
 // Keep the first CPU task active until the second video has reported its queue position.
 TEST(RunStates, QueuedMetricNamesTheBusyLane) {
-    const auto job = job_of({{TaskKind::ffmpeg, {"psnr"}}, {TaskKind::gpu_vmaf, {"vmaf"}}});
-    const std::vector<VmafJob> jobs{job, job};
+    const auto jobs = queued_jobs();
     test::Signal queued;
     bool saw_first_cpu = false;
     test::Reported reported([&](std::size_t video, const VideoState& state) {
@@ -96,6 +103,33 @@ TEST(RunStates, QueuedMetricNamesTheBusyLane) {
     });
     EXPECT_TRUE(saw_first_cpu);
     EXPECT_EQ(reported.finished.size(), jobs.size());
+}
+
+// The lanes publish outside the scheduler lock. Deliver their snapshots out of order
+// so an old free-slot report cannot clear the second video's current wait.
+TEST(RunStates, ADelayedUpdateCannotClearANewerWait) {
+    using job_parts::TaskWait;
+    using Waits = std::vector<std::optional<PassWait>>;
+    Waits shown;
+    RunEvents events;
+    events.video_state = [&](std::size_t, const VideoState& state) {
+        shown.push_back(test::pass_with(state, "psnr").wait);
+    };
+    const auto jobs = queued_jobs();
+    const CancelToken cancel;
+    job_parts::Scheduler scheduler(jobs, events, {}, false, gpu_pass_alone, cancel);
+    job_parts::JobRun run(scheduler, 1, jobs[1]);
+    ASSERT_EQ(run.task_count(), 2u);
+    ASSERT_TRUE(run.begin());
+    shown.clear();
+
+    const PassWait busy{{}, true};
+    run.take_waits({2, {TaskWait{{}, true}, std::nullopt}});
+    EXPECT_EQ(shown, Waits{busy});
+    run.take_waits({1, {TaskWait{}, std::nullopt}});
+    EXPECT_EQ(shown, Waits{busy});
+    run.take_waits({3, {TaskWait{}, std::nullopt}});
+    EXPECT_EQ(shown, (Waits{busy, PassWait{}}));
 }
 
 // A receiver that fails as a video is told what it waits for ends the run with its error, as any other failing does,

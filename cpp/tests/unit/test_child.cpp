@@ -73,6 +73,7 @@ int playback(const std::vector<std::string>& arguments, const std::string& scena
     const bool interop = has("cuda=decode");
     const bool preview = has("vulkan=preview");
     if (scenario == "probe") return interop || preview ? 1 : 0;
+    if (interop && (!has("-hwaccel") || !has("vulkan=preview@decode"))) return 1;
 
     // Transfer is available even on the second play, when interop would also work.
     if (scenario == "software") {

@@ -74,12 +74,12 @@ class Verdicts(unittest.TestCase):
     def test_public_consumers_do_not_import_scorer_abi(self):
         root = Path(__file__).resolve().parents[1]
         include = [root / layer / "include" for layer in ("core", "application", "platform")]
+        seen = set()
         for entry in ("app/main_window.h", "cli/main.cpp", "core/include/vml/task_plan.h",
                       "core/include/vml/job_runner.h", "core/include/vml/backend_probes.h",
                       "app/main.cpp", "app/self_test.cpp", "cli/devices.cpp",
                       "application/src/metric_availability.cpp"):
             pending = [(root / entry, entry)]
-            seen = set()
             while pending:
                 path, chain = pending.pop()
                 if path in seen:
@@ -118,7 +118,6 @@ class Verdicts(unittest.TestCase):
         with tempfile.TemporaryDirectory() as root:
             folder = Path(root)
             data, log_text, _ = capture(folder, 3)
-            path = folder / "route.log"
             route = "mapped YUV420"
             first = production(folder, route, 3)
             with self.assertRaises(ValueError):
@@ -126,16 +125,14 @@ class Verdicts(unittest.TestCase):
             for old, new in [(' --gpu "Apple M1 Pro"', ''), ('"Apple M1 Pro"', '"Apple"'),
                              ("source Apple GPU", "source CPU"),
                              ("device memory", "system memory"), ("on Apple", "on Another")]:
-                path.write_text(log_text.replace(old, new), encoding="utf8")
-                other = production(folder, route, 3)
-                with self.assertRaises(ValueError):
-                    compare(first, other)
+                with self.subTest(old=old, new=new):
+                    other = production(folder, route, 3, log=log_text.replace(old, new))
+                    with self.assertRaises(ValueError):
+                        compare(first, other)
             for old, new in [("Command line finished", "Structural Vulkan failed, retrying on CPU\nCommand line finished"),
                              ('"Apple M1 Pro"', '""'), (route, route + " extra")]:
-                path.write_text(log_text.replace(old, new), encoding="utf8")
-                with self.assertRaises(ValueError):
-                    production(folder, route, 3)
-            path.write_text(log_text, encoding="utf8")
+                with self.subTest(old=old, new=new), self.assertRaises(ValueError):
+                    production(folder, route, 3, log=log_text.replace(old, new))
             export = folder / "out/test.frames.json"
             changed = [row.copy() for row in data["rows"]]
             changed[-1][-1] -= .01

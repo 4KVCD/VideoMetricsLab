@@ -219,10 +219,35 @@ protected:
         window_->export_indicator_->show_note(nothing_said, ExportIndicator::Note::info);
         return text;
     }
-    static QString said_when_saved() {
-        saved_settings();
-        QApplication::processEvents();
-        return said();
+    static void save_display_during_run(const RowData& row, QString name, QString action, const QString& notice) {
+        const CvvdpSettings before = row.cvvdp;
+        const auto preset_name = row.cvvdp_preset;
+        const bool automatic = row.cvvdp_automatic;
+        cvvdp_dialog() = [name, action](CvvdpDisplayDialog& dialog) {
+            dialog.name_edit->setText(name);
+            dialog.width_spin->setValue(1234);
+            start_run();  // Calculate while the edit is still open.
+            dialog.finish(action);
+            EXPECT_EQ(dialog.result(), QDialog::Accepted);
+            return dialog.result();
+        };
+        edit_display();
+        ASSERT_TRUE(run_started());
+        const Settings saved = saved_settings();
+        QApplication::sendPostedEvents(window_, QEvent::MetaCall);
+        const QString message = said();
+        EXPECT_TRUE(message.contains(notice.toHtmlEscaped())) << message.toStdString();
+        EXPECT_EQ(row.cvvdp, before);
+        EXPECT_EQ(row.cvvdp_preset, preset_name);
+        EXPECT_EQ(row.cvvdp_automatic, automatic);
+        const auto check_width = [&](const Settings& source, const char* where) {
+            SCOPED_TRACE(where);
+            const auto preset = cvvdp_preset_named(name.toStdString(), source.cvvdp_presets_json);
+            ASSERT_TRUE(preset);
+            EXPECT_EQ(preset->settings.display.width, 1234);
+        };
+        check_width(settings(), "window");
+        check_width(saved, "settings.json");
     }
 
     static void add_resolution_test() {
@@ -582,44 +607,21 @@ TEST_F(WindowAskingTest, NothingAskedBeforeARunChangesItsVideos) {
 TEST_F(WindowAskingTest, AnOwnPresetReplacedInARunSaysHowToUseIt) {
     const auto a = add_row("C:/clips/a.mkv");
     select(0);
-    bool in_run = false;
-    cvvdp_dialog() = [&in_run](CvvdpDisplayDialog& dialog) {
-        if (in_run) {
-            start_run();
-        }
-        dialog.action = in_run ? "save" : "save_new";
+    cvvdp_dialog() = [](CvvdpDisplayDialog& dialog) {
         dialog.name_edit->setText("Mine");
-        dialog.width_spin->setValue(in_run ? 1234 : 1000);
-        return static_cast<int>(QDialog::Accepted);
+        dialog.width_spin->setValue(1000);
+        dialog.finish("save_new");
+        return dialog.result();
     };
     edit_display();
     ASSERT_EQ(a->cvvdp.display.width, 1000);
-    in_run = true;
-    edit_display();
-    ASSERT_TRUE(run_started());
-    EXPECT_TRUE(said_when_saved().contains("To use it for these videos, choose it after the run."));
-    const auto preset = cvvdp_preset_named("Mine", settings().cvvdp_presets_json);
-    ASSERT_TRUE(preset);
-    EXPECT_EQ(preset->settings.display.width, 1234);
-    EXPECT_EQ(a->cvvdp.display.width, 1000);
+    save_display_during_run(*a, "Mine", "save", "To use it for these videos, choose it after the run.");
 }
 
 TEST_F(WindowAskingTest, ADisplayTypedBeforeARunIsStillSaved) {
     const auto a = add_row("C:/clips/a.mkv");
-    const CvvdpSettings display = a->cvvdp;
     select(0);
-    cvvdp_dialog() = [](CvvdpDisplayDialog& dialog) {
-        start_run();
-        dialog.action = "save_new";
-        dialog.name_edit->setText("Mine");
-        dialog.width_spin->setValue(1234);
-        return static_cast<int>(QDialog::Accepted);
-    };
-    edit_display();
-    ASSERT_TRUE(run_started());
-    EXPECT_TRUE(said_when_saved().contains("Saved the CVVDP preset"));
-    EXPECT_TRUE(cvvdp_preset_named("Mine", settings().cvvdp_presets_json).has_value());
-    EXPECT_TRUE(a->cvvdp.same_as(display));
+    save_display_during_run(*a, "Den", "save_new", "Saved the CVVDP preset \"Den\".");
 }
 
 TEST_F(WindowAskingTest, AVideoKeepsItsColourAsARunIsImportedInItsPlace) {

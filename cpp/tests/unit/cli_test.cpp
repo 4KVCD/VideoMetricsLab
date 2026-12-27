@@ -481,92 +481,80 @@ TEST(CommandLine, ExplicitAndSavedWeakSegmentsInTablesAndReports) {
                                     "--segment-min-frames", "2", "--segment-merge-frames", "0", "--segments-dir",
                                     "out"});
     EXPECT_EQ(read.worst, 5);
-    EXPECT_EQ(condition_texts(read.segments), (Words{"vmaf<90", "butteraugli>2.5"}));
-    EXPECT_TRUE(read.segments_all);
+    EXPECT_EQ(read.segments_dir, "out");
     EXPECT_EQ(read.segment_min_frames, 2);
     EXPECT_EQ(read.segment_merge_frames, 0);
-    EXPECT_EQ(read.segments_dir, "out");
-    // Butteraugli's worst score is the maximum, VMAF's the minimum.
-    std::vector<TestVideo> videos(1);
+    std::vector<TestVideo> videos(2);
     videos[0].path = "a.mkv";
     videos[0].result = test::comparison("ref.mkv", videos[0].path,
                                         {test::scores("butteraugli", {1, 2.75F, 3, 1}),
                                          test::scores("vmaf", {96, 70, 60, 96})});
+    videos[1].path = "b.mkv";  // No result, omitted from both reports.
     const auto text = segments_text(videos, segment_rules(read), 10);
-    for (const auto* label : {"Butteraugli max", "VMAF v0.6.1 min", "3.0000"}) {
+    for (const auto* label : {"a.mkv: 1 segment where vmaf<90 and butteraugli>2.5: 2 frames",
+                              "Butteraugli max", "VMAF v0.6.1 min", "3.0000"}) {
         EXPECT_NE(text.find(label), std::string::npos) << label << text;
     }
     EXPECT_EQ(text.find("Butteraugli min"), std::string::npos) << text;
 
-    auto arguments = compare_args({"--segments", " Saved", "--segment-merge-frames", "1", "--segments-report", "r.csv"});
-    EXPECT_TRUE(arguments.segments_saved);
-    EXPECT_TRUE(arguments.segments.empty());
-    EXPECT_EQ(arguments.segments_report, "r.csv");
+    auto args = compare_args({"--segments", " Saved", "--segment-merge-frames", "1", "--segments-report", "r.csv"});
+    EXPECT_TRUE(args.segments_saved);
+    EXPECT_TRUE(args.segments.empty());
+    EXPECT_EQ(args.segments_report, "r.csv");
     Settings settings;
     settings.weak_segment_conditions = {"vmaf<80", "ssimulacra2<60"};
     settings.weak_segments_all = true;
     settings.weak_segment_min_frames = 2;
     settings.weak_segment_merge_frames = 5;
-    EXPECT_EQ(take_saved_segments(arguments, settings, {"vmaf", "psnr"}), Words{"ssimulacra2<60"});
-    EXPECT_EQ(condition_texts(arguments.segments), Words{"vmaf<80"});
-    EXPECT_TRUE(arguments.segments_all);
-    EXPECT_EQ(arguments.segment_min_frames, 2);
-    EXPECT_EQ(arguments.segment_merge_frames, 1);  // given here
+    EXPECT_EQ(take_saved_segments(args, settings, {"vmaf", "psnr"}), Words{"ssimulacra2<60"});
 
-    // Without an applicable rule, use the displayed metric if available, else the first one scored.
-    const auto fallback = [&settings](const Words& asked) {
-        CompareArguments saved = compare_args({"--segments", "saved"});
-        std::optional<WeakCondition> taken;
-        take_saved_segments(saved, settings, asked, &taken);
-        EXPECT_EQ(saved.segments.size(), 1U);
-        return taken ? taken->text() : std::string("none");
-    };
-    settings.graph_metric = "vmaf";
-    EXPECT_EQ(fallback({"psnr"}), default_weak_condition(metric_definition("psnr")).text());
-    settings.weak_segment_conditions.clear();
-    EXPECT_EQ(fallback({"psnr", "vmaf"}), "vmaf<85");  // the metric shown, compared
-    EXPECT_EQ(fallback({"psnr", "ssim"}), default_weak_condition(metric_definition("psnr")).text());
-
-    // An unscored video is omitted from both reports.
-    const test::Folder temporary;
-    videos.emplace_back().path = "b.mkv";
+    const test::Folder files;
     const std::vector<std::pair<const TestVideo*, Path>> report{{&videos[0], "ref.mkv"}, {&videos[1], "ref.mkv"}};
-    const SegmentRules rules = segment_rules(arguments);
-    Words said;
-    const auto say = [&](const std::string& message) { said.push_back(message); };
-    const auto written = [&](const Path& file) {
-        return write_segments_report(report, rules, file, "every video", {say, say});
-    };
-    ASSERT_TRUE(written(temporary / "r.json"));
-    ASSERT_FALSE(said.empty());
-    EXPECT_EQ(said.back(), "Weak segments of every video in " + path_text(temporary / "r.json"));
-    const auto json = test::read_json(temporary / "r.json");
-    ASSERT_EQ(json["videos"].size(), 1U);
-    EXPECT_EQ(json["videos"][0]["name"], "a.mkv");
-    EXPECT_EQ(json["videos"][0]["segment_count"], 1);
-    EXPECT_EQ(json["combine"], "all");
-    ASSERT_TRUE(written(temporary / "r.CSV"));
-    EXPECT_TRUE(read_whole_file(temporary / "r.CSV").starts_with("\xEF\xBB\xBFvideo,reference,first_frame,"));
+    const auto rules = segment_rules(args);
+    for (const auto& file : {files / "r.json", files / "r.CSV"}) {
+        SCOPED_TRACE(path_text(file));
+        Words said;
+        const auto say = [&](const std::string& message) { said.push_back(message); };
+        EXPECT_TRUE(write_segments_report(report, rules, file, "every video", {say, say}));
+        EXPECT_EQ(said, Words{"Weak segments of every video in " + path_text(file)});
+    }
+    EXPECT_EQ(read_whole_file(files / "r.CSV"),
+              "\xEF\xBB\xBF"
+              "video,reference,first_frame,last_frame,start_time,end_time,frames,vmaf_min,vmaf_max,vmaf_mean\r\n"
+              "a.mkv,ref.mkv,1,2,0.03333333333333333,0.1,2,60.0,70.0,65.0\r\n");
+    const auto json = test::read_json(files / "r.json");
+    const auto& entries = json.at("videos");
+    ASSERT_EQ(entries.size(), 1U);
+    EXPECT_EQ(entries.at(0).at("name"), "a.mkv");
+    EXPECT_EQ(entries.at(0).at("segment_count"), 1);
+    EXPECT_EQ(json.at("conditions"), Json::array({"vmaf<80"}));
+    EXPECT_EQ(json.at("combine"), "all");
+    EXPECT_EQ(json.at("min_frames"), 2);
+    EXPECT_EQ(json.at("merge_frames"), 1);  // CLI override.
 }
 
 TEST(CommandLine, NamedProfilesPresetsAndExplicitSegmentOverrides) {
     Settings settings;
-    settings.weak_segment_conditions = {"vmaf<80", "ssimulacra2<60"};
+    const Words both{"vmaf", "ssimulacra2"};
+    const Words saved{"vmaf<80", "ssimulacra2<60"};
+    settings.weak_segment_conditions = saved;
     settings.weak_segments_all = true;
     settings.weak_segment_profiles_json = R"([{"name": "Anime", "conditions": ["vmaf<93", "psnr<38"]}])";
-    const auto resolved = [&](const Words& flags, const Words& metrics, const Words& omitted = {}) {
-        SCOPED_TRACE(Json(flags).dump());
+    const auto resolve = [&](const Words& flags, const Words& metrics, const Words& expected,
+                             const Words& omitted = {}, const std::string& fallback = {}) {
+        SCOPED_TRACE(Json(flags).dump() + " for " + Json(metrics).dump());
         auto args = compare_args(flags);
-        EXPECT_EQ(take_saved_segments(args, settings, metrics), omitted);
+        EXPECT_TRUE(args.segments_saved);
+        std::optional<WeakCondition> taken;
+        EXPECT_EQ(take_saved_segments(args, settings, metrics, &taken), omitted);
+        EXPECT_EQ(condition_texts(args.segments), expected);
+        EXPECT_EQ(taken ? taken->text() : std::string{}, fallback);
         return args;
     };
-    const auto named = resolved({"--segments", "profile: anime"}, {"vmaf"}, {"psnr<38"});
-    EXPECT_TRUE(named.segments_saved);
+    const auto named = resolve({"--segments", "profile: anime"}, {"vmaf"}, {"vmaf<93"}, {"psnr<38"});
     EXPECT_EQ(named.segments_profile, "anime");
-    EXPECT_EQ(condition_texts(named.segments), Words{"vmaf<93"});
-    const auto preset = resolved({"--segments", "preset:Grainy-Film"}, {"vmaf"}, {"ssimulacra2<55"});
+    const auto preset = resolve({"--segments", "preset:Grainy-Film"}, {"vmaf"}, {"vmaf<85"}, {"ssimulacra2<55"});
     EXPECT_EQ(preset.segments_preset, "Grainy-Film");
-    EXPECT_EQ(condition_texts(preset.segments), Words{"vmaf<85"});
     EXPECT_EQ(preset.segment_min_frames, 6);
     const std::pair<const char*, const char*> refused[] = {
         {"preset:anime",
@@ -582,26 +570,29 @@ TEST(CommandLine, NamedProfilesPresetsAndExplicitSegmentOverrides) {
     }
 
     // Replace in place, keeping both overrides on one metric (#135).
-    const Words both{"vmaf", "ssimulacra2"};
-    auto changed = resolved({"--segments", " preset:grainy-film, vmaf<80 ,psnr<30"}, {"vmaf", "psnr", "ssimulacra2"});
+    const auto changed = resolve({"--segments", " preset:grainy-film, vmaf<80 ,psnr<30"},
+                                 {"vmaf", "psnr", "ssimulacra2"}, {"vmaf<80", "ssimulacra2<55", "psnr<30"});
     EXPECT_EQ(changed.segments_preset, "grainy-film");
-    EXPECT_EQ(condition_texts(changed.segments), (Words{"vmaf<80", "ssimulacra2<55", "psnr<30"}));
-    EXPECT_EQ(changed.segment_min_frames, 6);  // the preset's options stay
-    changed = resolved({"--segments", "preset:grainy-film,vmaf<85,vmaf>20"}, both);
-    EXPECT_EQ(condition_texts(changed.segments), (Words{"vmaf<85", "vmaf>20", "ssimulacra2<55"}));
-    // An explicit condition on an unscored metric is refused instead of silently dropped.
-    changed = resolved({"--segments", "saved,vmaf<85"}, {"vmaf"}, {"ssimulacra2<60"});
-    EXPECT_EQ(condition_texts(changed.segments), Words{"vmaf<85"});
-    changed = resolved({"--segments", "saved,ssimulacra2<50"}, {"vmaf"});
-    EXPECT_EQ(condition_texts(changed.segments), (Words{"vmaf<80", "ssimulacra2<50"}));
-    EXPECT_EQ(segments_refusal(changed.segments, {"vmaf"}),
+    EXPECT_EQ(changed.segment_min_frames, 6);
+    resolve({"--segments", "preset:grainy-film,vmaf<85,vmaf>20"}, both, {"vmaf<85", "vmaf>20", "ssimulacra2<55"});
+    resolve({"--segments", "saved,vmaf<85"}, {"vmaf"}, {"vmaf<85"}, {"ssimulacra2<60"});
+    const auto explicit_rule =
+        resolve({"--segments", "saved,ssimulacra2<50"}, {"vmaf"}, {"vmaf<80", "ssimulacra2<50"});
+    EXPECT_EQ(segments_refusal(explicit_rule.segments, {"vmaf"}),
               "--segments: ssimulacra2 is not one of the metrics compared (-m)");
     settings.weak_segment_profiles_json = R"([{"name": "Empty", "conditions": []}])";
-    changed = resolved({"--segments", "profile:empty,vmaf<90"}, {"vmaf"});
-    EXPECT_EQ(condition_texts(changed.segments), Words{"vmaf<90"});
-    EXPECT_TRUE(resolved({"--segments", "saved"}, both).segments_all);
-    EXPECT_FALSE(resolved({"--segments", "saved", "--segments-any"}, both).segments_all);
-    EXPECT_TRUE(resolved({"--segments", "preset:cgi", "--segments-all"}, both).segments_all);
+    resolve({"--segments", "profile:empty,vmaf<90"}, {"vmaf"}, {"vmaf<90"});
+    EXPECT_TRUE(resolve({"--segments", "saved"}, both, saved).segments_all);
+    EXPECT_FALSE(resolve({"--segments", "saved", "--segments-any"}, both, saved).segments_all);
+    const auto cgi = resolve({"--segments", "preset:cgi", "--segments-all"}, both, {"vmaf<92", "ssimulacra2<70"});
+    EXPECT_TRUE(cgi.segments_all);
+
+    // Without an applicable rule, prefer the graph metric, then the first one scored.
+    settings.graph_metric = "vmaf";
+    resolve({"--segments", "saved"}, {"psnr"}, {"psnr<35"}, saved, "psnr<35");
+    settings.weak_segment_conditions.clear();
+    resolve({"--segments", "saved"}, {"psnr", "vmaf"}, {"vmaf<85"}, {}, "vmaf<85");
+    resolve({"--segments", "saved"}, {"psnr", "ssim"}, {"psnr<35"}, {}, "psnr<35");
 }
 
 void refused(const Words& argv, const std::string& reason) {

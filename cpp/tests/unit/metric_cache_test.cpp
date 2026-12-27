@@ -190,7 +190,7 @@ Specs another_display() {
     return analysis_request(test::options_from(stored.at("options")), {"cvvdp"}, {}, display, {}, {}).metrics;
 }
 
-// A real folder per scenario. Only the request filters which of the fixture's four scores are written.
+// A real folder per scenario. Strings{} saves the context and identities without any score archives.
 // Leave edits unannounced by default, as when another process changes a file.
 struct Cache : test::SavedScores {
     using SavedScores::SavedScores;
@@ -1620,7 +1620,7 @@ TEST(MetricCache, ChangeRetriesLockedContext) {
 
 void check_stale_listing(bool locked) {
     SCOPED_TRACE(locked ? "locked" : "stale reading markers");
-    const Cache scores;
+    const Cache scores(Strings{});
     const auto& cache = scores.cache;
     const auto saved = scores.save("a.mp4");
     ASSERT_EQ(scores.index().size(), 1U);
@@ -2090,7 +2090,7 @@ struct Database {
 };
 
 TEST(MetricCache, LookupDuringWriteReadsCommittedIndexAndScanReadsDisk) {
-    StreamPair scores;
+    StreamPair scores(Strings{});
     const auto saved = scores.put_pair();
     scores.copy("t.mkv", "copy.mkv");
     ASSERT_EQ(scores.index().size(), 1U);
@@ -2171,7 +2171,7 @@ TEST(MetricCache, IndexedAndScannedLookupsDistinguishRemuxesAndRenamedPairs) {
 }
 
 TEST(MetricCache, IndexedAndScannedLookupsIgnoreDeletedFoldersButFindLegacyPairs) {
-    StreamPair scores({"psnr"});
+    StreamPair scores(Strings{});
     const auto gone = scores.save("gone.mkv", "ref.mkv");
     const auto legacy = scores.put_pair();
     ASSERT_TRUE(fs::remove(legacy / "identity.json"));
@@ -2188,21 +2188,27 @@ TEST(MetricCache, IndexedAndScannedLookupsIgnoreDeletedFoldersButFindLegacyPairs
 
 #ifdef _WIN32
 TEST(MetricCache, LockedPendingIdentityCannotUseOldIndexRow) {
-    StreamPair scores({"psnr"});
+    StreamPair scores(Strings{});
     const auto original = scores.put_pair();
     auto& folder = scores.folder;
     scores.copy("t.mkv", "t renamed.mkv");
     ASSERT_EQ(scores.index().size(), 1U);
     const auto copy = folder / "copy";
     fs::copy(scores.cache, copy, fs::copy_options::recursive);
-    const auto a = copy / "v2" / original.filename();
+    const auto copied = copy / "v2" / original.filename();
+    const auto name = platform::path_text(original.filename());
+    const auto indexed = saved_index::records(copy, {name}, {});
+    ASSERT_TRUE(indexed);
+    ASSERT_EQ(indexed->size(), 1U);
+    ASSERT_EQ(indexed->front().name, name);
+    ASSERT_EQ(json::parse(indexed->front().identity), identity_of(original));
     StreamReads whole{.whole = true};
     const auto lookup = [&](const fs::path& base) {
         return recipe_directory(base, folder / "s.mkv", folder / "t renamed.mkv", scores.request.recipe, &whole);
     };
     // Warm only the original. The copied index must answer independently.
     ASSERT_EQ(lookup(scores.cache), original);
-    for (const auto& directory : {original, a}) {
+    for (const auto& directory : {original, copied}) {
         SCOPED_TRACE(platform::path_text(directory));
         cache_parts::FolderEdit edit(directory);
         test::edit_json(directory / "identity.json", [](json& identity) {
@@ -2218,12 +2224,30 @@ TEST(MetricCache, LockedPendingIdentityCannotUseOldIndexRow) {
 
 // Remove leftover change markers for manually deleted folders, even ones without an index row.
 TEST(MetricCache, ALeftoverMarkOfAFolderRemovedByHandIsDropped) {
-    const StreamPair scores;
+    const StreamPair scores(Strings{});
     const auto& cache = scores.cache;
     const auto indexed = scores.save("a.mp4");
     ASSERT_EQ(scores.index().size(), 1U);
     const auto unindexed = cache / "v2" / "0000 made by another program";
     fs::copy(indexed, unindexed);
+    // Inspect the marks directly. A listing here would retry the locked folders.
+    const auto check_marks = [&](const StringSet& expected) {
+        const Database db(cache);
+        sqlite3_stmt* statement = nullptr;
+        const int status = sqlite3_prepare_v2(db.handle, "SELECT name, open FROM folder_state", -1, &statement, nullptr);
+        std::unique_ptr<sqlite3_stmt, decltype(&sqlite3_finalize)> rows(statement, sqlite3_finalize);
+        ASSERT_EQ(status, SQLITE_OK);
+        StringSet marked;
+        int step;
+        while ((step = sqlite3_step(rows.get())) == SQLITE_ROW) {
+            const auto* name = sqlite3_column_text(rows.get(), 0);
+            ASSERT_NE(name, nullptr);
+            marked.emplace(reinterpret_cast<const char*>(name));
+            EXPECT_GT(sqlite3_column_int(rows.get(), 1), 0);
+        }
+        ASSERT_EQ(step, SQLITE_DONE);
+        EXPECT_EQ(marked, expected);
+    };
     {
         const HeldFile first(indexed / "context.json");
         ASSERT_TRUE(first.open());
@@ -2231,19 +2255,14 @@ TEST(MetricCache, ALeftoverMarkOfAFolderRemovedByHandIsDropped) {
         ASSERT_TRUE(second.open());
         saved_index::changed(Paths{indexed, unindexed});
     }
+    check_marks({platform::path_text(indexed.filename()), platform::path_text(unindexed.filename())});
     fs::remove_all(indexed);
     fs::remove_all(unindexed);
 
     const auto listed = saved_index::comparisons(cache);
     ASSERT_TRUE(listed);
     EXPECT_TRUE(listed->empty());
-    const Database db(cache);
-    sqlite3_stmt* statement = nullptr;
-    const int status = sqlite3_prepare_v2(db.handle, "SELECT count(*) FROM folder_state", -1, &statement, nullptr);
-    std::unique_ptr<sqlite3_stmt, decltype(&sqlite3_finalize)> rows(statement, sqlite3_finalize);
-    ASSERT_EQ(status, SQLITE_OK);
-    ASSERT_EQ(sqlite3_step(rows.get()), SQLITE_ROW);
-    EXPECT_EQ(sqlite3_column_int(rows.get(), 0), 0);
+    check_marks({});
 }
 #endif
 
@@ -2339,7 +2358,7 @@ TEST(MetricCache, ADamagedSavedFieldReadsAsSavedOrNotAtAll) {
 }
 
 TEST(MetricCache, ConcurrentReadersShareOneRetryAfterCancelledFingerprint) {
-    StreamPair scores;
+    StreamPair scores(Strings{});
     const auto source = scores.folder.write("s.mkv", "reference");
     CancelToken stop;
     int decodes = 0;
@@ -2381,7 +2400,7 @@ TEST(MetricCache, ConcurrentReadersShareOneRetryAfterCancelledFingerprint) {
 
 // External changes require a modified directory time. Our own saves invalidate the listing immediately.
 TEST(MetricCache, ListingRecognizesLocalSavesAndExternalChanges) {
-    StreamPair scores;
+    StreamPair scores(Strings{});
     const auto& folder = scores.folder;
     for (const string name : {"t", "u", "w"}) {
         folder.write(name, name);
@@ -2419,33 +2438,42 @@ TEST(MetricCache, ListingRecognizesLocalSavesAndExternalChanges) {
 }
 
 TEST(MetricCache, RawPicturesRecordAnEmptyStreamButFailuresAndMissingReferencesStayAbsent) {
-    Streams scores;
+    Streams scores(Strings{});
     scores.folder.write("raw.y4m", "|reference");
     scores.folder.write("test.y4m", "|test");
     scores.folder.write("broken.mkv", "!|unreadable");
     const auto raw = scores.save("test.y4m", "raw.y4m");
     const auto broken = scores.save("t.mkv", "broken.mkv");
     const auto missing = scores.save("u.mkv", "gone.mkv");
+    const auto gone = file_identity(scores.folder / "gone.mkv");
     ASSERT_TRUE(fs::remove(scores.folder / "gone.mkv"));
 
-    for (auto test : {"test.y4m", "t.mkv", "u.mkv"}) {
+    const auto check = [&](const string& test, const fs::path& saved, const string& reference,
+                           optional<string> source_stream, const string& test_stream) {
         SCOPED_TRACE(test);
         EXPECT_TRUE(scores.record(test));
         EXPECT_FALSE(scores.wanted(test));
         EXPECT_FALSE(scores.record(test));
-    }
-    EXPECT_EQ(identity_of(raw)["source"].at("stream"), "");
-    EXPECT_EQ(identity_of(raw)["distorted"].at("stream"), "");
-    EXPECT_FALSE(identity_of(broken)["source"].contains("stream"));
-    EXPECT_FALSE(identity_of(missing)["source"].contains("stream"));
-    EXPECT_EQ(identity_of(broken)["distorted"].at("stream"), "A/a");
+        const auto identity = identity_of(saved);
+        const auto& source = identity.at("source");
+        EXPECT_EQ(source.at("path"), reference);
+        if (source_stream) {
+            EXPECT_EQ(source.at("stream"), *source_stream);
+        } else {
+            EXPECT_FALSE(source.contains("stream"));
+        }
+        EXPECT_EQ(identity.at("distorted").at("stream"), test_stream);
+    };
+    check("test.y4m", raw, file_identity(scores.folder / "raw.y4m"), "", "");
+    check("t.mkv", broken, file_identity(scores.folder / "broken.mkv"), nullopt, "A/a");
+    check("u.mkv", missing, gone, nullopt, "u.mkv");
     EXPECT_EQ(scores.reads, (Strings{"prefix test.y4m", "whole test.y4m", "whole raw.y4m",
                                      "prefix t.mkv", "whole t.mkv", "whole broken.mkv",
                                      "prefix u.mkv", "whole u.mkv"}));
 }
 
 TEST(MetricCache, CancelledStreamRecordingCanRetryButCannotPublishAnEditedTest) {
-    Streams scores;
+    Streams scores(Strings{});
     const auto saved = scores.put_pair();
     const auto before = identity_of(saved);
     CancelToken stop;
@@ -2463,7 +2491,7 @@ TEST(MetricCache, CancelledStreamRecordingCanRetryButCannotPublishAnEditedTest) 
 }
 
 TEST(MetricCache, ANewStreamDropsConfirmationsFromBothRecordingAndResaving) {
-    Streams scores;
+    Streams scores(Strings{});
     const auto saved = scores.put_pair();
     const auto add_confirmation = [&](const string& stream) {
         test::edit_json(saved / "identity.json", [&](json& identity) {
@@ -2477,18 +2505,24 @@ TEST(MetricCache, ANewStreamDropsConfirmationsFromBothRecordingAndResaving) {
         });
         cache_parts::recorded_changed(saved);
     };
+    const auto check_stream = [&](const char* action) {
+        SCOPED_TRACE(action);
+        const auto identity = identity_of(saved);
+        const auto& test = identity.at("distorted");
+        EXPECT_EQ(test.at("stream"), "A/a");
+        EXPECT_FALSE(test.contains("confirmed"));
+    };
     add_confirmation("");
     ASSERT_TRUE(scores.record());
-    EXPECT_FALSE(identity_of(saved)["distorted"].contains("confirmed"));
+    check_stream("record");
     add_confirmation("older");
     ASSERT_EQ(scores.put_pair(), saved);
-    EXPECT_EQ(identity_of(saved)["distorted"]["stream"], "A/a");
-    EXPECT_FALSE(identity_of(saved)["distorted"].contains("confirmed"));
+    check_stream("resave");
 }
 
 // Prior to v3.2 a cover image could be recorded as the video stream.
 TEST(MetricCache, PossibleCoverArtCannotConfirmAnAlternatePath) {
-    Streams saved;
+    Streams saved(Strings{});
     const fs::path folder = saved.save("a.mp4", "s.mkv");
     const fs::path other = saved.folder / "b.mp4";
     touch(other, string(3000, 'b'));
@@ -2520,7 +2554,7 @@ TEST(MetricCache, PossibleCoverArtCannotConfirmAnAlternatePath) {
 #ifdef _WIN32
 // The codec in context.json is needed to rule out a cover image.
 TEST(MetricCache, AStreamIsKeptWhileItsContextCannotBeRead) {
-    Streams saved;
+    Streams saved(Strings{});
     const fs::path folder = saved.save("a.mp4", "s.mkv");
     test::edit_json(folder / "identity.json", [](json& identity) {
         identity["distorted"].update(
@@ -2542,13 +2576,14 @@ TEST(MetricCache, AStreamIsKeptWhileItsContextCannotBeRead) {
 #endif
 
 TEST(MetricCache, MovedPathsKeepWhatThisVersionDoesNotKnow) {
-    const StreamPair scores;
+    const StreamPair scores(Strings{});
     const auto& folder = scores.folder;
     const auto saved = scores.put_pair();
-    for (const char* file : {"identity.json", "context.json"}) {
-        test::edit_json(saved / file, [](json& data) { data["later"] = {1, nullptr}; });
-    }
-    test::edit_json(saved / "identity.json", [](json& identity) { identity["source"]["later"] = "kept"; });
+    test::edit_json(saved / "context.json", [](json& data) { data["later"] = {1, nullptr}; });
+    test::edit_json(saved / "identity.json", [](json& data) {
+        data["later"] = {1, nullptr};
+        data["source"]["later"] = "kept";
+    });
     json identity = identity_of(saved);
     json context = test::read_json(saved / "context.json");
     const fs::path moved = folder.write("moved.mkv", "s.mkv");
@@ -2659,7 +2694,7 @@ TEST(MetricCache, BitrateByContentDistinguishesUnknownUnreadAndLegacyFrameTypes)
 
 // The Bitrate tab reads the current file. A comparison export needs the file as scored.
 TEST(MetricCache, AComparisonsSavedBitrateIsOfItsOwnFile) {
-    const Cache scores;
+    const Cache scores(Strings{});
     const auto& folder = scores.folder;
     const auto& cache = scores.cache;
     const auto saved = scores.store();
@@ -3326,7 +3361,7 @@ TEST(Npz, RefusesAMatrixInFortranOrder) {
 // The Videos rule overrides device and engine preferences, then falls back to the newest readable score.
 TEST(MetricCache, ASavedScoreIsPickedByTheRule) {
     using std::chrono::hours;
-    const auto now = std::chrono::system_clock::now();
+    constexpr std::chrono::system_clock::time_point now{72h};
     const auto made = [](const char* device, const char* implementation, const char* by) {
         MetricProvenance provenance;
         provenance.compute_backend = device;
@@ -3360,7 +3395,7 @@ TEST(MetricCache, ASavedScoreIsPickedByTheRule) {
 
 TEST(SavedResults, PicksAComparisonsScoreByTheRule) {
     using std::chrono::hours;
-    const auto now = std::chrono::system_clock::now();
+    constexpr std::chrono::system_clock::time_point now{72h};
     SavedComparison saved;
     saved.scores = {{"vmaf_new", "vmaf", now, 0},
                     {"vmaf_outdated_gpu", "vmaf", now - hours(1), 0},

@@ -167,7 +167,6 @@ TEST(JobRunner, SharedAndSeparateDecodesKeepFullRateXpsnr) {
         std::vector<Keys> asked;
         Reported reported;
         reported.run({job}, [&](const auto&, const VmafOptions& options, const auto& progress, const auto&...) {
-            const auto keys = options.requested_metrics();
             const bool vmaf = options.switches.on("vmaf");
             EXPECT_EQ(options.n_subsample, vmaf ? 2 : 1);
             EXPECT_TRUE(options.devices.on_gpu("vmaf"));
@@ -176,13 +175,15 @@ TEST(JobRunner, SharedAndSeparateDecodesKeepFullRateXpsnr) {
                 EXPECT_EQ(test::said_of(reported.latest()),
                           "runs | CPU metrics: PSNR, XPSNR   50.0% | GPU metrics: VMAF v0.6.1   50.0%");
             }
-            std::vector<std::pair<std::string, std::vector<int>>> scores;
-            for (const auto& key : keys) {
-                scores.emplace_back(key, key == "xpsnr" || !vmaf ? every : sampled);
+            {
+                const std::lock_guard lock(mutex);
+                asked.push_back(options.requested_metrics());
             }
-            const std::lock_guard lock(mutex);
-            asked.push_back(keys);
-            return result_with(scores, vmaf ? "version=vmaf_v0.6.1" : "");
+            if (shared) {
+                return result_with({{"vmaf", sampled}, {"psnr", sampled}, {"xpsnr", every}}, "version=vmaf_v0.6.1");
+            }
+            if (vmaf) return result_with({{"vmaf", sampled}}, "version=vmaf_v0.6.1");
+            return result_with({{"psnr", every}, {"xpsnr", every}});
         });
 
         std::sort(asked.begin(), asked.end());
@@ -399,14 +400,16 @@ TEST(JobRunner, AFinishedTaskOfPicturesFoundWrongIsMadeAgain) {
                 if (++vmaf_runs == 1 && which != Case::other_bars && which != Case::checked) {
                     note_ffmpeg_gpu_decoding({"cuda", std::nullopt}, on_status);
                 }
+                auto result = two_frames({"vmaf"});
+                result.source_crop = output_with({}).source_crop;
                 if (vmaf_runs == 2) {
                     const auto retry = test::pass_with(reported.latest(), "vmaf");
                     EXPECT_EQ(retry.phase, PassPhase::starting);
                     EXPECT_EQ(retry.restart, Restart::other_decoder);
                     EXPECT_EQ(retry.attempt, 2);
+                    result.metric_results.add(FrameMetricResult{"vmaf", {0, 1}, {0, 1 / 24.0}, {80, 90}, {}});
+                    result.source_crop = bars_found_since;
                 }
-                auto result = two_frames({"vmaf"});
-                result.source_crop = vmaf_runs == 1 ? output_with({}).source_crop : bars_found_since;
                 return result;
             },
             [&](const auto&...) -> DirectTaskOutput {
@@ -426,9 +429,10 @@ TEST(JobRunner, AFinishedTaskOfPicturesFoundWrongIsMadeAgain) {
         EXPECT_EQ(withdrawn, which == Case::checked ? Keys{} : Keys{"vmaf"});
         EXPECT_EQ(reported.cancelled, cancelled ? 1 : 0);
         EXPECT_EQ(reported.finished.size(), cancelled ? 0u : 1u);
-        if (!cancelled) {
-            EXPECT_EQ(reported.finished.at(0).metric_results.keys(), (Keys{"vmaf", "ssimulacra2"}));
-        }
+        if (cancelled) continue;
+        const auto& result = reported.finished.at(0);
+        EXPECT_EQ(result.metric_results.keys(), (Keys{"vmaf", "ssimulacra2"}));
+        expect_values(result, "vmaf", again ? std::vector<float>{80, 90} : std::vector<float>{0, 1});
     }
 }
 
@@ -470,14 +474,19 @@ TEST(JobRunner, OnlyFailedTasksUsingDistrustedPicturesAreRetried) {
                                             : output_with({{"ssimulacra2", {0}}}, 1));
                 throw std::runtime_error("the device was lost");
             }
-            return together ? output_with({{"ssimulacra2", {0, 1}}, {"cvvdp", {0, 1}}}, 2)
-                            : output_with({{"ssimulacra2", {0, 1}}}, 2);
+            auto output = together ? output_with({{"ssimulacra2", {0, 1}}, {"cvvdp", {0, 1}}}, 2)
+                                   : output_with({{"ssimulacra2", {0, 1}}}, 2);
+            output.metrics.add(FrameMetricResult{"ssimulacra2", {0, 1}, {0, 1 / 24.0}, {82, 89}, {}});
+            return output;
         }, together);
         EXPECT_EQ(ssimulacra2_runs, 2);
         EXPECT_EQ(cvvdp_runs, together ? 0 : 1);
         EXPECT_EQ(reported.withdrawn, Keys{"ssimulacra2"});
         ASSERT_EQ(reported.finished.size(), 1u);
-        EXPECT_EQ(reported.finished.at(0).metric_results.keys(), (Keys{"psnr", "ssimulacra2", "cvvdp"}));
+        const auto& result = reported.finished.at(0);
+        EXPECT_EQ(result.metric_results.keys(), (Keys{"psnr", "ssimulacra2", "cvvdp"}));
+        expect_frames(result, "ssimulacra2", {0, 1});
+        expect_values(result, "ssimulacra2", {82, 89});
     }
 }
 

@@ -1,7 +1,5 @@
-// How a VMAF pass on the GPU that decodes in the app gets its pictures to its scorers (pair_transport.h), for every
-// maker's decoders: what it asks of them, and the ways it tries, with their log lines. Each row's answer was read
-// off the passes as they chose before (gpu_vmaf.cpp's score_decoded and vmaf_v1_gpu.cpp's score_decoded_v1 at
-// 138d8ccf), where the GPU scorers they make kept them from being run as a test.
+// Decoder requests and picture transport for GPU VMAF. Historical choices and log lines come from
+// score_decoded and score_decoded_v1 at 138d8ccf. No decoder or GPU is opened here.
 
 #include <gtest/gtest.h>
 
@@ -72,18 +70,11 @@ TEST(PassRoster, RefusalsChangeBothMemoryAccountingAndTemporalRequirements) {
 
 using HostSide = VulkanScorer::HostSide;
 
-// The decoders' answer whether they give textures, and how often it was asked.
-int textures_asked = 0;
-bool gives_textures(std::string_view) {
-    ++textures_asked;
-    return true;
-}
-bool gives_no_textures(std::string_view) {
-    ++textures_asked;
-    return false;
-}
+using enum Transport;
+using enum PairEngine;
+const std::string nvidia(nvidia_decoder), amd(amd_decoder), mf(media_foundation_decoder), intel(intel_decoder),
+    apple(apple_decoder), software(software_decoder), vvdec(vvdec_decoder);
 
-// A 1080p video's plan, scaled to 720p for the other video where `scaled` (no hand-over on AMD's decoder).
 DecodePlan plan_of(bool scaled = false) {
     DecodePlan plan;
     plan.codec = "hevc";
@@ -98,366 +89,274 @@ DecodePlan plan_of(bool scaled = false) {
     return plan;
 }
 
-struct StreamsRow {
-    const char* what;
-    StreamFacts facts;
-    std::pair<std::string, std::string> decoders;  // the source's, the test video's
-    bool scaled;
-    StreamChoice expected;
-};
+constexpr StreamFacts vk{.may_hand_over_beside = true, .device = 3};
+constexpr StreamFacts vk_vvdec{.may_hand_over_beside = true, .test_vvdec = true, .device = 3};
+constexpr StreamFacts vk_cpu{.beside = true};
+constexpr StreamFacts vk_yuv{.beside = true, .may_hand_over_beside = true};
+constexpr StreamFacts v1{.engine = v1_vulkan, .may_hand_over_beside = true, .v1_model = true};
+constexpr StreamFacts cuda{.engine = v1_cuda, .may_hand_over_beside = true, .v1_model = true};
+constexpr StreamFacts v1_yuv{.engine = v1_vulkan, .beside = true, .may_hand_over_beside = true, .v1_model = true};
 
-StreamFacts vulkan_facts(bool beside = false, bool may_hand_over = true, bool test_vvdec = false,
-                         bool reference_vvdec = false) {
-    return {.engine = PairEngine::vulkan,
-            .beside = beside,
-            .hdr_beside = false,
-            .may_hand_over_beside = may_hand_over,
-            .test_vvdec = test_vvdec,
-            .reference_vvdec = reference_vvdec,
-            .v1_model = false,
-            .device = 3,
-            .decoder_gives_textures = gives_textures};
-}
+// These are the expected requests before opening, and the inputs to the independent transport checks.
+constexpr StreamChoice keep{.pool = 4, .vvdec = {}, .vvdec_device = 3, .test_hands_over = false,
+                            .reference_hands_over = false, .cpu_side = {}};
+constexpr StreamChoice hand_over{.pool = 4, .vvdec = {}, .vvdec_device = 3, .test_hands_over = true,
+                                 .reference_hands_over = true, .cpu_side = {}};
+constexpr StreamChoice textures{.pool = 6, .vvdec = {}, .vvdec_device = 3, .test_hands_over = true,
+                                .reference_hands_over = true, .cpu_side = {}};
+constexpr StreamChoice cpu_test{.pool = 4, .vvdec = {}, .vvdec_device = 3, .test_hands_over = false,
+                                .reference_hands_over = true, .cpu_side = HostSide::distorted};
+constexpr StreamChoice cpu_source{.pool = 4, .vvdec = {}, .vvdec_device = 3, .test_hands_over = true,
+                                  .reference_hands_over = false, .cpu_side = HostSide::reference};
+constexpr StreamChoice v1_cpu_test{.pool = 4, .vvdec = {}, .vvdec_device = 3, .test_hands_over = true,
+                                   .reference_hands_over = true, .cpu_side = HostSide::distorted};
+constexpr StreamChoice vvdec_test{.pool = 4, .vvdec = {.test = true}, .vvdec_device = 3,
+                                  .test_hands_over = false, .reference_hands_over = false, .cpu_side = {}};
+constexpr StreamChoice vvdec_both{.pool = 4, .vvdec = {.test = true, .reference = true}, .vvdec_device = 3,
+                                  .test_hands_over = false, .reference_hands_over = false, .cpu_side = {}};
+constexpr StreamChoice vvdec_mixed{.pool = 4, .vvdec = {.test = true, .mixed = true}, .vvdec_device = 3,
+                                   .test_hands_over = true, .reference_hands_over = true, .cpu_side = {}};
 
-StreamFacts v1_facts(PairEngine engine, bool (*textures)(std::string_view), bool beside = false,
-                     bool may_hand_over = true, bool v1_model = true, bool test_vvdec = false) {
-    return {.engine = engine,
-            .beside = beside,
-            .hdr_beside = false,
-            .may_hand_over_beside = may_hand_over,
-            .test_vvdec = test_vvdec,
-            .reference_vvdec = false,
-            .v1_model = v1_model,
-            .device = 3,
-            .decoder_gives_textures = textures};
-}
-
-StreamChoice streams_of(int pool, VvdecUse vvdec, int vvdec_device, bool test_hands_over, bool reference_hands_over,
-                        std::optional<HostSide> cpu_side = std::nullopt) {
-    return {.pool = pool,
-            .vvdec = vvdec,
-            .vvdec_device = vvdec_device,
-            .test_hands_over = test_hands_over,
-            .reference_hands_over = reference_hands_over,
-            .cpu_side = cpu_side};
-}
-
-constexpr VvdecUse no_vvdec{.test = false, .reference = false, .mixed = false};
-
-// What each pass asks of the decoders (score_decoded: gpu_vmaf.cpp:965-990; score_decoded_v1:
-// vmaf_v1_gpu.cpp:1562-1581 and its cpu_side, 1616-1619).
 TEST(PairTransport, TheDecodersAreAskedAsEachMakerTakes) {
-    const std::string nvidia(nvidia_decoder), amd(amd_decoder), intel(intel_decoder), apple(apple_decoder),
-        software(software_decoder);
-    const std::vector<StreamsRow> rows = {
-        {"vulkan, NVIDIA both", vulkan_facts(), {nvidia, nvidia}, false, streams_of(4, no_vvdec, 3, true, true)},
-        {"vulkan, AMD (AMF) both", vulkan_facts(), {amd, amd}, false, streams_of(4, no_vvdec, 3, true, true)},
-        {"vulkan, AMD scaled", vulkan_facts(), {amd, amd}, true, streams_of(4, no_vvdec, 3, false, false)},
-        {"vulkan, Intel both", vulkan_facts(), {intel, intel}, false, streams_of(4, no_vvdec, 3, false, false)},
-        {"vulkan, Apple both", vulkan_facts(), {apple, apple}, false, streams_of(4, no_vvdec, 3, false, false)},
-        {"vulkan, software both", vulkan_facts(), {software, software}, false,
-         streams_of(4, no_vvdec, 3, false, false)},
-        {"vulkan, NVIDIA source, software test", vulkan_facts(), {nvidia, software}, false,
-         streams_of(4, no_vvdec, 3, false, true, HostSide::distorted)},
-        {"vulkan, software source, NVIDIA test", vulkan_facts(), {software, nvidia}, false,
-         streams_of(4, no_vvdec, 3, true, false, HostSide::reference)},
-        {"vulkan, software source, AMD test", vulkan_facts(), {software, amd}, false,
-         streams_of(4, no_vvdec, 3, true, false, HostSide::reference)},
-        {"vulkan, software source, AMD test scaled", vulkan_facts(), {software, amd}, true,
-         streams_of(4, no_vvdec, 3, false, false)},
-        {"vulkan, NVIDIA and software, CPU metrics beside", vulkan_facts(true, false), {nvidia, software}, false,
-         streams_of(4, no_vvdec, 3, false, false)},
-        {"vulkan, NVIDIA both, VMAF YUV beside", vulkan_facts(true, true), {nvidia, nvidia}, false,
-         streams_of(4, no_vvdec, 3, true, true)},
-        {"vulkan, vvdec test, NVIDIA source", vulkan_facts(false, true, true), {nvidia, software}, false,
-         streams_of(4, {.test = true, .reference = false, .mixed = true}, 3, true, true)},
-        {"vulkan, vvdec test, CPU metrics beside", vulkan_facts(true, false, true), {nvidia, software}, false,
-         streams_of(4, {.test = true, .reference = false, .mixed = false}, 3, false, false)},
-        {"vulkan, vvdec both", vulkan_facts(false, true, true, true), {software, software}, false,
-         streams_of(4, {.test = true, .reference = true, .mixed = false}, 3, false, false)},
-        {"vulkan, vvdec source, NVIDIA test", vulkan_facts(false, true, false, true), {software, nvidia}, false,
-         streams_of(4, {.test = false, .reference = true, .mixed = false}, 3, false, false)},
-        {"v1 vulkan, AMD both giving textures", v1_facts(PairEngine::v1_vulkan, gives_textures), {amd, amd}, false,
-         streams_of(6, no_vvdec, 3, true, true)},
-        {"v1 vulkan, AMD both, no textures", v1_facts(PairEngine::v1_vulkan, gives_no_textures), {amd, amd}, false,
-         streams_of(4, no_vvdec, 3, true, true)},
-        {"v1 vulkan, AMD both, VMAF alone", v1_facts(PairEngine::v1_vulkan, gives_textures, false, true, false),
-         {amd, amd}, false, streams_of(4, no_vvdec, 3, true, true)},
-        {"v1 cuda, AMD both", v1_facts(PairEngine::v1_cuda, gives_textures), {amd, amd}, false,
-         streams_of(4, no_vvdec, -1, true, true)},
-        {"v1 vulkan, AMD both, CPU metrics beside", v1_facts(PairEngine::v1_vulkan, gives_textures, true, false),
-         {amd, amd}, false, streams_of(4, no_vvdec, 3, false, false)},
-        {"v1 vulkan, AMD scaled", v1_facts(PairEngine::v1_vulkan, gives_textures), {amd, amd}, true,
-         streams_of(6, no_vvdec, 3, true, true)},
-        {"v1 vulkan, NVIDIA source, software test", v1_facts(PairEngine::v1_vulkan, gives_textures),
-         {nvidia, software}, false, streams_of(4, no_vvdec, 3, true, true, HostSide::distorted)},
-        {"v1 vulkan, software source, AMD test scaled", v1_facts(PairEngine::v1_vulkan, gives_textures),
-         {software, amd}, true, streams_of(4, no_vvdec, 3, true, true)},
-        {"v1 vulkan, NVIDIA and software, VMAF YUV beside",
-         v1_facts(PairEngine::v1_vulkan, gives_textures, true, true), {nvidia, software}, false,
-         streams_of(4, no_vvdec, 3, true, true)},
-        {"v1 cuda, NVIDIA source, software test", v1_facts(PairEngine::v1_cuda, gives_textures), {nvidia, software},
-         false, streams_of(4, no_vvdec, -1, true, true)},
-        {"v1 vulkan, vvdec test", v1_facts(PairEngine::v1_vulkan, gives_textures, false, true, true, true),
-         {nvidia, software}, false, streams_of(4, {.test = true, .reference = false, .mixed = false}, 3, true, true)},
+    // A texture query loads a decoder library in the app. Record the exact queries even for a negative answer.
+    static thread_local std::vector<std::string> queries;
+    static thread_local bool offers_textures;
+    const auto check = [](const char* name, StreamFacts facts, const std::pair<std::string, std::string>& source_test,
+                          const StreamChoice& expected, const DecodePlan& plan = plan_of(),
+                          const std::vector<std::string>& probes = {}, bool available = true) {
+        SCOPED_TRACE(name);
+        queries.clear();
+        facts.device = 3;
+        offers_textures = available;
+        facts.decoder_gives_textures = [](std::string_view decoder) {
+            queries.emplace_back(decoder);
+            return offers_textures;
+        };
+        const auto chosen = choose_streams(facts, {plan, plan}, source_test);
+        EXPECT_EQ(queries, probes);
+        EXPECT_EQ(chosen.pool, expected.pool);
+        EXPECT_EQ(chosen.vvdec.test, expected.vvdec.test);
+        EXPECT_EQ(chosen.vvdec.reference, expected.vvdec.reference);
+        EXPECT_EQ(chosen.vvdec.mixed, expected.vvdec.mixed);
+        EXPECT_EQ(chosen.vvdec_device, expected.vvdec_device);
+        EXPECT_EQ(chosen.test_hands_over, expected.test_hands_over);
+        EXPECT_EQ(chosen.reference_hands_over, expected.reference_hands_over);
+        EXPECT_EQ(chosen.cpu_side, expected.cpu_side);
     };
-    for (const StreamsRow& row : rows) {
-        SCOPED_TRACE(row.what);
-        const StreamChoice chosen = choose_streams(row.facts, {plan_of(row.scaled), plan_of(row.scaled)}, row.decoders);
-        EXPECT_EQ(chosen.pool, row.expected.pool);
-        EXPECT_EQ(chosen.vvdec.test, row.expected.vvdec.test);
-        EXPECT_EQ(chosen.vvdec.reference, row.expected.vvdec.reference);
-        EXPECT_EQ(chosen.vvdec.mixed, row.expected.vvdec.mixed);
-        EXPECT_EQ(chosen.vvdec_device, row.expected.vvdec_device);
-        EXPECT_EQ(chosen.test_hands_over, row.expected.test_hands_over);
-        EXPECT_EQ(chosen.reference_hands_over, row.expected.reference_hands_over);
-        EXPECT_EQ(chosen.cpu_side, row.expected.cpu_side);
-    }
+
+    const auto scaled = plan_of(true);
+    check("Vulkan NVIDIA", vk, {nvidia, nvidia}, hand_over);
+    check("Vulkan AMD", vk, {amd, amd}, hand_over);
+    check("Vulkan scaled AMD", vk, {amd, amd}, keep, scaled);
+    check("Vulkan Intel", vk, {intel, intel}, keep);
+    check("Vulkan Apple", vk, {apple, apple}, keep);
+    check("Vulkan software", vk, {software, software}, keep);
+    check("NVIDIA source", vk, {nvidia, software}, cpu_test);
+    check("NVIDIA test", vk, {software, nvidia}, cpu_source);
+    check("AMD test", vk, {software, amd}, cpu_source);
+    check("Scaled AMD test", vk, {software, amd}, keep, scaled);
+    check("NVIDIA source and CPU metrics", vk_cpu, {nvidia, software}, keep);
+    check("NVIDIA and VMAF YUV", vk_yuv, {nvidia, nvidia}, hand_over);
+    check("VVdeC test", vk_vvdec, {nvidia, software}, vvdec_mixed);
+    check("VVdeC test and CPU metrics", {.beside = true, .test_vvdec = true}, {nvidia, software}, vvdec_test);
+    check("VVdeC both", {.may_hand_over_beside = true, .test_vvdec = true, .reference_vvdec = true},
+          {software, software}, vvdec_both);
+    check("VVdeC source", {.may_hand_over_beside = true, .reference_vvdec = true}, {software, nvidia},
+          {.pool = 4, .vvdec = {.reference = true}, .vvdec_device = 3,
+           .test_hands_over = false, .reference_hands_over = false, .cpu_side = {}});
+
+    constexpr bool no_textures = false;
+    auto cuda_streams = hand_over;
+    cuda_streams.vvdec_device = -1;
+    auto v1_cpu_source = hand_over;
+    v1_cpu_source.cpu_side = HostSide::reference;
+    auto v1_vvdec = hand_over;
+    v1_vvdec.vvdec.test = true;
+    check("v1 AMD textures", v1, {amd, amd}, textures, plan_of(), {amd});
+    check("v1 AMD without textures", v1, {amd, amd}, hand_over, plan_of(), {amd}, no_textures);
+    check("VMAF alone", {.engine = v1_vulkan, .may_hand_over_beside = true}, {amd, amd}, hand_over);
+    check("CUDA AMD", cuda, {amd, amd}, cuda_streams);
+    check("v1 AMD and CPU metrics", {.engine = v1_vulkan, .beside = true, .v1_model = true}, {amd, amd}, keep);
+    check("v1 scaled AMD", v1, {amd, amd}, textures, scaled, {amd});
+    check("v1 NVIDIA source", v1, {nvidia, software}, v1_cpu_test);
+    check("v1 AMD test", v1, {software, amd}, v1_cpu_source);
+    check("v1 scaled AMD test", v1, {software, amd}, hand_over, scaled);
+    check("v1 NVIDIA source and VMAF YUV", v1_yuv, {nvidia, software}, hand_over);
+    check("CUDA NVIDIA source", cuda, {nvidia, software}, cuda_streams);
+    check("v1 VVdeC test", {.engine = v1_vulkan, .may_hand_over_beside = true, .test_vvdec = true, .v1_model = true},
+          {nvidia, software}, v1_vvdec);
 }
 
-// Windows' decoder is loaded to ask whether it gives textures only where the v1 pass would take six slots for them.
-TEST(PairTransport, TexturesAreAskedOnlyForTheV1PassOnVulkanWithOneDecoder) {
-    const std::string amd(amd_decoder), software(software_decoder);
-    textures_asked = 0;
-    static_cast<void>(choose_streams(v1_facts(PairEngine::v1_cuda, gives_textures), {plan_of(), plan_of()}, {amd, amd}));
-    static_cast<void>(choose_streams(v1_facts(PairEngine::v1_vulkan, gives_textures, true, false),
-                                     {plan_of(), plan_of()}, {amd, amd}));
-    static_cast<void>(choose_streams(v1_facts(PairEngine::v1_vulkan, gives_textures), {plan_of(), plan_of()},
-                                     {software, amd}));
-    static_cast<void>(choose_streams(vulkan_facts(), {plan_of(), plan_of()}, {amd, amd}));
-    EXPECT_EQ(textures_asked, 0);
-    static_cast<void>(choose_streams(v1_facts(PairEngine::v1_vulkan, gives_textures), {plan_of(), plan_of()}, {amd, amd}));
-    EXPECT_EQ(textures_asked, 1);
-}
-
-struct TransportRow {
-    const char* what;
-    StreamFacts facts;
-    StreamChoice streams;
-    TransportFacts opened;
-    TransportChoice expected;
-};
-
-TransportFacts opened_of(bool may_share, bool as_planes_both, const std::string& test, const std::string& reference,
-                         bool both_copy = false, bool apart = false, bool beside_takes_decoded = false,
-                         bool gives_textures_both = false) {
-    return {.may_share = may_share,
-            .beside_takes_decoded = beside_takes_decoded,
-            .both_copy_on_gpu = both_copy,
-            .decoders_apart = apart,
-            .as_planes_both = as_planes_both,
-            .gives_textures_both = gives_textures_both,
-            .test_decoder = test,
-            .reference_decoder = reference};
-}
-
-StreamFacts beside_facts(PairEngine engine, bool hdr = false) {
-    StreamFacts facts = engine == PairEngine::vulkan ? vulkan_facts(true) : v1_facts(engine, gives_textures, true);
-    facts.hdr_beside = hdr;
+TransportFacts opened(const std::string& test, const std::string& source, TransportFacts facts = {}) {
+    facts.test_decoder = test;
+    facts.reference_decoder = source;
     return facts;
 }
 
-StreamFacts with_vship(StreamFacts facts) {
-    facts.vship_beside = true;
-    return facts;
-}
+const std::string vk_log = "VMAF with Vulkan: ";
+const std::string v1_log = "VMAF v1 with the GPU: ";
+const TransportStep vk_copy{both_copy,
+    vk_log + "the two videos' pictures copied on the GPU by their decoders into the engine's memory",
+    vk_log + "the two videos' pictures are not both copied on the GPU ("};
+const TransportStep vk_mixed{mixed_reference_on_cpu,
+    vk_log + "the test video decoded by vvdec-vulkan on the GPU and handed over there, the source's frames "
+             "through system memory",
+    vk_log + "vvdec-vulkan's pictures go through system memory ("};
+const auto two_vvdec = opened(vvdec, vvdec, {.both_copy_on_gpu = true});
+const auto vvdec_note = vk_log + "vvdec-vulkan's pictures go through system memory (only a test video's are "
+                                 "handed over to the engine)";
+const auto vvdec_nvidia = opened(vvdec, nvidia, {.both_copy_on_gpu = true, .as_planes_both = true});
 
-TransportChoice choice_of(std::vector<TransportStep> tries, std::string note, Transport fallback,
-                          bool pictures = false) {
-    return {.tries = std::move(tries), .note = std::move(note), .fallback = fallback, .pictures = pictures};
-}
-
-// The log lines of score_decoded (gpu_vmaf.cpp:1030-1094) and score_decoded_v1 (vmaf_v1_gpu.cpp:1620-1671).
-const std::string vk = "VMAF with Vulkan: ";
-const std::string v1 = "VMAF v1 with the GPU: ";
-const TransportStep vk_shared{.transport = Transport::shared, .made = "", .failed = vk + "the frames go through system memory ("};
-const TransportStep v1_shared{.transport = Transport::shared, .made = "", .failed = v1 + "the frames go through system memory ("};
-const TransportStep vk_both_copy{
-    .transport = Transport::both_copy,
-    .made = vk + "the two videos' pictures copied on the GPU by their decoders into the engine's memory",
-    .failed = vk + "the two videos' pictures are not both copied on the GPU ("};
-
-// The ways each pass tries, in order, and the way it falls back to (score_decoded: gpu_vmaf.cpp:1030-1124;
-// score_decoded_v1: vmaf_v1_gpu.cpp:1620-1693).
 TEST(PairTransport, EachPassTriesItsWaysInOrderWithItsLogLines) {
-    const std::string nvidia(nvidia_decoder), amd(amd_decoder), mf(media_foundation_decoder),
-        intel(intel_decoder), apple(apple_decoder), software(software_decoder), vvdec(vvdec_decoder);
-    const StreamChoice handing_over = streams_of(4, no_vvdec, 3, true, true);
-    const StreamChoice keeping = streams_of(4, no_vvdec, 3, false, false);
-    const VvdecUse vvdec_both{.test = true, .reference = true, .mixed = false};
-    const VvdecUse vvdec_mixed{.test = true, .reference = false, .mixed = true};
-    const VvdecUse vvdec_test{.test = true, .reference = false, .mixed = false};
-    const std::vector<TransportRow> rows = {
-        {"vulkan, NVIDIA both", vulkan_facts(), handing_over, opened_of(true, true, nvidia, nvidia),
-         choice_of({vk_shared}, "", Transport::host_pairs)},
-        {"vulkan, AMD (AMF) both", vulkan_facts(), handing_over, opened_of(true, false, amd, amd),
-         choice_of({vk_shared}, "", Transport::download)},
-        {"vulkan, AMD (Windows' decoder) both", vulkan_facts(), handing_over, opened_of(true, false, mf, mf),
-         choice_of({vk_shared}, "", Transport::download)},
-        {"vulkan, Windows' decoder and AMF's", vulkan_facts(), handing_over,
-         opened_of(false, false, mf, amd, false, true),
-         choice_of({}, vk + "the frames go through system memory (the videos' decoders share no GPU memory)",
-                   Transport::download)},
-        {"vulkan, Intel both", vulkan_facts(), keeping, opened_of(false, false, intel, intel),
-         choice_of({}, "", Transport::download)},
-        {"vulkan, Apple both", vulkan_facts(), keeping, opened_of(false, false, apple, apple),
-         choice_of({}, "", Transport::download)},
-        // Whole frames decoded for Vship: one download for all, never into a memory of lumas alone.
-        {"vulkan, Intel both, Vship beside", with_vship(vulkan_facts()), keeping,
-         opened_of(false, false, intel, intel), choice_of({}, "", Transport::host_pairs)},
-        {"vulkan, Intel both, CPU metrics and Vship beside", with_vship(vulkan_facts(true, false)), keeping,
-         opened_of(false, false, intel, intel), choice_of({}, "", Transport::host_pairs)},
-        {"vulkan, Intel both, CPU metrics beside", vulkan_facts(true, false), keeping,
-         opened_of(false, false, intel, intel), choice_of({}, "", Transport::beside_writes)},
-        {"vulkan, software both, CPU metrics and Vship beside", with_vship(vulkan_facts(true, false)), keeping,
-         opened_of(false, true, software, software), choice_of({}, "", Transport::beside_writes)},
-        {"vulkan, software both", vulkan_facts(), keeping, opened_of(false, true, software, software),
-         choice_of({}, "", Transport::host_pairs)},
-        {"vulkan, NVIDIA test, software source",
-         vulkan_facts(), streams_of(4, no_vvdec, 3, true, false, HostSide::reference),
-         opened_of(false, true, nvidia, software),
-         choice_of({{.transport = Transport::mixed_reference_on_cpu,
-                     .made = vk + "the test video's pictures copied on the GPU by its decoder (nvidia) into the "
-                                  "engine's memory, the other video's written there by the CPU",
-                     .failed = vk + "the test video's pictures go through system memory ("}},
-                   "", Transport::host_pairs)},
-        {"vulkan, software test, AMD source", vulkan_facts(),
-         streams_of(4, no_vvdec, 3, false, true, HostSide::distorted), opened_of(false, false, software, mf),
-         choice_of({{.transport = Transport::mixed_test_on_cpu,
-                     .made = vk + "the source's pictures copied on the GPU by its decoder (amd-mf) into the "
-                                  "engine's memory, the other video's written there by the CPU",
-                     .failed = vk + "the source's pictures go through system memory ("}},
-                   "", Transport::download)},
-        {"vulkan, NVIDIA both, CPU metrics beside", beside_facts(PairEngine::vulkan), keeping,
-         opened_of(false, true, nvidia, nvidia), choice_of({}, "", Transport::beside_writes)},
-        {"vulkan, NVIDIA both, VMAF YUV beside", beside_facts(PairEngine::vulkan), handing_over,
-         opened_of(true, true, nvidia, nvidia, false, false, true), choice_of({vk_shared}, "", Transport::beside_writes)},
-        {"vulkan, NVIDIA both, HDR VMAF beside taking them", beside_facts(PairEngine::vulkan, true), handing_over,
-         opened_of(true, true, nvidia, nvidia, false, false, true), choice_of({vk_shared}, "", Transport::host_pairs)},
-        {"vulkan, AMD both, HDR VMAF beside downloading", beside_facts(PairEngine::vulkan, true), handing_over,
-         opened_of(true, false, amd, amd), choice_of({}, "", Transport::host_pairs)},
-        {"vulkan, vvdec both", vulkan_facts(), streams_of(4, vvdec_both, 3, false, false),
-         opened_of(false, false, vvdec, vvdec, true),
-         choice_of({vk_both_copy},
-                   vk + "vvdec-vulkan's pictures go through system memory (only a test video's are handed over to "
-                        "the engine)",
-                   Transport::host_pairs)},
-        {"vulkan, vvdec test, NVIDIA source", vulkan_facts(), streams_of(4, vvdec_mixed, 3, true, true),
-         opened_of(false, true, vvdec, nvidia, true),
-         choice_of({vk_both_copy,
-                    {.transport = Transport::mixed_reference_on_cpu,
-                     .made = vk + "the test video decoded by vvdec-vulkan on the GPU and handed over there, the "
-                                  "source's frames through system memory",
-                     .failed = vk + "vvdec-vulkan's pictures go through system memory ("}},
-                   "", Transport::host_pairs)},
-        {"vulkan, vvdec test, software source", vulkan_facts(), streams_of(4, vvdec_mixed, 3, true, true),
-         opened_of(false, true, vvdec, software),
-         choice_of({{.transport = Transport::mixed_reference_on_cpu,
-                     .made = vk + "the test video decoded by vvdec-vulkan on the GPU and handed over there, the "
-                                  "source's frames through system memory",
-                     .failed = vk + "vvdec-vulkan's pictures go through system memory ("}},
-                   "", Transport::host_pairs)},
-        {"vulkan, vvdec test, CPU metrics beside", beside_facts(PairEngine::vulkan),
-         streams_of(4, vvdec_test, 3, false, false), opened_of(false, false, vvdec, nvidia, true),
-         choice_of({}, vk + "vvdec-vulkan's pictures go through system memory (the metrics beside it read them)",
-                   Transport::host_pairs)},
-        {"v1 vulkan, NVIDIA both", v1_facts(PairEngine::v1_vulkan, gives_textures), handing_over,
-         opened_of(true, true, nvidia, nvidia), choice_of({v1_shared}, "", Transport::host_pairs)},
-        {"v1 vulkan, AMD both in six slots, textures", v1_facts(PairEngine::v1_vulkan, gives_textures),
-         streams_of(6, no_vvdec, 3, true, true), opened_of(true, false, mf, mf, false, false, false, true),
-         choice_of({v1_shared}, "", Transport::host_pairs, true)},
-        {"v1 vulkan, AMD both in six slots, no textures", v1_facts(PairEngine::v1_vulkan, gives_textures),
-         streams_of(6, no_vvdec, 3, true, true), opened_of(true, false, amd, amd),
-         choice_of({v1_shared}, "", Transport::host_pairs)},
-        {"v1 vulkan, textures in four slots", v1_facts(PairEngine::v1_vulkan, gives_textures), handing_over,
-         opened_of(true, false, mf, mf, false, false, false, true), choice_of({v1_shared}, "", Transport::host_pairs)},
-        {"v1 vulkan, Windows' decoder and AMF's", v1_facts(PairEngine::v1_vulkan, gives_textures), handing_over,
-         opened_of(false, false, mf, amd, false, true),
-         choice_of({}, v1 + "the frames go through system memory (the videos' decoders share no GPU memory)",
-                   Transport::host_pairs)},
-        {"v1 cuda, AMD both", v1_facts(PairEngine::v1_cuda, gives_textures), handing_over,
-         opened_of(false, false, amd, amd), choice_of({}, "", Transport::host_pairs)},
-        {"v1 vulkan, Intel both", v1_facts(PairEngine::v1_vulkan, gives_textures), handing_over,
-         opened_of(false, false, intel, intel), choice_of({}, "", Transport::host_pairs)},
-        {"v1 vulkan, software test, NVIDIA source", v1_facts(PairEngine::v1_vulkan, gives_textures),
-         streams_of(4, no_vvdec, 3, true, true, HostSide::distorted), opened_of(false, true, software, nvidia),
-         choice_of({{.transport = Transport::mixed_test_on_cpu,
-                     .made = v1 + "the source's pictures copied on the GPU by its decoder (nvidia) into the "
-                                  "scorers' memory, the other video's written there by the CPU",
-                     .failed = v1 + "the source's pictures go through system memory ("}},
-                   "", Transport::host_pairs)},
-        {"v1 vulkan, NVIDIA both, CPU metrics beside", beside_facts(PairEngine::v1_vulkan), keeping,
-         opened_of(false, true, nvidia, nvidia), choice_of({}, "", Transport::host_pairs)},
-        {"v1 vulkan, NVIDIA both, HDR VMAF beside taking them", beside_facts(PairEngine::v1_vulkan, true),
-         handing_over, opened_of(true, true, nvidia, nvidia, false, false, true),
-         choice_of({v1_shared}, "", Transport::host_pairs)},
-        {"v1 vulkan, vvdec both", v1_facts(PairEngine::v1_vulkan, gives_textures),
-         streams_of(4, vvdec_both, 3, true, true), opened_of(false, false, vvdec, vvdec, true),
-         choice_of({{.transport = Transport::both_copy,
-                     .made = v1 + "vvdec-vulkan's pictures and the other video's copied on the GPU into the "
-                                  "scorers' memory",
-                     .failed = v1 + "vvdec-vulkan's pictures go through system memory ("}},
-                   "", Transport::host_pairs)},
-        {"v1 vulkan, vvdec test, CPU metrics beside", beside_facts(PairEngine::v1_vulkan),
-         streams_of(4, vvdec_test, 3, false, false), opened_of(false, false, vvdec, nvidia, true),
-         choice_of({}, v1 + "vvdec-vulkan's pictures go through system memory (the metrics beside read them)",
-                   Transport::host_pairs)},
-        {"v1 cuda, vvdec both", v1_facts(PairEngine::v1_cuda, gives_textures),
-         streams_of(4, vvdec_both, -1, true, true), opened_of(false, false, vvdec, vvdec, true),
-         choice_of({}, v1 + "vvdec-vulkan's pictures go through system memory", Transport::host_pairs)},
-    };
-    for (const TransportRow& row : rows) {
-        SCOPED_TRACE(row.what);
-        const TransportChoice chosen = choose_transport(row.facts, row.streams, row.opened);
-        ASSERT_EQ(chosen.tries.size(), row.expected.tries.size());
-        for (std::size_t index = 0; index < chosen.tries.size(); ++index) {
-            EXPECT_EQ(chosen.tries[index].transport, row.expected.tries[index].transport);
-            EXPECT_EQ(chosen.tries[index].made, row.expected.tries[index].made);
-            EXPECT_EQ(chosen.tries[index].failed, row.expected.tries[index].failed);
+    const auto check = [](const char* name, StreamFacts facts, const StreamChoice& streams,
+                          const TransportFacts& pair, Transport fallback, const std::vector<TransportStep>& tries = {},
+                          const std::string& note = {}, bool pictures = false) {
+        SCOPED_TRACE(name);
+        facts.device = 3;
+        const auto chosen = choose_transport(facts, streams, pair);
+        EXPECT_EQ(chosen.note, note);
+        EXPECT_EQ(chosen.fallback, fallback);
+        EXPECT_EQ(chosen.pictures, pictures);
+        ASSERT_EQ(chosen.tries.size(), tries.size());
+        for (std::size_t i = 0; i < tries.size(); ++i) {
+            SCOPED_TRACE(i);
+            EXPECT_EQ(chosen.tries[i].transport, tries[i].transport);
+            EXPECT_EQ(chosen.tries[i].made, tries[i].made);
+            EXPECT_EQ(chosen.tries[i].failed, tries[i].failed);
         }
-        EXPECT_EQ(chosen.note, row.expected.note);
-        EXPECT_EQ(chosen.fallback, row.expected.fallback);
-        EXPECT_EQ(chosen.pictures, row.expected.pictures);
-    }
+    };
+    const auto nvidia_pair = opened(nvidia, nvidia, {.may_share = true, .as_planes_both = true});
+    const auto amd_pair = opened(amd, amd, {.may_share = true});
+    const auto separate = opened(mf, amd, {.decoders_apart = true});
+    const auto intel_pair = opened(intel, intel);
+    const auto cpu_pair = opened(software, software, {.as_planes_both = true});
+    const auto nvidia_host = opened(nvidia, nvidia, {.as_planes_both = true});
+    auto nvidia_side = nvidia_pair;
+    nvidia_side.beside_takes_decoded = true;
+    const auto vvdec_side = opened(vvdec, nvidia, {.both_copy_on_gpu = true});
+    const std::string apart = "the frames go through system memory (the videos' decoders share no GPU memory)";
+    const TransportStep vk_shared{shared, "", vk_log + "the frames go through system memory ("};
+    const TransportStep v1_shared{shared, "", v1_log + "the frames go through system memory ("};
+
+    check("NVIDIA", vk, hand_over, nvidia_pair, host_pairs, {vk_shared});
+    check("AMF", vk, hand_over, amd_pair, download, {vk_shared});
+    check("Windows AMD", vk, hand_over, opened(mf, mf, {.may_share = true}), download, {vk_shared});
+    check("Windows AMD and AMF", vk, hand_over, separate, download, {}, vk_log + apart);
+    check("Intel", vk, keep, intel_pair, download);
+    check("Apple", vk, keep, opened(apple, apple), download);
+
+    // Vship needs whole frames. A single download must also serve the CPU metrics.
+    const StreamFacts with_vship{.may_hand_over_beside = true, .vship_beside = true};
+    const StreamFacts cpu_vship{.beside = true, .vship_beside = true};
+    check("Intel and Vship", with_vship, keep, intel_pair, host_pairs);
+    check("Intel with CPU metrics and Vship", cpu_vship, keep, intel_pair, host_pairs);
+    check("Intel with CPU metrics", vk_cpu, keep, intel_pair, beside_writes);
+    check("Software with CPU metrics and Vship", cpu_vship, keep, cpu_pair, beside_writes);
+    check("Software", vk, keep, cpu_pair, host_pairs);
+    check("NVIDIA test", vk, cpu_source, opened(nvidia, software, {.as_planes_both = true}), host_pairs,
+          {{mixed_reference_on_cpu, vk_log + "the test video's pictures copied on the GPU by its decoder (nvidia) "
+                                             "into the engine's memory, the other video's written there by the CPU",
+            vk_log + "the test video's pictures go through system memory ("}});
+    check("AMD source", vk, cpu_test, opened(software, mf), download,
+          {{mixed_test_on_cpu, vk_log + "the source's pictures copied on the GPU by its decoder (amd-mf) into "
+                                        "the engine's memory, the other video's written there by the CPU",
+            vk_log + "the source's pictures go through system memory ("}});
+    auto hdr = vk_yuv;
+    hdr.hdr_beside = true;
+    check("NVIDIA with CPU metrics", vk_yuv, keep, nvidia_host, beside_writes);
+    check("NVIDIA with VMAF YUV", vk_yuv, hand_over, nvidia_side, beside_writes, {vk_shared});
+    check("NVIDIA with HDR VMAF", hdr, hand_over, nvidia_side, host_pairs, {vk_shared});
+    check("AMD with HDR VMAF", hdr, hand_over, amd_pair, host_pairs);
+    check("VVdeC both", vk, vvdec_both, two_vvdec, host_pairs, {vk_copy}, vvdec_note);
+    check("VVdeC and NVIDIA", vk, vvdec_mixed, vvdec_nvidia, host_pairs, {vk_copy, vk_mixed});
+    check("VVdeC and software", vk, vvdec_mixed, opened(vvdec, software, {.as_planes_both = true}),
+          host_pairs, {vk_mixed});
+    check("VVdeC with CPU metrics", vk_yuv, vvdec_test, vvdec_side, host_pairs, {},
+          vk_log + "vvdec-vulkan's pictures go through system memory (the metrics beside it read them)");
+
+    constexpr bool direct_pictures = true;
+    const auto mf_textures = opened(mf, mf, {.may_share = true, .gives_textures_both = true});
+    check("v1 NVIDIA", v1, hand_over, nvidia_pair, host_pairs, {v1_shared});
+    check("v1 six slots and textures", v1, textures, mf_textures, host_pairs, {v1_shared}, {}, direct_pictures);
+    check("v1 six slots without textures", v1, textures, amd_pair, host_pairs, {v1_shared});
+    check("v1 four slots with textures", v1, hand_over, mf_textures, host_pairs, {v1_shared});
+    check("v1 Windows AMD and AMF", v1, hand_over, separate, host_pairs, {}, v1_log + apart);
+    check("CUDA AMD", cuda, hand_over, opened(amd, amd), host_pairs);
+    check("v1 Intel", v1, hand_over, intel_pair, host_pairs);
+    check("v1 NVIDIA source", v1, v1_cpu_test, opened(software, nvidia, {.as_planes_both = true}), host_pairs,
+          {{mixed_test_on_cpu, v1_log + "the source's pictures copied on the GPU by its decoder (nvidia) into "
+                                        "the scorers' memory, the other video's written there by the CPU",
+            v1_log + "the source's pictures go through system memory ("}});
+    auto v1_hdr = v1_yuv;
+    v1_hdr.hdr_beside = true;
+    check("v1 NVIDIA with CPU metrics", v1_yuv, keep, nvidia_host, host_pairs);
+    check("v1 NVIDIA with HDR VMAF", v1_hdr, hand_over, nvidia_side, host_pairs, {v1_shared});
+    auto v1_both = hand_over;
+    v1_both.vvdec = vvdec_both.vvdec;
+    check("v1 VVdeC both", v1, v1_both, two_vvdec, host_pairs,
+          {{both_copy, v1_log + "vvdec-vulkan's pictures and the other video's copied on the GPU into the "
+                                "scorers' memory",
+            v1_log + "vvdec-vulkan's pictures go through system memory ("}});
+    check("v1 VVdeC with CPU metrics", v1_yuv, vvdec_test, vvdec_side, host_pairs, {},
+          v1_log + "vvdec-vulkan's pictures go through system memory (the metrics beside read them)");
+    v1_both.vvdec_device = -1;
+    check("CUDA VVdeC both", cuda, v1_both, two_vvdec, host_pairs, {},
+          v1_log + "vvdec-vulkan's pictures go through system memory");
 }
 
-// The scorers are made the first way that works, each failure logged with its error, else the fallback way after
-// the note; the fallback's own failure fails the pass.
 TEST(PairTransport, TheScorersAreMadeTheFirstWayThatWorks) {
-    const TransportChoice choice = choice_of({{.transport = Transport::both_copy, .made = "both", .failed = "not both ("},
-                                              {.transport = Transport::shared, .made = "shared", .failed = "not shared ("}},
-                                             "note", Transport::host_pairs);
-    std::vector<std::string> lines;
-    const auto log = [&](const std::string& line) { lines.push_back(line); };
-    std::vector<Transport> tried;
-    const auto failing_first = [&](Transport transport) {
-        tried.push_back(transport);
-        if (transport == Transport::both_copy) {
-            throw std::runtime_error("no import");
+    auto facts = vk_vvdec;
+    facts.decoder_gives_textures = [](std::string_view) { return false; };
+    const auto streams = choose_streams(facts, {plan_of(), plan_of()}, {nvidia, software});
+    const auto choice = choose_transport(facts, streams, vvdec_nvidia);
+    const auto check = [](const TransportChoice& plan, std::optional<Transport> winner,
+                          const std::vector<Transport>& attempts, const std::vector<std::string>& messages) {
+        SCOPED_TRACE(::testing::PrintToString(winner));
+        SCOPED_TRACE(::testing::PrintToString(messages));
+        std::vector<Transport> tried;
+        std::vector<std::string> lines;
+        const auto make = [&](Transport route) {
+            tried.push_back(route);
+            if (route == plan.fallback) {
+                EXPECT_EQ(lines, messages);  // Log failures and any note before trying the fallback.
+            }
+            if (winner == route) return;
+            if (route == both_copy) throw std::runtime_error("copy failed");
+            if (route == mixed_reference_on_cpu) throw std::runtime_error("import failed");
+            throw std::runtime_error("host failed");
+        };
+        const auto log = [&](const std::string& line) { lines.push_back(line); };
+        try {
+            const auto made = make_scorers<std::runtime_error>(plan, make, log);
+            EXPECT_EQ(winner, made);
+        } catch (const std::runtime_error& error) {
+            EXPECT_FALSE(winner);
+            EXPECT_STREQ(error.what(), "host failed");
         }
+        EXPECT_EQ(tried, attempts);
+        EXPECT_EQ(lines, messages);
     };
-    EXPECT_EQ(make_scorers<std::runtime_error>(choice, failing_first, log), Transport::shared);
-    EXPECT_EQ(tried, (std::vector<Transport>{Transport::both_copy, Transport::shared}));
-    EXPECT_EQ(lines, (std::vector<std::string>{"not both (no import)", "shared"}));
-    lines.clear();
-    const auto failing_but_last = [](Transport transport) {
-        if (transport != Transport::host_pairs) {
-            throw std::runtime_error("no");
-        }
-    };
-    EXPECT_EQ(make_scorers<std::runtime_error>(choice, failing_but_last, log), Transport::host_pairs);
-    EXPECT_EQ(lines, (std::vector<std::string>{"not both (no)", "not shared (no)", "note"}));
-    bool fails = true;  // not a constant: no code after the call is unreachable
-    const auto failing = [&fails](Transport) {
-        if (fails) {
-            throw std::runtime_error("none");
-        }
-    };
-    EXPECT_THROW(make_scorers<std::runtime_error>(choice, failing, log), std::runtime_error);
-    EXPECT_EQ(stays_on_gpu(Transport::mixed_test_on_cpu), true);
-    EXPECT_EQ(stays_on_gpu(Transport::beside_writes), false);
-    EXPECT_EQ(cpu_written_side(Transport::mixed_test_on_cpu), HostSide::distorted);
-    EXPECT_EQ(cpu_written_side(Transport::shared), std::nullopt);
+    const auto copy_error = vk_copy.failed + "copy failed)";
+    const auto import_error = vk_mixed.failed + "import failed)";
+    const std::vector<Transport> all{both_copy, mixed_reference_on_cpu, host_pairs};
+    check(choice, both_copy, {both_copy}, {vk_copy.made});
+    check(choice, mixed_reference_on_cpu, {both_copy, mixed_reference_on_cpu}, {copy_error, vk_mixed.made});
+    check(choice, host_pairs, all, {copy_error, import_error});
+    check(choice, std::nullopt, all, {copy_error, import_error});
+    facts.reference_vvdec = true;
+    const auto both = choose_transport(facts, vvdec_both, two_vvdec);
+    check(both, host_pairs, {both_copy, host_pairs}, {copy_error, vvdec_note});
+    // The planner emits a note after at most one failure. Exercise the generic loop with two as well.
+    check({{vk_copy, vk_mixed}, "fallback note", host_pairs, false}, host_pairs, all,
+          {copy_error, import_error, "fallback note"});
+    const auto apart = choose_transport(vk, hand_over, opened(mf, amd, {.decoders_apart = true}));
+    check(apart, download, {download},
+          {vk_log + "the frames go through system memory (the videos' decoders share no GPU memory)"});
+
+    EXPECT_TRUE(stays_on_gpu(mixed_test_on_cpu));
+    EXPECT_FALSE(stays_on_gpu(beside_writes));
+    EXPECT_EQ(cpu_written_side(mixed_test_on_cpu), HostSide::distorted);
+    EXPECT_EQ(cpu_written_side(shared), std::nullopt);
 }
 
 // PassRequirements keeps decode chroma layout and host-fallback transport in sync
@@ -469,14 +368,14 @@ TEST(PairTransport, PassRequirementsKeepDecodeAndTransportInSync) {
     vmaf_with_psnr.beside = {"psnr"};
 
     // Structural HDR (chroma) beside Vulkan VMAF + PSNR: needs 4:2:0 chroma AND host_pairs on Intel/Apple.
-    const PassRequirements hdr_struct = pass_requirements(vmaf_with_psnr, PassRoster(vmaf_with_psnr), false, true, false);
+    const auto hdr_struct = pass_requirements(vmaf_with_psnr, PassRoster(vmaf_with_psnr), false, true, false);
     EXPECT_TRUE(hdr_struct.needs_420_chroma);
     EXPECT_TRUE(hdr_struct.has_attached_side);
     EXPECT_FALSE(hdr_struct.has_vship);
     const std::vector<DecodePlan> plans{plan_of(), plan_of()};
     const StreamFacts intel_facts = stream_facts_for(PairEngine::vulkan, vmaf_with_psnr, hdr_struct, plans, false);
-    const StreamChoice intel_streams = choose_streams(intel_facts, plans, {std::string(intel_decoder), std::string(intel_decoder)});
-    const TransportFacts intel_opened{.may_share = false, .as_planes_both = false};
+    const StreamChoice intel_streams = choose_streams(intel_facts, plans, {intel, intel});
+    const auto intel_opened = opened(intel, intel);
     EXPECT_EQ(choose_transport(intel_facts, intel_streams, intel_opened).fallback, Transport::host_pairs);
 
     // Vship alone beside Vulkan VMAF keeps needs_420_chroma false (so 4:2:2/4:4:4 uses keeps_own_chroma)
@@ -489,7 +388,8 @@ TEST(PairTransport, PassRequirementsKeepDecodeAndTransportInSync) {
     EXPECT_TRUE(vship_only.has_vship);
     EXPECT_TRUE(vship_only.has_attached_side);
     const StreamFacts vship_facts = stream_facts_for(PairEngine::vulkan, vmaf_only, vship_only, plans, false);
-    EXPECT_EQ(choose_transport(vship_facts, intel_streams, intel_opened).fallback, Transport::host_pairs);
+    const auto vship_streams = choose_streams(vship_facts, plans, {intel, intel});
+    EXPECT_EQ(choose_transport(vship_facts, vship_streams, intel_opened).fallback, Transport::host_pairs);
 
     // HDR VMAF and VMAF v1 always decode 4:2:0 chroma; HDR VMAF honors pass_may_hand_over.
     GpuPlan hdr_plan;

@@ -910,22 +910,31 @@ TEST_F(CantStartTest, F5RejectsMissingAndUnreadablePathsInsteadOfUsingThePreviou
 }
 
 TEST_F(CantStartTest, ASettingsEditKeepsTheOptionsChosenForNewRows) {
-    const bool vmaf_on_gpu = settings().default_devices.on_gpu("vmaf");
     set_reference();
-    const int row = add_row(first_path);
+    // Use the window's defaults for both rows. The PSNR-only helper forces VMAF onto the CPU.
+    const int row = add_row(first_path, false);
+    const bool was_gpu = settings().default_devices.on_gpu("vmaf");
+    EXPECT_EQ(data(row).options.devices.on_gpu("vmaf"), was_gpu);
     select_row(row);
+    ASSERT_NE(subsample_box()->value(), 5);
     subsample_box()->setValue(5);
     EXPECT_EQ(data(row).options.n_subsample, 5);
     select_row(-1);
+
     settings().theme = settings().theme == "dark" ? "light" : "dark";  // a click in the title bar
     settings_edited();
-    test::put(settings().default_devices, "vmaf", vmaf_on_gpu ? MetricDevice::cpu : MetricDevice::gpu);  // one that is a default for new rows
+    const auto restore = qScopeGuard([devices = settings().default_devices] {
+        settings().default_devices = devices;
+        settings_edited();
+    });
+    test::put(settings().default_devices, "vmaf", was_gpu ? MetricDevice::cpu : MetricDevice::gpu);
     settings_edited();
-    const int added = add_row(second_path);
+
+    const int added = add_row(second_path, false);
     EXPECT_EQ(data(added).options.n_subsample, 5);
-    EXPECT_EQ(default_options().devices.on_gpu("vmaf"), !vmaf_on_gpu);
-    test::put(settings().default_devices, "vmaf", vmaf_on_gpu ? MetricDevice::gpu : MetricDevice::cpu);
-    settings_edited();
+    EXPECT_EQ(data(added).options.devices.on_gpu("vmaf"), !was_gpu);
+    EXPECT_EQ(data(row).options.n_subsample, 5);
+    EXPECT_EQ(data(row).options.devices.on_gpu("vmaf"), was_gpu);
 }
 
 // Use empty tools so the real Settings and Calculate paths see a failed check.
