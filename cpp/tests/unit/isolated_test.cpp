@@ -140,8 +140,6 @@ TEST_P(VshipSelection, ChecksOnlyEligibleDevices) {
     std::filesystem::copy_file(fake, hip / fake.filename());
     const test::ScopedVariable resources("VML_RESOURCES", platform::path_text(folder / "resources"));
     const test::ScopedVariable no_vulkan("VK_DRIVER_FILES", platform::path_text(folder / "none.json"));
-    const test::ScopedVariable gpus("VML_FAKE_VSHIP_GPUS", "Integrated|1;Crashed|0;Discrete|0;Spare|1");
-    const test::ScopedVariable fails("VML_FAKE_VSHIP_FAILS", "2");
     const bool explicit_gpu = GetParam();
     const test::ScopedVariable chosen("VML_GPU", explicit_gpu ? "spare" : "");
     set_isolation_program(std::filesystem::path(VML_CLI));

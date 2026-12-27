@@ -52,6 +52,10 @@ protected:
 
 namespace {
 
+struct VmafChart : ChartWidget {
+    VmafChart() : ChartWidget(QStringLiteral("VMAF"), 100.0) { resize(800, 400); }
+};
+
 ChartSeries line_of(std::vector<double> times, std::vector<float> values) {
     auto arrays = std::make_shared<std::pair<std::vector<double>, std::vector<float>>>(std::move(times),
                                                                                        std::move(values));
@@ -130,8 +134,7 @@ TEST_F(ChartTest, DrawsItsAxesAsItsReference) {
 }
 
 TEST_F(ChartTest, AnotherScaleStartsAfresh) {
-    ChartWidget chart(QStringLiteral("VMAF"), 100.0);
-    chart.resize(800, 400);
+    VmafChart chart;
     chart.set_range_selection(true);
     ChartSeries line = line_of({0.0, 50.0, 100.0}, {90.0F, 80.0F, 95.0F});
     const std::weak_ptr<const void> scores = line.owner;
@@ -209,8 +212,7 @@ TEST_F(ChartTest, AShortDipAndItsMarkSurviveColumnReduction) {
     values[dip] = 10;
     values[dip + 2] = 60;  // A nearby marked frame must not hide the deeper dip.
     auto series = line_of(frame_times(count, 30), std::move(values));
-    ChartWidget chart("VMAF", 100.0);
-    chart.resize(800, 400);
+    VmafChart chart;
     chart.set_series(0, series);
     const auto rect = chart.plot_rect();
     const int x = rect.left() + static_cast<int>(dip * rect.width() / count);
@@ -234,8 +236,7 @@ TEST_F(ChartTest, AShortDipAndItsMarkSurviveColumnReduction) {
 }
 
 TEST_F(ChartTest, ResizeReusesTheDrawingUntilSettled) {
-    ChartWidget chart("VMAF", 100.0);
-    chart.resize(800, 400);
+    VmafChart chart;
     chart.set_series(0, line_of({0, 1}, {90, 95}));
     chart.show();
     chart.grab();
@@ -256,8 +257,7 @@ TEST_F(ChartTest, ResizeReusesTheDrawingUntilSettled) {
 }
 
 TEST_F(ChartTest, RangeHighlightsClipToThePlotAndStayVisibleAtBothEdges) {
-    ChartWidget chart("VMAF", 100.0);
-    chart.resize(800, 400);
+    VmafChart chart;
     chart.set_series(0, line_of({0, 3600, 7800}, {90, 80, 95}));
     const auto plot = chart.plot_rect();
     const QImage plain = chart.render().toImage();
@@ -289,8 +289,7 @@ TEST_F(ChartTest, RangeHighlightsClipToThePlotAndStayVisibleAtBothEdges) {
 }
 
 TEST_F(ChartTest, OverlappingShadesTintOnce) {
-    ChartWidget chart("VMAF", 100.0);
-    chart.resize(800, 400);
+    VmafChart chart;
     chart.set_series(0, line_of({0, 100}, {95, 95}));
     const auto plain = chart.render().toImage();
     chart.set_shaded({{10, 20}, {50, 70}});
@@ -307,11 +306,6 @@ void drag(QWidget& widget, QPointF from, QPointF to, Qt::KeyboardModifiers modif
     QCoreApplication::sendEvent(&widget, &press);
     QCoreApplication::sendEvent(&widget, &move);
     QCoreApplication::sendEvent(&widget, &release);
-}
-
-void drag_left(ChartWidget& chart, int dx) {
-    const QPointF from = chart.plot_rect().center();
-    drag(chart, from, from - QPointF(dx, 0));
 }
 
 std::pair<int, int> inner_columns(const QRect& plot, double ratio) {
@@ -338,8 +332,7 @@ TEST_F(ChartTest, PanningOnlyTranslatesTheLines) {
     std::vector<float> values(6000);
     for (std::size_t i = 0; i < values.size(); ++i) values[i] = static_cast<float>(i % 89);
     values[3100] = std::numeric_limits<float>::quiet_NaN();
-    ChartWidget chart("VMAF", 100.0);
-    chart.resize(800, 400);
+    VmafChart chart;
     chart.set_series(0, line_of(frame_times(6000, 24), std::move(values)));
     const auto plot = chart.plot_rect();
     for (double count : {3000.0, 2.0 * plot.width() - 1, 300.0}) {
@@ -348,10 +341,14 @@ TEST_F(ChartTest, PanningOnlyTranslatesTheLines) {
             SCOPED_TRACE(ratio);
             zoom_to(chart, 120.123457, count / 24.0);
             auto before = lines(chart, ratio);
+            EXPECT_FALSE(before.allGray()) << "Missing blue series on the white canvas";
             const auto columns = inner_columns(plot, ratio);
+            const QPointF from = plot.center();
             for (int dx : {3, -7}) {
-                drag_left(chart, dx);
+                SCOPED_TRACE(dx);
+                drag(chart, from, from - QPointF(dx, 0));
                 auto after = lines(chart, ratio);
+                EXPECT_NE(before, after);
                 EXPECT_TRUE(moved_left(before, after, columns, static_cast<int>(std::floor(dx * ratio))) ||
                             moved_left(before, after, columns, static_cast<int>(std::ceil(dx * ratio))));
                 before = std::move(after);
@@ -361,8 +358,7 @@ TEST_F(ChartTest, PanningOnlyTranslatesTheLines) {
 }
 
 TEST_F(ChartTest, AZoomedViewMovesToATimeOutOfView) {
-    ChartWidget chart(QStringLiteral("VMAF"), 100.0);
-    chart.resize(800, 400);
+    VmafChart chart;
     chart.set_series(0, line_of({0.0, 50.0, 100.0}, {90.0F, 80.0F, 95.0F}));
     chart.set_cursor_time(80);
     zoom_to(chart, 10, 10);
@@ -390,24 +386,21 @@ TEST_F(ChartTest, TheWheelZoomsInNoFurtherThanTheTimeAxisLabels) {
             QCoreApplication::sendEvent(&chart, &event);
         }
     };
-    ChartWidget chart(QStringLiteral("VMAF"), 100.0);
-    chart.resize(800, 400);
+    VmafChart chart;
     chart.set_series(0, line_of(frame_times(600, 60), std::vector<float>(600, 90)));
     wheel_in(chart, 60);
     const auto [x0, x1] = chart.x_range();
     EXPECT_NEAR(x1 - x0, 0.05, 1e-9);
     EXPECT_GE(chart.time_ticks().size(), 5U);
 
-    ChartWidget short_run(QStringLiteral("VMAF"), 100.0);
-    short_run.resize(800, 400);
+    VmafChart short_run;
     short_run.set_series(0, line_of({0.0, 0.02, 0.04}, {90.0F, 80.0F, 95.0F}));
     wheel_in(short_run, 5);
     EXPECT_EQ(short_run.x_range(), short_run.data_x_range());
 }
 
 TEST_F(ChartTest, DrawsABandUnderTheLinesOnItsOwnScale) {
-    ChartWidget chart(QStringLiteral("VMAF"), 100.0);
-    chart.resize(800, 400);
+    VmafChart chart;
     chart.set_series(0, line_of({0.0, 1.0, 2.0}, {90.0F, 80.0F, 95.0F}));
     const QRect plot = chart.plot_rect();
     const std::pair<double, double> lines_range = chart.y_range();
@@ -444,8 +437,7 @@ TEST_F(ChartTest, DrawsABandUnderTheLinesOnItsOwnScale) {
 }
 
 TEST_F(ChartTest, AShiftDragSelectsATimeRangeWhereItIsOnAndPansWhereNot) {
-    ChartWidget chart(QStringLiteral("VMAF"), 100.0);
-    chart.resize(800, 400);
+    VmafChart chart;
     chart.set_series(0, line_of({0.0, 50.0, 100.0}, {90.0F, 80.0F, 95.0F}));
     std::vector<std::tuple<double, double, bool>> dragged;
     QObject::connect(&chart, &ChartWidget::range_dragged,
@@ -499,9 +491,9 @@ TEST(ExportChartColours, ThePaletteAskedForWithTheColoursChosen) {
         return a.background == b.background && a.text == b.text && a.axis == b.axis && a.grid == b.grid &&
                a.highlight == b.highlight && a.difference == b.difference;
     };
-    EXPECT_TRUE(same(theme::export_chart_colours("light", "", ""), theme::chart_colours(false)));
-    EXPECT_TRUE(same(theme::export_chart_colours("", "", ""), theme::chart_colours(false)));
-    EXPECT_TRUE(same(theme::export_chart_colours("not a palette", "", ""), theme::chart_colours(false)));
+    for (const char* palette : {"light", "", "not a palette"}) {
+        EXPECT_TRUE(same(theme::export_chart_colours(palette, "", ""), theme::chart_colours(false))) << palette;
+    }
     EXPECT_TRUE(same(theme::export_chart_colours("dark", "", ""), theme::chart_colours(true)));
     EXPECT_TRUE(same(theme::export_chart_colours("window", "", ""), theme::chart_colours()));
 
@@ -616,14 +608,13 @@ TEST_F(ChartKeys, StepZoomAndRebind) {
 }
 
 TEST_F(ChartTest, DashesSurvivePointAndColumnDrawing) {
-    ChartWidget chart("VMAF", 100.0);
-    chart.resize(800, 400);
+    VmafChart chart;
     for (std::size_t count : {601U, 60001U}) {
+        SCOPED_TRACE(count);
         auto series = line_of(frame_times(count, 30), std::vector<float>(count, 50));
         series.color = QColor(Qt::red);
         chart.set_series(0, series);
-        const auto runs = [&] {
-            const QImage image = lines(chart, 1);
+        const auto runs = [](const QImage& image) {
             int total = 0;
             bool previous = false;
             for (int x = 0; x < image.width(); ++x) {
@@ -634,24 +625,23 @@ TEST_F(ChartTest, DashesSurvivePointAndColumnDrawing) {
             }
             return total;
         };
-        EXPECT_EQ(runs(), 1);
-        const auto thickness = [&] {
-            const auto image = lines(chart, 1);
+        const auto thickness = [](const QImage& image) {
             int rows = 0;
             for (int y = 0; y < image.height(); ++y) rows += qGreen(image.pixel(image.width() / 2, y)) < 245;
             return rows;
         };
+        const auto solid = lines(chart, 1);
+        EXPECT_EQ(runs(solid), 1);
         const auto before = chart_line_width();
-        const int thin = thickness();
         set_chart_line_width(line_width_named("thick"));
-        const int thick = thickness();
+        const auto thick = lines(chart, 1);
         set_chart_line_width(before);
-        EXPECT_GT(thick, thin);
+        EXPECT_GT(thickness(thick), thickness(solid));
         EXPECT_EQ(line_width_named("nonsense"), line_width_named("thin"));
         chart.set_series_look(0, {.color = QColor(Qt::red), .dash = LineDash::dashed});
-        EXPECT_GT(runs(), 40);
+        EXPECT_GT(runs(lines(chart, 1)), 40);
         chart.set_series_look(0, {.color = QColor(Qt::red), .dash = LineDash::dotted});
-        EXPECT_GT(runs(), 80);
+        EXPECT_GT(runs(lines(chart, 1)), 80);
     }
 }
 

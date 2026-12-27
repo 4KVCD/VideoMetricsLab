@@ -16,8 +16,8 @@ namespace {
 
 using Json = nlohmann::json;
 
-// Tables name the fields once. A column in lookup stores an index into a
-// list of repeated inputs or answers. All other cells are literal values.
+// A lookup column uses list indices for small sets and names for filter chains.
+// All other cells are literal values.
 Json expand_rows(Json& table) {
     const auto columns = table.at("$columns").get<std::vector<std::string>>();
     const Json& lookup = table.at("lookup");
@@ -31,17 +31,30 @@ Json expand_rows(Json& table) {
         for (std::size_t i = 0; i < columns.size(); ++i) {
             const auto& key = columns[i];
             if (item.contains(key)) throw std::runtime_error("repeated reference column: " + key);
-            if (const auto values = lookup.find(key); values != lookup.end()) {
+            const auto values = lookup.find(key);
+            if (values == lookup.end()) {
+                item[key] = std::move(row[i]);
+            } else if (values->is_object()) {
+                item[key] = values->at(row[i].get_ref<const std::string&>());
+            } else {
                 if (!row[i].is_number_unsigned()) throw std::runtime_error("bad reference index for " + key);
                 item[key] = values->at(row[i].get<std::size_t>());
-            } else {
-                item[key] = std::move(row[i]);
             }
         }
         // Many FFmpeg commands share the same arguments either side of the graph.
         if (command) {
             auto& args = item.at("inputs");
-            args.push_back(std::move(item.at("graph")));
+            // Playback uses a single graph. Scoring shares literal filter chains across cases.
+            if (item.contains("video_filters")) {
+                auto& graph = item.at("video_filters").get_ref<std::string&>();
+                graph += ';';
+                graph += item.at("metric_filters").get_ref<const std::string&>();
+                args.push_back(std::move(graph));
+                item.erase("video_filters");
+                item.erase("metric_filters");
+            } else {
+                args.push_back(std::move(item.at("graph")));
+            }
             const auto& outputs = item.at("outputs");
             args.insert(args.end(), outputs.begin(), outputs.end());
             item["command"] = std::move(args);

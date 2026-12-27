@@ -20,6 +20,7 @@
 #include "loop.h"
 #include "report.h"
 #include "saved.h"
+#include "test_data.h"
 #include "test_scopes.h"
 #include "weak_report.h"
 #include "vml/bd_rate_report.h"
@@ -122,8 +123,9 @@ Errors schema_errors(const std::string& name, const Document& document) {
     return errors;
 }
 
-void expect_schema(const std::string& name, const Document& document) {
+Document checked_json(const std::string& name, Document document) {
     EXPECT_EQ(schema_errors(name, document), Errors{}) << name;
+    return document;
 }
 
 TestVideo scored_video() {
@@ -132,19 +134,18 @@ TestVideo scored_video() {
     video.metrics = {"vmaf", "psnr", "cvvdp"};
     ComparisonResult& result = video.result.emplace();
     result.source = "r.mkv";
-    result.distorted = "a.mkv";
+    result.distorted = video.path;
     result.fps = 24.0;
     result.compared_frame_count = 3;
     result.metric_results.add(FrameMetricResult{"vmaf", {0, 1, 2}, {0.0, 1 / 24.0, 2 / 24.0}, {95, 80, 70}, {}});
     result.metric_results.add(FrameMetricResult{
         "psnr", {0, 1, 2}, {0.0, 1 / 24.0, 2 / 24.0}, {std::numeric_limits<float>::infinity(), 40, 38}, {}});
     result.metric_results.add(SequenceMetricResult{"cvvdp", 8.5, {}, {0, 2}, {0.0, 1.0}, {8.0F, 9.0F}});
-    RunFacts facts;
+    auto& facts = video.facts.emplace();
     facts.settings.metrics = video.metrics;
     facts.metrics = {{"vmaf", {metric_calculated, ""}},
                      {"psnr", {metric_calculated, ""}},
                      {"cvvdp", {metric_failed, "the GPU ran out of memory"}}};
-    video.facts = facts;
     video.notes = {"the reference has no colour tags"};
     return video;
 }
@@ -155,10 +156,9 @@ void check_summary(const ComparisonResult& result) {
                                                   score_summary(result, "", {{"vmaf", saved}}),
                                                   BitrateStats{3.0, 72, 1500000, 3999.96, 2500.0, 5600.04}}};
     const std::vector<std::string> columns{"saved", "max", "bands", "no_such_column", "min"};
-    const Document json = score_summary_json(entries, columns);
-    expect_schema("score-summary", json);
-    EXPECT_EQ(json["url"], "https://github.com/4KVCD/VideoMetricsLab");
-    EXPECT_EQ(json["columns"], Document({"min", "max", "bands", "saved"}));
+    const auto json = checked_json("score-summary", score_summary_json(entries, columns));
+    EXPECT_EQ(json.at("url"), "https://github.com/4KVCD/VideoMetricsLab");
+    EXPECT_EQ(json.at("columns"), Document::array({"min", "max", "bands", "saved"}));
     const auto& comparison = json.at("comparisons").at(0);
     const auto& scores = comparison.at("scores");
     ASSERT_EQ(scores.size(), 3U);
@@ -220,8 +220,7 @@ void check_segment_stills(const ComparisonResult& result) {
 }
 
 TEST(Schemas, ScoredAndUnreadVideoExports) {
-    std::vector<TestVideo> videos{scored_video()};
-    videos.emplace_back();
+    std::vector<TestVideo> videos{scored_video(), TestVideo{}};
     videos[1].path = "missing.mkv";
     videos[1].error = "it could not be read";
     auto& result = *videos[0].result;
@@ -241,7 +240,7 @@ TEST(Schemas, ScoredAndUnreadVideoExports) {
     const SegmentRules rules{{WeakCondition{"vmaf", '<', 85.0}, WeakCondition{"ssimulacra2", '<', 70.0}}};
     Document results = results_document(VideoInfo{}, videos, summarize(videos), false);
     add_segments_json(results, videos, rules);
-    expect_schema("results", results);
+    checked_json("results", results);
     const auto& listed = results.at("videos");
     ASSERT_EQ(listed.size(), 2U);
     const auto& weak = listed[0].at("weak_segments");
@@ -263,42 +262,34 @@ TEST(Schemas, ScoredAndUnreadVideoExports) {
     EXPECT_NE(headings.find(",bitrate.average_kbps,"), std::string::npos) << headings;
     EXPECT_EQ(headings.find(",bitrate,"), std::string::npos) << headings;
     EXPECT_EQ(results.at("url"), "https://github.com/4KVCD/VideoMetricsLab");
-    const Document batch{
-        {"batch", {results, {{"reference", "gone.mkv"}, {"error", "it could not be read"}}}}};
-    expect_schema("results", batch);
+    checked_json("results", {{"batch", {results, {{"reference", "gone.mkv"}, {"error", videos[1].error}}}}});
     EXPECT_TRUE(listed[0].at("settings").at("vmaf_model").contains("id"));
 
     const SegmentRules measured{{rules.conditions.front()}};
     const auto segments = weak_segments(result, measured);
     ASSERT_EQ(segments.size(), 1u);
-    expect_schema("segments", segments_file_json(result, segments, measured));
-    expect_schema("segments-report", segments_report_json({SegmentsReportVideo{"a.mkv", "a.mkv", "r.mkv", &result}},
-                                                         measured));
+    checked_json("segments", segments_file_json(result, segments, measured));
+    checked_json("segments-report", segments_report_json({{"a.mkv", "a.mkv", "r.mkv", &result}}, measured));
     const MetricResultSet& scores = result.metric_results;
     const std::optional<ScoreSamples> vmaf = score_samples(scores, "vmaf");
     ASSERT_TRUE(vmaf);
     const std::vector<WorstFrame> dips = worst_frames(*vmaf, MetricDirection::higher_is_better, 10);
     ASSERT_FALSE(dips.empty());
-    expect_schema("worst-frames", worst_frames_json(scores, "vmaf", dips, 10, {}));
-    expect_schema("worst-frames-report", worst_frames_reports(scores, 10, true, false).json);
-    const Document frames = Document::parse(per_frame_json(result));
-    expect_schema("frames", frames);
+    checked_json("worst-frames", worst_frames_json(scores, "vmaf", dips, 10, {}));
+    checked_json("worst-frames-report", worst_frames_reports(scores, 10, true, false).json);
+    const auto frames = checked_json("frames", Document::parse(per_frame_json(result)));
     const auto& rows = frames.at("rows");
     ASSERT_EQ(rows.size(), 3U);
     EXPECT_EQ(rows[0].at(4), "inf");  // PSNR of the identical frame
     EXPECT_EQ(rows[2], Document::array({2, 0.083333, 70, nullptr, 38, nullptr, nullptr, nullptr, nullptr,
                                         nullptr, 9, 8.5}));
 
-    std::vector<BitrateVideo> read(1);
-    read[0].path = "missing.mkv";
-    read[0].error = "it could not be read";
-    expect_schema("bitrate", bitrate_json(read, std::nullopt));
+    checked_json("bitrate", bitrate_json({{videos[1].path, {}, {}, videos[1].error}}));
 }
 
 TEST(Schemas, DeviceRoutesAndInspectionResults) {
-    expect_schema("describe", describe_json());
-    auto missing = devices_json(DeviceFindings{}, {"NVIDIA GeForce RTX 5090"});
-    expect_schema("devices", missing);
+    checked_json("describe", describe_json());
+    auto missing = checked_json("devices", devices_json(DeviceFindings{}, {"NVIDIA GeForce RTX 5090"}));
     EXPECT_TRUE(missing.at("metrics").at("cvvdp").at("on").is_null());
     missing["format"] = "devices-2";
     missing["metrics"].erase("vmaf");
@@ -307,18 +298,19 @@ TEST(Schemas, DeviceRoutesAndInspectionResults) {
     DeviceFindings found;
     found.cpu_metrics_in_app = true;
     found.libvmaf_fast_version = "1.2.3";
-    const std::vector<std::string> taken{"vmaf_hdr", "psnr", "ssim", "xpsnr", "psnr_yuv", "psnr_yuv_mse",
-                                         "ssim_yuv", "ms_ssim", "ms_ssim_yuv", "psnr_hvs", "cambi", "ciede2000", "vmaf_yuv"};
+    found.vmaf.device = 1;
+    ASSERT_FALSE(metrics().empty());
     for (const GpuApi api : {GpuApi::vulkan, GpuApi::cuda, GpuApi::none}) {
+        SCOPED_TRACE(static_cast<int>(api));
         found.vmaf.backend = api;
-        found.vmaf.device = 1;
-        const Document json = devices_json(found, {});
-        expect_schema("devices", json);
-        for (const MetricDefinition& metric : metrics()) {
-            EXPECT_EQ(json["metrics"].contains(std::string(metric.key)), !metric.is_plane()) << metric.key;
+        const auto json = checked_json("devices", devices_json(found, {}));
+        const auto& routes = json.at("metrics");
+        for (const auto& metric : metrics()) {
+            EXPECT_EQ(routes.contains(std::string(metric.key)), !metric.is_plane()) << metric.key;
         }
-        for (const std::string& key : taken) {
-            EXPECT_EQ(json["metrics"][key]["on"], api == GpuApi::vulkan ? "gpu" : "cpu") << key;
+        for (const char* key : {"vmaf_hdr", "psnr", "ssim", "xpsnr", "psnr_yuv", "psnr_yuv_mse", "ssim_yuv",
+                                "ms_ssim", "ms_ssim_yuv", "psnr_hvs", "cambi", "ciede2000", "vmaf_yuv"}) {
+            EXPECT_EQ(routes.at(key).at("on"), api == GpuApi::vulkan ? "gpu" : "cpu") << key;
         }
         const std::vector<std::string> lines = device_lines(found);
         const std::string on_the_engine =
@@ -331,10 +323,11 @@ TEST(Schemas, DeviceRoutesAndInspectionResults) {
     }
     found.vmaf.backend = GpuApi::vulkan;
     found.cpu_metrics_in_app = false;
-    const Document json = devices_json(found, {});
+    const auto json = checked_json("devices", devices_json(found, {}));
     for (const char* key : {"psnr", "ssim", "xpsnr"}) {
-        EXPECT_EQ(json["metrics"][key]["on"], "cpu") << key;
-        EXPECT_EQ(json["metrics"][key]["detail"], "FFmpeg") << key;
+        const auto& route = json.at("metrics").at(key);
+        EXPECT_EQ(route.at("on"), "cpu") << key;
+        EXPECT_EQ(route.at("detail"), "FFmpeg") << key;
     }
     EXPECT_TRUE(json.at("metrics").at("ms_ssim").at("on").is_null());
 
@@ -343,14 +336,17 @@ TEST(Schemas, DeviceRoutesAndInspectionResults) {
     info.field_order = "tt";
     info.color_transfer = "smpte2084";
     const std::vector<ListedKeyframe> keys{{0.0, "idr"}, {std::nullopt, "cra"}};
-    auto facts = inspect_json({{"a.mkv", info, true, keys, {}, {}},
-                               {"missing.mkv", {}, {}, {}, "it could not be read", "unreadable"},
-                               {"a.264", VideoInfo{}, {}, {}, {}, {}}});
-    expect_schema("inspect", facts);
+    auto facts = checked_json("inspect", inspect_json({
+        {"a.mkv", info, true, keys, {}, {}},
+        {"missing.mkv", {}, {}, {}, "it could not be read", "unreadable"},
+        {"a.264", VideoInfo{}, {}, {}, {}, {}},
+    }));
     auto& inspected = facts.at("videos");
     ASSERT_EQ(inspected.size(), 3U);
     EXPECT_EQ(inspected[0].at("interlaced"), true);
     EXPECT_EQ(inspected[0].at("hdr"), "pq");
+    EXPECT_EQ(Json(inspected[0].at("keyframes")),
+              Json::array({{{"time", 0}, {"kind", "idr"}}, {{"time", nullptr}, {"kind", "cra"}}}));
     EXPECT_TRUE(inspected[2].at("keyframes").is_null());
     inspected[2] = {{"path", "a.264"}};
     EXPECT_FALSE(schema_errors("inspect", facts).empty());
@@ -359,9 +355,7 @@ TEST(Schemas, DeviceRoutesAndInspectionResults) {
 TEST(Schemas, RateComparisonsAndTargets) {
     const RateTable anchor = read_rate_table("sequence,kbps,vmaf\ns,1000,80\ns,2000,85\ns,4000,90\ns,8000,94\n", "a");
     const RateTable test = read_rate_table("sequence,kbps,vmaf\ns,900,80\ns,1800,85\ns,3600,90\ns,7200,94\n", "t");
-    const Document rates =
-        bd_rate_json(bd_rate_report(anchor, test, BdRateOptions{}), "a", "t", "a", "t");
-    expect_schema("bdrate", rates);
+    checked_json("bdrate", bd_rate_json(bd_rate_report(anchor, test, BdRateOptions{}), "a", "t", "a", "t"));
     const auto table = read_rate_table("sequence,kbps,vmaf,crf\npark,1000,90,30\npark,2000,94,26\n"
                                        "park,4000,97,22\npark,3000,,24\ntree,900,91,x\n", "x264.csv");
     TargetArguments arguments;
@@ -371,30 +365,29 @@ TEST(Schemas, RateComparisonsAndTargets) {
     const TargetAnswers rate = target_answers(arguments, table);
     EXPECT_EQ(rate.sequences, 2U);
     EXPECT_FALSE(rate.all_answered);  // tree has one encode
-    const Document& park = rate.document["sequences"][0];
-    EXPECT_EQ(park["encodes"], 3);  // the one without a score left out, with a warning
-    EXPECT_GT(park["setting"].get<double>(), 2000);
-    EXPECT_LT(park["setting"].get<double>(), 4000);
-    EXPECT_EQ(rate.document["sequences"][1]["why_code"], "too_few_encodes");
+    const auto& sequences = rate.document.at("sequences");
+    ASSERT_EQ(sequences.size(), 2U);
+    EXPECT_EQ(sequences[0].at("encodes"), 3);  // the one without a score left out, with a warning
+    const auto kbps = sequences[0].at("setting").get<double>();
+    EXPECT_GT(kbps, 2000);
+    EXPECT_LT(kbps, 4000);
+    EXPECT_EQ(sequences[1].at("why_code"), "too_few_encodes");
     EXPECT_EQ(rate.warnings.size(), 1U);
-    expect_schema("target", rate.document);
+    checked_json("target", rate.document);
 
     arguments.by = "crf";
     arguments.sequence = "park";
     const TargetAnswers crf = target_answers(arguments, table);
     EXPECT_EQ(crf.sequences, 1U);
     EXPECT_TRUE(crf.all_answered);
-    const double setting = crf.document["sequences"][0]["setting"].get<double>();
+    const double setting = crf.document.at("sequences").at(0).at("setting").get<double>();
     EXPECT_GT(setting, 22);
     EXPECT_LT(setting, 26);
-    expect_schema("target", crf.document);
+    checked_json("target", crf.document);
 }
 
 TEST(Schemas, ComparisonListsAndAlignment) {
-    VideoInfo reference;
-    reference.path = "r.mkv";
-    reference.width = 1920;
-    reference.height = 1080;
+    auto reference = test::video(1920, 1080, "r.mkv");
     ComparisonEntry entry;
     entry.path = "a.mkv";
     entry.metrics = {"psnr", "cvvdp"};
@@ -406,15 +399,13 @@ TEST(Schemas, ComparisonListsAndAlignment) {
     ComparisonEntry base = entry;
     base.path = reference.path;
     list.entries.push_back(resolution_test_entry(base, reference, 1280, "lanczos").entry);
-    ComparisonEntry led = entry;  // a lead in frames, and one given as a time
-    led.path = "b.mkv";
-    led.options.leads.test = 36;
-    list.entries.push_back(led);
-    led.path = "c.mkv";
-    led.options.leads.test = 0;
-    led.options.source_lead_near = 480.5;
-    list.entries.push_back(led);
-    expect_schema("comparison-list", comparison_list_json(list));
+    auto& frames = list.entries.emplace_back(entry);
+    frames.path = "b.mkv";
+    frames.options.leads.test = 36;
+    auto& seconds = list.entries.emplace_back(entry);
+    seconds.path = "c.mkv";
+    seconds.options.source_lead_near = 480.5;
+    checked_json("comparison-list", comparison_list_json(list));
 
     Alignment alignment;
     alignment.outcome = Alignment::Outcome::aligned;
@@ -432,25 +423,22 @@ TEST(Schemas, ComparisonListsAndAlignment) {
     test.duration = 77;
     PairAlignment found{alignment, true, ComparedRange{0, 1848, RangeUnit::frames}, alignment_message(alignment),
                         Leads{}};
-    const Document lined_up = align_document(reference, test, CropMode::automatic, found);
-    EXPECT_EQ(lined_up["common_range_frames"], Document::array({0, 1848}));
-    EXPECT_EQ(lined_up["alignment"]["from_saved"], true);
-    expect_schema("align", lined_up);
+    const auto lined_up = checked_json("align", align_document(reference, test, CropMode::automatic, found));
+    EXPECT_EQ(lined_up.at("common_range_frames"), Document::array({0, 1848}));
+    EXPECT_EQ(lined_up.at("alignment").at("from_saved"), true);
     alignment.outcome = Alignment::Outcome::drift;
     alignment.end_offset = -12;
     alignment.drift_between = std::pair(672LL, 1272LL);
     alignment.common_frames = 0;
-    const Document drift =
-        align_document(reference, test, CropMode::none, PairAlignment{alignment, false, std::nullopt, "", Leads{}});
+    const PairAlignment drifting{alignment, false, std::nullopt, "", Leads{}};
+    const auto drift = checked_json("align", align_document(reference, test, CropMode::none, drifting));
     EXPECT_TRUE(drift.at("common_range_frames").is_null());
-    expect_schema("align", drift);
 
     std::vector<TestVideo> videos{scored_video()};
     videos[0].alignment = alignment_json(found.alignment);
     videos[0].alignment["from_saved"] = false;
-    const Document results = results_document(reference, videos, summarize(videos), false);
-    EXPECT_EQ(results["videos"][0]["alignment"]["outcome"], "aligned");
-    expect_schema("results", results);
+    const auto results = checked_json("results", results_document(reference, videos, summarize(videos), false));
+    EXPECT_EQ(results.at("videos").at(0).at("alignment").at("outcome"), "aligned");
 }
 
 void check_saved_presets(const ComparisonResult& scored) {
@@ -499,66 +487,62 @@ TEST(Schemas, DiffsDistinguishFixedFromUnverifiedSegments) {
     ComparisonResult after = before;
     check_saved_presets(before);
     const SegmentRules rules{{WeakCondition{"vmaf", '<', 85.0}}};
-    const auto compare = [&] { return diff_json(before, "a.metrics.json", after, "3fa9c1", rules); };
+    const auto compare = [&] {
+        return checked_json("diff", diff_json(before, "a.metrics.json", after, "3fa9c1", rules));
+    };
     after.distorted = "b.mkv";
     after.metric_results.add(FrameMetricResult{"vmaf", {0, 1, 2}, {0.0, 1 / 24.0, 2 / 24.0}, {95, 90, 70}, {}});
     const auto document = compare();
-    const Document& vmaf = document["metrics"]["vmaf"]["stats"];
-    EXPECT_DOUBLE_EQ(vmaf["min"]["change"].get<double>(), 0.0);
-    EXPECT_DOUBLE_EQ(vmaf["median"]["change"].get<double>(), 10.0);
-    EXPECT_TRUE(document["metrics"]["psnr"]["stats"]["max"]["change"].is_null());  // inf to inf
-    EXPECT_EQ(document["segments"]["remaining"][0]["old"], Document::array({0}));
-    EXPECT_EQ(document["segments"]["new"]["segments"][0]["first_frame"], 2);
-    expect_schema("diff", document);
-    expect_schema("diff", diff_json(before, "a", after, "b", SegmentRules{}));
+    const auto& stats = document.at("metrics").at("vmaf").at("stats");
+    EXPECT_DOUBLE_EQ(stats.at("min").at("change").get<double>(), 0.0);
+    EXPECT_DOUBLE_EQ(stats.at("median").at("change").get<double>(), 10.0);
+    EXPECT_TRUE(document.at("metrics").at("psnr").at("stats").at("max").at("change").is_null());  // inf to inf
+    EXPECT_EQ(document.at("segments").at("remaining").at(0).at("old"), Document::array({0}));
+    EXPECT_EQ(document.at("segments").at("new").at("segments").at(0).at("first_frame"), 2);
+    EXPECT_TRUE(checked_json("diff", diff_json(before, "a", after, "b", {})).at("segments").is_null());
 
     after.metric_results.add(FrameMetricResult{"vmaf", {3, 4}, {3 / 24.0, 4 / 24.0}, {70, 95}, {}});
     const auto disjoint = compare();
-    const auto& samples = disjoint.at("metrics").at("vmaf").at("samples");
-    EXPECT_EQ(samples.at("old"), 3);
-    EXPECT_EQ(samples.at("new"), 2);
-    EXPECT_EQ(samples.at("shared"), 0);
+    const Json samples = disjoint.at("metrics").at("vmaf").at("samples");
+    EXPECT_EQ(samples, Json({{"old", 3}, {"new", 2}, {"shared", 0}}));
     const auto& segments = disjoint.at("segments");
     EXPECT_TRUE(segments.at("fixed").empty());
     EXPECT_TRUE(segments.at("appeared").empty());
-    EXPECT_EQ(segments.at("unverified_old").size(), 1u);
-    EXPECT_EQ(segments.at("unverified_new").size(), 1u);
+    EXPECT_EQ(segments.at("unverified_old"), Document::array({0}));
+    EXPECT_EQ(segments.at("unverified_new"), Document::array({0}));
     after.metric_results.add(FrameMetricResult{"vmaf", {0, 2}, {0.0, 2 / 24.0}, {95, 95}, {}});
     const auto sparse = compare();
     EXPECT_TRUE(sparse.at("segments").at("fixed").empty());
+    EXPECT_EQ(sparse.at("segments").at("unverified_old"), Document::array({0}));
     EXPECT_EQ(sparse.at("metrics").at("vmaf").at("samples").at("shared"), 2);
 }
 
 void check_relocations() {
+    using enum RelocationCheck;
     std::vector<PlannedRelocation> plan;
-    for (int value = 0;; ++value) {  // every answer there is: past the last, it has no text
-        const auto check = static_cast<RelocationCheck>(value);
-        if (std::string(relocation_check_text(check)).empty()) {
-            break;
-        }
-        PlannedRelocation planned;
-        planned.folder = std::filesystem::path("cache/v2") / std::string(64, 'a');
-        planned.label = "t.mkv";
-        planned.test = RelocationSide{true, "Y:/old/t.mkv", "Y:/new/t.mkv", check, ""};
-        if (check != RelocationCheck::follows_reference) {  // a test video's alone
-            planned.reference = RelocationSide{true, "Y:/old/r.mkv", "Y:/new/r.mkv", check, ""};
-        }
-        plan.push_back(std::move(planned));
+    for (auto check : {same_file, not_found, different_file, not_recorded, written_since, follows_reference}) {
+        auto& item = plan.emplace_back();
+        item.folder = std::filesystem::path("cache/v2") / std::string(64, 'a');
+        item.label = "t.mkv";
+        item.test = {true, "Y:/old/t.mkv", "Y:/new/t.mkv", check, ""};
+        if (check != follows_reference) item.reference = {true, "Y:/old/r.mkv", "Y:/new/r.mkv", check, ""};
     }
-    ASSERT_GE(plan.size(), 2U);
+    EXPECT_STREQ(relocation_check_text(static_cast<RelocationCheck>(plan.size())), "");  // first unknown check
     std::vector<RelocationResult> results(plan.size(), RelocationResult::not_verified);
     results.front() = RelocationResult::rewritten;
-    const Document document = saved_relocate_json("Y:/old", "Y:/new", false, plan, results);
-    expect_schema("saved-relocate", document);
-    const Document& listed = document.at("comparisons");
-    ASSERT_EQ(listed.size(), plan.size());
-    EXPECT_EQ(listed[0]["rewritten"], true);
-    EXPECT_EQ(listed[1]["rewritten"], false);
-    const auto follows = std::find_if(listed.begin(), listed.end(), [](const Document& item) {
-        return item["test"]["check"] == "follows the reference";
-    });
-    ASSERT_NE(follows, listed.end());
-    EXPECT_TRUE(follows->at("reference").is_null());
+    results.back() = RelocationResult::not_written;
+    const auto report = checked_json("saved-relocate", saved_relocate_json("Y:/old", "Y:/new", false, plan, results));
+    const auto& rows = report.at("comparisons");
+    ASSERT_EQ(rows.size(), 6U);
+    auto labels = Document::array();
+    for (const auto& row : rows) labels.push_back(row.at("test").at("check"));
+    EXPECT_EQ(labels, Document::array({"same file", "not found", "another file", "not recorded", "written since",
+                                       "follows the reference"}));
+    EXPECT_EQ(rows[0].at("rewritten"), true);
+    EXPECT_EQ(rows[1].at("rewritten"), false);
+    EXPECT_TRUE(rows.back().at("reference").is_null());
+    EXPECT_EQ(rows.back().at("verified"), true);  // verification passed, writing failed
+    EXPECT_EQ(rows.back().at("rewritten"), false);
 }
 
 void check_audit() {
@@ -587,14 +571,12 @@ void check_audit() {
     card.weak_frames = 40;
     card.weak_rules = "vmaf<85";
     card.missing = {"ssim"};
-    const Document both = saved_audit_json(audit, AuditReport::both);
-    expect_schema("saved-audit", both);
-    EXPECT_EQ(both["health"][0]["rescore"]["seconds"], 12.5);
+    const auto both = checked_json("saved-audit", saved_audit_json(audit, AuditReport::both));
+    EXPECT_EQ(both.at("health").at(0).at("rescore").at("seconds"), 12.5);
     EXPECT_TRUE(both.at("card").at(0).at("fill").at("seconds").is_null());
     const auto check_section = [&](AuditReport report, const char* included, const char* omitted) {
         SCOPED_TRACE(included);
-        const auto section = saved_audit_json(audit, report);
-        expect_schema("saved-audit", section);
+        const auto section = checked_json("saved-audit", saved_audit_json(audit, report));
         EXPECT_EQ(section.at(included), both.at(included));
         EXPECT_FALSE(section.contains(omitted));
     };
@@ -637,10 +619,11 @@ TEST(Schemas, SavedListLookupRelocationAndAudit) {
               (std::vector<const SavedComparison*>{&all[0], &all[2]}));
     EXPECT_THROW(saved_named(all, other_case, 12, true), UsageError);  // delete takes IDs only
 
-    const Document listed = saved_list_json({&all[0], &all[1]});
-    EXPECT_EQ(listed["comparisons"][1]["id"], all[1].folder.filename().string());
-    EXPECT_EQ(listed["comparisons"][0]["metrics"], Document::array({"vmaf"}));
-    expect_schema("saved-list", listed);
+    const auto listed = checked_json("saved-list", saved_list_json({&all[0], &all[1]}));
+    const auto& rows = listed.at("comparisons");
+    ASSERT_EQ(rows.size(), 2U);
+    EXPECT_EQ(rows[1].at("id"), all[1].folder.filename().string());
+    EXPECT_EQ(rows[0].at("metrics"), Document::array({"vmaf"}));
     SavedComparison newer = comparison(std::string(64, 'e'), "e.mkv");
     newer.scores.push_back(SavedScoreFile{newer.folder / "futuremetric_1.npz", "futuremetric", {}, 4096});
     const auto text = saved_list_text({&all[0], &newer});

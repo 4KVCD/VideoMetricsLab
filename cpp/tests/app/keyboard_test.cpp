@@ -486,34 +486,32 @@ TEST_F(KeyboardInWindow, ResettingARowKeepsTheFocusAndAHeldDeleteRemovesOneKey) 
     ASSERT_GE(row, 0);
     QWidget* reset = table->cellWidget(row, 3);
     ASSERT_NE(reset, nullptr);
-    // Tab reaches it from the table, not after the rest of the window.
-    QWidget* after = table->nextInFocusChain();
-    while (after != table && (after == table->viewport() || (after->focusPolicy() & Qt::TabFocus) == 0 ||
-                              !after->isVisible())) {
-        after = after->nextInFocusChain();
-    }
-    EXPECT_EQ(after, reset) << after->metaObject()->className();
-    reset->setFocus(Qt::TabFocusReason);
+    table->setFocus(Qt::TabFocusReason);
+    QTest::keyClick(table, Qt::Key_Tab);
+    ASSERT_EQ(QApplication::focusWidget(), reset);
     QTest::keyClick(reset, Qt::Key_Space);
     QApplication::processEvents();
-    EXPECT_EQ(keys_for("export_all"), std::vector<QKeySequence>{QKeySequence(Qt::CTRL | Qt::Key_E)});
+    const QKeySequence primary(Qt::CTRL | Qt::Key_E);
+    EXPECT_EQ(keys_for("export_all"), std::vector<QKeySequence>{primary});
     EXPECT_EQ(QApplication::focusWidget(), table);
     EXPECT_EQ(table->currentRow(), action_row(table, "export_all"));
-    for (int column : {1, 2}) {
+    ASSERT_TRUE(page->bind("export_all", 1, primary));  // Duplicating a key must leave the other slot empty.
+    EXPECT_EQ(keys_for("export_all"), std::vector<QKeySequence>{primary});
+    for (int column : {2, 1}) {  // Deleting the secondary first leaves the default for the next edit.
         SCOPED_TRACE(column);
         ASSERT_TRUE(page->bind("export_all", 1, custom));
+        ASSERT_EQ(keys_for("export_all"), (std::vector<QKeySequence>{primary, custom}));
         table->setCurrentCell(action_row(table, "export_all"), column);
-        table->setFocus();
         QKeyEvent press(QEvent::KeyPress, Qt::Key_Delete, Qt::NoModifier);
         QApplication::sendEvent(table, &press);
         if (column == 1) {
             QKeyEvent held(QEvent::KeyPress, Qt::Key_Delete, Qt::NoModifier, QString(), true);
             QApplication::sendEvent(table, &held);
         }
-        EXPECT_EQ(keys_for("export_all").size(), 1U);
+        EXPECT_EQ(keys_for("export_all"), std::vector<QKeySequence>{column == 1 ? custom : primary});
+        EXPECT_EQ(table->currentRow(), action_row(table, "export_all"));
+        EXPECT_EQ(table->currentColumn(), column);
     }
-    EXPECT_EQ(table->currentRow(), action_row(table, "export_all"));
-    EXPECT_EQ(table->currentColumn(), 2);
 
     // Fixed keys have searchable labels in the right card and no editable cell.
     QTableWidget* graphs = page->table_of("graph_zoom_in");

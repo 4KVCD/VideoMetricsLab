@@ -130,6 +130,7 @@ TEST(SettingsTransfer, ActiveProfileFollowsOnlyAcceptedChanges) {
     store_segment_profile(here, "", rules("vmaf<90"));
     store_segment_profile(here, "a,b", rules("vmaf<80"));
     store_segment_profile(here, "Film", rules("vmaf<85"));
+    here.weak_segment_profile = "Film";
     Settings source = here;
     source.theme = "dark";
     store_segment_profile(source, "a,b", rules("psnr<30"));
@@ -158,9 +159,11 @@ TEST(SettingsTransfer, ActiveProfileFollowsOnlyAcceptedChanges) {
     document["settings"]["weak_segment_profile"] = "a,b";
     const auto skip = apply_document(here, document);
     EXPECT_EQ(skip.profiles_skipped, 1);
-    EXPECT_EQ(skip.settings.weak_segment_profile, here.weak_segment_profile);
+    EXPECT_EQ(skip.settings.weak_segment_profile, "Film");
+    EXPECT_EQ(condition_texts(segment_profile_in_use(skip.settings).rules.conditions), Names{"vmaf<85"});
     const auto renamed = apply_document(both.settings, document, ProfileConflict::keep_both);
     EXPECT_EQ(renamed.settings.weak_segment_profile, "a b (3)");
+    EXPECT_EQ(condition_texts(segment_profile_in_use(renamed.settings).rules.conditions), Names{"psnr<30"});
 }
 
 TEST(SettingsTransfer, RejectsInvalidValuesAndMigratesLegacyDevices) {

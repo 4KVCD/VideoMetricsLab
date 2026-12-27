@@ -219,23 +219,27 @@ TEST_F(SavedResultsPanelTest, SelectionReadsOnceAndUsesOnlyCurrentScores) {
     EXPECT_FALSE(metrics.frame("xpsnr"));
 }
 
-TEST_F(SavedResultsPanelTest, ContextAndSaveAsShareExportActions) {
-    test::save(cache, test::comparison(folder / "s.mp4", folder / "t.mp4", {test::scores("vmaf", {95, 60})}), "t");
+TEST_F(SavedResultsPanelTest, VersionChoicesInTabOrderAndSharedExportActions) {
+    settings.saved_score_versions = "each";
     host.formats = {"csv"};
-    select(list_saved_comparisons(cache));
+    select(versions(folder));
+    show();
     panel.wait_for_details();
-    QMenu context, quick, archive;
+    QApplication::processEvents();
+    ASSERT_EQ(picks().size(), 2);
+    EXPECT_EQ(dev::tab_stops(&panel), (std::vector<QWidget*>{
+        panel.filter(), button("Refresh"), panel.save_button(), &table, panel.details_button(),
+        panel.findChild<QScrollArea*>(), picks()[0], picks()[1], button("Open in Metric Graphs"),
+        button("Relocate files..."), button("Reports..."), button("Delete...")}));
+    QMenu context, quick;
     panel.fill_context_menu(context);
     panel.save_button()->save_as(quick);
-    const auto* contents = panel.fill_menu(archive);
-    ASSERT_NE(contents, nullptr);
-    EXPECT_TRUE(contents->isEnabled());
-    EXPECT_EQ(contents->text(), "Export this video's results, graphs, worst frames and weak segments...");
+    const QString contents = "Export this video's results, graphs, worst frames and weak segments...";
     const QStringList grabs{"Results as JSON...", "Results as CSV...", "Per-frame scores as JSON...",
                             "Per-frame scores as CSV...", "Score summary as JSON...", "Score summary as CSV...",
                             "Graphs as ZIP...", "Weak segments as JSON or CSV...", "Run file (.metrics.json)..."};
     ASSERT_EQ(labels(quick), grabs);
-    ASSERT_EQ(labels(context), (QStringList{"Open in Metric Graphs", contents->text()} + grabs + QStringList{"Delete..."}));
+    ASSERT_EQ(labels(context), (QStringList{"Open in Metric Graphs", contents} + grabs + QStringList{"Delete..."}));
     QSignalSpy opened(&panel, &SavedResultsPanel::open_requested);
     emit table.cellDoubleClicked(0, 0);
     EXPECT_EQ(opened.size(), 1);
@@ -294,24 +298,38 @@ TEST_F(SavedResultsPanelTest, FilteringDropsHiddenSelectionsAndUnlocksSingleRefe
     panel.filter()->clear();
     EXPECT_TRUE(table.selectionModel()->selectedRows().empty());
     table.selectAll();
-    EXPECT_TRUE(panel.several_references());
-    QMenu menu;
-    panel.add_export_items(menu);
-    ASSERT_FALSE(menu.isEmpty());
-    EXPECT_FALSE(menu.actions().first()->isEnabled());
-    for (auto* action : menu.actions()) {
-        if (action->text().startsWith("Graphs") || action->text().startsWith("Weak segments")) {
-            EXPECT_FALSE(action->isEnabled());
-            EXPECT_FALSE(action->toolTip().isEmpty());
+    const auto check_exports = [&](bool enabled) {
+        SCOPED_TRACE(enabled);
+        QMenu menu;
+        panel.add_export_items(menu);
+        const auto actions = menu.actions();
+        ASSERT_FALSE(actions.empty());
+        auto* archive = actions.front();
+        EXPECT_TRUE(archive->text().startsWith(enabled ? "Export this video's" : "Export the selected videos'"));
+        EXPECT_EQ(archive->isEnabled(), enabled);
+        for (const QString& name : QStringList{"Graphs as ZIP...", "Weak segments as JSON or CSV..."}) {
+            const auto action = std::ranges::find(actions, name, &QAction::text);
+            ASSERT_NE(action, actions.end()) << name.toStdString();
+            EXPECT_EQ((*action)->isEnabled(), enabled) << name.toStdString();
+            if (!enabled) EXPECT_TRUE((*action)->toolTip().contains("one reference"));
         }
-    }
+        if (enabled) archive->trigger();
+    };
+    check_exports(false);
     panel.filter()->setText("second");
     panel.wait_for_details();
     EXPECT_EQ(table.selectionModel()->selectedRows().size(), 1);
     EXPECT_EQ(title(), "second.mkv");
-    EXPECT_FALSE(panel.several_references());
     EXPECT_EQ(panel.selected_labels(), std::vector<QString>{"second.mkv"});
-    panel.filter()->setText("found");  // not the tooltip
+    QSignalSpy sent(&panel, &SavedResultsPanel::export_requested);
+    check_exports(true);
+    panel.filter()->setText("found");  // Hide both rows before delivering the export callback.
+    wait_for_reads();
+    ASSERT_EQ(sent.size(), 1);
+    EXPECT_EQ(sent.front()[0].value<Export>(), Export::contents);
+    const auto results = sent.front()[1].value<Results>();
+    ASSERT_EQ(results.size(), 1U);
+    EXPECT_EQ(results.front().label, "second.mkv");
     EXPECT_TRUE(table.isRowHidden(0));
     EXPECT_TRUE(table.isRowHidden(1));
     panel.filter()->setText("S.MKV");
@@ -554,20 +572,6 @@ TEST_F(SavedResultsPanelTest, DetailsAndExportsUseThePickedVersion) {
     QApplication::processEvents();
     ASSERT_EQ(picks().size(), 2);
     EXPECT_TRUE(picks()[0]->isChecked());
-}
-
-TEST_F(SavedResultsPanelTest, TabGoesInReadingOrder) {
-    settings.saved_score_versions = "each";
-    host.formats = {"csv"};
-    select(versions(folder));
-    show();
-    panel.wait_for_details();
-    QApplication::processEvents();
-    ASSERT_EQ(picks().size(), 2);
-    EXPECT_EQ(dev::tab_stops(&panel), (std::vector<QWidget*>{
-        panel.filter(), button("Refresh"), panel.save_button(), &table, panel.details_button(),
-        panel.findChild<QScrollArea*>(), picks()[0], picks()[1], button("Open in Metric Graphs"),
-        button("Relocate files..."), button("Reports..."), button("Delete...")}));
 }
 
 TEST_F(SavedResultsPanelTest, HeaderMenuAndSettingsKeepVisibilityAndWidths) {

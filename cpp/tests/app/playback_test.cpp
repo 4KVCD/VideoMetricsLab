@@ -386,13 +386,13 @@ protected:
         // Probe one mock source once. The decoder tests use different output sizes
         // so the worker's failed-mode cache is independent of their order.
         pair = comparison(folder.emplace(), {side, side});
-        const test::ScopedVariable probe("VML_TEST_PLAYBACK", "cpu=0:0:0:");
+        const test::ScopedVariable probe("VML_TEST_PLAYBACK", "probe");
         seek_timing(VML_TEST_CHILD, pair.source_info);
     }
     static void TearDownTestSuite() { folder.reset(); }
 
-    static playback::FfmpegDecoding decode(int width, const std::string& script) {
-        const test::ScopedVariable playback("VML_TEST_PLAYBACK", script + ";transfer=1:0:0:");
+    static playback::FfmpegDecoding decode(int width, const std::string& scenario) {
+        const test::ScopedVariable playback("VML_TEST_PLAYBACK", scenario);
         const test::ScopedVariable size("VML_TEST_FRAME_BYTES", std::to_string(width * width * 4));
         playback::FfmpegDecoding result;
         StreamDecodeWorker worker(VML_TEST_CHILD, pair, FrameSide::source, 0, {},
@@ -410,8 +410,7 @@ TEST_F(PlaybackWorker, ReadsEveryByteOfFramesLargerThanThePipe) {
     constexpr int bytes = side * side * 4;
     static_assert(bytes > platform::frame_pipe_bytes);
     const test::ScopedVariable size("VML_TEST_FRAME_BYTES", std::to_string(bytes));
-    const test::ScopedVariable fps("VML_TEST_FPS", "24");
-    const test::ScopedVariable playback("VML_TEST_PLAYBACK", "software=2:0:0:");
+    const test::ScopedVariable playback("VML_TEST_PLAYBACK", "software");
     StreamDecodeWorker worker(VML_TEST_CHILD, pair, FrameSide::source, 100, {}, HardwareDecoding{}, std::nullopt);
     worker.start();
     ASSERT_TRUE(worker.wait(30'000));  // two frames fit in the three-frame queue
@@ -430,13 +429,13 @@ TEST_F(PlaybackWorker, ReadsEveryByteOfFramesLargerThanThePipe) {
 // On the second play interop would succeed, so the reported mode tells us if it ran.
 TEST_F(PlaybackWorker, AFailedModeIsSkippedWithItsOriginalReason) {
     const playback::FfmpegDecoding transfer{PlaybackProcessing::transfer, "no interop here"};
-    EXPECT_EQ(decode(12, "interop=0:1:0:no interop here"), transfer);
-    EXPECT_EQ(decode(12, "interop=1:0:0:"), transfer);
+    EXPECT_EQ(decode(12, "interop-error"), transfer);
+    EXPECT_EQ(decode(12, "interop-ok"), transfer);
 }
 
 TEST_F(PlaybackWorker, ACleanEmptyEndIsRetried) {
-    EXPECT_EQ(decode(24, "interop=0:0:0:").way, PlaybackProcessing::transfer);
-    EXPECT_EQ(decode(24, "interop=1:0:0:").way, PlaybackProcessing::interop);
+    EXPECT_EQ(decode(24, "interop-empty").way, PlaybackProcessing::transfer);
+    EXPECT_EQ(decode(24, "interop-ok").way, PlaybackProcessing::interop);
 }
 
 }  // namespace
