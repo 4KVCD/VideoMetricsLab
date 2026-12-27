@@ -90,40 +90,54 @@ std::string VideoRead::error() const {
 
 // ------------------------------------------------------------------ VideoReads
 
-std::shared_ptr<VideoReads> VideoReads::start(TaskPool& pool, std::vector<std::filesystem::path> paths, Read read,
-                                              Sample sample, Listener listener) {
-    auto reads = std::make_shared<VideoReads>(Private{}, pool, std::move(paths), std::move(read), std::move(sample),
-                                              std::move(listener));
-    if (reads->results_.empty()) {
-        pool.submit([reads] { reads->settle(); }, TaskPool::When::now);  // Fire all_read/done on the pool.
-    }
-    for (std::size_t i = 0; i < reads->results_.size(); ++i) {
-        pool.submit([reads] { reads->read_next(); }, TaskPool::When::now);
+std::shared_ptr<VideoReads> VideoReads::start(TaskPool& pool, std::vector<std::filesystem::path> paths,
+                                              Read read, Listener listener) {
+    auto reads = std::make_shared<VideoReads>(Private{}, pool, std::move(paths), std::move(read), std::move(listener));
+    // No listener can run until the entire batch has been accepted.
+    const std::lock_guard batch(reads->mutex_);
+    try {
+        if (reads->entries_.empty()) {
+            pool.submit([reads] {
+                std::unique_lock lock(reads->mutex_);
+                reads->settle(lock);
+            }, TaskPool::When::now);
+        }
+        for (std::size_t i = 0; i < reads->entries_.size(); ++i) {
+            pool.submit([reads, i] { reads->run(i); }, TaskPool::When::now);
+            ++reads->queued_;
+        }
+    } catch (...) {
+        reads->done_ = true;
+        throw;
     }
     return reads;
 }
 
-VideoReads::VideoReads(Private, TaskPool& pool, std::vector<std::filesystem::path> paths, Read read, Sample sample,
+VideoReads::VideoReads(Private, TaskPool& pool, std::vector<std::filesystem::path> paths, Read read,
                        Listener listener)
-    : pool_(pool), read_(std::move(read)), sample_(std::move(sample)), listener_(std::move(listener)) {
-    results_.reserve(paths.size());
-    for (std::filesystem::path& path : paths) {
-        results_.push_back({std::move(path), std::nullopt, nullptr});
+    : pool_(pool), read_(std::move(read)), listener_(std::move(listener)) {
+    entries_.reserve(paths.size());
+    for (auto& path : paths) {
+        entries_.push_back({{std::move(path), std::nullopt, nullptr}, {}});
     }
 }
 
 void VideoReads::cancel() {
     {
         const std::lock_guard lock(mutex_);
-        if (done_ || cancelled_) {
-            return;
-        }
+        if (done_ || cancelled_) return;
         cancelled_ = true;
     }
     cancel_token_.cancel();
-    // Finalize on the pool (front of queue) rather than inline so cancelling
-    // from a listener thread never re-entrantly invokes all_read() inside cancel().
-    pool_.submit([self = shared_from_this()] { self->settle(); }, TaskPool::When::first);
+    // Finalize promptly even if optional work is queued behind unrelated probes.
+    try {
+        pool_.submit([self = shared_from_this()] {
+            std::unique_lock lock(self->mutex_);
+            self->settle(lock);
+        }, TaskPool::When::first);
+    } catch (...) {
+        // The next queued or running worker will settle the batch.
+    }
 }
 
 void VideoReads::wait() {
@@ -132,109 +146,77 @@ void VideoReads::wait() {
     done_changed_.wait(lock, [this] { return done_; });
 }
 
-void VideoReads::read_next() {
-    std::size_t index = 0;
-    {
-        const std::lock_guard lock(mutex_);
-        if (cancelled_ || next_read_ >= results_.size()) {
-            return;  // Already claimed by another worker or cancelled.
-        }
-        index = next_read_++;
-        ++running_;
+void VideoReads::run(std::size_t index) {
+    std::unique_lock lock(mutex_);
+    --queued_;
+    if (done_) return;
+    if (cancelled_) {
+        settle(lock);
+        return;
     }
-    VideoRead read{results_[index].path, std::nullopt, nullptr};
-    try {
-        read.info = read_(index, cancel_token_);
-    } catch (...) {
-        read.failure = std::current_exception();  // Includes Cancelled when aborted.
-    }
-    bool tell_it = false;
-    {
-        const std::lock_guard lock(mutex_);
-        results_[index] = read;
-        tell_it = !cancelled_;
-    }
-    if (tell_it && listener_.read) {
-        tell([&] { listener_.read(index, read); });
-    }
-    {
-        const std::lock_guard lock(mutex_);
-        --running_;
-        ++reads_ended_;
-    }
-    settle();
-}
-
-void VideoReads::sample_next() {
-    std::size_t index = 0;
-    {
-        const std::lock_guard lock(mutex_);
-        if (cancelled_ || next_sample_ >= to_sample_.size()) {
-            return;
-        }
-        index = to_sample_[next_sample_++];
-        ++running_;
-    }
+    ++running_;
+    lock.unlock();
+    // Each worker owns one entry until the stage is over.
+    auto& [result, sample] = entries_[index];
+    const bool probing = !sample;
     std::optional<VideoInfo> estimate;
     try {
-        estimate = sample_(index, cancel_token_);
+        if (probing) {
+            result.info = read_(result.path, cancel_token_, sample);
+        } else {
+            estimate = sample(result.path, cancel_token_);
+        }
     } catch (...) {
-        // Ignore cancellation or sampling errors; the video keeps its probed bitrate.
+        if (probing) result.failure = std::current_exception();
+        // A failed sample leaves the probed rate in place.
     }
-    bool tell_it = false;
-    if (estimate) {
-        const std::lock_guard lock(mutex_);
-        if (!cancelled_) {
-            results_[index].info->take_bit_rate(*estimate);
-            tell_it = true;
+    if (!probing || result.failure) sample = {};
+
+    lock.lock();
+    if (!cancelled_) {
+        if (estimate) result.info->take_bit_rate(*estimate);
+        if ((probing && listener_.read) || (estimate && listener_.sampled)) {
+            lock.unlock();
+            if (probing) {
+                tell([&] { listener_.read(index, result); });
+            } else {
+                tell([&] { listener_.sampled(index, *estimate); });
+            }
+            lock.lock();
         }
     }
-    if (tell_it && listener_.sampled) {
-        tell([&] { listener_.sampled(index, *estimate); });
-    }
-    {
-        const std::lock_guard lock(mutex_);
-        --running_;
-        ++samples_ended_;
-    }
-    settle();
+    --running_;
+    settle(lock);
 }
 
-void VideoReads::settle() {
-    std::unique_lock lock(mutex_);
-    if (done_ || running_ > 0) {
-        return;  // Defer settlement to the last active worker.
-    }
+void VideoReads::settle(std::unique_lock<std::mutex>& lock) {
+    if (done_ || running_ || (!cancelled_ && queued_)) return;
     if (!all_read_told_) {
-        if (!cancelled_ && reads_ended_ < results_.size()) {
-            return;
-        }
         all_read_told_ = true;
         if (listener_.all_read) {
-            ++running_;  // Hold settlement/cancellation until all_read() finishes.
+            ++running_;
             lock.unlock();
             tell(listener_.all_read);
             lock.lock();
             --running_;
         }
         if (!cancelled_) {
-            for (std::size_t i = 0; i < results_.size(); ++i) {
-                if (results_[i].info) {
-                    to_sample_.push_back(i);
+            for (std::size_t i = 0; i < entries_.size(); ++i) {
+                if (!entries_[i].sample) continue;
+                try {
+                    pool_.submit([self = shared_from_this(), i] { self->run(i); }, TaskPool::When::later);
+                    ++queued_;
+                } catch (...) {
+                    entries_[i].sample = {};  // Optional work. Only wait for accepted tasks.
                 }
             }
-            for (std::size_t i = 0; i < to_sample_.size(); ++i) {
-                pool_.submit([self = shared_from_this()] { self->sample_next(); }, TaskPool::When::later);
-            }
+            if (queued_) return;
         }
-    }
-    if (running_ > 0 || (!cancelled_ && samples_ended_ < to_sample_.size())) {
-        return;
     }
     done_ = true;
     done_changed_.notify_all();
     if (listener_.done) {
-        lock.unlock();  // `done_` prevents re-settlement, so no `running_` guard needed.
+        lock.unlock();
         tell(listener_.done);
     }
 }
@@ -257,40 +239,26 @@ VideoReader::VideoReader() : pool_(std::clamp(std::thread::hardware_concurrency(
 
 std::shared_ptr<VideoReads> VideoReader::read(std::vector<std::filesystem::path> paths, ReadRules rules,
                                               VideoReads::Listener listener) {
-    // Per-video state carried from stage 1 (probe) to stage 2 (bitrate sample),
-    // including the pre-read file stamp so replaced files are not sampled.
-    struct Slot {
-        std::optional<platform::FileStamp> stamp;
-        ProbeForRateSample for_sample;
-        bool wants_sample = false;
-    };
-    auto slots = std::make_shared<std::vector<Slot>>(paths.size());
-    auto shared_rules = std::make_shared<const ReadRules>(std::move(rules));
-    auto shared_paths = std::make_shared<const std::vector<std::filesystem::path>>(paths);
-    VideoReads::Read read = [slots, shared_rules, shared_paths](std::size_t index, const CancelToken& cancel) {
-        Slot& slot = (*slots)[index];
-        const std::filesystem::path& path = (*shared_paths)[index];
-        slot.stamp = platform::file_stamp(path);
-        VideoInfo info = read_video(path, *shared_rules, cancel, &slot.for_sample);
-        // Skip stage-2 sampling if stage 1 already ran it (`rate_sample_now`).
-        slot.wants_sample = !shared_rules->rate_sample_now && shared_rules->scan == StreamScan::every_codec &&
-                            needs_rate_sample(info);
+    auto probe = [rules = std::move(rules)](const std::filesystem::path& path, const CancelToken& cancel,
+                                           VideoReads::Sample& sample) {
+        if (rules.rate_sample_now || rules.scan != StreamScan::every_codec) {
+            return read_video(path, rules, cancel, nullptr);
+        }
+        // Only the deferred reader needs to recognize a replacement between passes.
+        const auto stamp = platform::file_stamp(path);
+        ProbeForRateSample data;
+        VideoInfo info = read_video(path, rules, cancel, &data);
+        if (!data.probe.empty()) {  // probe_video only fills data for an outstanding sample.
+            sample = [stamp, data = std::move(data), ffprobe = rules.ffprobe](
+                         const auto& file, const CancelToken& token) -> std::optional<VideoInfo> {
+                auto estimate = sampled_video_rate(file, data, ffprobe, token);
+                if (estimate && platform::file_stamp(file) != stamp) return std::nullopt;
+                return estimate;
+            };
+        }
         return info;
     };
-    VideoReads::Sample sample = [slots, shared_rules, shared_paths](
-                                    std::size_t index, const CancelToken& cancel) -> std::optional<VideoInfo> {
-        const Slot& slot = (*slots)[index];
-        if (!slot.wants_sample) {
-            return std::nullopt;
-        }
-        const std::filesystem::path& path = (*shared_paths)[index];
-        std::optional<VideoInfo> estimate = sampled_video_rate(path, slot.for_sample, shared_rules->ffprobe, cancel);
-        if (estimate && platform::file_stamp(path) == slot.stamp) {
-            return estimate;
-        }
-        return std::nullopt;
-    };
-    return VideoReads::start(pool_, std::move(paths), std::move(read), std::move(sample), std::move(listener));
+    return VideoReads::start(pool_, std::move(paths), std::move(probe), std::move(listener));
 }
 
 }  // namespace vml

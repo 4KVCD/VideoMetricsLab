@@ -63,7 +63,7 @@ class VideoReads : public std::enable_shared_from_this<VideoReads> {
 public:
     // Callbacks fired on pool threads in strict stage order:
     //   read() per video (any order, skipped if cancelled) -> all_read() once
-    //   -> sampled() per bitrate estimate -> done() once (before wait() returns).
+    //   -> sampled() per bitrate estimate -> done() once when results become available.
     struct Listener {
         std::function<void(std::size_t index, const VideoRead& read)> read;
         std::function<void()> all_read;
@@ -71,46 +71,43 @@ public:
         std::function<void(std::size_t index, const VideoInfo& estimate)> sampled;
         std::function<void()> done;
     };
-    using Read = std::function<VideoInfo(std::size_t index, const CancelToken& cancel)>;
-    using Sample = std::function<std::optional<VideoInfo>(std::size_t index, const CancelToken& cancel)>;
+    using Sample = std::function<std::optional<VideoInfo>(const std::filesystem::path&, const CancelToken&)>;
+    // A probe can supply a second-stage sampler when its bitrate is missing.
+    using Read = std::function<VideoInfo(const std::filesystem::path&, const CancelToken&, Sample&)>;
 
-    static std::shared_ptr<VideoReads> start(TaskPool& pool, std::vector<std::filesystem::path> paths, Read read,
-                                             Sample sample, Listener listener);
+    static std::shared_ptr<VideoReads> start(TaskPool& pool, std::vector<std::filesystem::path> paths,
+                                             Read read, Listener listener);
 
     // Cancels in-flight probes/samples without invoking listener callbacks on
     // the caller's thread.
     void cancel();
-    // Blocks until all probes, samples, and listener callbacks finish.
+    // Waits for final results. The done callback may still be running.
     void wait();
     // Returns the completed read (with sampled bitrate applied) after wait().
-    const VideoRead& result(std::size_t index) const { return results_.at(index); }
+    const VideoRead& result(std::size_t index) const { return entries_.at(index).result; }
 
-    // Passkey restricting construction to start() (required by std::make_shared).
     struct Private {};
-    VideoReads(Private, TaskPool& pool, std::vector<std::filesystem::path> paths, Read read, Sample sample,
-               Listener listener);
+    VideoReads(Private, TaskPool& pool, std::vector<std::filesystem::path> paths, Read read, Listener listener);
 
 private:
-    void read_next();
-    void sample_next();
-    void settle();
+    struct Entry {
+        VideoRead result;
+        Sample sample;
+    };
+    void run(std::size_t index);
+    void settle(std::unique_lock<std::mutex>& lock);
     static void tell(const std::function<void()>& call);
 
     TaskPool& pool_;
     Read read_;
-    Sample sample_;
     Listener listener_;
     CancelToken cancel_token_;
-    std::vector<VideoRead> results_;  // Updated under mutex_ during read, then sample.
+    std::vector<Entry> entries_;
 
     std::mutex mutex_;
     std::condition_variable done_changed_;
-    std::size_t next_read_ = 0;
-    std::size_t reads_ended_ = 0;
-    std::vector<std::size_t> to_sample_;  // Indices queued for bitrate sampling after stage 1.
-    std::size_t next_sample_ = 0;
-    std::size_t samples_ended_ = 0;
-    std::size_t running_ = 0;  // Active reads, samples, and listener invocations.
+    std::size_t queued_ = 0;
+    std::size_t running_ = 0;  // Includes listener calls, which can cancel the batch.
     bool all_read_told_ = false;
     bool cancelled_ = false;
     bool done_ = false;

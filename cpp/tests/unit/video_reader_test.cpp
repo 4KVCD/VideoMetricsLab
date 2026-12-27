@@ -6,10 +6,13 @@
 #include <algorithm>
 #include <chrono>
 #include <filesystem>
+#include <functional>
 #include <future>
 #include <stdexcept>
 #include <mutex>
 #include <string>
+#include <thread>
+#include <utility>
 #include <vector>
 
 #include "vml/ffprobe.h"
@@ -85,9 +88,11 @@ TEST(VideoReads, CancellingAnActiveBatchDiscardsALateSuccess) {
     std::promise<void> entered, release;
     {
         TaskPool pool(1);
-        const auto read = [&, resume = release.get_future().share()](std::size_t index, const CancelToken& cancel) {
-            events.add("probe " + std::to_string(index));
-            if (index == 0) {
+        const auto read = [&, resume = release.get_future().share()](const auto& path, const CancelToken& cancel,
+                                                                      VideoReads::Sample& later) {
+            events.add("probe " + path.string());
+            later = [&](const auto&, const auto&) { events.add("sample"); return VideoInfo{}; };
+            if (path == "a.mkv") {
                 entered.set_value();
                 resume.wait();
                 EXPECT_TRUE(cancel.cancelled());
@@ -98,14 +103,67 @@ TEST(VideoReads, CancellingAnActiveBatchDiscardsALateSuccess) {
         listener.read = [&](auto, const auto&) { events.add("published"); };
         listener.all_read = [&] { events.add("all"); };
         listener.done = [&] { events.add("done"); };
-        const auto reads = VideoReads::start(pool, {"a.mkv", "b.mkv"}, read,
-            [&](auto, const auto&) { events.add("sample"); return VideoInfo{}; }, listener);
+        const auto reads = VideoReads::start(pool, {"a.mkv", "b.mkv"}, read, listener);
         EXPECT_EQ(entered.get_future().wait_for(std::chrono::seconds(30)), std::future_status::ready);
         reads->cancel();
         release.set_value();
         reads->wait();
     }
-    EXPECT_EQ(events.said, (std::vector<std::string>{"probe 0", "all", "done"}));
+    EXPECT_EQ(events.said, (std::vector<std::string>{"probe a.mkv", "all", "done"}));
+}
+
+TEST(VideoReads, RejectingPartOfABatchPublishesNoResults) {
+    static thread_local std::future<void> start;
+    std::promise<void> submitted;
+    start = submitted.get_future();
+    Events events;
+    {
+        TaskPool pool(2, 1, [](std::function<void()> work) {
+            if (!start.valid()) throw std::runtime_error("no worker");
+            return std::thread([gate = std::move(start), work = std::move(work)] {
+                gate.wait();
+                work();
+            });
+        });
+        VideoReads::Listener listener;
+        listener.read = [&](auto, const auto&) { events.add("published"); };
+        listener.all_read = [&] { events.add("all"); };
+        listener.done = [&] { events.add("done"); };
+        const auto read = [](const auto&, const auto&, auto&) { return VideoInfo{}; };
+        EXPECT_THROW(VideoReads::start(pool, {"a.mkv", "b.mkv"}, read, listener), std::runtime_error);
+        submitted.set_value();
+    }
+    EXPECT_TRUE(events.said.empty());
+}
+
+TEST(VideoReads, UnavailableSampleWorkerKeepsTheProbedRateAndCompletes) {
+    static thread_local Events* refuse = nullptr;
+    Events events;
+    std::shared_ptr<VideoReads> reads;
+    {
+        TaskPool pool(2, 1, [](std::function<void()> work) {
+            if (refuse) {
+                refuse->add("rejected");
+                throw std::runtime_error("no worker");
+            }
+            return std::thread(std::move(work));
+        });
+        VideoReads::Listener listener;
+        listener.all_read = [&] {
+            events.add("all");
+            refuse = &events;
+        };
+        listener.done = [&] { events.add("done"); };
+        reads = VideoReads::start(pool, {"a.mkv"}, [](const auto&, const auto&, auto& later) {
+            later = [](const auto&, const auto&) { return VideoInfo{}; };
+            VideoInfo video;
+            video.bit_rate = 123;
+            return video;
+        }, listener);
+    }
+    EXPECT_EQ(events.said, (std::vector<std::string>{"all", "rejected", "done"}));
+    ASSERT_TRUE(reads->result(0).info);
+    EXPECT_EQ(reads->result(0).info->bit_rate, 123);
 }
 
 // With one worker a completed read cannot settle the batch while others are
@@ -127,36 +185,39 @@ TEST(VideoReads, OnlyReadableVideosAreSampledAndFailuresKeepTheProbedRate) {
             events.add("done");
             done.set_value();
         };
-        const auto read = [](std::size_t index, const CancelToken&) {
-            if (index == 1) throw ProbeError("damaged");
+        const auto read = [&](const auto& path, const auto&, VideoReads::Sample& later) {
+            if (path == "bad") throw ProbeError("damaged");
+            if (path != "known") {
+                later = [&](const auto& file, const auto&) -> std::optional<VideoInfo> {
+                    events.add("sample " + file.string());
+                    if (file == "throws") throw std::runtime_error("sample failed");
+                    if (file == "unknown") return std::nullopt;
+                    VideoInfo estimate;
+                    estimate.bit_rate = 900;
+                    return estimate;
+                };
+            }
             VideoInfo info;
             info.bit_rate = 1000;
             return info;
         };
-        const auto sample = [&](std::size_t index, const CancelToken&) -> std::optional<VideoInfo> {
-            events.add("sample " + std::to_string(index));
-            if (index == 0) throw std::runtime_error("sample failed");
-            if (index == 3) return std::nullopt;
-            VideoInfo estimate;
-            estimate.bit_rate = 900;
-            return estimate;
-        };
         std::vector<std::filesystem::path> paths;
-        if (!empty) paths = {"a.mkv", "b.mkv", "c.mkv", "d.mkv"};
-        const auto reads = VideoReads::start(pool, paths, read, sample, listener);
+        if (!empty) paths = {"throws", "bad", "estimated", "unknown", "known"};
+        const auto reads = VideoReads::start(pool, paths, read, listener);
         done.get_future().wait();
         if (empty) {
             EXPECT_EQ(events.said, (std::vector<std::string>{"all", "done"}));
             continue;
         }
-        ASSERT_EQ(events.said.size(), 10U);
-        std::sort(events.said.begin(), events.said.begin() + 4);
-        std::sort(events.said.begin() + 5, events.said.end() - 1);
-        EXPECT_EQ(events.said, (std::vector<std::string>{"read 0", "read 1", "read 2", "read 3", "all",
-                                                         "2 at 900", "sample 0", "sample 2", "sample 3", "done"}));
+        ASSERT_EQ(events.said.size(), 11U);
+        std::sort(events.said.begin(), events.said.begin() + 5);
+        std::sort(events.said.begin() + 6, events.said.end() - 1);
+        EXPECT_EQ(events.said, (std::vector<std::string>{"read 0", "read 1", "read 2", "read 3", "read 4",
+                                                         "all", "2 at 900", "sample estimated", "sample throws",
+                                                         "sample unknown", "done"}));
         EXPECT_FALSE(reads->result(1).info);
         EXPECT_EQ(reads->result(1).error(), "damaged");
-        for (const std::size_t i : {0U, 2U, 3U}) {
+        for (const std::size_t i : {0U, 2U, 3U, 4U}) {
             ASSERT_TRUE(reads->result(i).info);
             EXPECT_EQ(reads->result(i).info->bit_rate, i == 2 ? 900 : 1000);
         }

@@ -109,11 +109,11 @@ std::shared_ptr<VideoReads> read_videos(const QStringList& paths, VideoReader& r
     // only; the reader's threads merely hold them.
     const auto told = std::make_shared<const ReadAnswers>(std::move(answers));
     VideoReads::Listener listener;
-    listener.read = [post, told, paths, files](std::size_t index, const VideoRead& read) {
+    listener.read = [post, told, paths](std::size_t index, const VideoRead& read) {
         // Its path resolved here, off the window's thread: the window's keys
         // for it (resolved_paths.h) are then found, not read from a share
         // that may be slow to answer.
-        resolved_path(files[index]);
+        resolved_path(read.path);
         if (told->probed) {
             post([told, probed = Probed{paths[static_cast<qsizetype>(index)], read.info,
                                         read.info ? QString() : QString::fromStdString(read.error())}]() mutable {
