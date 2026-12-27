@@ -31,6 +31,8 @@ public:
     std::vector<std::string> requested_metrics(const RowData& row_data) const;
     // Returns a localized explanation if `row_data` cannot compute `key`, or nullopt if available.
     std::optional<QString> metric_unavailable_reason(const RowData& row_data, const std::string& key) const;
+    // Entries ticked in Add/remove metrics. Plane visibility is a separate setting.
+    std::set<std::string> visible_metric_keys() const;
     // True if `key`'s column is visible (not hidden, and for planes, YUV planes and parent are shown).
     bool metric_shown(std::string_view key) const;
     // Returns requested metric keys that `row_data` already has valid, reusable scores for.

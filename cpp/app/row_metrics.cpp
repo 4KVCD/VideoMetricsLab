@@ -9,6 +9,7 @@
 
 #include "formatting.h"
 #include "i18n.h"
+#include "metric_order.h"
 #include "row_cells.h"
 #include "vml/analysis_request.h"
 #include "vml/metric_availability.h"
@@ -76,6 +77,16 @@ std::optional<QString> RowMetrics::metric_unavailable_reason(const RowData& row_
 
 bool row_metric_enabled(const RowData& row_data, int column) {
     return ticked_metric(row_data.options, row_data.extra_metric_keys, metric_definition(metric_column_of(column)->key));
+}
+
+std::set<std::string> RowMetrics::visible_metric_keys() const {
+    std::set<std::string> shown;
+    for (const auto* metric : shown_metrics()) {
+        if (metric->is_plane()) continue;
+        std::string key(metric->key);
+        if (!hidden_.contains(key)) shown.insert(std::move(key));
+    }
+    return shown;
 }
 
 bool RowMetrics::metric_shown(std::string_view key) const {

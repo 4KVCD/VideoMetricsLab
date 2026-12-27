@@ -86,13 +86,7 @@ void MainWindow::show_metrics_panel(const QPoint& top_left, std::optional<QPoint
     panel->set_anchor(anchor);
     MetricList* list = panel->list();
     const auto show_choices = [this, list] {
-        std::set<std::string> shown;
-        for (const MetricColumn& item : metric_columns()) {
-            if (!metric_definition(item.key).is_plane() && !hidden_metrics_.contains(item.key)) {
-                shown.insert(item.key);
-            }
-        }
-        list->set_ticked(shown);
+        list->set_ticked(metrics_.visible_metric_keys());
         list->set_planes_shown(settings_.show_yuv_planes);
     };
     show_choices();
@@ -132,15 +126,14 @@ void MainWindow::on_metrics_shown_changed(const std::set<std::string>& shown) {
     bool more_shown = false;
     std::set<std::string> hidden;
     settings_.hidden_metrics.clear();
-    for (const MetricColumn& item : metric_columns()) {
-        if (metric_definition(item.key).is_plane()) {
-            continue;
-        }
-        if (shown.contains(item.key)) {
-            more_shown = more_shown || hidden_metrics_.contains(item.key);
+    for (const auto* metric : shown_metrics()) {
+        if (metric->is_plane()) continue;
+        const std::string key(metric->key);
+        if (shown.contains(key)) {
+            more_shown = more_shown || hidden_metrics_.contains(key);
         } else {
-            hidden.insert(item.key);
-            settings_.hidden_metrics.emplace_back(item.key);
+            hidden.insert(key);
+            settings_.hidden_metrics.push_back(key);
         }
     }
     hidden_metrics_ = std::move(hidden);

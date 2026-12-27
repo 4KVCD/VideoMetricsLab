@@ -9,6 +9,7 @@
 #include <string>
 
 #include "i18n.h"
+#include "metric_order.h"
 #include "vml/comparison_list_file.h"
 #include "window_helpers.h"
 
@@ -69,11 +70,8 @@ std::set<std::string> asked_hidden(const ComparisonList& list, const std::set<st
     std::set<std::string> asked;
     for (const ComparisonEntry& entry : list.entries) {
         for (const std::string& key : entry.metrics) {
-            const MetricDefinition& metric = metric_definition(key);
-            if (std::string metric_key = metric.is_plane() ? std::string(metric.plane_of) : key;
-                hidden.contains(metric_key)) {
-                asked.insert(std::move(metric_key));
-            }
+            std::string parent(scored_by(key));
+            if (hidden.contains(parent)) asked.insert(std::move(parent));
         }
     }
     return asked;
@@ -234,23 +232,15 @@ void MainWindow::show_metrics_of(const ComparisonList& list) {
     // Unhide any hidden metrics (e.g. Specialized metrics) requested by the list
     // so the GUI calculates the same metrics as `vml-cli compare --list`.
     const std::set<std::string> asked = asked_hidden(list, hidden_metrics_);
-    std::set<std::string> shown;
-    for (const MetricColumn& item : metric_columns()) {
-        if (!metric_definition(item.key).is_plane() && !hidden_metrics_.contains(item.key)) {
-            shown.insert(item.key);
-        }
-    }
+    if (asked.empty()) return;
+    auto shown = metrics_.visible_metric_keys();
+    shown.insert(asked.begin(), asked.end());
     QStringList names;
-    for (const MetricColumn& item : metric_columns()) {  // Preserve UI display order.
-        if (asked.contains(item.key)) {
-            shown.insert(item.key);
-            names << qt_text(metric_definition(item.key).label);
-        }
+    for (const auto* metric : shown_metrics()) {
+        if (asked.contains(std::string(metric->key))) names << qt_text(metric->label);
     }
-    if (!names.isEmpty()) {
-        on_metrics_shown_changed(shown);
-        notify_info(app::tr("Showing metrics requested by the comparison file: {metrics}", {{"metrics", names.join(", ")}}));
-    }
+    on_metrics_shown_changed(shown);
+    notify_info(app::tr("Showing metrics requested by the comparison file: {metrics}", {{"metrics", names.join(", ")}}));
 }
 
 void MainWindow::add_listed_variants() {
