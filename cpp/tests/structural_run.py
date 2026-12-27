@@ -8,7 +8,6 @@ import argparse
 import ctypes as ct
 import hashlib
 import json
-import math
 import os
 import re
 import subprocess
@@ -17,7 +16,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from threading import Event
 
-from structural_check import production
+from structural_check import METRICS, ROUTES, TIMED_PAIRS, compare, number, production
 
 
 class CounterValue(ct.Union):
@@ -95,6 +94,13 @@ def observe(root, scope, done, gpu, cpu, rss, dedicated):
         done.wait(scope["period_ms"] / 1000)
 
 
+def capture_options(frames, gpu):
+    if not isinstance(gpu, str) or not gpu.strip():
+        raise ValueError("Missing GPU selector")
+    return ["-m", ",".join(METRICS), "--frames", f"0-{frames - 1}", "--threads", "4", "--gpu", gpu,
+            "--no-cache", "--no-settings", "--black-bars", "none", "--bitrate-stats", "off"]
+
+
 def capture(args):
     if os.name != "nt" or "QueryPerformanceCounter" not in time.get_clock_info("perf_counter").implementation:
         raise ValueError("This collector requires Windows QPC and an MSVC build")
@@ -102,9 +108,7 @@ def capture(args):
 
     folder = args.folder.resolve()
     inputs = [args.reference.resolve(), args.test.resolve()]
-    options = ["-m", "3ssim,hdr_psnr,hdr_ssim,hdr_ms_ssim", "--frames", f"0-{args.frames - 1}",
-               "--threads", "4", "--gpu", args.gpu, "--no-cache", "--no-settings",
-               "--black-bars", "none", "--bitrate-stats", "off"]
+    options = capture_options(args.frames, args.gpu)
     command = [args.exe.resolve(), "compare", *inputs, *options, "--log-file", folder / "route.log",
                "--frames-json", folder / "out"]
     scope = {"inputs": [digest(p) for p in inputs], "options": options, "period_ms": 50,
@@ -141,34 +145,37 @@ def capture(args):
 def measurements(folder):
     data = json.loads((folder / "measurement.json").read_text(encoding="utf-8"))
     scope = data["scope"]
-    if scope["frames"] < 512 or scope["clock"] != "QPC":
+    frames, inputs, period = scope["frames"], scope["inputs"], scope["period_ms"]
+    if type(frames) is not int or frames < TIMED_PAIRS or scope["clock"] != "QPC":
         raise ValueError("Need at least 512 production pairs measured with QPC")
-    rows = production(folder, scope["route"], scope["frames"])
+    if (not isinstance(scope["host"], str) or not scope["host"].strip()
+            or not number(period) or period <= 0 or not isinstance(inputs, list) or len(inputs) != 2
+            or not all(re.fullmatch("[0-9a-f]{64}", digest) for digest in inputs)):
+        raise ValueError("Missing host, input hashes or sampling period")
     log = (folder / "route.log").read_text(encoding="utf-8")
-    markers = re.findall(r"Structural first decoded pair ready, steady ns (\d+)", log)
-    if len(markers) != 1 or not data["start"] < int(markers[0]) < data["end"]:
+    identity, _ = production(folder, scope["route"], frames, log=log)
+    options = capture_options(frames, identity["gpu"])
+    if scope["options"] != options or identity["request"][2:] != options:
+        raise ValueError("Capture options differ from the CLI or requested workload")
+    identity["scope"] = scope
+
+    start, end = data["start"], data["end"]
+    markers = re.findall(r"Structural first decoded pair ready, steady ns (\d+)$", log, re.M)
+    if (type(start) is not int or type(end) is not int or len(markers) != 1
+            or not 0 <= start < int(markers[0]) < end):
         raise ValueError("Missing, repeated or out-of-window first-pair marker")
-    if data["samples"] < 2 or data["gpu_samples"] < 2:
+    if (type(data["gpu_samples"]) is not int or type(data["samples"]) is not int
+            or not 2 <= data["gpu_samples"] <= data["samples"]):
         raise ValueError("Insufficient resource samples")
-    elapsed = (data["end"] - data["start"]) / 1e9
-    values = {"launch to first pair ms": (int(markers[0]) - data["start"]) / 1e6,
-              "whole job s": elapsed, "whole job FPS": scope["frames"] / elapsed,
-              "sampled CPU s": data["cpu"], "sampled peak summed RSS MiB": data["rss"] / 2**20,
-              "sampled peak dedicated GPU MiB": data["dedicated"] / 2**20}
-    if not all(math.isfinite(x) and x >= 0 for x in values.values()) or not data["rss"]:
+    if not all(number(data[key]) and data[key] >= 0 for key in ("cpu", "rss", "dedicated")) or not data["rss"]:
         raise ValueError("Invalid resource data")
-    return scope, rows, values
-
-
-def compare(before, after):
-    left, right = measurements(before), measurements(after)
-    if left[:2] != right[:2]:
-        raise ValueError("Production settings, host, inputs, route or scores differ")
-    print("Variable: CLI build. Whole process tree, sampled resources; excludes system services.")
-    for key, value in left[2].items():
-        new = right[2][key]
-        change = f"{(new / value - 1) * 100:+.2f}%" if value else "zero baseline"
-        print(f"{key}: {value:.3f} -> {new:.3f} ({change})")
+    # Startup and whole-job throughput have different endpoints, both relative to launch.
+    elapsed = (end - start) / 1e9
+    values = {"launch to first pair ms": (int(markers[0]) - start) / 1e6,
+              "whole job s": elapsed, "whole job FPS": frames / elapsed,
+              "sampled CPU s": data["cpu"], "sampled peak summed RSS MB": data["rss"] / 2**20,
+              "sampled peak dedicated GPU MB": data["dedicated"] / 2**20}
+    return identity, values
 
 
 def main():
@@ -178,21 +185,20 @@ def main():
     for name in ("folder", "exe", "reference", "test"):
         run.add_argument(name, type=Path)
     run.add_argument("--gpu", required=True)
-    run.add_argument("--route", required=True, choices=["decoder writes Vulkan slots", "mapped YUV420",
-                                                       "GPU-resident YUV420"])
-    run.add_argument("--frames", type=int, default=512)
+    run.add_argument("--route", required=True, choices=ROUTES)
+    run.add_argument("--frames", type=int, default=TIMED_PAIRS)
     report = actions.add_parser("compare")
     report.add_argument("before", type=Path)
     report.add_argument("after", type=Path)
     args = parser.parse_args()
     try:
         if args.action == "compare":
-            compare(args.before, args.after)
+            compare(measurements(args.before), measurements(args.after))
         elif args.frames < 3:
             parser.error("Smoke checks require at least three frames")
         else:
             capture(args)
-    except (OSError, ValueError, KeyError, IndexError, TypeError) as exc:
+    except (OSError, ValueError, KeyError, IndexError, TypeError, OverflowError) as exc:
         parser.error(str(exc))
 
 

@@ -9,8 +9,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from structural_check import benchmark, production
-from structural_run import compare, measurements
+from structural_check import benchmark, compare, production
+from structural_run import capture_options, measurements
 
 parity = runpy.run_path(str(Path(__file__).parent / "golden/golden.py"))["compare_parity"]
 
@@ -23,7 +23,8 @@ def log(cpu=False):
     if cpu:
         rows.append("CPU AVX2, 4 workers")
     else:
-        rows.extend(f"adapter (mapped) mask 1 variant {v}" for v in variants)
+        rows.append("Intel(R) Graphics (A) (staged) mask 1 variant 3")
+        rows.append("Intel(R) Graphics (A) (mapped system memory) mask 1 variant 6")
     for block in range(33):
         rows.append(f"input {block} abcd")
         if cpu:
@@ -44,6 +45,29 @@ def parse(text):
     path = Mock()
     path.read_text.return_value = text
     return benchmark(path)
+
+
+def capture(folder, frames):
+    (folder / "out").mkdir()
+    export = folder / "out/test.frames.json"
+    data = dict(reference="a", test="b", fps=24,
+                columns=["frame", "time_s", "vmaf", "3ssim", "hdr_psnr", "hdr_ssim", "hdr_ms_ssim"],
+                rows=[[i, round(i / 24, 6), None, .9, 48, .9, .9] for i in range(frames)])
+    export.write_text(json.dumps(data), encoding="utf8")
+    options = capture_options(frames, "Apple M1 Pro")
+    words = " ".join(f'"{arg}"' if " " in arg else arg for arg in options)
+    route = (f'Command line: compare a b {words} --log-file "{folder}/route.log" --frames-json "{folder}/out"\n'
+             "Calculating perceptual metrics on the GPU as frames are extracted (GPU decode: source Apple GPU, test Apple GPU)\n"
+             "Structural first decoded pair ready, steady ns 1200000000\n"
+             "Structural Vulkan scoring on Apple M1 Pro (mapped YUV420) (mapped device memory) "
+             "for 3ssim, hdr_psnr, hdr_ssim, hdr_ms_ssim\nCommand line finished: exit code 0")
+    (folder / "route.log").write_text(route, encoding="utf8")
+    scope = dict(frames=frames, clock="QPC", route="mapped YUV420", host="PC", period_ms=50,
+                 inputs=["a" * 64, "b" * 64], options=options)
+    record = dict(scope=scope, start=10**9, end=3 * 10**9, cpu=3, rss=2**20,
+                  dedicated=2**21, samples=20, gpu_samples=19)
+    (folder / "measurement.json").write_text(json.dumps(record), encoding="utf8")
+    return data, route, record
 
 
 class Verdicts(unittest.TestCase):
@@ -72,13 +96,17 @@ class Verdicts(unittest.TestCase):
     def test_warmup_and_scope(self):
         cpu = parse(log(True))
         gpu = parse(log())
-        self.assertNotEqual(cpu[0], gpu[0])
-        self.assertEqual(cpu[2]["mask 1 variant 0"], 64)
-        self.assertEqual(gpu[2]["mask 1 variant 6"], 4)
-        self.assertNotEqual(cpu[0], parse(log(True).replace("hash dd", "hash ee"))[0])
+        self.assertEqual(cpu[1]["mask 1 variant 0 CPU seconds"], 64)
+        self.assertEqual(gpu[1]["mask 1 variant 6 CPU seconds"], 4)
+        for old, new in [(cpu, gpu), (cpu, parse(log(True).replace("hash dd", "hash ee"))),
+                         (gpu, parse(log().replace("staged", "overlapped staging"))),
+                         (gpu, parse(log().replace("input 1 abcd", "input 1 ffff")))]:
+            with self.assertRaises(ValueError):
+                compare(old, new)
 
     def test_bad_runs(self):
-        for before, after in [("blocks 32", "blocks 31"), ("input 2 ", "input 1 "),
+        for before, after in [("3840x2160", "0x0"), ("blocks 32", "blocks 31"), ("input 2 ", "input 1 "),
+                              ("(A) (staged)", "(B) (staged)"),
                               ("CPU 1 1 6", "CPU 2 1 6"), ("strict complete", ""),
                               ("16.000 FPS", "999 FPS"), ("scores 2 ", "scores 1 "),
                               ("16.000 FPS", "0 FPS"), ("PSNR 0", "PSNR nan"),
@@ -89,46 +117,57 @@ class Verdicts(unittest.TestCase):
     def test_production_requires_complete_gpu_run(self):
         with tempfile.TemporaryDirectory() as root:
             folder = Path(root)
-            (folder / "out").mkdir()
-            data = dict(reference="a", test="b", fps=24, columns=["index", "3ssim", "hdr_psnr",
-                                                                  "hdr_ssim", "hdr_ms_ssim"],
-                        rows=[[i, .9, 48, .9, .9] for i in range(3)])
-            (folder / "out/test.frames.json").write_text(json.dumps(data), encoding="utf8")
-            route = "mapped YUV420"
-            log = f"Structural Vulkan scoring on Apple ({route})\nCommand line finished: exit code 0"
+            data, log_text, _ = capture(folder, 3)
             path = folder / "route.log"
-            path.write_text(log, encoding="utf8")
-            production(folder, route, 3)
+            route = "mapped YUV420"
+            first = production(folder, route, 3)
             with self.assertRaises(ValueError):
                 production(folder, route, 4)
-            path.write_text(log.replace("Command", "Structural Vulkan failed, retrying on CPU\nCommand"), encoding="utf8")
+            for old, new in [(' --gpu "Apple M1 Pro"', ''), ('"Apple M1 Pro"', '"Apple"'),
+                             ("source Apple GPU", "source CPU"),
+                             ("device memory", "system memory"), ("on Apple", "on Another")]:
+                path.write_text(log_text.replace(old, new), encoding="utf8")
+                other = production(folder, route, 3)
+                with self.assertRaises(ValueError):
+                    compare(first, other)
+            for old, new in [("Command line finished", "Structural Vulkan failed, retrying on CPU\nCommand line finished"),
+                             ('"Apple M1 Pro"', '""'), (route, route + " extra")]:
+                path.write_text(log_text.replace(old, new), encoding="utf8")
+                with self.assertRaises(ValueError):
+                    production(folder, route, 3)
+            path.write_text(log_text, encoding="utf8")
+            export = folder / "out/test.frames.json"
+            changed = [row.copy() for row in data["rows"]]
+            changed[-1][-1] -= .01
+            export.write_text(json.dumps(dict(data, rows=changed)), encoding="utf8")
             with self.assertRaises(ValueError):
-                production(folder, route, 3)
+                compare(first, production(folder, route, 3))
+            for column, value in [(0, True), (0, 2), (1, 0), (1, .04), (1, None), (3, None), (4, False)]:
+                rows = [row.copy() for row in data["rows"]]
+                rows[1][column] = value
+                export.write_text(json.dumps(dict(data, rows=rows)), encoding="utf8")
+                with self.subTest(column=column, value=value), self.assertRaises(ValueError):
+                    production(folder, route, 3)
 
     def test_whole_job_and_first_pair_have_independent_clocks(self):
         with tempfile.TemporaryDirectory() as root:
             folder = Path(root)
-            log = folder / "route.log"
-            log.write_text("Structural first decoded pair ready, steady ns 1200000000", encoding="utf8")
+            _, _, data = capture(folder, 512)
+            first = measurements(folder)
+            self.assertEqual(first[1]["launch to first pair ms"], 200)
+            self.assertEqual(first[1]["whole job FPS"], 256)
+            self.assertEqual(first[1]["sampled peak dedicated GPU MB"], 2)
             record = folder / "measurement.json"
-            scope = dict(frames=512, clock="QPC", route="mapped YUV420")
-            data = dict(scope=scope, start=10**9, end=3 * 10**9, cpu=3, rss=2**20,
-                        dedicated=2**21, samples=20, gpu_samples=19)
-            with patch("structural_run.production", return_value={}):
-                record.write_text(json.dumps(data), encoding="utf8")
-                _, _, values = measurements(folder)
-                self.assertEqual(values["launch to first pair ms"], 200)
-                self.assertEqual(values["whole job FPS"], 256)
-                self.assertEqual(values["sampled peak dedicated GPU MiB"], 2)
-                for invalid in (dict(gpu_samples=1), dict(start=1300000000), dict(cpu=-1),
-                                dict(scope=dict(scope, frames=511))):
-                    record.write_text(json.dumps(data | invalid), encoding="utf8")
-                    with self.assertRaises(ValueError):
-                        measurements(folder)
-                with patch("structural_run.measurements", side_effect=[
-                    (scope, {}, values), (dict(scope, host="different"), {}, values)
-                ]), self.assertRaises(ValueError):
-                    compare(folder, folder)
+            scope = data["scope"]
+            for invalid in (dict(gpu_samples=1), dict(start=1300000000), dict(cpu=-1), dict(rss=True),
+                            dict(scope=dict(scope, frames=511)), dict(scope=dict(scope, options=[]))):
+                record.write_text(json.dumps(data | invalid), encoding="utf8")
+                with self.assertRaises(ValueError):
+                    measurements(folder)
+            for changed in (dict(host="other"), dict(period_ms=75), dict(inputs=["b" * 64] * 2)):
+                record.write_text(json.dumps(dict(data, scope=scope | changed)), encoding="utf8")
+                with self.assertRaises(ValueError):
+                    compare(first, measurements(folder))
 
     def test_required_cases(self):
         good = {"exit": 0, "videos": {"test": {"vmaf": {"on": "gpu"}}}}

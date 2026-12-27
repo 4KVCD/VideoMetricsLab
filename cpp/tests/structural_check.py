@@ -4,7 +4,40 @@ import argparse
 import json
 import math
 import re
+import shlex
 from pathlib import Path
+
+METRICS = ("3ssim", "hdr_psnr", "hdr_ssim", "hdr_ms_ssim")
+ROUTES = ("decoder writes Vulkan slots", "mapped YUV420", "GPU-resident YUV420")
+TIMED_PAIRS = 512
+
+
+def compare(left, right):
+    """Only report measurements after the same work gave the same results."""
+    identity, values = left
+    other, new_values = right
+    if identity.keys() != other.keys() or values.keys() != new_values.keys():
+        raise ValueError("Different measurement scopes")
+    for field, value in identity.items():
+        if value != other[field]:
+            raise ValueError(f"Runs differ in {field}")
+    if "scope" in identity:
+        print(identity["scope"] if "routes" in identity else
+              "Matching CLI workload. Process tree samples exclude system services.")
+    for key, old in values.items():
+        new = new_values[key]
+        change = f"{(new / old - 1) * 100:+.2f}%" if old else "zero baseline"
+        print(f"{key}: {old:.3f} -> {new:.3f} ({change})")
+
+
+def gpu_adapter(name):
+    # The model itself can contain parentheses, as in Intel(R) Graphics (TM).
+    # The first transfer label separates it from the variant-specific suffixes.
+    match = re.search(r" \((?:mapped (?:device|system) memory|staged|overlapped staging|"
+                      r"mapped YUV420|GPU-resident YUV420)\)", name)
+    if not match or not name[:match.start()].strip():
+        raise ValueError(f"Missing GPU or transfer route in {name}")
+    return name[:match.start()]
 
 
 def checked_blocks(log: str, keys: set[str], blocks: int, cpu: bool):
@@ -61,7 +94,9 @@ def benchmark(path: Path):
         raise ValueError("invalid timing scope")
     cpu = header[1] == "rgb48-cpu-workers"
     batch, blocks, mask = map(int, header.group(4, 5, 6))
-    if not 1 <= batch <= 64 or batch * blocks < 512 or not 0 <= mask <= 15:
+    if not all(176 <= int(side) <= 8192 for side in header[3].split("x")):
+        raise ValueError("Invalid frame dimensions")
+    if not 1 <= batch <= 64 or batch * blocks < TIMED_PAIRS or not 0 <= mask <= 15:
         raise ValueError("need a valid mask and at least 512 timed pairs")
     modes = {"--cpu": [0], "default": [0, 1, 3], "--upload": [0, 4], "--pipeline": [0, 5],
              "--selected": [3, 6], "--overlap": [6, 7, 8], "--kernels": [6, 11]}
@@ -70,8 +105,6 @@ def benchmark(path: Path):
         raise ValueError("inconsistent benchmark mode")
     keys = {f"mask {k} variant {v}" for k in ([mask] if mask else [1, 2, 4, 8, 7, 15])
             for v in modes[mode] if v != 1 or k & 1}
-    if blocks > len(log.splitlines()):
-        raise ValueError("impossible batch count")
     inputs = re.findall(r"^input (\d+) ([0-9a-f]+)$", log, re.M)
     if len(inputs) != blocks + 1 or any(int(index) != i for i, (index, _) in enumerate(inputs)):
         raise ValueError(f"{path}: missing or repeated input batches")
@@ -89,6 +122,8 @@ def benchmark(path: Path):
         routes = sorted(re.findall(r"^(.+ \(.*\)) (mask \d+ variant \d+)$", log, re.M))
         if len(routes) != len(keys) or {key for _, key in routes} != keys:
             raise ValueError("missing or duplicated GPU route")
+        if len({gpu_adapter(route) for route, _ in routes}) != 1:
+            raise ValueError("Mixed GPU adapters in one benchmark")
     rates = re.findall(r"^(mask \d+ variant \d+) ([\d.]+) FPS$", log, re.M)
     fps = {key: float(value) for key, value in rates}
     if fps.keys() != keys or len(rates) != len(keys) or not all(
@@ -97,45 +132,100 @@ def benchmark(path: Path):
         raise ValueError(f"{path}: incomplete rates")
     hashes, scratch, elapsed, seconds = checked_blocks(log, keys, blocks, cpu)
     # Each elapsed block is printed to nanoseconds and the total rate to .001 FPS.
-    for key, total in elapsed.items():
-        error = 0.5e-9 * blocks
-        pairs = batch * blocks
-        if not pairs / (total + error) - .0005 <= fps[key] <= pairs / (total - error) + .0005:
+    values = {}
+    pairs, error = batch * blocks, 0.5e-9 * blocks
+    for key in sorted(keys):
+        total = elapsed[key]
+        if total <= error or not pairs / (total + error) - .0005 <= fps[key] <= pairs / (total - error) + .0005:
             raise ValueError(f"{path}: rate contradicts timed blocks for {key}")
-        fps[key] = pairs / total
-    return (scope, inputs, routes, hashes), fps, seconds, scratch
+        values[f"{key} FPS"] = pairs / total
+        values[f"{key} CPU seconds"] = seconds[key]
+        if cpu:
+            values[f"{key} scratch bytes per worker"] = scratch[key]
+    identity = {"scope": scope[0], "input hashes": inputs, "routes": routes, "score hashes": hashes}
+    return identity, values
 
 
-def production(folder: Path, route: str, frames: int) -> dict:
-    log = (folder / "route.log").read_text(encoding="utf-8")
-    if re.search(r"Structural (?:Vulkan failed|CPU )|retrying on CPU|falling back to CPU", log, re.I):
+def number(value):
+    return type(value) in (int, float) and math.isfinite(value)
+
+
+def request(log):
+    # compare_outputs.cpp encloses each argument containing spaces in double quotes.
+    # Preserve Windows backslashes and literal GPU selectors, including partial names.
+    commands = re.findall(r"Command line: (.+)$", log, re.M)
+    if len(commands) != 1:
+        raise ValueError("Expected one logged comparison")
+    words = [word.strip('"') for word in shlex.split(commands[0], posix=False)]
+    if not words or words[0] != "compare":
+        raise ValueError("Missing comparison command")
+    options = []
+    args = iter(words[1:])
+    gpu = None
+    for word in args:
+        key, joined, value = word.partition("=")
+        if key in {"--frames-json", "--log-file"}:
+            if not joined:
+                next(args, None)
+        elif key == "--gpu":
+            if gpu is not None:
+                raise ValueError("Repeated GPU selector")
+            gpu = value if joined else next(args, "")
+            if not gpu.strip() or gpu.startswith("--"):
+                raise ValueError("Empty GPU selector")
+            options.extend((key, gpu))
+        else:
+            options.append(word)
+    return gpu, options
+
+
+def production(folder, route, frames, *, log=None):
+    if log is None:
+        log = (folder / "route.log").read_text(encoding="utf-8")
+    if re.search(r"Structural (?:Vulkan failed|CPU |native planes unavailable)|retrying on CPU|falling back to CPU",
+                 log, re.I):
         raise ValueError(f"{folder}: fallback during structural scoring")
-    actual = [line for line in log.splitlines() if "Structural Vulkan scoring on " in line]
-    if len(actual) != 1 or route not in actual[0] or "Command line finished: exit code 0" not in log:
-        raise ValueError(f"{folder}: missing successful {route} route")
+    decoding = re.findall(r"Calculating perceptual metrics on the GPU as frames are extracted "
+                          r"\(GPU decode: (.+)\)", log)
+    if len(decoding) != 1:
+        raise ValueError(f"{folder}: missing or repeated decoder selection")
+    actual = re.findall(r"Structural Vulkan scoring on (.*)$", log, re.M)
+    if len(actual) != 1 or re.findall(r"Command line finished: exit code (.*)$", log, re.M) != ["0"]:
+        raise ValueError(f"{folder}: expected one successful Vulkan run")
+    device, _, metrics = actual[0].rpartition(" for ")
+    gpu_adapter(device)
+    if route not in ROUTES or f"({route})" not in device or sorted(metrics.split(", ")) != sorted(METRICS):
+        raise ValueError(f"{folder}: missing {route} route or structural metrics")
     exports = list((folder / "out").glob("*.frames.json"))
     if len(exports) != 1:
         raise ValueError(f"{folder}: expected a single frame export, found {len(exports)}")
-    export = exports[0]
-    data = json.loads(export.read_text(encoding="utf-8"))
-    columns = [data["columns"].index(key) for key in ("3ssim", "hdr_psnr", "hdr_ssim", "hdr_ms_ssim")]
-    if [row[0] for row in data["rows"]] != list(range(len(data["rows"]))):
-        raise ValueError(f"{folder}: expected full-rate frames starting at zero")
-    if frames < 3 or len(data["rows"]) != frames or any(
-        row[column] is None or not math.isfinite(row[column]) for row in data["rows"] for column in columns
-    ):
-        raise ValueError(f"{folder}: missing structural scores")
+    data = json.loads(exports[0].read_text(encoding="utf-8"))
+    columns, rows, fps = data["columns"], data["rows"], data["fps"]
+    if not all(isinstance(data[key], str) and data[key].strip() for key in ("reference", "test")):
+        raise ValueError("Missing input names")
+    if columns[:2] != ["frame", "time_s"] or len(columns) != len(set(columns)):
+        raise ValueError("Invalid frame or timestamp columns")
+    scores = [columns.index(key) for key in METRICS]
+    if type(frames) is not int or frames < 3 or len(rows) != frames or not number(fps) or fps <= 0:
+        raise ValueError(f"{folder}: unexpected frame count or rate")
+    for i, row in enumerate(rows):
+        # direct_builtin.cpp uses frame / max(fps, 1). export_csv.cpp rounds to microseconds.
+        timestamp = math.floor(i / max(fps, 1) * 1e6 + 0.5) / 1e6
+        if (len(row) != len(columns) or type(row[0]) is not int or row[0] != i
+                or not number(row[1]) or row[1] != timestamp or any(not number(row[c]) for c in scores)):
+            raise ValueError(f"{folder}: invalid frame, timestamp or scores at row {i}")
     result = {key: data[key] for key in ("reference", "test", "fps", "columns", "rows")}
-    result["route"] = actual[0].split("Structural Vulkan scoring on ", 1)[1]
-    return result
+    result["route"] = actual[0]
+    result["decoders"] = decoding[0]
+    result["gpu"], result["request"] = request(log)
+    return result, {}
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("before", type=Path)
     parser.add_argument("after", type=Path)
-    parser.add_argument("--route", choices=["decoder writes Vulkan slots", "mapped YUV420", "GPU-resident YUV420"],
-                        help="check two CLI output folders instead of comparing benchmark logs")
+    parser.add_argument("--route", choices=ROUTES, help="check two CLI output folders instead of comparing benchmark logs")
     parser.add_argument("--frames", type=int, help="expected full-rate production rows, starting at zero")
     args = parser.parse_args()
     if bool(args.route) != (args.frames is not None):
@@ -143,20 +233,12 @@ def main() -> None:
     try:
         if args.route:
             first = production(args.before, args.route, args.frames)
-            if first != production(args.after, args.route, args.frames):
-                parser.error("production inputs, scores or frame positions differ")
-            print(f"{len(first['rows'])} rows identical on {args.route}")
-            return
-        left, right = benchmark(args.before), benchmark(args.after)
-        if left[0] != right[0]:
-            parser.error("scope, input hashes, hardware, routes or variants differ")
-        print(left[0][0])
-        for index, unit in enumerate(("FPS", "CPU seconds", "scratch bytes per worker"), start=1):
-            for key, old in left[index].items():
-                new = right[index][key]
-                delta = f"{(new / old - 1) * 100:+.2f}%" if old else "no nonzero baseline"
-                print(f"{key}: {old:.3f} -> {new:.3f} {unit} ({delta})")
-    except (OSError, ValueError, KeyError, IndexError, TypeError) as error:
+            second = production(args.after, args.route, args.frames)
+            compare(first, second)
+            print(f"{args.frames} rows identical on {first[0]['route']}")
+        else:
+            compare(benchmark(args.before), benchmark(args.after))
+    except (OSError, ValueError, KeyError, IndexError, TypeError, OverflowError) as error:
         parser.error(str(error))
 
 
