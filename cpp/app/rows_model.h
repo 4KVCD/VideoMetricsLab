@@ -113,7 +113,7 @@ struct RowData {
     // Target display parameters for CVVDP (part of the saved-score cache identity).
     CvvdpSettings cvvdp;
     // Saved CVVDP scores for other displays, shown in the empty CVVDP cell tooltip.
-    std::vector<std::pair<CvvdpSettings, double>> cvvdp_elsewhere;
+    OtherCvvdpScores cvvdp_elsewhere;
     // Selected CVVDP preset name, used to distinguish presets with identical display parameters.
     std::string cvvdp_preset;
     // True when the CVVDP display tracks the reference's SDR/HDR state automatically.

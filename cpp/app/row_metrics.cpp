@@ -217,7 +217,7 @@ QString RowMetrics::cvvdp_note(const RowData& row_data) const {
 }
 
 QString RowMetrics::cvvdp_elsewhere_note(const RowData& row_data) const {
-    using Alternative = std::pair<CvvdpSettings, double>;
+    using Alternative = OtherCvvdpScores::value_type;
     std::vector<const Alternative*> others;
     for (const auto& saved : row_data.cvvdp_elsewhere) {
         if (!saved.first.same_as(row_data.cvvdp)) others.push_back(&saved);

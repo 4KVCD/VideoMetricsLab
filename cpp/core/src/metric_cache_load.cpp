@@ -837,10 +837,10 @@ std::optional<OtherCvvdpScores> lookup_with_displays(
         if (folders.automatic) collect(*folders.automatic);
         for (const auto& folder : folders.unscaled) collect(folder);
     }
-    OtherCvvdpScores found{spec->parameters, {}};
+    OtherCvvdpScores found;
     for (const auto& [parameters, score] : saved) {
         try {
-            found.scores.emplace_back(CvvdpSettings::from_parameters(parameters), score);
+            found.emplace_back(CvvdpSettings::from_parameters(parameters), score);
         } catch (const std::invalid_argument&) {
             continue;  // Skip unrecognized or hand-edited display presets.
         } catch (const nlohmann::json::exception&) {

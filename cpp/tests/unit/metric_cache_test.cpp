@@ -1034,7 +1034,7 @@ TEST_F(ScalerReuse, RankScoresAcrossFoldersAndFilterRecalculatedDisplays) {
         const StringSet again = recalculate ? StringSet{"ssimulacra2", "cvvdp"} : StringSet{};
         const auto scores = load(source_only, again).value().first.metric_results;
         EXPECT_EQ(frame_of(scores, "ssimulacra2").provenance.compute_backend, recalculate ? "cpu" : "gpu");
-        EXPECT_EQ(displays(source_only, again).value().scores.size(), recalculate ? 0U : 1U);
+        EXPECT_EQ(displays(source_only, again).value().size(), recalculate ? 0U : 1U);
     }
     touch(dir / "context.json", "[]");
     const auto fallback = load(source_only).value().first.metric_results;
@@ -1047,8 +1047,8 @@ TEST_F(ScalerReuse, MisplacedScoresAnswerOnlyTheirOwnRecipeAndMoveBackAtSave) {
     auto range = automatic;
     range.range_end = 2;
     for (const auto& other : {automatic, range, source_only}) EXPECT_FALSE(load(other));
-    EXPECT_TRUE(displays(automatic).value().scores.empty());
-    EXPECT_EQ(displays(lanczos).value().scores.size(), 1U);
+    EXPECT_TRUE(displays(automatic).value().empty());
+    EXPECT_EQ(displays(lanczos).value().size(), 1U);
 
     StreamReads reads;
     int delivered = 0;
@@ -2817,7 +2817,7 @@ TEST(MetricCache, BlackBarRuleChangesKeepScoresUntilTheActualCropChanges) {
             else data["black_bars_rule"] = rule;
         });
         EXPECT_EQ(metric_count(scores.lookup()), 2U);
-        EXPECT_EQ(scores.displays(scores.request.recipe).value().scores.size(), 1U);
+        EXPECT_EQ(scores.displays(scores.request.recipe).value().size(), 1U);
     }
     scores.write({scores.spec("vmaf")});
     EXPECT_EQ(metric_count(scores.lookup()), 2U);
@@ -3182,11 +3182,13 @@ TEST(MetricCache, LegacyScoresAnswerRunAndWindowRequests) {
         const json& expected = item.at("other_cvvdp");
         ASSERT_EQ(others.has_value(), !expected.is_null());
         if (others) {
-            EXPECT_EQ(others->parameters, expected.at("parameters"));
-            ASSERT_EQ(others->scores.size(), expected.at("scores").size());
-            for (std::size_t i = 0; i < others->scores.size(); ++i) {
-                EXPECT_EQ(json(others->scores[i].first.parameters()), expected.at("scores")[i].at("parameters"));
-                EXPECT_EQ(others->scores[i].second, test::reference_number(expected.at("scores")[i].at("score")));
+            EXPECT_EQ(json(cvvdp.parameters()), expected.at("parameters"));
+            const auto& scores = expected.at("scores");
+            ASSERT_EQ(others->size(), scores.size());
+            for (std::size_t i = 0; i < others->size(); ++i) {
+                const auto& [display, score] = (*others)[i];
+                EXPECT_EQ(json(display.parameters()), scores[i].at("parameters"));
+                EXPECT_EQ(score, test::reference_number(scores[i].at("score")));
             }
         }
     };

@@ -96,6 +96,7 @@ struct SavedScoresQuery {
     AnalysisRequest request;
     std::vector<MetricRequestSpec> supplemental;
     std::set<std::string> not_from_other_recipes;
+    CvvdpSettings cvvdp{};  // The display can be supplemental and therefore absent from the primary token.
 };
 
 // Saved scores found for a row, paired with the request's lookup token (metric_cache.h).
@@ -105,11 +106,11 @@ struct SavedScoresFound {
     std::string token;
 };
 
-// Saved CVVDP scores for other display presets on the same comparison, plus the queried parameters.
+// Saved CVVDP scores for other displays, paired with the display at lookup time.
 struct OtherDisplaysFound {
     std::filesystem::path path;
-    std::vector<std::pair<CvvdpSettings, double>> scores;
-    nlohmann::json parameters;
+    OtherCvvdpScores scores;
+    CvvdpSettings queried;
     std::string token;
     double backfilled_rate = 0;
 };

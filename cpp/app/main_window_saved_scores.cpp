@@ -64,8 +64,8 @@ std::shared_ptr<const RunFacts> MainWindow::saved_facts(const RowData& row_data,
 }
 
 SavedScoresQuery MainWindow::saved_scores_query(const RowData& row_data) const {
-    SavedScoresQuery query{row_data.path, row_data.identity_path(), analysis_request_of(row_data), {}, {}};
-    query.supplemental = supplemental_metrics(row_data.options, row_data.cvvdp, query.request);
+    SavedScoresQuery query{row_data.path, row_data.identity_path(), analysis_request_of(row_data), {}, {}, row_data.cvvdp};
+    query.supplemental = supplemental_metrics(row_data.options, query.cvvdp, query.request);
     if (!row_data.forgotten_metrics.empty()) {
         const auto forgotten = row_data.forgotten_metrics.find(query.request.recipe.identity().dump());
         if (forgotten != row_data.forgotten_metrics.end()) {
@@ -293,9 +293,8 @@ void MainWindow::on_other_displays_found(OtherDisplaysFound&& found) {
     if (!row) return;
     RowData& row_data = *rows_[static_cast<std::size_t>(*row)];
     if (found.scores.empty() && row_data.cvvdp_elsewhere.empty()) return;
-    // The display can be supplemental and therefore absent from the primary token.
-    if (nlohmann::json(row_data.cvvdp.parameters()) != found.parameters ||
-        !matching_recipe(row_data, found.token, found.backfilled_rate)) return;
+    if (!row_data.cvvdp.same_as(found.queried)) return;
+    if (!matching_recipe(row_data, found.token, found.backfilled_rate)) return;
     row_data.cvvdp_elsewhere = std::move(found.scores);
     set_row_metrics(*row);
 }

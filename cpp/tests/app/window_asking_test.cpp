@@ -30,6 +30,7 @@
 #include "main_window.h"
 #include "options_panel.h"
 #include "result_tabs.h"
+#include "saved_scores.h"
 #include "series_colors.h"
 #include "table_widgets.h"
 #include "test_data.h"
@@ -93,6 +94,14 @@ protected:
         result.source_info = window_clip(source);
         result.distorted_info = window_clip(test);
         return result;
+    }
+    static void read_displays(const test::SavedScores& saved, RowData& row, CvvdpSettings before_reply) {
+        window_->rows_.set_reference(window_clip(saved.folder / "s.mp4"));
+        const SavedScoresLookup lookup{saved.cache, reference(), false, {window_->saved_scores_query(row)}};
+        const auto deliver = [](OtherDisplaysFound&& found) { window_->on_other_displays_found(std::move(found)); };
+        look_up_saved_scores(lookup, {.other_displays_found = deliver}, window_->tasks_.post(), CancelToken{});
+        row.cvvdp = before_reply;
+        QCoreApplication::sendPostedEvents(qApp, QEvent::MetaCall);
     }
     static void score(const std::shared_ptr<RowData>& row) {
         row->completed_run = std::make_shared<CompletedRun>();
@@ -453,6 +462,24 @@ TEST_F(WindowAskingTest, SelectingAPartialRunCannotExportAnotherVideosResults) {
     ASSERT_EQ(rows.size(), 2U);
     EXPECT_EQ(rows.at(0).at(4), 40);
     EXPECT_EQ(rows.at(1).at(4), 41);
+}
+
+TEST_F(WindowAskingTest, SupplementalDisplayRepliesFollowTheDisplayAtLookupTime) {
+    const test::SavedScores saved({"cvvdp"});
+    saved.save("test.mkv");  // 8.75 JOD on the default display
+    const auto row = add_row(saved.folder / "test.mkv");  // only PSNR is ticked
+    CvvdpSettings other;
+    other.display.width = 1920;
+    row->cvvdp = other;
+    other.resize_to_display = true;
+    read_displays(saved, *row, other);
+    EXPECT_TRUE(row->cvvdp_elsewhere.empty());  // Reply for the previous scaling choice.
+    other.display.width = 1920.5;
+    read_displays(saved, *row, other);
+    EXPECT_EQ(row->cvvdp_elsewhere, (OtherCvvdpScores{{CvvdpSettings{}, 8.75}}));  // Same saved precision.
+    row->cvvdp = {};
+    read_displays(saved, *row, {});
+    EXPECT_TRUE(row->cvvdp_elsewhere.empty());  // The saved score now belongs to this display.
 }
 
 TEST_F(WindowAskingTest, AReadingAfterSavedScoresKeepsTheScoredSize) {

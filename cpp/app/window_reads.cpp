@@ -166,8 +166,8 @@ void look_up_row(const SavedScoresLookup& lookup, const SavedScoresQuery& query,
                                            query.not_from_other_recipes, &stream_reads, deliver);
         others && answers.other_displays_found) {
         post([call = answers.other_displays_found,
-              found = OtherDisplaysFound{path, std::move(others->scores), std::move(others->parameters),
-                                         std::move(token), backfilled_rate}]() mutable {
+              found = OtherDisplaysFound{path, std::move(*others), query.cvvdp, std::move(token),
+                                         backfilled_rate}]() mutable {
             call(std::move(found));
         });
     }

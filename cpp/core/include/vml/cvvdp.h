@@ -77,6 +77,9 @@ struct CvvdpSettings {
     bool operator==(const CvvdpSettings&) const = default;
 };
 
+// Informational scores for displays other than the one requested.
+using OtherCvvdpScores = std::vector<std::pair<CvvdpSettings, double>>;
+
 // Serializes settings without rounding (used in user presets and comparison
 // lists so round-tripping preserves exact entered values).
 nlohmann::ordered_json cvvdp_settings_json(const CvvdpSettings& settings);

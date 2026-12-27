@@ -170,12 +170,6 @@ void record_saved_files(const std::filesystem::path& base, const std::filesystem
 // so background fingerprint updates do not bump old comparisons to the top.
 inline bool dates_saved_comparison(std::string_view file_name) { return file_name != "identity.json"; }
 
-// Saved CVVDP scores computed with display models different from the active
-// request (shown as informational alternatives; never reused as answers).
-struct OtherCvvdpScores {
-    nlohmann::json parameters;                             // active request's CVVDP parameters
-    std::vector<std::pair<CvvdpSettings, double>> scores;  // scores for other displays
-};
 // Deliver the comparison as soon as available, then look for other displays in those same folders.
 // A present but empty list clears an earlier notification, even when the primary scores were absent.
 std::optional<OtherCvvdpScores> lookup_with_displays(
