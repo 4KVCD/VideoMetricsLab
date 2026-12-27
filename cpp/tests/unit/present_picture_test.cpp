@@ -6,45 +6,44 @@
 #endif
 #pragma warning(push, 0)
 #include "d3d11_tonemap.cpp"
+#include <wrl/implements.h>
 #pragma warning(pop)
 
 #include <gtest/gtest.h>
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <vector>
 
 namespace {
 
 // ------------------------------------------------------- frames to draw
 
+ComPtr<ID3D11Texture2D> make_texture(ID3D11Device* device, const char* name, const D3D11_TEXTURE2D_DESC& desc,
+                                    const D3D11_SUBRESOURCE_DATA* initial = nullptr) {
+    ComPtr<ID3D11Texture2D> texture;
+    if (const HRESULT hr = device->CreateTexture2D(&desc, initial, &texture); FAILED(hr)) {
+        ADD_FAILURE() << "CreateTexture2D(" << name << " " << desc.Width << "x" << desc.Height << ") failed: 0x"
+                      << std::hex << static_cast<unsigned long>(hr);
+        return nullptr;
+    }
+    return texture;
+}
+
 // A P010 texture `width` x `height`, or an array of them: for each slice its
 // 10-bit luma plane, then its half-size UV plane, the codes in the top bits.
 ComPtr<ID3D11Texture2D> p010_texture(ID3D11Device* device, int width, int height,
                                      const std::vector<std::vector<std::uint16_t>>& slices, UINT bind_flags) {
-    D3D11_TEXTURE2D_DESC desc{};
-    desc.Width = static_cast<UINT>(width);
-    desc.Height = static_cast<UINT>(height);
-    desc.MipLevels = 1;
-    desc.ArraySize = static_cast<UINT>(slices.size());
-    desc.Format = DXGI_FORMAT_P010;
-    desc.SampleDesc.Count = 1;
-    desc.Usage = D3D11_USAGE_DEFAULT;
-    desc.BindFlags = bind_flags;
+    const CD3D11_TEXTURE2D_DESC desc(DXGI_FORMAT_P010, static_cast<UINT>(width), static_cast<UINT>(height),
+                                     static_cast<UINT>(slices.size()), 1, bind_flags);
     std::vector<D3D11_SUBRESOURCE_DATA> initial;
-    for (const std::vector<std::uint16_t>& planes : slices) {
-        initial.push_back({planes.data(), static_cast<UINT>(width * 2), 0});
-    }
-    ComPtr<ID3D11Texture2D> texture;
-    if (const HRESULT hr = device->CreateTexture2D(&desc, initial.data(), &texture); FAILED(hr)) {
-        ADD_FAILURE() << "CreateTexture2D(P010 " << width << "x" << height << ") failed: 0x" << std::hex
-                      << static_cast<unsigned long>(hr);
-        return nullptr;
-    }
-    return texture;
+    for (const auto& planes : slices) initial.push_back({planes.data(), static_cast<UINT>(width * 2), 0});
+    return make_texture(device, "P010", desc, initial.data());
 }
 
 // A P010 texture `width` x `height` whose top-left `picture` holds one colour
@@ -74,23 +73,9 @@ using Pixel = std::array<std::uint16_t, 4>;
 constexpr int row_width = 256;
 
 ComPtr<ID3D11Texture2D> rgba_row(ID3D11Device* device, const std::array<Pixel, row_width>& pixels) {
-    D3D11_TEXTURE2D_DESC desc{};
-    desc.Width = row_width;
-    desc.Height = 1;
-    desc.MipLevels = 1;
-    desc.ArraySize = 1;
-    desc.Format = DXGI_FORMAT_R16G16B16A16_UNORM;
-    desc.SampleDesc.Count = 1;
-    desc.Usage = D3D11_USAGE_DEFAULT;
-    desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
-    D3D11_SUBRESOURCE_DATA initial{};
-    initial.pSysMem = pixels.data();
-    initial.SysMemPitch = sizeof pixels;
-    ComPtr<ID3D11Texture2D> texture;
-    if (FAILED(device->CreateTexture2D(&desc, &initial, &texture))) {
-        ADD_FAILURE() << "CreateTexture2D(RGBA, " << row_width << " pixels) failed";
-    }
-    return texture;
+    const CD3D11_TEXTURE2D_DESC desc(DXGI_FORMAT_R16G16B16A16_UNORM, row_width, 1, 1, 1);
+    const D3D11_SUBRESOURCE_DATA initial{pixels.data(), static_cast<UINT>(sizeof pixels), 0};
+    return make_texture(device, "RGBA", desc, &initial);
 }
 
 // Every grey from black to white.
@@ -145,21 +130,11 @@ std::vector<float> drawn(Presenter& presenter, ID3D11Texture2D* frame, const Dra
     if (read == nullptr || FAILED(present_views(&presenter, read, desc, views))) {
         return {};
     }
-    D3D11_TEXTURE2D_DESC target_desc{};
-    target_desc.Width = static_cast<UINT>(width);
-    target_desc.Height = static_cast<UINT>(height);
-    target_desc.MipLevels = 1;
-    target_desc.ArraySize = 1;
-    target_desc.Format = DXGI_FORMAT_R32G32B32A32_FLOAT;
-    target_desc.SampleDesc.Count = 1;
-    target_desc.Usage = D3D11_USAGE_DEFAULT;
-    target_desc.BindFlags = D3D11_BIND_RENDER_TARGET;
-    ComPtr<ID3D11Texture2D> target;
+    CD3D11_TEXTURE2D_DESC target_desc(DXGI_FORMAT_R32G32B32A32_FLOAT, static_cast<UINT>(width),
+                                      static_cast<UINT>(height), 1, 1, D3D11_BIND_RENDER_TARGET);
+    const auto target = make_texture(presenter.device.Get(), "RGBA float target", target_desc);
     ComPtr<ID3D11RenderTargetView> view;
-    if (FAILED(presenter.device->CreateTexture2D(&target_desc, nullptr, &target)) ||
-        FAILED(presenter.device->CreateRenderTargetView(target.Get(), nullptr, &view))) {
-        return {};
-    }
+    if (!target || FAILED(presenter.device->CreateRenderTargetView(target.Get(), nullptr, &view))) return {};
     std::array<float, kConstants> constants{};
     present_constants(constants.data(), desc, draw.picture, draw.source.data(), draw.to_rgb, draw.shading);
     const D3D11_VIEWPORT viewport{0, 0, float(width), float(height), 0, 1};
@@ -170,16 +145,14 @@ std::vector<float> drawn(Presenter& presenter, ID3D11Texture2D* frame, const Dra
     target_desc.Usage = D3D11_USAGE_STAGING;
     target_desc.BindFlags = 0;
     target_desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
-    ComPtr<ID3D11Texture2D> readback;
-    if (FAILED(presenter.device->CreateTexture2D(&target_desc, nullptr, &readback))) {
-        return {};
-    }
+    const auto readback = make_texture(presenter.device.Get(), "RGBA float readback", target_desc);
+    if (!readback) return {};
     presenter.immediate->CopyResource(readback.Get(), target.Get());
+    std::vector<float> pixels(static_cast<std::size_t>(width * height * 4));
     D3D11_MAPPED_SUBRESOURCE mapped_pixels{};
     if (FAILED(presenter.immediate->Map(readback.Get(), 0, D3D11_MAP_READ, 0, &mapped_pixels))) {
         return {};
     }
-    std::vector<float> pixels(static_cast<std::size_t>(width * height * 4));
     for (int y = 0; y < height; ++y) {
         const auto* row = reinterpret_cast<const float*>(static_cast<const std::uint8_t*>(mapped_pixels.pData) +
                                                          static_cast<std::size_t>(y) * mapped_pixels.RowPitch);
@@ -193,7 +166,9 @@ std::vector<float> drawn(Presenter& presenter, ID3D11Texture2D* frame, const Dra
 float spread(const std::vector<float>& pixels) {
     float largest = 0;
     for (std::size_t i = 0; i < pixels.size(); ++i) {
-        largest = std::max(largest, std::abs(pixels[i] - pixels[i % 4]));
+        const float difference = std::abs(pixels[i] - pixels[i % 4]);
+        if (!std::isfinite(difference)) return difference;
+        largest = std::max(largest, difference);
     }
     return largest;
 }
@@ -339,6 +314,7 @@ protected:
     double largest_error(const std::array<Pixel, row_width>& pixels, Shade shade, Transfer transfer,
                          const Primaries& primaries, const Matrix& matrix) {
         const ComPtr<ID3D11Texture2D> frame = rgba_row(device.Get(), pixels);
+        if (!frame) return 1;
         const std::array<float, 16> asked = shading(shade, transfer, primaries, matrix);
         const std::vector<float> got = drawn_row(frame.Get(), asked.data());
         if (got.size() != pixels.size() * 4) {
@@ -348,7 +324,9 @@ protected:
         for (std::size_t i = 0; i < pixels.size(); ++i) {
             const Rgb right = expected(shade, primaries, matrix, light_of(transfer, primaries, pixels[i]));
             for (std::size_t c = 0; c < 3; ++c) {
-                largest = std::max(largest, std::abs(got[i * 4 + c] - right[c]));
+                const double error = std::abs(got[i * 4 + c] - right[c]);
+                if (!std::isfinite(error)) return error;
+                largest = std::max(largest, error);
             }
         }
         return largest;
@@ -359,33 +337,12 @@ protected:
     Presenter presenter;
 };
 
-// Sets `*destroyed` when the texture it is given to (SetPrivateDataInterface)
-// is destroyed.
-class DestroyWatch final : public IUnknown {
-public:
-    explicit DestroyWatch(bool* destroyed) : destroyed_(destroyed) {}
-    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id, void** out) override {
-        if (id != __uuidof(IUnknown)) {
-            *out = nullptr;
-            return E_NOINTERFACE;
-        }
-        *out = this;
-        AddRef();
-        return S_OK;
-    }
-    ULONG STDMETHODCALLTYPE AddRef() override { return ++references_; }
-    ULONG STDMETHODCALLTYPE Release() override {
-        const ULONG left = --references_;
-        if (left == 0) {
-            *destroyed_ = true;
-            delete this;
-        }
-        return left;
-    }
-
-private:
-    bool* destroyed_;
-    ULONG references_ = 1;
+// SetPrivateDataInterface keeps the watch until the texture is destroyed.
+// The flag must survive a late release even if the lifetime check fails.
+namespace wrl = Microsoft::WRL;
+struct DestroyWatch final : wrl::RuntimeClass<wrl::RuntimeClassFlags<wrl::ClassicCom>, IUnknown> {
+    std::shared_ptr<std::atomic_bool> destroyed = std::make_shared<std::atomic_bool>(false);
+    ~DestroyWatch() override { destroyed->store(true); }
 };
 
 }  // namespace
@@ -405,26 +362,23 @@ TEST_F(PresentPicture, DrawsNoneOfTheDecodersPaddingPastThePicture) {
     const ComPtr<ID3D11Texture2D> frame = padded_frame(device.Get(), 32, 8, picture, 700, 600, 300);
     ASSERT_TRUE(frame);
     const std::array<float, 12> bt709_rows = yuv_to_rgb(.2126, .0722);
-    const auto draw_part = [&](std::array<float, 4> source, int width, int height) {
-        Draw draw;
-        draw.source = source;
-        draw.picture = picture.data();
-        draw.to_rgb = bt709_rows.data();
-        return drawn(presenter, frame.Get(), draw, width, height);
+    // Limited-range BT.709, computed from Y = 636/876, Cb = 88/896, Cr = -212/896.
+    // Even a blank draw has zero spread. Check the colour as well as uniformity.
+    constexpr Rgb cyan{.35341847, .81839102, .90827383};
+    const auto check = [&](const char* name, std::array<float, 4> source, int width, int height) {
+        SCOPED_TRACE(name);
+        const Draw draw{source, picture.data(), bt709_rows.data()};
+        const auto pixels = drawn(presenter, frame.Get(), draw, width, height);
+        ASSERT_EQ(pixels.size(), static_cast<std::size_t>(width * height * 4));
+        EXPECT_LT(spread(pixels), 1e-4f);
+        for (std::size_t c = 0; c < cyan.size(); ++c) {
+            EXPECT_NEAR(pixels[c], cyan[c], 1e-4) << "channel " << c;
+        }
     };
-    // At its own size, and 4x larger (as Video Compare's zoom draws it): every
-    // pixel the picture's colour, the last column and row too.
-    const std::vector<float> own = draw_part({0, 0, 24, 4}, 24, 4);
-    ASSERT_EQ(own.size(), 24u * 4u * 4u);
-    EXPECT_LT(spread(own), 1e-4f);
-    EXPECT_GT(own[0] + own[1] + own[2], .5f);  // the colour, not black
-    const std::vector<float> zoomed = draw_part({0, 0, 24, 4}, 96, 16);
-    ASSERT_EQ(zoomed.size(), 96u * 16u * 4u);
-    EXPECT_LT(spread(zoomed), 1e-4f);
-    // Its right half, zoomed in further: the edge alone.
-    const std::vector<float> edge = draw_part({16, 0, 8, 4}, 64, 32);
-    ASSERT_EQ(edge.size(), 64u * 32u * 4u);
-    EXPECT_LT(spread(edge), 1e-4f);
+    // Include the last row and column at each zoom, including a crop at the right edge.
+    check("native size", {0, 0, 24, 4}, 24, 4);
+    check("4x zoom", {0, 0, 24, 4}, 96, 16);
+    check("right third at 8x zoom", {16, 0, 8, 4}, 64, 32);
 }
 
 // The curve and the two transfers, where no colour is converted.
@@ -488,15 +442,16 @@ TEST_F(PresentPicture, KeepsNothingOfATextureLetGo) {
     constexpr GUID watch_id{0x6f1c2a7e, 0x3b54, 0x4d0a, {0x9c, 0x21, 0x5e, 0x8a, 0x40, 0x17, 0xd2, 0x6b}};
     ComPtr<ID3D11Texture2D> frame = rgba_row(device.Get(), greys());
     ASSERT_TRUE(frame);
-    bool destroyed = false;
-    auto* watch = new DestroyWatch(&destroyed);
-    ASSERT_TRUE(SUCCEEDED(frame->SetPrivateDataInterface(watch_id, watch)));
-    watch->Release();  // the texture's alone now
+    auto watch = wrl::Make<DestroyWatch>();
+    ASSERT_TRUE(watch);
+    const auto destroyed = watch.Get()->destroyed;
+    ASSERT_TRUE(SUCCEEDED(frame->SetPrivateDataInterface(watch_id, watch.Get())));
+    watch.Reset();  // the texture's alone now
     ASSERT_FALSE(drawn_row(frame.Get(), nullptr).empty());
-    EXPECT_FALSE(destroyed);
+    EXPECT_FALSE(destroyed->load());
     frame.Reset();
     context->Flush();
-    EXPECT_TRUE(destroyed);
+    EXPECT_TRUE(destroyed->load());
 }
 
 // Video Compare's presenter window (native/d3d11_tonemap.cpp) paints itself
@@ -511,11 +466,14 @@ TEST(PresentWindow, PaintsItselfBlackUnderItsFrames) {
         GTEST_SKIP() << "no Direct3D 11 software rasteriser (WARP)";
     }
     // A parent never shown, as a view not on screen yet.
-    HWND parent = CreateWindowExW(0, L"STATIC", L"", WS_OVERLAPPED, 0, 0, 64, 48, nullptr, nullptr,
-                                  GetModuleHandleW(nullptr), nullptr);
-    ASSERT_NE(parent, nullptr);
-    auto* presenter = static_cast<Presenter*>(vmaf_present_create(device.Get(), parent, 0));
-    ASSERT_NE(presenter, nullptr);
+    const std::unique_ptr<HWND__, decltype(&DestroyWindow)> parent(
+        CreateWindowExW(0, L"STATIC", L"", WS_OVERLAPPED, 0, 0, 64, 48, nullptr, nullptr, GetModuleHandleW(nullptr),
+                        nullptr),
+        DestroyWindow);
+    ASSERT_TRUE(parent);
+    const std::unique_ptr<Presenter, decltype(&vmaf_present_destroy)> presenter(
+        static_cast<Presenter*>(vmaf_present_create(device.Get(), parent.get(), 0)), vmaf_present_destroy);
+    ASSERT_TRUE(presenter);
     RECT client{};
     GetClientRect(presenter->window, &client);
     ASSERT_GT(client.right, 0);
@@ -527,7 +485,7 @@ TEST(PresentWindow, PaintsItselfBlackUnderItsFrames) {
     HDC memory = CreateCompatibleDC(screen);
     HBITMAP bitmap = CreateCompatibleBitmap(screen, client.right, client.bottom);
     HGDIOBJ previous = SelectObject(memory, bitmap);
-    FillRect(memory, &client, static_cast<HBRUSH>(GetStockObject(WHITE_BRUSH)));
+    EXPECT_NE(FillRect(memory, &client, static_cast<HBRUSH>(GetStockObject(WHITE_BRUSH))), 0);
     EXPECT_NE(SendMessageW(presenter->window, WM_ERASEBKGND, reinterpret_cast<WPARAM>(memory), 0), 0);
     EXPECT_EQ(GetPixel(memory, 0, 0), RGB(0, 0, 0));
     EXPECT_EQ(GetPixel(memory, client.right - 1, client.bottom - 1), RGB(0, 0, 0));
@@ -535,7 +493,4 @@ TEST(PresentWindow, PaintsItselfBlackUnderItsFrames) {
     DeleteObject(bitmap);
     DeleteDC(memory);
     ReleaseDC(nullptr, screen);
-
-    vmaf_present_destroy(presenter);
-    DestroyWindow(parent);
 }
