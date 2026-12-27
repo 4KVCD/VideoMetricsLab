@@ -18,7 +18,7 @@ using Ordered = nlohmann::ordered_json;
 // hex} a string of those bytes; the rest is as it is.
 Ordered decoded(const Ordered& value) {
     if (value.is_object() && value.size() == 1 && value.contains("$float")) {
-        return *test::reference_number(value["$float"]);
+        return test::reference_number(value["$float"]);
     }
     if (value.is_object() && value.size() == 1 && value.contains("$bytes")) {
         const std::string hex = value["$bytes"];

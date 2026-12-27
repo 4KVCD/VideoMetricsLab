@@ -78,6 +78,36 @@ TEST(TaskPool, KeepsAThreadForNowTasksWhileLaterOnesRun) {
     EXPECT_EQ(events.said, (std::vector<std::string>{"now", "later"}));
 }
 
+// The active probe can still succeed after Cancel. Its answer must not reach
+// the window, and the queued video must never be opened.
+TEST(VideoReads, CancellingAnActiveBatchDiscardsALateSuccess) {
+    Events events;
+    std::promise<void> entered, release;
+    {
+        TaskPool pool(1);
+        const auto read = [&, resume = release.get_future().share()](std::size_t index, const CancelToken& cancel) {
+            events.add("probe " + std::to_string(index));
+            if (index == 0) {
+                entered.set_value();
+                resume.wait();
+                EXPECT_TRUE(cancel.cancelled());
+            }
+            return VideoInfo{};
+        };
+        VideoReads::Listener listener;
+        listener.read = [&](auto, const auto&) { events.add("published"); };
+        listener.all_read = [&] { events.add("all"); };
+        listener.done = [&] { events.add("done"); };
+        const auto reads = VideoReads::start(pool, {"a.mkv", "b.mkv"}, read,
+            [&](auto, const auto&) { events.add("sample"); return VideoInfo{}; }, listener);
+        EXPECT_EQ(entered.get_future().wait_for(std::chrono::seconds(30)), std::future_status::ready);
+        reads->cancel();
+        release.set_value();
+        reads->wait();
+    }
+    EXPECT_EQ(events.said, (std::vector<std::string>{"probe 0", "all", "done"}));
+}
+
 // With one worker a completed read cannot settle the batch while others are
 // queued. With several, only the order between stages is guaranteed.
 TEST(VideoReads, OnlyReadableVideosAreSampledAndFailuresKeepTheProbedRate) {

@@ -21,11 +21,11 @@ using nlohmann::json;
 
 void check_display(const MetricDefinition& metric, const json& expected) {
     for (const auto& item : expected["format_value"]) {
-        EXPECT_EQ(metric.format_value(test::reference_number(item["value"])), item.at("text").get<std::string>()) << item["value"];
+        EXPECT_EQ(metric.format_value(test::optional_number(item["value"])), item.at("text").get<std::string>()) << item["value"];
     }
     for (const auto& item : expected["best_and_worst"]) {
         std::vector<std::optional<double>> scores;
-        for (const auto& score : item["scores"]) scores.push_back(test::reference_number(score));
+        for (const auto& score : item["scores"]) scores.push_back(test::optional_number(score));
         auto marks = json::array();
         for (const auto mark : metric.best_and_worst(scores)) {
             if (mark == ScoreMark::none) marks.push_back(nullptr);
@@ -59,7 +59,7 @@ TEST(Metrics, RegisteredMetricsMatchTheReference) {
         const auto aggregation = metric.aggregation == arithmetic ? "arithmetic"
                                : metric.aggregation == square_mean_root_db ? "square_mean_root" : "mean_error_db";
         EXPECT_EQ(aggregation, text("aggregation"));
-        EXPECT_EQ(metric.fixed_y_max, test::reference_number(expected["fixed_y_max"]));
+        EXPECT_EQ(metric.fixed_y_max, test::optional_number(expected["fixed_y_max"]));
         const auto& bands = expected["thresholds"];
         ASSERT_EQ(metric.thresholds.size(), bands.size());
         for (std::size_t i = 0; i < bands.size(); ++i) {

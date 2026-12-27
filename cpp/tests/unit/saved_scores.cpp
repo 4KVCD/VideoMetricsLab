@@ -40,7 +40,7 @@ VmafOptions options_from(const nlohmann::json& fields) {
     options.scale_direction = fields.at("scale_direction") == "distorted_to_source" ? ScaleDirection::distorted_to_source
                                                                                     : ScaleDirection::source_to_distorted;
     options.scale_algorithm = fields.at("scale_algorithm").get<std::string>();
-    options.range_end = static_cast<long long>(*reference_number(fields.at("duration_limit")));
+    options.range_end = static_cast<long long>(reference_number(fields.at("duration_limit")));
     if (const nlohmann::json& target = fields.at("resample_test"); !target.is_null()) {
         options.resample_test = ResampleTarget{target.at("width"), target.at("label")};
     }

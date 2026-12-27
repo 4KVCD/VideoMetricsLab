@@ -403,7 +403,7 @@ TEST(Decisions, RoundingFrameRatesAndPairingMatchThePythonApp) {
     EXPECT_EQ(python_round(2.675, 2), 2.67);
 
     for (const Json& item : decisions().at("fractions")) {
-        const double rate = *test::reference_number(item["value"]);
+        const double rate = test::reference_number(item["value"]);
         const Rational fraction = limit_denominator(rate);
         EXPECT_EQ(fraction.numerator, item["fraction"][0].get<long long>()) << item["value"];
         EXPECT_EQ(fraction.denominator, item["fraction"][1].get<long long>()) << item["value"];
@@ -422,9 +422,9 @@ TEST(Decisions, RoundingFrameRatesAndPairingMatchThePythonApp) {
 
 VideoInfo video_from(const Json& item) {
     VideoInfo info = video(1920, 1080, platform::path_from_text(item["path"].get<std::string>()));
-    info.fps = *test::reference_number(item["fps"]);
-    info.duration = *test::reference_number(item["duration"]);
-    info.nominal_fps = *test::reference_number(item["nominal_fps"]);
+    info.fps = test::reference_number(item["fps"]);
+    info.duration = test::reference_number(item["duration"]);
+    info.nominal_fps = test::reference_number(item["nominal_fps"]);
     info.format_name = item["format_name"].get<std::string>();
     info.codec_name = item["codec_name"].get<std::string>();
     return info;
@@ -543,7 +543,7 @@ VideoInfo with_sar(int width, int height, const std::string& sar = "1:1") {
 TEST(Decisions, PictureShapeDeterminesComparedAndResampledSizes) {
     for (const Json& item : decisions().at("shapes")) {
         const auto info = with_sar(item["width"].get<int>(), item["height"].get<int>(), item["sar"].get<std::string>());
-        EXPECT_EQ(display_aspect_ratio(info), *test::reference_number(item["aspect"])) << item.dump();
+        EXPECT_EQ(display_aspect_ratio(info), test::reference_number(item["aspect"])) << item.dump();
     }
     for (const Json& item : decisions().at("compared")) {
         const ScaleDirection direction = item["direction"].get<std::string>() == "distorted_to_source"

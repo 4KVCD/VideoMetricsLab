@@ -31,8 +31,8 @@ inline VideoInfo preview_video(const nlohmann::json& data, Preview file) {
     info.path = platform::path_from_text(data.at("path").get<std::string>());
     info.width = data.at("width");
     info.height = data.at("height");
-    info.fps = reference_number(data.at("fps")).value();
-    info.start_offset = reference_number(data.at("start_offset")).value();
+    info.fps = reference_number(data.at("fps"));
+    info.start_offset = reference_number(data.at("start_offset"));
     info.color_range = data.at("color_range");
     if (file == Preview::extraction) info.sar = data.at("sar");
     else info.codec_name = data.at("codec_name");
@@ -54,7 +54,7 @@ inline FrameComparison preview_comparison(const nlohmann::json& data, Preview fi
     if (file == Preview::extraction && !data.at("resample_width").is_null()) {
         pair.resample_target = ResampleTarget{data.at("resample_width").get<int>(), "test"};
     }
-    pair.fps = reference_number(data.at("fps")).value();
+    pair.fps = reference_number(data.at("fps"));
     pair.frame_count = data.at("frame_count");
     pair.auto_crop_pending = data.at("auto_crop_pending");
     return pair;

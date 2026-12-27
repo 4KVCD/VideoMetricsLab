@@ -271,28 +271,30 @@ void expect_loaded(const optional<CachedComparison>& loaded, const json& expecte
     for (const json& metric : expected) {
         const string key = metric.at("key");
         SCOPED_TRACE(key);
-        const MetricProvenance wanted = test::provenance_from(metric.at("provenance"));
-        const MetricProvenance* provenance = nullptr;
-        if (metric.at("kind") == "sequence") {
-            const SequenceMetricResult* sequence = results.sequence(key);
-            ASSERT_NE(sequence, nullptr);
-            EXPECT_EQ(sequence->score, test::reference_number(metric.at("score")).value());
-            EXPECT_EQ(sequence->values,
-                      metric.contains("values") ? test::floats_from(metric.at("values")) : vector<float>{});
-            provenance = &sequence->provenance;
-        } else {
-            const FrameMetricResult* frame = results.frame(key);
-            ASSERT_NE(frame, nullptr);
-            EXPECT_EQ(frame->frame, metric.at("frame").get<vector<int>>());
-            EXPECT_EQ(frame->time, test::reference_numbers(metric.at("time")));
-            EXPECT_EQ(frame->values, test::floats_from(metric.at("values")));
-            provenance = &frame->provenance;
-        }
-        EXPECT_EQ(provenance->implementation, wanted.implementation);
-        EXPECT_EQ(provenance->implementation_version, wanted.implementation_version);
-        EXPECT_EQ(provenance->compute_backend, wanted.compute_backend);
-        EXPECT_EQ(provenance->implementation_compatibility_id, wanted.implementation_compatibility_id);
-        EXPECT_EQ(provenance->parameters, wanted.parameters);
+        const auto check_series = [&](const auto* actual) {
+            ASSERT_NE(actual, nullptr);
+            const auto& made = actual->provenance;
+            const auto wanted = test::provenance_from(metric.at("provenance"));
+            EXPECT_EQ(made.implementation, wanted.implementation);
+            EXPECT_EQ(made.implementation_version, wanted.implementation_version);
+            EXPECT_EQ(made.compute_backend, wanted.compute_backend);
+            EXPECT_EQ(made.implementation_compatibility_id, wanted.implementation_compatibility_id);
+            EXPECT_EQ(made.parameters, wanted.parameters);
+            if constexpr (requires { actual->score; }) {
+                EXPECT_EQ(actual->score, test::reference_number(metric.at("score")));
+                if (!metric.contains("values")) {  // Legacy CVVDP with a pooled score only.
+                    EXPECT_TRUE(actual->frame.empty());
+                    EXPECT_TRUE(actual->time.empty());
+                    EXPECT_TRUE(actual->values.empty());
+                    return;
+                }
+            }
+            EXPECT_EQ(actual->frame, metric.at("frame").get<vector<int>>());
+            EXPECT_EQ(actual->time, test::reference_numbers(metric.at("time")));
+            EXPECT_EQ(actual->values, test::floats_from(metric.at("values")));
+        };
+        if (metric.at("kind") == "sequence") check_series(results.sequence(key));
+        else check_series(results.frame(key));
     }
 }
 
@@ -661,30 +663,33 @@ struct Timeline : Cache {
     }
 };
 
+void expect_timeline(const auto& metric, const vector<int>& frames, const vector<float>& values, const string& mark) {
+    EXPECT_EQ(metric.frame, frames);
+    EXPECT_EQ(metric.values, values);
+    EXPECT_EQ(metric.provenance.parameters.at("range_frames"), mark);
+    vector<double> times;
+    for (int frame : frames) times.push_back(frame / 2.0);
+    EXPECT_EQ(metric.time, times);
+}
+
 void expect_frames(const MetricResultSet& scores, const string& key, vector<int> frames, vector<float> values,
                    const string& mark) {
     SCOPED_TRACE(key + " " + mark);
     const auto metric = frame_of(scores, key);
-    EXPECT_EQ(metric.frame, frames);
-    EXPECT_EQ(metric.values, values);
-    ASSERT_EQ(metric.time.size(), frames.size());
-    for (std::size_t i = 0; i < frames.size(); ++i) {
-        EXPECT_EQ(metric.time[i], frames[i] / 2.0);
-        if (key == "psnr") {
-            EXPECT_EQ(metric.exact.at(i), 40.0000001 + frames[i]);
-        }
+    expect_timeline(metric, frames, values, mark);
+    if (key == "psnr") {
+        vector<double> exact;
+        for (int frame : frames) exact.push_back(40.0000001 + frame);
+        EXPECT_EQ(metric.exact, exact);
     }
-    EXPECT_EQ(metric.provenance.parameters.at("range_frames"), mark);
 }
 
 void expect_windows(const MetricResultSet& scores, vector<int> frames, vector<float> values, const string& mark,
                     double pooled) {
     SCOPED_TRACE(mark);
     const auto sequence = sequence_of(scores);
-    EXPECT_EQ(sequence.frame, frames);
-    EXPECT_EQ(sequence.values, values);
+    expect_timeline(sequence, frames, values, mark);
     EXPECT_EQ(sequence.score, pooled);
-    EXPECT_EQ(sequence.provenance.parameters.at("range_frames"), mark);
     EXPECT_FALSE(sequence.provenance.parameters.contains("cvvdp_frames_reached"));
 }
 
@@ -1216,7 +1221,7 @@ TEST(MetricCache, CleanupBySaveDateIncludesMissingAndUnreadableComparisons) {
     const auto missing = scores.save("t.mp4", "gone.mp4");
     const auto fresh = scores.save("t.mp4", "new.mp4");
     const auto broken = scores.root() / "unreadable";
-    fs::copy(old, broken);
+    fs::create_directory(broken);
     fs::remove(scores.folder / "gone.mp4");
     touch(broken / "context.json", "{");
     for (const auto& dir : {old, missing, broken}) change_score_times(dir, -40 * 24h);
@@ -1234,10 +1239,22 @@ TEST(MetricCache, CleanupBySaveDateIncludesMissingAndUnreadableComparisons) {
     ASSERT_EQ(chosen.size(), 4U);
     std::erase_if(chosen, [&](const auto& row) { return row.saved < now - 50 * 24h || row.saved >= now - 30 * 24h; });
     ASSERT_EQ(chosen.size(), 3U);
-    EXPECT_EQ(std::count_if(chosen.begin(), chosen.end(), [](const auto& row) { return !row.reference_found; }), 2);
-    EXPECT_EQ(delete_saved_comparisons(scores.cache, chosen), vector<bool>(3, true));
+    for (const auto& row : chosen) EXPECT_EQ(row.reference_found, row.folder == old) << row.folder;
+
+    // Mix in an outside folder with a real context so only its location protects it.
+    SavedComparison outside;
+    outside.folder = scores.folder / "elsewhere";
+    fs::create_directory(outside.folder);
+    fs::copy_file(fresh / "context.json", outside.folder / "context.json");
+    chosen.insert(chosen.begin() + 1, outside);
+    EXPECT_EQ(delete_saved_comparisons(scores.cache, chosen), (vector<bool>{true, false, true, true}));
     for (const auto& dir : {old, missing, broken}) EXPECT_FALSE(fs::exists(dir));
+    EXPECT_TRUE(fs::exists(outside.folder / "context.json"));
     EXPECT_TRUE(fs::exists(fresh / "context.json"));
+    const auto index = scores.index();
+    ASSERT_EQ(index.size(), 1U);
+    EXPECT_EQ(index.front().name, platform::path_text(fresh.filename()));
+    EXPECT_EQ(scores.single().folder, fresh);
 }
 
 TEST(MetricCache, ListsFrameAndSequenceScoresAndSkipsUnreadableChoice) {
@@ -1737,22 +1754,6 @@ TEST(MetricCache, AJunctionAwayForOneListingKeepsTheIndex) {
     EXPECT_EQ(read, 0) << "folders read again: the index was emptied";
 }
 #endif
-
-TEST(MetricCache, BulkDeleteRefusesOutsidePathsAndKeepsTheUnselectedRow) {
-    const Cache scores;
-    scores.seed();
-    scores.save("c.mp4");
-    const auto rows = scores.list();
-    ASSERT_EQ(rows.size(), 3U);
-    SavedComparison outside;
-    outside.folder = scores.folder / "elsewhere";
-    const auto deleted = delete_saved_comparisons(scores.cache, {rows[0], outside, rows[2]});
-    EXPECT_EQ(deleted, (vector<bool>{true, false, true}));
-    const auto index = scores.index();
-    ASSERT_EQ(index.size(), 1U);
-    EXPECT_EQ(index.front().name, platform::path_text(rows[1].folder.filename()));
-    EXPECT_EQ(scores.single().folder, rows[1].folder);
-}
 
 // A sampled digest is independent of the path. Fingerprint times snap to frames.
 TEST(MetricCache, FilesAreKnownByTheirContent) {
@@ -2985,22 +2986,32 @@ TEST(MetricCache, ColourFixesInvalidateOnlyAffectedPairsAndImplementations) {
     const ColourTags limited{"yuv420p", "bt709", "", "bt709", "tv", 720};
     const vector<ColourTags> guessed_apart{hd, sd}, one_tagged{tagged_hd, sd}, tagged{tagged_hd, tagged_sd};
     const vector<ColourTags> guessed_alike{{"yuv420p", "", "", "", "", 1080}, hd};
-    const vector<ColourTags> centered{{"yuv420p", "bt709", "center", "bt709", "", 1080}, unknown_siting};
-    const vector<ColourTags> left{{"yuv420p", "bt709", "left", "bt709", "", 1080}, unknown_siting};
     const vector<ColourTags> full_gray{limited, {"gray", "bt709", "", "bt709", "pc", 720}};
-    const vector<ColourTags> limited_gray{limited, {"gray", "bt709", "", "bt709", "tv", 720}};
-    MetricProvenance gpu{"Vship/ssimulacra2", "Vship 5.1.2", "gpu", "ssimulacra2-vship-gpu-v1",
-                         {{"coverage_step", "1"}, {"color_tags", "\"ffvship-5.1.1\""}}};
-    for (const auto& pair : {tagged, guessed_alike, left, limited_gray}) {
-        EXPECT_TRUE(answers(spec, gpu, pair, false)) << pair[1].pix_fmt;
-    }
-    for (const auto& pair : {guessed_apart, one_tagged, centered, full_gray}) {
-        EXPECT_FALSE(answers(spec, gpu, pair, false)) << pair[1].pix_fmt;
-    }
-    gpu.parameters["color_tags"] = json(score_identity::vship_colour_tags_unlent).dump();
-    EXPECT_FALSE(answers(spec, gpu, full_gray, false));
-    gpu.parameters["color_tags"] = json(score_identity::vship_colour_tags).dump();
-    for (const auto& pair : {guessed_apart, centered, full_gray}) EXPECT_TRUE(answers(spec, gpu, pair, false));
+    const MetricProvenance gpu{"Vship/ssimulacra2", "Vship 5.1.2", "gpu", "ssimulacra2-vship-gpu-v1",
+                               {{"coverage_step", "1"}, {"color_tags", json(score_identity::vship_colour_tags).dump()}}};
+    // Each row names the first compatible colour mapping. The original tag had no /1 suffix.
+    const auto reusable_since = [&](const char* name, const vector<ColourTags>& pair, int first) {
+        SCOPED_TRACE(name);
+        auto saved = gpu;
+        for (int version : {1, 2, 3, 4}) {
+            const string tag = version == 1 ? "ffvship-5.1.1" : "ffvship-5.1.1/" + std::to_string(version);
+            saved.parameters["color_tags"] = json(tag).dump();
+            EXPECT_EQ(answers(spec, saved, pair, false), version >= first) << tag;
+        }
+    };
+    reusable_since("both matrices tagged", tagged, 1);
+    reusable_since("same matrix guessed", guessed_alike, 1);
+    reusable_since("different matrices guessed", guessed_apart, 3);
+    reusable_since("one matrix tagged", one_tagged, 3);
+    reusable_since("left chroma", {{"yuv420p", "bt709", "left", "bt709", "", 1080}, unknown_siting}, 1);
+    reusable_since("centred chroma", {{"yuv420p", "bt709", "center", "bt709", "", 1080}, unknown_siting}, 2);
+    reusable_since("limited grey", {limited, {"gray", "bt709", "", "bt709", "tv", 720}}, 1);
+    reusable_since("full-range grey", full_gray, 4);
+    const ColourTags untagged_transfer{"yuv420p10le", "", "", "bt2020nc", "tv", 2160};
+    auto hlg_only = untagged_transfer;
+    hlg_only.color_transfer = "arib-std-b67";
+    reusable_since("only one transfer tagged", {hlg_only, untagged_transfer}, 4);
+
     for (const string key : {"ssimulacra2", "cvvdp"}) {
         SCOPED_TRACE(key);
         MetricProvenance made = gpu;
@@ -3132,7 +3143,7 @@ TEST(MetricCache, LegacyScoresAnswerRunAndWindowRequests) {
             ASSERT_EQ(others->scores.size(), expected.at("scores").size());
             for (std::size_t i = 0; i < others->scores.size(); ++i) {
                 EXPECT_EQ(json(others->scores[i].first.parameters()), expected.at("scores")[i].at("parameters"));
-                EXPECT_EQ(others->scores[i].second, test::reference_number(expected.at("scores")[i].at("score")).value());
+                EXPECT_EQ(others->scores[i].second, test::reference_number(expected.at("scores")[i].at("score")));
             }
         }
     };

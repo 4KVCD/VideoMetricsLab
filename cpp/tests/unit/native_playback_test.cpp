@@ -53,7 +53,7 @@ TEST(NativePlayback, DecidesAndShadesAsThePythonAppDoes) {
         const Json& wanted = item.at("parameters");
         ASSERT_EQ(wanted.size(), made.size());
         for (std::size_t index = 0; index < made.size(); ++index) {
-            const double expected = test::reference_number(wanted[index]).value();
+            const double expected = test::reference_number(wanted[index]);
             EXPECT_NEAR(made[index], expected, 1e-6 * std::max(1.0, std::abs(expected)))
                 << item.at("kind") << " " << item.at("primaries") << " hdr " << item.at("hdr") << " [" << index << "]";
         }
@@ -68,7 +68,7 @@ TEST(NativePlayback, DecidesAndShadesAsThePythonAppDoes) {
         const Json& wanted = item.at("rows");
         ASSERT_EQ(wanted.size(), made.size());
         for (std::size_t index = 0; index < made.size(); ++index) {
-            EXPECT_EQ(static_cast<double>(made[index]), test::reference_number(wanted[index]).value())
+            EXPECT_EQ(static_cast<double>(made[index]), test::reference_number(wanted[index]))
                 << item.dump() << " [" << index << "]";
         }
     }

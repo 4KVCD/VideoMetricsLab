@@ -9,6 +9,7 @@
 #include <QPointer>
 #include <QMouseEvent>
 #include <QPushButton>
+#include <QScopeGuard>
 #include <QSignalSpy>
 #include <QTableView>
 #include <QTableWidget>
@@ -23,8 +24,10 @@
 #include <memory>
 #include <set>
 #include <string>
+#include <type_traits>
 #include <utility>
 
+#include "export_panel.h"
 #include "i18n.h"
 #include "main_window.h"
 #include "table_widgets.h"
@@ -220,39 +223,6 @@ TEST(MetricList, EachMetricsWordsFitThePanel) {
     }
 }
 
-// The button that opened the panel closes it: a press on it while the panel
-// is open closes the panel and is not replayed to the button, whose click
-// would open it again at once (#237). A press elsewhere outside it closes
-// it and is still replayed, to reach what it lands on. (Qt's offscreen
-// platform, the tests', replays nothing, so what is asked of Qt is checked:
-// Qt::WA_NoMouseReplay.)
-TEST(MetricList, ASecondClickOnTheButtonClosesThePanel) {
-    QWidget window;
-    window.resize(500, 300);
-    auto* button = new QPushButton("Add/remove metrics", &window);
-    button->setGeometry(300, 10, 160, 30);
-    auto* other = new QPushButton("Other", &window);
-    other->setGeometry(20, 10, 100, 30);
-    window.show();
-    QApplication::processEvents();
-    // The panel's answer to a press on `target`: whether it closed, and
-    // whether the press may be replayed.
-    const auto press_on = [&](QWidget* target) {
-        QPointer<MetricsPanel> panel = new MetricsPanel(&window);
-        panel->set_anchor(button);
-        panel->show_at(button->mapToGlobal(button->rect().bottomLeft()));
-        QApplication::processEvents();
-        QTest::mousePress(panel, Qt::LeftButton, {}, panel->mapFromGlobal(target->mapToGlobal(target->rect().center())));
-        const bool closed = !panel->isVisible();
-        const bool replayed = !panel->testAttribute(Qt::WA_NoMouseReplay);
-        QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
-        EXPECT_TRUE(panel.isNull());  // deleted as it closed
-        return std::pair(closed, replayed);
-    };
-    EXPECT_EQ(press_on(button), std::pair(true, false));
-    EXPECT_EQ(press_on(other), std::pair(true, true));
-}
-
 // Settings: Specialized open, any number ticked, no switch for the planes.
 TEST(MetricList, SettingsListsAllSeventeenOpen) {
     MetricList list(MetricList::Place::settings);
@@ -296,107 +266,103 @@ TEST(MetricList, PlanesTipsAreTheirMetrics) {
 class MetricsPanelInWindow : public WindowTest {
 protected:
     static MetricList* open_panel() {
-        QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);  // panels closed before: gone
         if (QPushButton* button = button_saying(window_, "Add/remove metrics")) {
             button->click();
         }
-        auto* panel = window_->findChild<MetricsPanel*>();
+        auto* panel = qobject_cast<MetricsPanel*>(visible_panel());
         return panel == nullptr ? nullptr : panel->list();
+    }
+
+    void TearDown() override {
+        // The window survives the test, even on a fatal assertion.
+        for (auto* panel : window_->findChildren<PopupPanel*>()) {
+            if (panel->isVisible()) panel->close();
+        }
+        QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    }
+
+    static PopupPanel* visible_panel() {
+        PopupPanel* shown = nullptr;
+        for (auto* panel : window_->findChildren<PopupPanel*>()) {
+            if (!panel->isVisible()) continue;
+            EXPECT_EQ(shown, nullptr) << "more than one popup";
+            shown = panel;
+        }
+        return shown;
+    }
+
+    // Offscreen Qt does not replay presses. Send the closing press again
+    // with its original timestamp, then a fresh one, as on Windows (#237).
+    template <typename Panel>
+    static void check_popup(QPushButton* button) {
+        ASSERT_NE(button, nullptr);
+        const QPoint anchor = button->mapToGlobal(button->rect().center());
+        const auto mouse = [](QWidget* target, QEvent::Type type, QPoint global, quint64 time) {
+            QMouseEvent event(type, target->mapFromGlobal(global), global, Qt::LeftButton,
+                              type == QEvent::MouseButtonPress ? Qt::LeftButton : Qt::NoButton, Qt::NoModifier);
+            event.setTimestamp(time);
+            QApplication::sendEvent(target, &event);
+        };
+        QPointer<Panel> previous;
+        enum class Open { space, invoke, press };
+        for (auto action : {Open::space, Open::invoke, Open::press}) {
+            SCOPED_TRACE(action == Open::space ? "Space then Esc"
+                                               : action == Open::invoke ? "click and replay" : "fresh press");
+            ASSERT_EQ(visible_panel(), nullptr);
+            if (action == Open::space) {
+                QTest::keyClick(button, Qt::Key_Space);
+            } else if (action == Open::invoke) {
+                button->click();
+            } else {
+                mouse(button, QEvent::MouseButtonPress, anchor, 101);
+                EXPECT_NE(visible_panel(), nullptr) << "must open before release";
+                EXPECT_TRUE(button->isDown());
+                mouse(button, QEvent::MouseButtonRelease, anchor, 101);
+            }
+            QPointer<Panel> panel = qobject_cast<Panel*>(visible_panel());
+            ASSERT_NE(panel.data(), nullptr);
+            if (previous) {
+                EXPECT_EQ(panel.data(), previous.data());
+            }
+            EXPECT_TRUE(button->isDown());
+
+            if (action == Open::space) {
+                QTest::keyClick(panel.data(), Qt::Key_Escape);
+                QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+            } else {
+                const bool on_button = action == Open::invoke;
+                const int left = std::min(button->mapToGlobal(QPoint()).x(), panel->mapToGlobal(QPoint()).x());
+                const QPoint at = on_button ? anchor : QPoint(left - 1, anchor.y());
+                const quint64 time = on_button ? 100 : 102;
+                const auto release = qScopeGuard([&] { mouse(button, QEvent::MouseButtonRelease, at, time); });
+                mouse(panel.data(), QEvent::MouseButtonPress, at, time);
+                ASSERT_NE(panel.data(), nullptr);
+                EXPECT_EQ(panel->testAttribute(Qt::WA_NoMouseReplay), on_button);
+                QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+                EXPECT_EQ(visible_panel(), nullptr);
+                EXPECT_FALSE(button->isDown());
+                if (on_button) {
+                    ASSERT_TRUE(panel || (std::is_same_v<Panel, MetricsPanel>));
+                    mouse(button, QEvent::MouseButtonPress, at, time);
+                    EXPECT_EQ(visible_panel(), nullptr) << "replayed press reopened the popup";
+                    EXPECT_FALSE(button->isDown());
+                }
+            }
+            EXPECT_FALSE(button->isDown());
+            EXPECT_EQ(visible_panel(), nullptr);
+            // The window reuses Export, but creates a new Metrics panel each time.
+            ASSERT_EQ(panel.isNull(), (std::is_same_v<Panel, MetricsPanel>));
+            previous = panel;
+        }
     }
 };
 
-// Add/remove metrics and Export open their panels on the press, as a
-// button's menu opens, not a whole press later on the release. A click() (UI
-// Automation's Invoke) or Space opens one panel. However it was opened, the
-// button is down while its panel is open and up once it closes, as a Qt
-// button's menu holds its button: drawn up at once, it flashed pressed for as
-// long as the panel took to build (15-28 ms for Add/remove metrics).
 TEST_F(MetricsPanelInWindow, APressOpensThePanelAtOnce) {
-    QPushButton* metrics = button_saying(window_, "Add/remove metrics");
-    auto* exports = window_->findChild<QPushButton*>("tabExportButton");
-    ASSERT_NE(metrics, nullptr);
-    ASSERT_NE(exports, nullptr);
-    const auto open_panels = [] {
-        int open = 0;
-        for (const PopupPanel* panel : window_->findChildren<PopupPanel*>()) {
-            open += panel->isVisible() ? 1 : 0;
-        }
-        return open;
-    };
-    const auto close_panels = [] {
-        for (PopupPanel* panel : window_->findChildren<PopupPanel*>()) {
-            panel->close();
-        }
-        QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
-    };
-    for (QPushButton* button : {metrics, exports}) {
-        const std::string name = button->text().toStdString();
-        QTest::mousePress(button, Qt::LeftButton, {}, button->rect().center());  // no release
-        EXPECT_EQ(open_panels(), 1) << name;
-        EXPECT_TRUE(button->isDown()) << name << ", pressed";
-        close_panels();
-        EXPECT_FALSE(button->isDown()) << name << ", closed";
-        button->click();
-        EXPECT_EQ(open_panels(), 1) << name;
-        EXPECT_TRUE(button->isDown()) << name << ", click()";
-        close_panels();
-        EXPECT_FALSE(button->isDown()) << name << ", closed";
-        QTest::keyClick(button, Qt::Key_Space);  // the keyboard's press and release
-        EXPECT_EQ(open_panels(), 1) << name;
-        EXPECT_TRUE(button->isDown()) << name << ", Space";
-        close_panels();
-        EXPECT_FALSE(button->isDown()) << name << ", closed";
-    }
+    check_popup<MetricsPanel>(button_saying(window_, "Add/remove metrics"));
 }
 
-// The press on a panel's button that closes the panel, replayed to the
-// button with its own time, opens nothing: once any popup had been closed
-// with Esc, Qt replayed it whatever Qt::WA_NoMouseReplay said, and the second
-// click reopened the panel. A new press, of its own time, still opens it.
-TEST_F(MetricsPanelInWindow, TheClosingPressReplayedToTheButtonOpensNothing) {
-    QPushButton* metrics = button_saying(window_, "Add/remove metrics");
-    auto* exports = window_->findChild<QPushButton*>("tabExportButton");
-    ASSERT_NE(metrics, nullptr);
-    ASSERT_NE(exports, nullptr);
-    const auto open_panel = [] {
-        for (PopupPanel* panel : window_->findChildren<PopupPanel*>()) {
-            if (panel->isVisible()) {
-                return panel;
-            }
-        }
-        return static_cast<PopupPanel*>(nullptr);
-    };
-    const auto press = [](QWidget* target, const QPoint& global, quint64 time) {
-        QMouseEvent event(QEvent::MouseButtonPress, target->mapFromGlobal(global), global, Qt::LeftButton,
-                          Qt::LeftButton, Qt::NoModifier);
-        event.setTimestamp(time);
-        QApplication::sendEvent(target, &event);
-    };
-    const auto release = [](QWidget* target) {
-        QTest::mouseRelease(target, Qt::LeftButton, {}, target->rect().center());
-    };
-    quint64 time = 1'000'000;
-    for (QPushButton* button : {metrics, exports}) {
-        const std::string name = button->text().toStdString();
-        const QPoint on_button = button->mapToGlobal(button->rect().center());
-        press(button, on_button, ++time);  // opens
-        PopupPanel* panel = open_panel();
-        ASSERT_NE(panel, nullptr) << name;
-        press(panel, on_button, ++time);  // closes
-        QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
-        EXPECT_EQ(open_panel(), nullptr) << name;
-        press(button, on_button, time);  // that press, replayed
-        EXPECT_EQ(open_panel(), nullptr) << name << ": reopened by the replayed press";
-        EXPECT_FALSE(button->isDown()) << name;
-        release(button);
-        press(button, on_button, ++time);  // a new press
-        EXPECT_NE(open_panel(), nullptr) << name << ": a new press opened nothing";
-        if (PopupPanel* again = open_panel()) {
-            again->close();
-        }
-        QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
-        release(button);
-    }
+TEST_F(MetricsPanelInWindow, ExportButtonOpensAndClosesItsPanel) {
+    check_popup<ExportPanel>(window_->findChild<QPushButton*>("tabExportButton"));
 }
 
 TEST_F(MetricsPanelInWindow, ShowingAMetricLeavesWhatRowsCalculate) {

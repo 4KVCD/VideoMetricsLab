@@ -20,10 +20,15 @@
 #include <unistd.h>
 #endif
 
+#include "ffmpeg_run_parts.h"
+#include "test_data.h"
+#include "test_scopes.h"
 #include "vml/gpu_decoders.h"
 #include "vml/gpu_frames.h"
 #include "vml/gpu_plan.h"
 #include "vml/model_select.h"
+#include "vml/pair_job.h"
+#include "vml/platform/paths.h"
 #include "vml/platform/system.h"
 #include "vml/vmaf_v1_gpu.h"
 
@@ -100,13 +105,10 @@ std::string read_error(StreamReader& reader) {
     return "";
 }
 
-// The frames come out in order, each whole; then the end. A pipe FFmpeg
-// never opens (an output that got no frame) ends when FFmpeg has.
-TEST(GpuVmaf, ReadsFfmpegsFramesFromAPipe) {
-    StreamReader reader("test", 12);
+void expect_pipe_frames(StreamReader& reader, const std::string& bytes, int count) {
     reader.start();
-    const std::future<void> writer = write_to(reader, stream_of(5));
-    for (int n = 0; n < 5; ++n) {
+    const auto writer = write_to(reader, bytes);
+    for (int n = 0; n < count; ++n) {
         std::vector<std::uint8_t>* frame = reader.pull();
         ASSERT_NE(frame, nullptr) << "frame " << n;
         ASSERT_EQ(frame->size(), 12u);
@@ -117,6 +119,13 @@ TEST(GpuVmaf, ReadsFfmpegsFramesFromAPipe) {
     writer.wait();
     reader.ffmpeg_ended();
     EXPECT_EQ(reader.pull(), nullptr);
+}
+
+// The frames come out in order, each whole; then the end. A pipe FFmpeg
+// never opens (an output that got no frame) ends when FFmpeg has.
+TEST(GpuVmaf, ReadsFfmpegsFramesFromAPipe) {
+    StreamReader reader("test", 12);
+    ASSERT_NO_FATAL_FAILURE(expect_pipe_frames(reader, stream_of(5), 5));
     EXPECT_EQ(reader.pull(), nullptr);  // and stays at the end
     reader.drop_rest();
     EXPECT_NO_THROW(reader.join());
@@ -157,18 +166,7 @@ TEST(GpuVmaf, ReadsRawFramesFromAPipe) {
         frames += std::string(11, '\x7f');
     }
     StreamReader reader("raw", 12, StreamReader::Framing::raw, 2);
-    reader.start();
-    const std::future<void> writer = write_to(reader, frames);
-    for (int n = 0; n < 4; ++n) {
-        std::vector<std::uint8_t>* frame = reader.pull();
-        ASSERT_NE(frame, nullptr) << "frame " << n;
-        EXPECT_EQ((*frame)[0], n);
-        EXPECT_EQ((*frame)[11], 0x7f);
-        reader.release(frame);
-    }
-    writer.wait();
-    reader.ffmpeg_ended();
-    EXPECT_EQ(reader.pull(), nullptr);
+    ASSERT_NO_FATAL_FAILURE(expect_pipe_frames(reader, frames, 4));
     EXPECT_NO_THROW(reader.join());
 
     StreamReader cut("cut", 12, StreamReader::Framing::raw, 2);
@@ -250,6 +248,27 @@ TEST(GpuVmaf, OnlyAFailureAMinuteOldIsAskedAgain) {
     EXPECT_TRUE(stale_failure(true, seconds(60)));
     EXPECT_TRUE(stale_failure(true, seconds(61)));
     EXPECT_FALSE(stale_failure(false, seconds(61)));
+}
+
+TEST(GpuVmaf, AmbiguousRateDefersXpsnrButKeepsAppOnlyMetrics) {
+    const test::Folder folder;
+    const test::ScopedVariable resources("VML_RESOURCES", platform::path_text(folder.path()));
+    const test::ScopedVariable in_app("VML_CPU_METRICS", "");
+    auto video = test::video(1920, 1080);
+    video.pix_fmt = "yuv420p";
+    video.average_fps = 24;
+    video.nominal_fps = 30;  // Ambiguous, so the planner never probes the library for XPSNR.
+    auto options = options_for_metrics({}, {"psnr", "xpsnr"});
+    const auto plan = [&] { return run_parts::cpu_metrics_plan(options, {1920, 1080}, video, video, {}, {}, {}, {}); };
+    folder.write("tools/libvmaf/" + platform::shared_library_name("libvmaf"));  // Presence only.
+    EXPECT_FALSE(plan());  // FFmpeg can score both in one pass.
+    options.switches.set("cambi", true);
+    const auto with_cambi = plan();
+    ASSERT_TRUE(with_cambi);
+    EXPECT_EQ(plan_keys(*with_cambi), (std::vector<std::string>{"psnr", "cambi"}));
+    EXPECT_EQ(with_cambi->cpu.frame_rate, 0);
+    const test::ScopedVariable forced("VML_CPU_METRICS", "ffmpeg");
+    EXPECT_FALSE(plan());
 }
 
 // A GPU plan's route is written in the words it always was: the plan's JSON to its child process, the log, and a

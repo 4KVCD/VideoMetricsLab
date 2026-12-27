@@ -1,6 +1,7 @@
 #include "reference.h"
 
 #include <algorithm>
+#include <cerrno>
 #include <cmath>
 #include <cstdlib>
 #include <fstream>
@@ -56,16 +57,16 @@ VideoInfo video_from(const nlohmann::json& data) {
     info.path = platform::path_from_text(data.at("path").get<std::string>());
     info.width = data.at("width");
     info.height = data.at("height");
-    info.fps = *test::reference_number(data.at("fps"));
-    info.duration = *test::reference_number(data.at("duration"));
+    info.fps = test::reference_number(data.at("fps"));
+    info.duration = test::reference_number(data.at("duration"));
     info.nb_frames = data.at("nb_frames");
     info.codec_name = data.at("codec_name");
     info.sar = data.at("sar");
     info.pix_fmt = data.at("pix_fmt");
     info.bit_rate = data.at("bit_rate");
     info.bit_rate_whole_file = data.at("bit_rate_whole_file");
-    info.nominal_fps = *test::reference_number(data.at("nominal_fps"));
-    info.average_fps = *test::reference_number(data.at("average_fps"));
+    info.nominal_fps = test::reference_number(data.at("nominal_fps"));
+    info.average_fps = test::reference_number(data.at("average_fps"));
     info.color_range = data.at("color_range");
     info.color_space = data.at("color_space");
     info.color_transfer = data.at("color_transfer");
@@ -96,21 +97,36 @@ nlohmann::json load_reference(std::string_view file_name) {
     return reference;
 }
 
-std::optional<double> reference_number(const nlohmann::json& text) {
-    if (text.is_null()) {
-        return std::nullopt;
+double reference_number(const Json& text) {
+    const auto& token = text.get_ref<const std::string&>();
+    char* end = nullptr;
+    errno = 0;
+    const double value = std::strtod(token.c_str(), &end);
+    // A valid subnormal may also set ERANGE. Reject a nonzero literal rounded all the way to zero.
+    if (token.empty() || end != token.c_str() + token.size() || (errno == ERANGE && value == 0) ||
+        (!std::isfinite(value) && token != "inf" && token != "-inf" && token != "nan")) {
+        throw std::invalid_argument("Invalid reference number: " + text.dump());
     }
-    // strtod reads float.hex()'s "0x1.7ap+6" as well as "inf" and "nan".
-    return std::strtod(text.get<std::string>().c_str(), nullptr);
+    return value;
 }
 
-std::vector<double> reference_numbers(const nlohmann::json& list) {
-    std::vector<double> numbers;
-    for (const nlohmann::json& text : list) {
-        numbers.push_back(*reference_number(text));
-    }
-    return numbers;
+std::optional<double> optional_number(const Json& text) {
+    if (text.is_null()) return std::nullopt;
+    return reference_number(text);
 }
+
+template<class T>
+static std::vector<T> numbers_from(const Json& list) {
+    const auto& items = list.get_ref<const Json::array_t&>();
+    std::vector<T> values;
+    values.reserve(items.size());
+    for (const auto& item : items) values.push_back(static_cast<T>(reference_number(item)));
+    return values;
+}
+
+std::vector<double> reference_numbers(const Json& list) { return numbers_from<double>(list); }
+
+std::vector<float> floats_from(const Json& list) { return numbers_from<float>(list); }
 
 bool same_number(double expected, double actual) {
     if (std::isnan(expected) || std::isnan(actual)) {
@@ -138,14 +154,6 @@ MetricProvenance provenance_from(const nlohmann::json& data) {
     return provenance;
 }
 
-std::vector<float> floats_from(const nlohmann::json& list) {
-    std::vector<float> values;
-    for (const double value : test::reference_numbers(list)) {
-        values.push_back(static_cast<float>(value));
-    }
-    return values;
-}
-
 std::optional<CropBox> crop_from(const nlohmann::json& data) {
     if (data.is_null()) {
         return std::nullopt;
@@ -157,7 +165,7 @@ ComparisonResult result_from(const nlohmann::json& data) {
     ComparisonResult result;
     result.source = platform::path_from_text(data.at("source").get<std::string>());
     result.distorted = platform::path_from_text(data.at("distorted").get<std::string>());
-    result.fps = *test::reference_number(data.at("fps"));
+    result.fps = test::reference_number(data.at("fps"));
     result.model = data.at("model");
     result.source_crop = crop_from(data.at("source_crop"));
     result.distorted_crop = crop_from(data.at("distorted_crop"));
@@ -176,7 +184,7 @@ ComparisonResult result_from(const nlohmann::json& data) {
     for (const nlohmann::json& metric : data.at("metrics")) {
         const std::string key = metric.at("key");
         if (metric.at("kind") == "sequence") {
-            SequenceMetricResult sequence{key, *test::reference_number(metric.at("score")),
+            SequenceMetricResult sequence{key, test::reference_number(metric.at("score")),
                                           provenance_from(metric.at("provenance")), {}, {}, {}};
             if (metric.contains("values")) {
                 sequence.frame = metric.at("frame").get<std::vector<int>>();

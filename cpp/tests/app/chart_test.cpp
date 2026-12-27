@@ -82,10 +82,10 @@ TEST_F(ChartTest, DrawsItsAxesAsItsReference) {
     const nlohmann::json reference = test::load_reference("chart.json");
     ASSERT_FALSE(reference.at("steps").empty());
     for (const nlohmann::json& step : reference.at("steps")) {
-        const double span = *test::reference_number(step.at("span"));
+        const double span = test::reference_number(step.at("span"));
         SCOPED_TRACE(span);
-        EXPECT_TRUE(test::same_number(*test::reference_number(step.at("time")), nice_time_step(span)));
-        EXPECT_TRUE(test::same_number(*test::reference_number(step.at("value")), nice_value_step(span)));
+        EXPECT_TRUE(test::same_number(test::reference_number(step.at("time")), nice_time_step(span)));
+        EXPECT_TRUE(test::same_number(test::reference_number(step.at("value")), nice_value_step(span)));
     }
     ASSERT_FALSE(reference.at("charts").empty());
     for (const nlohmann::json& item : reference.at("charts")) {
@@ -99,7 +99,7 @@ TEST_F(ChartTest, DrawsItsAxesAsItsReference) {
         const QRect rect = chart.plot_rect();
         EXPECT_EQ((std::vector<int>{rect.left(), rect.top(), rect.width(), rect.height()}),
                   item.at("plot_rect").get<std::vector<int>>());
-        const auto number = [](const nlohmann::json& text) { return *test::reference_number(text); };
+        const auto number = test::reference_number;
         EXPECT_EQ(chart.y_range(), std::pair(number(item.at("y_range")[0]), number(item.at("y_range")[1])));
         EXPECT_EQ(chart.x_range(), std::pair(number(item.at("x_range")[0]), number(item.at("x_range")[1])));
         QStringList labels;

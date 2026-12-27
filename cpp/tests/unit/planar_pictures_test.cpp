@@ -146,12 +146,8 @@ TEST(PlanarPictures, AP210PictureIsHandedBackAsThePlanarOne) {
         for (const int steps : {0, 1, 2}) {
             for (const int shift : {0, 6}) {
                 for (const int form : {0, 1, 2}) {
-                    Params p{};
-                    p.bit_depth = 10;
-                    p.width = p.crop_w = width;
-                    p.height = p.crop_h = height;
+                    Params p = whole(10, steps);
                     p.shift = shift;
-                    p.scaler = SCALER_BICUBIC;
                     p.rounding = ROUNDING_ARM64;
                     p.luma_only = form == 0;
                     if (cropped) {
@@ -159,14 +155,6 @@ TEST(PlanarPictures, AP210PictureIsHandedBackAsThePlanarOne) {
                         p.crop_y = 10;
                         p.crop_w = 82;
                         p.crop_h = 44;
-                    }
-                    if (steps > 0) {
-                        p.out_w = 70;
-                        p.out_h = 38;
-                    }
-                    if (steps == 2) {
-                        p.via_w = 48;
-                        p.via_h = 26;
                     }
                     const int out_chroma = form == 2 ? CHROMA_422 : CHROMA_420;
                     const std::vector<std::uint8_t> planar = handed_back(p, picture.planar_crop(p), out_chroma);

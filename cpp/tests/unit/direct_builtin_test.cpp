@@ -61,7 +61,7 @@ TEST(PerceptualCpu, ReferenceGraphsAndButteraugliNorms) {
         auto info = video("video.mkv");
         info.width = row.at("width");
         info.height = row.at("height");
-        info.fps = test::reference_number(row.at("fps")).value();
+        info.fps = test::reference_number(row.at("fps"));
         row.at("pix_fmt").get_to(info.pix_fmt);
         row.at("color_range").get_to(info.color_range);
         row.at("color_space").get_to(info.color_space);
@@ -101,7 +101,7 @@ TEST(PerceptualCpu, ReferenceGraphsAndButteraugliNorms) {
         for (auto y = height; y > 0; --y)
             ASSERT_TRUE(stream.read(reinterpret_cast<char*>(values.data() + (y - 1) * width),
                                     static_cast<std::streamsize>(width * sizeof(float))));
-        EXPECT_TRUE(test::same_number(test::reference_number(row.at("norm")).value(),
+        EXPECT_TRUE(test::same_number(test::reference_number(row.at("norm")),
                                       butteraugli_norm3_top_row_first(values, width)));
         ++checked;
     }

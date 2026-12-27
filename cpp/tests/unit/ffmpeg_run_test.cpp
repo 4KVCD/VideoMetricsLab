@@ -296,7 +296,7 @@ TEST(FfmpegRun, BuildsTheReferenceGpuAndResampleCommands) {
 
 TEST(FfmpegRun, ReadsLibvmafsLogAsThePythonAppDoes) {
     const test::Folder files;
-    const double fps = test::reference_number(runs().at("log_fps")).value();
+    const double fps = test::reference_number(runs().at("log_fps"));
     ASSERT_FALSE(runs().at("logs").empty());
     for (const auto& item : runs().at("logs")) {
         SCOPED_TRACE(item.at("name").get<std::string>());
@@ -492,9 +492,26 @@ TEST(WatchedFfmpeg, IsEndedByTheRunsCancelOnlyWhereAttachedToIt) {
     EXPECT_EQ(apart.process().wait(), 0);
 }
 
-TEST(FfmpegRun, TheDecodePlanNamesTheGpusMaker) {
-    EXPECT_EQ(decoding_status("Running FFmpeg", {"d3d11va", {}}).text,
+TEST(FfmpegRun, AChildsProResFailureLeavesTheOtherDecoderActive) {
+    const test::DecodingTrusted trusted;
+    const HardwareDecoding requested{"d3d11va", "vulkan"};
+    const auto next = [&] { return decoding_from(decoding_json(requested)); };
+    EXPECT_EQ(next(), requested);
+    bool used = false;
+    std::pair<long long, long long> progress{};
+    const auto count = [&](long long done, long long total) { progress = {done, total}; };
+    take_child_report({{"progress", {7, 31}}}, count, {}, used);
+    take_child_report({{"status", status_json({"unsupported profile", StatusKind::vulkan_prores_off})}},
+                      count, {}, used);
+    EXPECT_EQ(progress, std::pair(7LL, 31LL));
+    EXPECT_EQ(next(), (HardwareDecoding{"d3d11va", {}}));
+    EXPECT_FALSE(gpu_decoding_distrusted());
+    EXPECT_FALSE(used);
+    EXPECT_EQ(decoding_status("Running FFmpeg", next()).text,
               "Running FFmpeg (GPU decode: source AMD GPU, test CPU)...");
+}
+
+TEST(FfmpegRun, TheDecodePlanNamesTheGpusMaker) {
     EXPECT_EQ((HardwareDecoding{"videotoolbox", "cuda"}.describe()), "source Apple GPU, test NVIDIA GPU");
     EXPECT_EQ((HardwareDecoding{{}, "some_hwaccel"}.describe()), "source CPU, test some_hwaccel");
     EXPECT_EQ(HardwareDecoding{}.describe(), "off");
@@ -542,10 +559,13 @@ TEST(FfmpegRun, VvdecVulkanTurnedOffInAChildIsOffForTheRun) {
     bool used = false;
     std::vector<StatusKind> sent;
     const auto keep = [&](const RunStatus& status) { sent.push_back(status.kind); };
-    take_child_status({"opened", StatusKind::vvdec_used}, keep, used);
+    const auto report = [&](const RunStatus& status) {
+        take_child_report({{"status", status_json(status)}}, {}, keep, used);
+    };
+    report({"opened", StatusKind::vvdec_used});
     EXPECT_TRUE(used);
     EXPECT_TRUE(child_options(options).vvc_on_gpu);
-    take_child_status(from_child({"device lost", StatusKind::vvdec_off}), keep, used);
+    report({"device lost", StatusKind::vvdec_off});
     EXPECT_EQ(sent, (std::vector{StatusKind::vvdec_used, StatusKind::vvdec_off}));
     EXPECT_FALSE(fallback_note_code(StatusKind::vvdec_off));
     EXPECT_FALSE(vvdec_wanted(options.gpu_decode, options.vvc_on_gpu));

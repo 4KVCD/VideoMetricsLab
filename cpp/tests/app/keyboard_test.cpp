@@ -8,6 +8,7 @@
 #include <QLineEdit>
 #include <QPushButton>
 #include <QPointer>
+#include <QScopeGuard>
 #include <QScreen>
 #include <QScrollArea>
 #include <QStringList>
@@ -105,56 +106,52 @@ protected:
 };
 
 TEST_F(KeyboardInWindow, TabOrderAndNavigationAcrossEveryPage) {
-    ASSERT_EQ(tabs_->count(), 8);  // Ctrl+1 through Ctrl+8
-    const auto per_tab = std::count_if(key_actions().begin(), key_actions().end(),
-                                       [](const KeyAction& action) { return action.group == KeyGroup::tabs; });
-    EXPECT_EQ(per_tab, tabs_->count());
-
-    // Every focusable table must let Tab leave even when it has rows.
-    int tables = 0;
-    for (auto* view : window_->findChildren<QTableView*>()) {
-        if (view->focusPolicy() != Qt::NoFocus) {
-            ++tables;
-            EXPECT_FALSE(view->tabKeyNavigation()) << view->objectName().toStdString();
-        }
-    }
-    EXPECT_GE(tables, 6);
-
-    // Video Compare's own arrows must leave the tab bar's alone.
-    tabs_->setCurrentIndex(2);  // Worst Frames
-    tabs_->tabBar()->setFocus(Qt::TabFocusReason);
-    for (int target : {3, 4, 3, 2}) {
-        QTest::keyClick(tabs_->tabBar(), target > tabs_->currentIndex() ? Qt::Key_Right : Qt::Key_Left);
+    ASSERT_EQ(tabs_->count(), 8);
+    // Focus changes synchronously. Appearance tests cover repainting when leaving Video Compare.
+    const auto restore = qScopeGuard([enabled = window_->updatesEnabled()] { window_->setUpdatesEnabled(enabled); });
+    window_->setUpdatesEnabled(false);
+    auto* bar = tabs_->tabBar();
+    tabs_->setCurrentIndex(tab_worst_frames);
+    bar->setFocus(Qt::TabFocusReason);
+    for (int target : {tab_frame_compare, tab_bitrate, tab_frame_compare, tab_worst_frames}) {
+        QTest::keyClick(bar, target > tabs_->currentIndex() ? Qt::Key_Right : Qt::Key_Left);
         EXPECT_EQ(tabs_->currentIndex(), target);
     }
 
-    // The bar, then Export (allowing corner controls), then the page's own stops.
     auto* export_button = window_->findChild<QPushButton*>("tabExportButton");
     ASSERT_NE(export_button, nullptr);
     const QWidget* corner = tabs_->cornerWidget(Qt::TopRightCorner);
-    for (int tab = 0; tab < tabs_->count(); ++tab) {
+    const auto check_page = [&](int tab) {
         SCOPED_TRACE(tab);
-        tabs_->setCurrentIndex(tab);
-        QApplication::processEvents();
-        const QWidget* page = tabs_->currentWidget();
-        const std::vector<QWidget*> stops = dev::tab_stops(window_);
-        const auto bar = std::find(stops.begin(), stops.end(), tabs_->tabBar());
+        QTest::keyClick(bar, static_cast<Qt::Key>(Qt::Key_1 + tab), Qt::ControlModifier);
+        ASSERT_EQ(tabs_->currentIndex(), tab);
+        const auto stops = dev::tab_stops(window_);
+        const auto start = std::find(stops.begin(), stops.end(), bar);
         const auto exported = std::find(stops.begin(), stops.end(), export_button);
-        const auto in_page = [page](const QWidget* stop) { return page->isAncestorOf(stop); };
-        ASSERT_NE(bar, stops.end());
         ASSERT_NE(exported, stops.end());
-        ASSERT_LT(bar, exported);
-        EXPECT_TRUE(std::none_of(stops.begin(), bar, in_page));
-        for (auto stop = bar + 1; stop != exported; ++stop) {
-            EXPECT_TRUE(tabs_->tabBar()->isAncestorOf(*stop) || (corner && corner->isAncestorOf(*stop)));
+        ASSERT_LT(start, exported);
+        for (auto stop = start + 1; stop != exported; ++stop) {
+            EXPECT_TRUE(bar->isAncestorOf(*stop) || (corner && corner->isAncestorOf(*stop)));
         }
+        // Search the whole chain so a page control ahead of the bar also fails.
+        const auto in_page = [page = tabs_->currentWidget()](const QWidget* stop) { return page->isAncestorOf(stop); };
         const auto first = std::find_if(stops.begin(), stops.end(), in_page);
         if (first == stops.end()) {
-            EXPECT_NE(tab, tabs_->count() - 1) << "no Tab stop in Settings";
+            EXPECT_NE(tab, tab_settings) << "no Tab stop in Settings";
         } else {
             EXPECT_EQ(first, exported + 1);
         }
+    };
+    for (int tab = 0; tab < tabs_->count(); ++tab) check_page(tab);
+
+    // Tab must leave every focusable table, including the ones built on first opening Settings.
+    int outside_settings = 0;
+    for (auto* view : window_->findChildren<QTableView*>()) {
+        if (view->focusPolicy() == Qt::NoFocus) continue;
+        if (!tabs_->widget(tab_settings)->isAncestorOf(view)) ++outside_settings;
+        EXPECT_FALSE(view->tabKeyNavigation()) << view->objectName().toStdString();
     }
+    EXPECT_GE(outside_settings, 6);
 }
 
 TEST_F(KeyboardInWindow, WindowShortcutsRespectSettingsAndDisabledButtons) {

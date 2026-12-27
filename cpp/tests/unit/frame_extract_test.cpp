@@ -28,7 +28,7 @@ TEST(FrameExtract, PreparesFramesAsThePythonAppDoes) {
     for (const Json& item : colour_cases) {
         const PreviewColorSettings settings = test::preview_colours(item);
         EXPECT_EQ(preview_color_mode_value(settings.mode), item.at("mode").get<std::string>());
-        EXPECT_EQ(settings.target_nits(), test::reference_number(item.at("target_nits")).value()) << item.at("name");
+        EXPECT_EQ(settings.target_nits(), test::reference_number(item.at("target_nits"))) << item.at("name");
         colours[item.at("name")] = settings;
     }
 
@@ -60,8 +60,8 @@ TEST(FrameExtract, PreparesFramesAsThePythonAppDoes) {
     }
     for (const Json& item : reference.at("seeks")) {
         const auto video = test::preview_video(item.at("video"), test::Preview::extraction);
-        EXPECT_EQ(seek_seconds(video, item.at("frame"), test::reference_number(item.at("fps")).value()),
-                  test::reference_number(item.at("seconds")).value())
+        EXPECT_EQ(seek_seconds(video, item.at("frame"), test::reference_number(item.at("fps"))),
+                  test::reference_number(item.at("seconds")))
             << item.at("frame");
     }
     FrameComparison no_rate;

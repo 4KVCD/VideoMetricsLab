@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "saved_scores.h"
+#include "vml/metric_cache.h"
 #include "window_helpers.h"
 
 namespace vml::app {
@@ -19,8 +20,8 @@ namespace {
 
 TEST(RelocateDialog, SaysWhyAResultWasLeftAsItIs) {
     const test::SavedScores saved;
-    saved.save("old/moved.mkv");
-    saved.save("old/changed.mkv");
+    const auto moved = saved.save("old/moved.mkv");
+    const auto changed = saved.save("old/changed.mkv");
     const auto locked = saved.save("old/locked.mkv");
     std::filesystem::rename(saved.folder / "old", saved.folder / "new");
 
@@ -51,6 +52,16 @@ TEST(RelocateDialog, SaysWhyAResultWasLeftAsItIs) {
     EXPECT_EQ(dialog.rewritten(), 1);
     EXPECT_FALSE(rewrite->isEnabled());
     EXPECT_TRUE(dialog.plan().empty());
+
+    const auto check_path = [&](const auto& folder, const char* expected) {
+        SCOPED_TRACE(expected);
+        const auto context = saved_comparison(folder);
+        ASSERT_TRUE(context);
+        EXPECT_EQ(context->first.distorted, saved.folder / expected);
+    };
+    check_path(moved, "new/moved.mkv");
+    check_path(changed, "old/changed.mkv");
+    check_path(locked, "old/locked.mkv");
 }
 
 }  // namespace

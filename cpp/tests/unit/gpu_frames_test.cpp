@@ -17,6 +17,7 @@
 
 #include "bitstream.h"
 #include "framecrc_listing.h"
+#include "isolated_parts.h"
 #include "packet_reader.h"
 #include "reference.h"
 #include "test_data.h"
@@ -406,7 +407,11 @@ TEST(GpuFrames, DecodeFactsSurviveOnlyForAnUnchangedFile) {
     const auto missing = platform::path_text(std::filesystem::absolute(folder / "ffmpeg.exe"));
     EXPECT_FALSE(timestamps_repeat_early(missing, file));
     EXPECT_FALSE(timestamps_repeat_known(file));  // A failed read must allow a later retry.
-    note_timestamps_repeat(file, true);
+    Json request{{"source", {{"path", platform::path_text(source)}}},
+                 {"distorted", {{"path", platform::path_text(file)}}},
+                 {"timestamps_repeat", {{"source", false}, {"distorted", true}}}};
+    isolated_parts::apply_parent_notes(request);
+    EXPECT_EQ(timestamps_repeat_known(source), false);
     EXPECT_TRUE(timestamps_repeat_early(missing, file));
     const auto container = test::video(1920, 1080, file);
     auto raw = test::video(1920, 1080, folder / "untimed.hevc");
@@ -427,8 +432,15 @@ TEST(GpuFrames, DecodeFactsSurviveOnlyForAnUnchangedFile) {
     scaled.scaled_to = std::pair(1920, 1080);
     EXPECT_FALSE(app_decoders(original, scaled, decoding));
     EXPECT_FALSE(app_decoders(scaled, container, decoding));
-    note_app_decoding_refused(source, file);
+    request["app_decoding_refused"] = true;
+    isolated_parts::apply_parent_notes(request);
     EXPECT_FALSE(app_decoders(original, container, decoding));
+    Json forwarded;
+    add_pair_facts(forwarded, missing, original, container);
+    EXPECT_EQ(forwarded.at("app_decoding_refused"), true);
+    add_pair_facts(forwarded, missing, raw, container);
+    EXPECT_EQ(forwarded.at("timestamps_repeat"), (Json{{"source", nullptr}, {"distorted", true}}));
+    EXPECT_EQ(forwarded.at("app_decoding_refused"), false);  // Different source.
     note_app_decoding_refused(source, other);
     const auto time = std::filesystem::last_write_time(file);
     folder.write("test.mkv", "test 2");  // Same length, different timestamp.
@@ -601,7 +613,6 @@ TEST(GpuFrames, SupportedCodecAndDecoderCombinations) {
     EXPECT_TRUE(decodes_codec("prores", vulkan_decoder));
     EXPECT_FALSE(decodes_codec("hevc", vulkan_decoder));
     EXPECT_TRUE(decodes_codec("prores", software_decoder));
-    EXPECT_FALSE(decodes_codec("prores", nvidia_decoder));
     EXPECT_TRUE(decodes_codec("dnxhd", software_decoder));
 }
 
@@ -681,6 +692,10 @@ TEST(GpuFrames, TwelveBitInputsRequireAnEligibleCodecAndLayout) {
     EXPECT_THROW(plan_decode(clip("h264", "yuv444p12le"), {}, 4, true), GpuDecodeUnavailableError);
 }
 
+void expect_refusal(const DecodePlan& plan, std::string_view decoder, const char* reason) {
+    EXPECT_EQ(decoder_supports(0, plan, decoder), std::pair(false, std::string(reason))) << decoder;
+}
+
 TEST(GpuFrames, ProResProfilesDetermineOutputDepthAndChroma) {
     auto info = clip("prores", "yuv422p10le");
     info.path = "film.mov";
@@ -688,6 +703,7 @@ TEST(GpuFrames, ProResProfilesDetermineOutputDepthAndChroma) {
     info.profile = "HQ";
     constexpr std::size_t luma = 1920 * 1080 * 2;
     const DecodePlan plan = plan_decode(info, {}, 6);
+    expect_refusal(plan, nvidia_decoder, "prores is not decoded by the nvidia decoder");
     EXPECT_EQ(plan.frame_bytes(), luma * 3 / 2);
     EXPECT_TRUE(plan.makes_chroma());
     const DecodePlan kept = plan_decode(info, {}, 6, false, {}, "bicubic", true);
@@ -744,7 +760,8 @@ TEST(GpuFrames, OtherChromaLayoutsAreDecodedHere) {
     }
     info = clip("hevc", "yuv444p10le");
     info.color_range = "pc";
-    EXPECT_FALSE(decoder_supports(0, plan_decode(info, {}, 6), amd_decoder).first);
+    expect_refusal(plan_decode(info, {}, 6), amd_decoder, "the amd decoder takes 4:2:0 video");
+    expect_refusal(plan_decode(clip("hevc", "yuv422p10le"), {}, 6), amd_decoder, "the amd decoder takes 4:2:0 video");
     EXPECT_EQ(plan_decode(info, CropBox{1800, 1080, 100, 0}).crop_x, 100);
     EXPECT_THROW(plan_decode(info, CropBox{1800, 1080, 101, 0}), GpuDecodeUnavailableError);
     EXPECT_THROW(plan_decode(info, CropBox{1801, 1080, 100, 0}), GpuDecodeUnavailableError);
@@ -776,7 +793,7 @@ TEST(GpuFrames, ResolutionTestsRequireValidCropsAndTwoScalingSteps) {
     const DecodePlan plan = plan_decode(info, {}, 6, true, std::pair(3840, 2160));
     EXPECT_EQ(std::pair(plan.via_w, plan.via_h), std::pair(1920, 1080));
     EXPECT_TRUE(plan.scaled());  // back at its own size, but scaled on the way
-    EXPECT_EQ(decoder_supports(0, plan, "intel").second, "this decoder does not scale in two steps; FFmpeg scales it");
+    expect_refusal(plan, intel_decoder, "this decoder does not scale in two steps; FFmpeg scales it");
     info.resample_via = std::pair(32, 18);  // 1/120: a bicubic filter of over 256 taps
     EXPECT_EQ(scaling_refusal(plan_decode(info, {}, 6, true, std::pair(3840, 2160)), "ffmpeg"),
               "so large a downscale is left to FFmpeg, which makes it in two steps");

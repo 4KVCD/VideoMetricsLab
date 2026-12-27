@@ -7,12 +7,12 @@
 
 #include <gtest/gtest.h>
 
-#include <atomic>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <future>
+#include <memory>
 #include <string>
-#include <thread>
 #include <vector>
 
 #include "i18n.h"
@@ -21,9 +21,7 @@
 #include "remembered_videos.h"
 #include "settings_panel.h"
 #include "test_window.h"
-#include "../device_groups.h"
 #include "vml/comparison_run.h"
-#include "vml/metrics.h"
 #include "vml/settings.h"
 #include "window_helpers.h"
 
@@ -31,45 +29,45 @@ namespace vml::app {
 
 namespace {
 
-// Until the slow work runs: 30 s is only there so that a failure doesn't hang.
-void wait_for_start(const std::atomic<bool>& started) {
-    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(30);
-    while (!started && std::chrono::steady_clock::now() < until) {
-        std::this_thread::yield();
-    }
-    EXPECT_TRUE(started.load()) << "the work never started";
+// Ignore cancellation until the test releases the worker. On an early return
+// destroying the promise also wakes wait(), so teardown cannot strand the task.
+std::promise<void> hold_close(BackgroundTasks& tasks, TaskPool& pool) {
+    auto started = std::make_shared<std::promise<void>>();
+    const auto ready = started->get_future();
+    std::promise<void> release;
+    const auto done = release.get_future().share();
+    tasks.run(pool, TaskPool::When::now, [started, done](const BackgroundTasks::Post&, const CancelToken&) {
+        started->set_value();
+        done.wait();
+    });
+    EXPECT_EQ(ready.wait_for(std::chrono::seconds(30)), std::future_status::ready);
+    return release;
 }
 
 }  // namespace
 
-// A close with no run hides the window at once; work still going after the
-// limit (a read on a slow share that does not stop when told) shows it
-// again with "Finishing up", rather than leave a process with no window.
-// The window's clock is a fake one, moved by the test.
-class WindowCloseUnseen : public WindowTest {
+class WindowClose : public WindowTest {
 protected:
     static void SetUpTestSuite() {
         Settings settings = Settings::load();
         settings.remember_window_size = false;
         settings.remember_videos = false;
         make_window(settings);
+    }
+};
+
+// A close with no run hides the window at once; work still going after the
+// limit (a read on a slow share that does not stop when told) shows it
+// again with "Finishing up", rather than leave a process with no window.
+// The window's clock is a fake one, moved by the test.
+class WindowCloseUnseen : public WindowClose {
+protected:
+    static void SetUpTestSuite() {
+        WindowClose::SetUpTestSuite();
+        now_ = 1000.0;
         window_->clock_ = [] { return now_; };
     }
-    static void TearDownTestSuite() {
-        released_ = true;  // a failed test's task ends too
-        WindowTest::TearDownTestSuite();
-    }
-    // A task that runs until released, cancelled or not.
-    static void start_slow_work() {
-        window_->tasks_.run(window_->session_.work(), TaskPool::When::now,
-                            [](const BackgroundTasks::Post&, const CancelToken&) {
-                                started_ = true;
-                                while (!released_) {
-                                    std::this_thread::yield();
-                                }
-                            });
-        wait_for_start(started_);
-    }
+    static auto start_slow_work() { return hold_close(window_->tasks_, window_->session_.work()); }
     static void close_pass() { window_->close_when_idle(); }
     static QString held() { return window_->status_label_->full_text(); }  // what the status line says
     static bool busy() { return window_->tasks_.busy(); }
@@ -83,33 +81,18 @@ protected:
         reference.fps = 30;
         reference.codec_name = "h264";
         window_->rows_.set_reference(reference);
-        const int row = window_->add_table_row(window_->default_row("C:/clips/crf20.mkv"));
         VideoInfo test = reference;
         test.path = "C:/clips/crf20.mkv";
+        const auto video = add_psnr_row(test.path);
+        const int row = window_->rows_.index_of(video.get()).value();
         window_->set_row_info(row, test);
-        RowData& data = *window_->rows_[static_cast<std::size_t>(row)];
-        for (const MetricDefinition& metric : metrics()) {
-            if (metric.ffmpeg_binding) {
-                data.options.set_metric_enabled(metric.key, metric.key == "psnr");
-            }
-        }
-        data.extra_metric_keys.clear();
-        test::put(data.options.devices, "vmaf", MetricDevice::cpu);
-        data.options.gpu_decode = false;
         window_->videos_->set_checked(row, true);
         window_->fake_run_ = FakeRun::endless;
         window_->settings_.use_cache = false;
     }
     static void click_run() { window_->run_button_->click(); }
-    static bool run_started() { return window_->run_ != nullptr; }
-    static double now_;
-    static std::atomic<bool> started_;
-    static std::atomic<bool> released_;
+    static inline double now_;
 };
-
-double WindowCloseUnseen::now_ = 1000.0;
-std::atomic<bool> WindowCloseUnseen::started_ = false;
-std::atomic<bool> WindowCloseUnseen::released_ = false;
 
 // Remember last open videos on: a close while they are still being
 // reopened or read keeps them.
@@ -138,36 +121,15 @@ protected:
         window_->close();
     }
     static Settings& settings() { return window_->settings_; }
-    // A task that runs until released, which holds the close up.
-    static void start_slow_work() {
-        window_->tasks_.run(window_->session_.work(), TaskPool::When::now,
-                            [](const BackgroundTasks::Post&, const CancelToken&) {
-                                started_ = true;
-                                while (!released_) {
-                                    std::this_thread::yield();
-                                }
-                            });
-        wait_for_start(started_);
-    }
+    static auto start_slow_work() { return hold_close(window_->tasks_, window_->session_.work()); }
     static Dialogs& dialogs() { return window_->dialogs_; }
     static void look_up_answers() { window_->remembered_->reopen({}, {}); }  // none of them found in time
     static void close_pass() { window_->close_when_idle(); }
     static bool busy() { return window_->tasks_.busy(); }
-    static std::atomic<bool> started_;
-    static std::atomic<bool> released_;
 };
-
-std::atomic<bool> WindowCloseRemembered::started_ = false;
-std::atomic<bool> WindowCloseRemembered::released_ = false;
 
 // The same with a window of its own, closed while slow work holds it up.
-class WindowCloseRememberedHeld : public WindowCloseRemembered {
-protected:
-    static void TearDownTestSuite() {
-        released_ = true;  // a failed test's task ends too
-        WindowCloseRemembered::TearDownTestSuite();
-    }
-};
+class WindowCloseRememberedHeld : public WindowCloseRemembered {};
 
 // A: the remembered videos still being looked for (a share slow to answer),
 // the window empty meanwhile: closed, they were saved as none. B: a
@@ -189,12 +151,12 @@ TEST_F(WindowCloseRemembered, ClosingAsTheVideosAreReopenedKeepsThem) {
 TEST_F(WindowCloseRememberedHeld, TheLookUpAnsweringDuringAHeldCloseKeepsThem) {
     settings().remembered_reference = "Y:/clips/reference.mkv";
     settings().remembered_tests = {"Y:/clips/crf20.mkv"};
-    start_slow_work();
+    auto release = start_slow_work();
     close_while_looked_for();
     ASSERT_TRUE(window_->isVisible());  // held
 
     look_up_answers();
-    released_ = true;
+    release.set_value();
     QTRY_VERIFY_WITH_TIMEOUT(!busy(), 10000);  // the task's end, handed to this thread
     close_pass();  // the next pass, without waiting for its timer
     EXPECT_FALSE(window_->isVisible());
@@ -226,16 +188,6 @@ TEST_F(WindowCloseUnsaved, SaysThatSettingsCouldNotBeSaved) {
 
 namespace {
 
-class WindowClose : public WindowTest {
-protected:
-    static void SetUpTestSuite() {
-        Settings settings = Settings::load();
-        settings.remember_window_size = false;
-        settings.remember_videos = false;
-        make_window(settings);
-    }
-};
-
 TEST_F(WindowClose, ClosesWithSettingsNeverOpened) {
     ASSERT_EQ(window_->findChild<SettingsPanel*>(), nullptr);  // Settings not built
 
@@ -245,7 +197,7 @@ TEST_F(WindowClose, ClosesWithSettingsNeverOpened) {
 }
 
 TEST_F(WindowCloseUnseen, ShownAgainWhenSlowWorkOutlastsTheLimit) {
-    start_slow_work();
+    auto release = start_slow_work();
     window_->close();
     ASSERT_TRUE(window_->isVisible());
     EXPECT_EQ(window_->windowOpacity(), 0.0);  // nothing to say yet: unseen
@@ -258,7 +210,7 @@ TEST_F(WindowCloseUnseen, ShownAgainWhenSlowWorkOutlastsTheLimit) {
     EXPECT_EQ(window_->windowOpacity(), 1.0);
     EXPECT_EQ(held(), app::tr("Finishing up; the window will close on its own."));
 
-    released_ = true;
+    release.set_value();
     QTRY_VERIFY_WITH_TIMEOUT(!busy(), 10000);  // the task's end, handed to this thread
     close_pass();  // the next pass, without waiting for its timer
     EXPECT_FALSE(window_->isVisible());
@@ -271,16 +223,14 @@ class WindowCloseUnseenAskedToRun : public WindowCloseUnseen {};
 
 TEST_F(WindowCloseUnseenAskedToRun, NoRunStartsWhileTheWindowCloses) {
     ready_to_run();
-    started_ = false;
-    released_ = false;  // the suite before ended its task
-    start_slow_work();
+    auto release = start_slow_work();
     window_->close();
     ASSERT_TRUE(window_->isVisible());  // held
 
     click_run();
     EXPECT_FALSE(run_started());
 
-    released_ = true;
+    release.set_value();
     QTRY_VERIFY_WITH_TIMEOUT(!busy(), 10000);
     close_pass();
     EXPECT_FALSE(window_->isVisible());

@@ -15,8 +15,9 @@ namespace vml::test {
 // The JSON file of that name in tests/reference.
 nlohmann::json load_reference(std::string_view file_name);
 
-// A number written by float.hex() ("0x1.7ap+6", "inf", "nan"); null is none.
-std::optional<double> reference_number(const nlohmann::json& text);
+// A number written by float.hex() ("0x1.7ap+6", "inf", "nan"). Only optional fields can be null.
+double reference_number(const nlohmann::json& text);
+std::optional<double> optional_number(const nlohmann::json& text);
 std::vector<double> reference_numbers(const nlohmann::json& list);
 
 // Whether `actual` is `expected`: the same number, NaN for NaN. On Windows, where the expected values were made, that

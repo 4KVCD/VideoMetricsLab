@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <string>
 
+#include "isolated_parts.h"
 #include "test_scopes.h"
 #include "vml/film_grain_detect.h"
 #include "vml/frame_range.h"
@@ -149,7 +150,15 @@ TEST(RangeSeek, EachVideoSeeksToItsOwnDecodeStart) {
     proofs.landings = {{ref, 14400, std::nullopt, 0, 600.5, 14395},
                        {enc, 14448, std::nullopt, 0, 602.5, 14440},
                        {enc, 14400, "no clean keyframe", 0, 0, 0}};
-    note_range_proofs(proofs);
+    // A damaged last landing must not leave either video's earlier answers in the child.
+    const auto wire = isolated_parts::range_proofs_json(proofs);
+    auto damaged = wire;
+    damaged.at("landings").back().erase("landed");
+    isolated_parts::take_range_proofs(damaged);
+    const auto partial = range_proofs_of({source.path, distorted.path});
+    EXPECT_TRUE(partial.grids.empty());
+    EXPECT_TRUE(partial.landings.empty());
+    isolated_parts::apply_parent_notes({{"range_proofs", wire}});
 
     // Score from 14424 with 24 pictures of context and 48 extra pictures before the test video.
     FrameRange range{14424, std::nullopt, 14400, std::nullopt, {0, 48}};

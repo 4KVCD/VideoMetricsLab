@@ -132,7 +132,7 @@ TEST_F(GraphTest, TablesAndReadoutsMatchTheReference) {
             if (read.contains("frame")) {
                 metric.show_frame(read.at("frame").get<int>());
             } else {
-                metric.on_hover(*test::reference_number(read.at("x")), *test::reference_number(read.at("y")));
+                metric.on_hover(test::reference_number(read.at("x")), test::reference_number(read.at("y")));
             }
             EXPECT_EQ(readout(metric).toStdString(), read.at("text").get<std::string>());
         }
@@ -764,38 +764,6 @@ TEST_F(GraphTest, TimeAndFrameNavigationUseTheLongestLineAndPanTheZoomedView) {
     EXPECT_EQ(frame.value(), 2700);
 }
 
-TEST_F(GraphTest, TimesAndFramesRoundTripAndAnEmptyIntervalCanBeCleared) {
-    panel.add_run(sample());
-    auto& chart = show().chart();
-    auto* start = controls.range_start_time;
-    auto* end = controls.range_end_time;
-    type_time(start, "0:00:00.100");
-    EXPECT_FALSE(chart.highlight());
-    type_time(end, "0.234");
-    EXPECT_EQ(first_frame.value(), 3);
-    EXPECT_EQ(last_frame.value(), 7);
-    EXPECT_TRUE(hint.text().contains("frames 3 to 7"));
-    expect_shading(chart, 2.5 / 30, 7.5 / 30);
-    EXPECT_EQ(start->text(), "0:00:00.100");
-    EXPECT_EQ(end->text(), "0:00:00.233");
-    range(2, 4);
-    EXPECT_EQ(start->text(), "0:00:00.067");
-    EXPECT_EQ(end->text(), "0:00:00.133");
-    type_time(start, "0:00:00.067");
-    type_time(end, "0:00:00.133");
-    EXPECT_EQ(first_frame.value(), 2);
-    EXPECT_EQ(last_frame.value(), 4);
-    clear.click();
-    type_time(start, "0:00:00.040");
-    type_time(end, "0:00:00.060");
-    EXPECT_FALSE(chart.highlight());
-    EXPECT_EQ(first_frame.value(), first_frame.minimum());
-    EXPECT_TRUE(clear.isEnabled());
-    clear.click();
-    EXPECT_TRUE(start->text().isEmpty());
-    EXPECT_TRUE(end->text().isEmpty());
-}
-
 TEST(FrameControls, TypingChangesOnlyOneEndpointEvenWhenTheTimesCross) {
     FrameControls boxes;
     boxes.set_bounds(0, 299);
@@ -840,10 +808,11 @@ TEST(FrameControls, TypingChangesOnlyOneEndpointEvenWhenTheTimesCross) {
     }
 }
 
-TEST_F(GraphTest, ARangeNamesAndFiltersTheTableUntilCleared) {
-    panel.add_run(sample());
-    panel.add_run({range_run("b.mkv", {50, 51, 52}), "b", {}});
+TEST_F(GraphTest, TimesAndFramesFilterTheSameRowsUntilCleared) {
+    panel.add_runs({sample(), {range_run("b.mkv", {50, 51, 52}), "b", {}}});
     auto& chart = show().chart();
+    auto* start = controls.range_start_time;
+    auto* end = controls.range_end_time;
     const auto plain = hint.styleSheet();
     const auto whole = cells(stats);
     EXPECT_EQ(stats.horizontalHeaderItem(0)->text(), "Series");
@@ -857,28 +826,62 @@ TEST_F(GraphTest, ARangeNamesAndFiltersTheTableUntilCleared) {
     EXPECT_EQ(stats.horizontalHeaderItem(0)->text(), "Series");
     EXPECT_EQ(hint.styleSheet(), plain);
 
+    // VMAF 86, 88, 90, 70, 60. CVVDP has no partial score. b ends at frame 2.
+    const auto check_and_clear = [&](int from, int to) {
+        SCOPED_TRACE(from);
+        EXPECT_EQ(first_frame.value(), from);
+        EXPECT_EQ(last_frame.value(), to);
+        EXPECT_EQ(controls.selected_frames(), std::make_pair(3, 7));
+        EXPECT_TRUE(hint.text().contains("frames 3 to 7"));
+        expect_shading(chart, 2.5 / 30, 7.5 / 30);
+        const auto rows = cells(stats);
+        EXPECT_EQ(rows.size(), 2U);
+        if (rows.size() == 2) {
+            EXPECT_EQ(rows[0].mid(0, 7), (QStringList{"a", "78.80", "—", "86.00", "11.77", "60.00", "90.00"}));
+            EXPECT_EQ(rows[1].value(1), "—");
+            EXPECT_EQ(rows[1].value(stats.details_column()), "—");
+        }
+        clear.click();
+        EXPECT_FALSE(chart.highlight());
+        EXPECT_FALSE(clear.isEnabled());
+        EXPECT_EQ(first_frame.value(), first_frame.minimum());
+        EXPECT_EQ(last_frame.value(), last_frame.minimum());
+        EXPECT_EQ(cells(stats), whole);
+    };
     first_frame.setValue(7);
     EXPECT_FALSE(chart.highlight());
     EXPECT_EQ(cells(stats), whole);
     EXPECT_TRUE(clear.isEnabled());
     last_frame.setValue(3);
     EXPECT_TRUE(hint.text().contains("frames 3 to 7"));
-    frame.setValue(1);
-    EXPECT_EQ(first_frame.value(), 7);
-    EXPECT_TRUE(hint.text().contains("frames 3 to 7"));
-    // VMAF 86, 88, 90, 70, 60. CVVDP has no partial score. b ends at frame 2.
-    const auto rows = cells(stats);
-    ASSERT_EQ(rows.size(), 2U);
-    EXPECT_EQ(rows[0].mid(0, 7), (QStringList{"a", "78.80", "—", "86.00", "11.77", "60.00", "90.00"}));
-    EXPECT_EQ(rows[1][1], "—");
-    EXPECT_EQ(rows[1][stats.details_column()], "—");
-    expect_shading(chart, 2.5 / 30, 7.5 / 30);
-    clear.click();
+    frame.setValue(1);  // Navigation leaves the reversed endpoints alone.
+    check_and_clear(7, 3);
+
+    type_time(start, "0:00:00.100");
     EXPECT_FALSE(chart.highlight());
-    EXPECT_FALSE(clear.isEnabled());
+    type_time(end, "0.234");
+    EXPECT_EQ(start->text(), "0:00:00.100");
+    EXPECT_EQ(end->text(), "0:00:00.233");
+    check_and_clear(3, 7);
+
+    range(2, 4);
+    EXPECT_EQ(start->text(), "0:00:00.067");
+    EXPECT_EQ(end->text(), "0:00:00.133");
+    range(0, 1);  // Retyping must change both endpoints of an existing selection.
+    ASSERT_EQ(controls.selected_frames(), std::make_pair(0, 1));
+    type_time(start, "0:00:00.067");
+    type_time(end, "0:00:00.133");
+    EXPECT_EQ(first_frame.value(), 2);
+    EXPECT_EQ(last_frame.value(), 4);
+    clear.click();
+    type_time(start, "0:00:00.040");
+    type_time(end, "0:00:00.060");
+    EXPECT_FALSE(chart.highlight());
     EXPECT_EQ(first_frame.value(), first_frame.minimum());
-    EXPECT_EQ(last_frame.value(), last_frame.minimum());
-    EXPECT_EQ(cells(stats), whole);
+    EXPECT_TRUE(clear.isEnabled());
+    clear.click();
+    EXPECT_TRUE(start->text().isEmpty());
+    EXPECT_TRUE(end->text().isEmpty());
 }
 
 TEST_F(GraphExportTest, CvvdpRangeUsesWholeSecondsButHasNoWholeVideoScore) {
@@ -961,7 +964,8 @@ TEST_F(GraphTest, GraphMenuOffersEachVideosNearestFrameAtADip) {
 TEST_F(GraphTest, KeyboardMenuKeepsTheExactCursorFrameOnASubpixelTimeline) {
     std::vector<float> values(3000, 95);
     values[1503] = 30;
-    panel.add_run(run("long", values));
+    panel.add_run(run("long", values, "id-long"));
+    QSignalSpy asked(&panel, &GraphPanel::video_compare_requested);
     auto& vmaf = show();
     auto& chart = vmaf.chart();
     chart.resize(800, 400);
@@ -969,24 +973,29 @@ TEST_F(GraphTest, KeyboardMenuKeepsTheExactCursorFrameOnASubpixelTimeline) {
         QKeyEvent event(QEvent::KeyPress, key, modifiers);
         QCoreApplication::sendEvent(&chart, &event);
     };
-    for (int target : {1500, 1501, 777}) {
+    press(Qt::Key_Home);
+    int current = 0;
+    for (int target : {777, 1500, 1501}) {
         SCOPED_TRACE(target);
-        press(Qt::Key_Home);
-        for (int step = 0; step < target / 10; ++step) press(Qt::Key_Right, Qt::ShiftModifier);
-        for (int step = 0; step < target % 10; ++step) press(Qt::Key_Right);
+        for (; current + 10 <= target; current += 10) press(Qt::Key_Right, Qt::ShiftModifier);
+        for (; current < target; ++current) press(Qt::Key_Right);
         EXPECT_TRUE(readout(vmaf).contains(QRegularExpression(QStringLiteral("frame +%1 ").arg(target))));
-        QString first;
         QObject lifetime;
         QTimer::singleShot(0, &lifetime, [&] {
             if (auto* menu = qobject_cast<QMenu*>(QApplication::activePopupWidget())) {
-                if (!menu->actions().isEmpty()) first = menu->actions().front()->text();
+                auto* action = menu->actions().value(0);
+                const auto text = QStringLiteral("Show frame %1 in Video Compare").arg(target);
+                if (action && action->text() == text) action->trigger();
                 menu->close();
             }
         });
         const auto center = chart.rect().center();
         QContextMenuEvent event(QContextMenuEvent::Keyboard, center, chart.mapToGlobal(center));
         QCoreApplication::sendEvent(&chart, &event);
-        EXPECT_EQ(first, QStringLiteral("Show frame %1 in Video Compare").arg(target));
+        ASSERT_EQ(asked.size(), 1);
+        const auto request = asked.takeFirst();
+        EXPECT_EQ(request[0].value<std::string>(), "id-long");
+        EXPECT_EQ(request[1].toInt(), target);
     }
 }
 

@@ -195,17 +195,20 @@ TEST(VideoProgress, AFirstRunOnASlowPcDoesNotBeginTooHigh) {
     EXPECT_LT(run.percent(), 2.0);
 }
 
+VideoState vmaf_then_ssimulacra2() {
+    VideoState state;
+    state.passes = {
+        {.id = 1, .queue = Device::gpu, .phase = PassPhase::playing, .metrics = {{"vmaf", Device::gpu}}},
+        {.id = 2, .queue = Device::gpu, .metrics = {{"ssimulacra2", Device::gpu}}, .wait = PassWait{{1}}},
+    };
+    return state;
+}
+
 // The record is from when the PC was busy: once a pass has played a while twice as fast as its own says, the one after it
 // is taken to be so too.
 TEST(VideoProgress, ARecordOfABusyPcIsCorrectedByTheSpeedNow) {
     VideoProgress progress([](const PassState&, long long) { return std::optional(0.02); }, full_hd, 1000);
-    VideoState state;
-    for (const char* key : {"vmaf", "ssimulacra2"}) {
-        state.passes.push_back({.id = static_cast<int>(state.passes.size()) + 1, .queue = Device::gpu});
-        state.passes.back().metrics.push_back({.key = key, .place = Device::gpu});
-    }
-    state.passes[1].wait = PassWait{{1}};
-    state.passes[0].phase = PassPhase::playing;
+    VideoState state = vmaf_then_ssimulacra2();
     progress.work_out(state, 0.0);
     EXPECT_DOUBLE_EQ(state.seconds_left.value_or(0.0), 40.0);
     for (const int seconds : {1, 2, 3, 4}) {
@@ -256,13 +259,7 @@ TEST(VideoProgress, AMetricNeverTimedHereCountsByHowFastThisPcIs) {
             return pass.metrics.front().key == "vmaf" ? std::optional(vmaf) : std::nullopt;
         },
         full_hd, 1000);
-    VideoState state;
-    for (const char* key : {"vmaf", "ssimulacra2"}) {
-        state.passes.push_back({.id = static_cast<int>(state.passes.size()) + 1, .queue = Device::gpu});
-        state.passes.back().metrics.push_back({.key = key, .place = Device::gpu});
-    }
-    state.passes[1].wait = PassWait{{1}};
-    state.passes[0].phase = PassPhase::playing;
+    VideoState state = vmaf_then_ssimulacra2();
     progress.work_out(state, 0.0);
     state.passes[0].frames = 999;
     progress.work_out(state, 1.0);

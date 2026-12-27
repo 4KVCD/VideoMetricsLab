@@ -135,9 +135,9 @@ TEST(Cvvdp, SizesAndPoolsAsThePythonApp) {
         std::vector<CvvdpWindow> windows;
         for (const Json& window : item["windows"]) {
             windows.push_back({window[0].get<long long>(), window[1].get<long long>(),
-                               test::reference_number(window[2]).value()});
+                               test::reference_number(window[2])});
         }
-        EXPECT_TRUE(test::same_number(test::reference_number(item["jod"]).value(), pool_cvvdp_windows(windows)))
+        EXPECT_TRUE(test::same_number(test::reference_number(item["jod"]), pool_cvvdp_windows(windows)))
             << item;
     }
 }

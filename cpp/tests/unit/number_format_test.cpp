@@ -23,7 +23,7 @@ TEST(NumberFormat, PythonTextAtEveryPrecision) {
     std::size_t fixed = 0;
     for (const auto& row : cases) {
         SCOPED_TRACE(row.at(0).get<std::string>());
-        const double value = test::reference_number(row.at(0)).value();
+        const double value = test::reference_number(row.at(0));
         EXPECT_EQ(python_repr(value), row.at(1).get<std::string>());
         if (row.size() == 2) continue;
         ASSERT_EQ(row.size(), digits.size() + 2);

@@ -41,6 +41,7 @@
 #include "vml/deadlines.h"
 #include "vml/ffprobe.h"
 #include "vml/file_fingerprint.h"
+#include "vml/film_grain_detect.h"
 #include "vml/model_select.h"
 #include "vml/option_values.h"
 #include "vml/platform/system.h"
@@ -162,7 +163,7 @@ TEST(CommandLine, ReadsItsArguments) {
         Json values = parsed.command == Command::compare ? reference["compare_defaults"] : Json::object();
         values.update(expected["values"]);
         if (parsed.command == Command::compare) {
-            const std::optional<double> fps = test::reference_number(values["fps"]);
+            const std::optional<double> fps = test::optional_number(values.at("fps"));
             values["fps"] = fps ? Json(*fps) : Json(nullptr);
         }
         EXPECT_EQ(values_of(parsed), values);
@@ -285,37 +286,47 @@ TEST(CommandLine, ListSuppliesVideosAndMetricsIncludingVmafForVmafYuv) {
     compare_error({"--list", "a.json"});
     error_of({"compare", "--batch", "b.csv", "--save-list", "a.json"});
 
-    ComparisonCase run;
-    run.args.scale_to = "both";
-    VideoInfo tested = run.group.source;
+    ComparisonCase creating;
+    creating.args.scale_to = "both";
+    creating.args.film_grain = "both";
+    VideoInfo tested = creating.group.source;
     tested.path = "test.mkv";
     tested.width = 320;
     tested.height = 180;
-    // On replay both scale directions must share one probe but keep separate jobs.
+    tested.codec_name = "av1";
+    tested.film_grain = film_grain_av1;
+    // Each scale direction gets its own grain twin, all from a single probe on replay.
     const Words metrics{"vmaf_yuv"};
-    auto& initial = run.reset_plan(metrics);
-    initial.list.reference = run.group.reference;
+    auto& initial = creating.reset_plan(metrics);
+    initial.list.reference = creating.group.reference;
     initial.plan(tested.path, [&] { return CommandRead{tested, {}}; }, "no ffmpeg");
     const ComparisonList list = std::move(initial.list);
-    run.args.scale_to = "test";
+    ComparisonCase run(listed);
+    tested.with_film_grain.reset();  // A list provides the choice for each saved variant.
     auto& planner = run.reset_plan(metrics);
     std::vector<std::size_t> probes;
-    const auto read = [&](std::size_t index) {
+    planner.plan_list(list, [&](std::size_t index) {
         probes.push_back(index);
         return CommandRead{tested, {}};
-    };
-    planner.plan_list(list, read, {tested.path}, "no ffmpeg");
+    }, {tested.path}, "no ffmpeg");
     EXPECT_EQ(probes, std::vector<std::size_t>{0});
-    ASSERT_EQ(planner.videos.size(), 2U);
-    ASSERT_EQ(planner.jobs.size(), 2U) << planner.videos.front().error;
-    ASSERT_EQ(planner.list.entries.size(), 2U);
-    for (std::size_t i : {0U, 1U}) {
-        EXPECT_EQ(planner.list.entries[i].metrics, metrics) << "--save-list preserves the request";
-        EXPECT_EQ(planner.jobs[i].metric_keys, (Words{"vmaf", "vmaf_yuv"}));
-    }
-    EXPECT_NE(planner.jobs[0].options.scale_direction, planner.jobs[1].options.scale_direction);
+    ASSERT_EQ(planner.videos.size(), 4U);
+    ASSERT_EQ(planner.jobs.size(), 4U) << planner.videos.front().error;
+    ASSERT_EQ(planner.list.entries.size(), 4U);
     const auto targets = planner.job_targets();
-    ASSERT_EQ(targets, (std::vector<TestVideo*>{&planner.videos[0], &planner.videos[1]}));
+    ASSERT_EQ(targets, (std::vector<TestVideo*>{&planner.videos[0], &planner.videos[1],
+                                                 &planner.videos[2], &planner.videos[3]}));
+    for (std::size_t i = 0; i < 4; ++i) {
+        SCOPED_TRACE(i);
+        const auto& job = planner.jobs[i];
+        EXPECT_EQ(planner.list.entries[i].metrics, metrics) << "--save-list preserves the request";
+        EXPECT_EQ(job.metric_keys, (Words{"vmaf", "vmaf_yuv"}));
+        EXPECT_EQ(job.distorted_info.path, tested.path);
+        EXPECT_EQ(job.distorted_info.with_film_grain, i % 2 == 0);
+        EXPECT_EQ(job.options.scale_direction, i < 2 ? ScaleDirection::source_to_distorted
+                                                     : ScaleDirection::distorted_to_source);
+        EXPECT_EQ(targets[i]->variant.ends_with(" [without film grain]"), i % 2 == 1);
+    }
     RunRequest request;
     request.fake = FakeRun::failing;
     request.jobs.push_back({std::move(planner.jobs.front()), std::nullopt});
@@ -325,24 +336,75 @@ TEST(CommandLine, ListSuppliesVideosAndMetricsIncludingVmafForVmafYuv) {
     EXPECT_EQ(targets.front()->error_code, codes::run_failed);
     EXPECT_FALSE(targets.front()->result);
 
-    // Both rejected inputs must survive --save-list. Only missing raw settings invalidate the command.
-    const std::pair<Path, std::optional<std::string>> rejected[] = {
-        {"missing.mkv", std::nullopt}, {"input.yuv", "--size is required"}};
-    for (const auto& [path, missing_option] : rejected) {
+    auto& failed = run.reset_plan(metrics);
+    int attempts = 0;
+    failed.plan_list(list, [&](std::size_t) -> CommandRead {
+        ++attempts;
+        throw ProbeError("cannot open");
+    }, {tested.path}, "no ffmpeg");
+    EXPECT_EQ(attempts, 1);
+    ASSERT_EQ(failed.videos.size(), 1U);
+    EXPECT_EQ(failed.videos.front().error_code, "unreadable");
+    EXPECT_EQ(failed.list.entries.size(), 4U);
+    EXPECT_TRUE(failed.jobs.empty());
+}
+
+TEST(CommandLine, RejectedInputsStayInTheListAndOnlyBadOptionsStopTheCommand) {
+    const auto check = [](const Path& path, const char* code, const char* usage, int probes) {
         SCOPED_TRACE(path_text(path));
-        auto& direct = run.reset_plan(metrics);
-        const auto rejected_read = [&] {
-            if (!missing_option) throw ProbeError("cannot open");
-            return CommandRead{std::nullopt, *missing_option};
-        };
-        direct.plan(path, rejected_read, "no ffmpeg");
-        ASSERT_EQ(direct.videos.size(), 1U);
-        EXPECT_EQ(direct.videos.front().error_code, missing_option ? "" : codes::unreadable);
-        EXPECT_EQ(direct.command_wrong, missing_option);
-        EXPECT_TRUE(direct.jobs.empty());
-        ASSERT_EQ(direct.list.entries.size(), 1U);
-        EXPECT_EQ(direct.list.entries.front().path, path);
-    }
+        ComparisonCase run;
+        if (path == "small.mkv") {
+            run.args.test_crop = CropEdges{180, 180, 0, 0};
+        }
+        auto& plan = run.reset_plan();
+        int reads = 0;
+        plan.plan(path, [&]() -> CommandRead {
+            ++reads;
+            if (path == "missing.mkv") throw ProbeError("cannot open");
+            if (path == "input.yuv") return {std::nullopt, "--size is required"};
+            VideoInfo info = run.group.source;
+            info.path = path;
+            return {info, {}};
+        }, "no ffmpeg");
+        EXPECT_EQ(reads, probes);
+        ASSERT_EQ(plan.videos.size(), 1U);
+        EXPECT_EQ(plan.videos.front().error_code, code);
+        if (usage) {
+            EXPECT_EQ(plan.command_wrong, usage);
+        } else {
+            EXPECT_FALSE(plan.command_wrong);
+        }
+        EXPECT_TRUE(plan.jobs.empty());
+        ASSERT_EQ(plan.list.entries.size(), 1U);
+        EXPECT_EQ(plan.list.entries.front().path, path);
+    };
+    check("not-a-directory.mkv/*.mkv", "no_match", nullptr, 0);
+    check("missing.mkv", "unreadable", nullptr, 1);
+    check("input.yuv", "", "--size is required", 1);
+    check("small.mkv", "", "The crop entered for small.mkv (top:bottom:left:right 180:180:0:0) leaves less than "
+                           "16x16 of its 640x360 picture.", 1);
+}
+
+TEST(CommandLine, DurationHintsKeepTheRequestedStartAndUseTheShorterEnd) {
+    const auto check = [](const Words& flags, const char* correction) {
+        SCOPED_TRACE(correction);
+        ComparisonCase run(compare_args(flags));
+        run.args.align = false;
+        VideoInfo shorter = run.group.source;
+        shorter.path = "short.mkv";
+        shorter.duration = 1;
+        auto& plan = run.reset_plan({"psnr"});
+        plan.plan(shorter.path, [&] { return CommandRead{shorter, {}}; }, "no ffmpeg");
+        ASSERT_EQ(plan.videos.size(), 1U);
+        const auto& video = plan.videos.front();
+        EXPECT_EQ(video.error_code, "not_comparable");
+        EXPECT_NE(video.error.find(correction), std::string::npos) << video.error;
+        EXPECT_FALSE(plan.command_wrong);
+        EXPECT_TRUE(plan.jobs.empty());
+    };
+    check({}, "--duration 1 ");
+    check({"--range", "0.250-"}, "--range 0.25-1 ");
+    check({"--frames", "6-"}, "--frames 6-23 ");
 }
 
 TEST(CommandLine, SavedAlignmentChangesTheQueuedFramesButKeepsTheRequestedList) {
@@ -1547,18 +1609,37 @@ TEST(CommandLine, DeadlinesCancellationAndExitCodePrecedence) {
 }
 
 TEST(CommandLine, ErrorsNotesAndWhysComeWithCodes) {
-    std::vector<TestVideo> videos(2);
-    videos[0].path = "Y:/v/missing.mkv";
-    videos[0].error = "it could not be read: no such file";
-    videos[0].error_code = "unreadable";
+    // CVVDP is excluded by subsampling before GPU discovery, including the second display.
+    ComparisonCase run;
+    run.args.subsample = 2;
+    run.args.cvvdp_displays = {"6-inch phone", "30-inch 4K monitor, office"};
+    run.displays = cvvdp_displays(run.args, run.settings);
+    run.group.source.film_grain = 0;
+    VideoInfo tested = run.group.source;
+    tested.path = "Y:/v/a.mkv";
+    const auto read = [&] { return CommandRead{tested, {}}; };
+    auto& only = run.reset_plan({"cvvdp"});
+    only.plan(tested.path, read, "no ffmpeg");
+    ASSERT_EQ(only.videos.size(), 1U);
+    ASSERT_EQ(only.list.entries.size(), 2U);
+    EXPECT_EQ(only.list.entries.back().cvvdp_display_of, tested.path);
+    EXPECT_EQ(only.videos[0].error_code, "no_metric");
+    EXPECT_EQ(only.videos[0].failure_code("cvvdp"), "needs_every_frame");
+    EXPECT_TRUE(only.jobs.empty());
+
+    auto& plan = run.reset_plan({"psnr", "cvvdp"});
+    plan.plan("Y:/v/missing.mkv", []() -> CommandRead { throw ProbeError("no such file"); }, "no ffmpeg");
+    plan.plan(tested.path, read, "no ffmpeg");
+    ASSERT_EQ(plan.jobs.size(), 1U);
+    EXPECT_EQ(plan.jobs.front().metric_keys, Words{"psnr"});
+    auto& videos = plan.videos;
+    ASSERT_EQ(videos.size(), 2U);
     TestVideo& scored = videos[1];
-    scored.path = "Y:/v/a.mkv";
-    scored.metrics = {"psnr"};
+    EXPECT_TRUE(scored.other_displays.empty());
     EXPECT_TRUE(scored.note("colours_guessed", "the reference has no colour tags"));
     EXPECT_FALSE(scored.note("colours_guessed", "the reference has no colour tags"));  // said once
     EXPECT_TRUE(scored.note("gpu_fallback", "VMAF fell back to the CPU"));
-    scored.failures = {{"cvvdp", "CVVDP needs every frame"}, {"vmaf", "Vulkan ran out of memory."}};
-    scored.failure_codes["cvvdp"] = "needs_every_frame";
+    scored.failures.emplace_back("vmaf", "Vulkan ran out of memory.");
     RunFacts facts;
     facts.metrics = {{"psnr", {metric_calculated, ""}},
                      {"vmaf", {metric_failed, "Vulkan ran out of memory."}},
@@ -1566,7 +1647,7 @@ TEST(CommandLine, ErrorsNotesAndWhysComeWithCodes) {
                      {"cvvdp", {metric_not_run, "no task was planned to calculate it"}}};
     scored.facts = facts;
 
-    const auto document = results_document(VideoInfo{}, videos, summarize(videos), false);
+    const auto document = results_document(run.group.source, videos, summarize(videos), false);
     EXPECT_EQ(document["videos"][0]["error_code"], "unreadable");
     const auto& entry = document["videos"][1];
     EXPECT_EQ(entry["notes"].size(), 2u);
