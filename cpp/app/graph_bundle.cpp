@@ -166,7 +166,7 @@ std::vector<VideoInfo> bitrate_files(const std::filesystem::path& reference, con
 
 std::vector<BundlePicture> bitrate_graphs(const BitratePanel& read, const std::filesystem::path& reference,
                                           const std::vector<BundleVideo>& videos, const BundleStyle& style,
-                                          std::vector<QString>& missing, const SavedBitrates& saved) {
+                                          std::vector<QString>& missing, SavedBitrates saved) {
     std::vector<BundlePicture> pictures;
     if (videos.empty()) {
         return pictures;
@@ -178,38 +178,36 @@ std::vector<BundlePicture> bitrate_graphs(const BitratePanel& read, const std::f
         }
         return read.state_of(path) == BitrateState::complete;
     };
-    if (!is_read(reference)) {
-        missing.push_back(name_of(reference));
-    }
+    const bool has_reference = is_read(reference);
+    if (!has_reference) missing.push_back(name_of(reference));
     std::vector<std::filesystem::path> all{reference};
-    for (const BundleVideo& video : videos) {
-        all.push_back(video.bitrate_path());
-        if (!is_read(video.bitrate_path())) {
-            missing.push_back(name_of(video.path));
+    std::vector<std::size_t> available;
+    for (std::size_t i = 0; i < videos.size(); ++i) {
+        all.push_back(videos[i].bitrate_path());
+        if (is_read(all.back())) {
+            available.push_back(i);
+        } else {
+            missing.push_back(name_of(videos[i].path));
         }
     }
-    const auto files = std::make_shared<const BitratePanel::Files>(read.files_to_draw(all, saved));
+    if (available.empty() && (!has_reference || videos.size() == 1)) return pictures;
+    const auto files = read.files_to_draw(all, std::move(saved));
     // Renders `paths` (reference first) in a dedicated off-screen BitratePanel.
     const QString bitrate = app::tr("Bitrate");
-    const auto add = [&](const QString& stem, const std::vector<std::filesystem::path>& paths) {
-        if (std::none_of(paths.begin(), paths.end(), is_read)) {
-            return;
-        }
-        pictures.push_back({png_name(stem, bitrate), [files, paths, style, &pool = read.pool()] {
+    const auto add = [&](const QString& stem, std::vector<std::filesystem::path> paths) {
+        pictures.push_back({png_name(stem, bitrate), [files, paths = std::move(paths), style, &pool = read.pool()] {
                                 OffScreenWindow window(style.colours);
                                 BitratePanel panel(style.colors, pool, window, window);
                                 panel.chart->set_line_width(style.line_width);
-                                panel.show_files(BitratePanel::files_at(*files, paths));
+                                panel.show_files(files, paths);
                                 return png_bytes(panel.render_export_image(style.size));
                             }});
     };
     if (videos.size() > 1) {
-        add(all_videos(), all);
+        add(all_videos(), std::move(all));
     }
-    for (std::size_t i = 0; i < videos.size(); ++i) {
-        if (is_read(videos[i].bitrate_path())) {  // Skip if this video has no bitrate data.
-            add(names[i], {reference, videos[i].bitrate_path()});
-        }
+    for (const std::size_t i : available) {
+        add(names[i], {reference, videos[i].bitrate_path()});
     }
     return pictures;
 }

@@ -1516,15 +1516,15 @@ bool BitratePanel::wants_reading(const std::filesystem::path& path) const {
     return entry == nullptr || entry->state == BitrateState::ready || entry->state == BitrateState::stopped;
 }
 
-BitratePanel::Files BitratePanel::files_to_draw(
+BitratePanel::DrawFiles BitratePanel::files_to_draw(
     const std::vector<std::filesystem::path>& paths,
-    const std::map<std::filesystem::path, std::optional<SavedBitrate>>& saved) const {
-    Files files;
+    std::map<std::filesystem::path, std::optional<SavedBitrate>> saved) const {
+    DrawFiles files;
     bool first = true;
     for (const std::filesystem::path& path : paths) {
         const QString key = path_key(path);
         const bool reference = std::exchange(first, false);
-        if (std::any_of(files.begin(), files.end(), [&key](const auto& item) { return item.first == key; })) {
+        if (files.contains(key)) {
             continue;
         }
         BitrateEntry entry;
@@ -1532,17 +1532,17 @@ BitratePanel::Files BitratePanel::files_to_draw(
             if (!as_saved->second) {
                 continue;
             }
-            const SavedBitrate& bitrate = *as_saved->second;
+            SavedBitrate& bitrate = *as_saved->second;
             // Named by its file's path, not the export's key for it; but
             // coloured by the key: an older comparison of the file now at
             // that path, drawn beside it, is a line of its own.
             entry.path = bitrate.info.path.empty() ? path : bitrate.info.path;
             entry.look = colors_->look_for(path);
             entry.look_path = path;
-            entry.info = bitrate.info;
-            entry.data = std::make_shared<const BitrateData>(bitrate.data);
+            entry.info = std::move(bitrate.info);
+            entry.data = std::make_shared<const BitrateData>(std::move(bitrate.data));
             entry.frame_types = std::make_shared<const std::vector<std::uint8_t>>(
-                bitrate.frame_types.value_or(std::vector<std::uint8_t>()));
+                std::move(bitrate.frame_types).value_or(std::vector<std::uint8_t>()));
         } else {
             const BitrateEntry* read = listed(key);
             if (read == nullptr || !read->data) {
@@ -1558,33 +1558,23 @@ BitratePanel::Files BitratePanel::files_to_draw(
         }
         entry.reference = reference;
         entry.state = BitrateState::complete;
-        files.emplace_back(key, std::move(entry));
+        files.insert(key, std::move(entry));
     }
     return files;
 }
 
-BitratePanel::Files BitratePanel::files_at(const Files& files, const std::vector<std::filesystem::path>& paths) {
-    Files chosen;
-    for (const std::filesystem::path& path : paths) {
-        const auto has_key = [key = path_key(path)](const auto& item) { return item.first == key; };
-        const auto found = std::ranges::find_if(files, has_key);
-        if (found != files.end() && std::ranges::none_of(chosen, has_key)) {
-            chosen.push_back(*found);
-        }
-    }
-    return chosen;
-}
-
-void BitratePanel::show_files(Files files) {
-    entries_ = std::move(files);
-    index_files();
-    for (auto& [key, entry] : entries_) {
-        entry.series = next_series_++;
-    }
-    // Two of one file name (saved comparisons of an encode and of another
-    // over it): the second and on numbered, as the export's files are.
+void BitratePanel::show_files(const DrawFiles& files, const std::vector<std::filesystem::path>& paths) {
+    entries_.clear();
+    row_index_.clear();
     std::map<QString, int> uses;
-    for (auto& [key, entry] : entries_) {
+    for (const auto& path : paths) {
+        const QString key = path_key(path);
+        const auto found = files.constFind(key);
+        if (found == files.cend() || row_index_.contains(key)) continue;
+        row_index_.insert(key, static_cast<int>(entries_.size()));
+        auto& entry = entries_.emplace_back(key, *found).second;
+        entry.series = next_series_++;
+        // Different saved versions of the same filename get distinct labels.
         const QString name = name_of(entry.path);
         if (const int use = ++uses[name]; use > 1) {
             entry.label = name + QStringLiteral(" (%1)").arg(use);

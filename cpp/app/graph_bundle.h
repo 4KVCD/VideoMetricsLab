@@ -102,6 +102,6 @@ std::vector<VideoInfo> bitrate_files(const std::filesystem::path& reference, con
 // filenames to `missing`.
 std::vector<BundlePicture> bitrate_graphs(const BitratePanel& read, const std::filesystem::path& reference,
                                           const std::vector<BundleVideo>& videos, const BundleStyle& style,
-                                          std::vector<QString>& missing, const SavedBitrates& saved = {});
+                                          std::vector<QString>& missing, SavedBitrates saved = {});
 
 }  // namespace vml::app

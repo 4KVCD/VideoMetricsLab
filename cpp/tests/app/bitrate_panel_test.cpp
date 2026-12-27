@@ -621,13 +621,18 @@ TEST_F(BitratePanelTest, AnExportDrawsTheSavedBitrateOfAFileReplacedSince) {
     saved.info.path = encode;
     saved.data = bitrate_data(encode, {0.0, 0.5}, {0.5, 0.5}, {7000, 3000}, {true, false});
     const auto exported = make_panel(colors);
-    exported->show_files(tab->files_to_draw({reference, encode, other}, {{encode, saved}, {other, std::nullopt}}));
+    const std::vector<std::filesystem::path> paths{reference, encode, other, encode};
+    exported->show_files(tab->files_to_draw(paths, {{encode, saved}, {other, std::nullopt}}), paths);
     ASSERT_EQ(cell(*exported, 1, col_file).toStdString(), "encode.mkv");
     EXPECT_TRUE(entry(*exported, 0).reference);
     EXPECT_EQ(entry(*exported, 0).data, entry(*tab, 0).data);
     EXPECT_EQ(entry(*exported, 1).data->sizes, saved.data.sizes);
     EXPECT_FALSE(entry(*exported, 1).reference);
     EXPECT_EQ(exported->table->rowCount(), 2);  // none for the one without saved bitrate
+    exported->show_files(tab->files_to_draw(paths, {{reference, std::nullopt}}), paths);
+    ASSERT_EQ(exported->table->rowCount(), 2);
+    EXPECT_FALSE(entry(*exported, 0).reference);
+    EXPECT_EQ(entry(*exported, 0).data, entry(*tab, 1).data);
 }
 
 // Two comparisons of one file name exported together (an encode, and a new
@@ -649,8 +654,9 @@ TEST_F(BitratePanelTest, AnExportsSavedBitrateIsShownByItsFilesName) {
     saved.info.path = encode;
     saved.data = bitrate_data(encode, {0.0, 0.5}, {0.5, 0.5}, {7000, 3000}, {true, false});
     const auto exported = make_panel(colors);
-    const BitratePanel::Files files = tab->files_to_draw({reference, encode, key}, {{key, saved}});
-    exported->show_files(files);
+    const std::vector<std::filesystem::path> paths{reference, encode, key};
+    const auto files = tab->files_to_draw(paths, {{key, saved}});
+    exported->show_files(files, paths);
     ASSERT_EQ(exported->table->rowCount(), 3);
     EXPECT_EQ(cell(*exported, 1, col_file).toStdString(), "encode.mkv");
     EXPECT_EQ(cell(*exported, 2, col_file).toStdString(), "encode.mkv (2)");
@@ -660,7 +666,7 @@ TEST_F(BitratePanelTest, AnExportsSavedBitrateIsShownByItsFilesName) {
     EXPECT_NE(entry(*exported, 2).look.color, entry(*exported, 1).look.color);
     // Alone with the reference (its own graph): its file's name.
     const auto alone = make_panel(colors);
-    alone->show_files(BitratePanel::files_at(files, {reference, key}));
+    alone->show_files(files, {reference, key});
     ASSERT_EQ(alone->table->rowCount(), 2);
     EXPECT_EQ(cell(*alone, 1, col_file).toStdString(), "encode.mkv");
 }

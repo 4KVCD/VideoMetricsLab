@@ -200,7 +200,7 @@ void ExportQueue::start(PendingBundle bundle) {
     drawing.pictures = metric_graphs(bundle.videos, style, bundle.together);
     std::erase_if(bundle.videos, [](const BundleVideo& video) { return video.result->resample_target.has_value(); });
     append(drawing.pictures, bitrate_graphs(window_.bitrate, bundle.reference, bundle.videos, style, drawing.missing,
-                                            bundle.saved_bitrate));
+                                            std::move(bundle.saved_bitrate)));
     bundle.videos.clear();
     if (!bundle.automatic) {
         window_.go_on_saving();  // no longer waiting

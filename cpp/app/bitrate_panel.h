@@ -131,15 +131,12 @@ public:
     std::shared_ptr<const BitrateData> data_of(const std::filesystem::path& path) const;
     // Returns true if `path` needs scanning (unlisted, unread, stopped, or modified on disk; not failed).
     bool wants_reading(const std::filesystem::path& path) const;
-    // Keyed list of analyzed entries used for offscreen export rendering (graph_bundle.h).
-    using Files = std::vector<std::pair<QString, BitrateEntry>>;
-    // Collects analyzed entries for `paths` (using `saved` overrides where provided) for export rendering.
-    Files files_to_draw(const std::vector<std::filesystem::path>& paths,
-                        const std::map<std::filesystem::path, std::optional<SavedBitrate>>& saved = {}) const;
-    // Filters `files` to those matching `paths`, in `paths`'s order (deduplicated).
-    static Files files_at(const Files& files, const std::vector<std::filesystem::path>& paths);
-    // Populates an offscreen panel with `files` without scanning, numbering duplicate filenames.
-    void show_files(Files files);
+    // Export snapshots share the live series or own the saved data for a replaced file.
+    using DrawFiles = QHash<QString, BitrateEntry>;
+    DrawFiles files_to_draw(const std::vector<std::filesystem::path>& paths,
+                            std::map<std::filesystem::path, std::optional<SavedBitrate>> saved = {}) const;
+    // Populate an offscreen panel in request order, with each series shown once.
+    void show_files(const DrawFiles& files, const std::vector<std::filesystem::path>& paths);
 
     // Dialog hooks (overridden in tests).
     Dialogs dialogs;
@@ -250,7 +247,7 @@ private:
     PanelExports& exports_;
     Host& host_;
     QHash<QString, int> row_index_;
-    Files entries_;                            // Keyed by normalized full path, in insertion order
+    std::vector<std::pair<QString, BitrateEntry>> entries_;  // Normalized keys, in insertion order
     std::map<QString, BitrateEntry> set_aside_; // Stashed entries from follow_videos() for fast re-add
     BitrateQueue queue_;
     TaskPool& pool_;
