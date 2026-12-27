@@ -316,7 +316,7 @@ MetricPage::ReadoutPicks MetricPage::readout_picks(double x, double y) const {
     for (const MetricCurve* curve : shown) {
         const std::optional<std::size_t> index =
             anchor ? index_of_frame(*curve, anchor->curve->frames[anchor->index]) : std::nullopt;
-        result.picks.emplace_back(curve, index.value_or(nearest_index(curve->times, result.cursor_time.value_or(x))));
+        result.picks.emplace_back(curve, index ? *index : nearest_index(curve->times, result.cursor_time.value_or(x)));
     }
     return result;
 }

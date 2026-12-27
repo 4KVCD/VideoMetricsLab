@@ -121,7 +121,7 @@ std::filesystem::path resource_folder() {
     }
     static const std::optional<std::filesystem::path> repository =
         repository_resource_folder(platform::executable_path().parent_path());
-    return repository.value_or(packaged_place());  // Fall back to packaged path for missing-file error messages.
+    return repository ? *repository : packaged_place();  // Fall back to packaged path for missing-file error messages.
 }
 
 bool is_builtin_model_choice(std::string_view choice) {

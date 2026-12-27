@@ -435,7 +435,8 @@ std::filesystem::path default_cache_dir() {
 }
 
 std::filesystem::path cache_folder_of(const Settings& settings) {
-    return settings.cache_dir_path().value_or(default_cache_dir());
+    if (auto folder = settings.cache_dir_path()) return std::move(*folder);
+    return default_cache_dir();
 }
 
 std::string recipe_hash(const std::filesystem::path& source, const std::filesystem::path& distorted,

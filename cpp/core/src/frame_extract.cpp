@@ -169,7 +169,7 @@ std::string frame_filter(const FrameComparison& comparison, FrameSide side, cons
     const VideoInfo& info = side == FrameSide::source ? comparison.source_info : comparison.distorted_info;
     const std::optional<CropBox>& crop =
         side == FrameSide::source ? comparison.source_crop : comparison.distorted_crop;
-    const auto [output_width, output_height] = output_size.value_or(comparison_dimensions(comparison));
+    const auto [output_width, output_height] = output_size ? *output_size : comparison_dimensions(comparison);
     std::vector<std::string> filters;
     // The scorer's order: each side cropped before the common pixel format.
     if (crop && !crop->is_noop(info.width, info.height)) {

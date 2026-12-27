@@ -233,7 +233,7 @@ std::string compiler() {
 std::filesystem::path log_dir() { return app_data_folder() / "logs"; }
 
 std::optional<std::filesystem::path> start_logging(const std::optional<std::filesystem::path>& directory) {
-    return start_logging_to(directory.value_or(log_dir()) / log_file_name);
+    return start_logging_to((directory ? *directory : log_dir()) / log_file_name);
 }
 
 std::optional<std::filesystem::path> start_logging_to(const std::filesystem::path& file) {
@@ -305,7 +305,7 @@ void set_thread_name(std::string name) { name_this_thread(name); }
 
 std::vector<std::filesystem::path> log_files(const std::optional<std::filesystem::path>& directory) {
     // Collect all non-empty *.log* files (active log, rotated backups, crash reports).
-    const std::filesystem::path folder = directory.value_or(log_dir());
+    const auto folder = directory ? *directory : log_dir();
     std::vector<std::filesystem::path> files;
     std::error_code error;
     // Use increment(error) instead of range-for so directory read errors don't throw.
@@ -344,7 +344,7 @@ std::vector<std::string> export_logs(const std::filesystem::path& destination,
 
 std::optional<std::pair<std::string, bool>> log_text_to_share(const std::optional<std::filesystem::path>& directory,
                                                               std::size_t limit) {
-    const std::filesystem::path folder = directory.value_or(log_dir());
+    const auto folder = directory ? *directory : log_dir();
     const std::filesystem::path current = folder / log_file_name;
     std::vector<std::filesystem::path> files;
     for (int number = backups; number > 0; --number) {  // oldest backup first

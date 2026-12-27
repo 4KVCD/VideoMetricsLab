@@ -389,7 +389,8 @@ QColor system_accent() {
 }
 
 QColor accent_in_use(bool dark) {
-    return accent_chosen(dark).value_or(QGuiApplication::palette().color(QPalette::Accent));
+    if (auto accent = accent_chosen(dark)) return *accent;
+    return QGuiApplication::palette().color(QPalette::Accent);
 }
 
 bool is_dark() {
@@ -468,7 +469,8 @@ QPixmap look_swatch(const QString& name, int size) {
     painter.setBrush(colour("text"));
     const qreal bar = std::max(2.0, size / 8.0);
     painter.drawRoundedRect(QRectF(size * 0.22, size * 0.28, size * 0.56, bar), bar / 2, bar / 2);
-    painter.setBrush(look_accent(name).value_or(colour("text_muted")));
+    const auto accent = look_accent(name);
+    painter.setBrush(accent ? *accent : colour("text_muted"));
     painter.drawRoundedRect(QRectF(size * 0.22, size * 0.58, size * 0.34, bar), bar / 2, bar / 2);
     return swatch;
 }
@@ -480,13 +482,14 @@ QColor color(const char* name, std::optional<bool> dark) {
             (void)colours.at(key);  // validate key exists in `colours`
             return contrast_colour(name, *system);
         }
-        const Look& look = look_for(is_dark());
+        dark = is_dark();
+        const Look& look = look_for(*dark);
         if (const auto found = look.window.find(key); found != look.window.end()) {
             return QColor(found->second);
         }
     }
     const auto& pair = colours.at(key);
-    return QColor(dark.value_or(is_dark()) ? pair.second : pair.first);
+    return QColor(*dark ? pair.second : pair.first);
 }
 
 QColor readable(const QColor& series_colour) {
@@ -517,11 +520,12 @@ ChartColours chart_colours(std::optional<bool> dark) {
         if (const std::optional<SystemColours>& system = colour_source().contrast) {
             return contrast_chart_colours(*system);
         }
-        if (const std::optional<ChartColours>& chart = look_for(is_dark()).chart) {
+        dark = is_dark();
+        if (const auto& chart = look_for(*dark).chart) {
             return *chart;
         }
     }
-    if (dark.value_or(is_dark())) {
+    if (*dark) {
         return {QColor(30, 30, 30), QColor(220, 220, 220), QColor(150, 150, 150), QColor(255, 255, 255, 38),
                 QColor(170, 170, 170), QColor(200, 160, 255), QColor(120, 170, 255, 48)};
     }
