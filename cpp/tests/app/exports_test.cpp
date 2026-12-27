@@ -82,7 +82,7 @@ ExportItem item_of(const char* video, const char* reference, bool scored = false
 const char* const starting_note = "weak segments use psnr&lt;35, Worst Frames' default";
 
 // A results document with nothing in it, as an export prepares it.
-MakeDocument empty_document() {
+MakeDocument empty_document(SummaryReadings) {
     return [] { return nlohmann::ordered_json::object(); };
 }
 
@@ -192,7 +192,7 @@ TEST(Exports, ResultsWaitingForTheirBitrateAreMadeOnce) {
     std::atomic<bool> made_on_window = false;
     Exports::Plan planned = test.exports.plan(
         {video.video}, video.reference,
-        [&] {
+        [&](SummaryReadings) {
             ++prepared;
             return MakeDocument([&] {
                 ++made;

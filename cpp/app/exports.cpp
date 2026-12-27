@@ -218,7 +218,7 @@ void Exports::quick_save_results(PrepareDocument document, std::vector<std::file
     // seconds. It is prepared once its files' bitrate is read, for their
     // statistics.
     when_read(std::move(files), [this, document = std::move(document), name] {
-        const auto shared = std::make_shared<MadeOnce<nlohmann::ordered_json>>(document());
+        const auto shared = std::make_shared<MadeOnce<nlohmann::ordered_json>>(document({}));
         std::vector<QuickFile> quick;
         for (const std::string& format : quick_formats(settings_)) {
             const bool csv = format == "csv";
@@ -292,9 +292,9 @@ void Exports::save_run_files(const std::vector<ExportItem>& items) {
         for (const auto& [item, path] : files) {
             ComparisonResult result = *item.video.result;
             if (bitrate_) {
-                result.source_bitrate = bitrate_(result.source, true, result, item.video.saved_folder);
-                const std::optional<std::filesystem::path> test = bitrate_file(result, item.video.path);
-                result.distorted_bitrate = test ? bitrate_(*test, false, result, item.video.saved_folder) : std::nullopt;
+                const auto rates = summary_rates(item.video, bitrate_);
+                result.source_bitrate = rates.reference;
+                result.distorted_bitrate = rates.test;
             }
             runs.emplace_back(std::move(result), path, item.video.label.toStdString());
         }
@@ -390,8 +390,9 @@ Exports::Plan Exports::plan(std::vector<BundleVideo> videos, const std::filesyst
                 rates.reserve(videos.size());
                 for (const auto& video : videos) rates.push_back(summary_rates(video, bitrate_));
             }
+            auto report = ticked(selected, "results") ? document({videos, rates}) : MakeDocument{};
             return MakeFiles([settings = settings_, videos = std::move(videos), reference, rules, several, name,
-                              report = ticked(selected, "results") ? document() : MakeDocument{},
+                              report = std::move(report),
                               rates = std::move(rates), summaries = std::move(summaries)]() mutable {
                 MadeFiles made;
                 std::optional<WeakCondition> taken_then;  // already reported below
@@ -502,7 +503,7 @@ void Exports::export_as(SavedResultsPanel::Export kind, const ExportSet& set) {
             app::tr("Export results"), file_safe(name + QStringLiteral(" - results")) + (csv ? ".csv" : ".json"),
             csv ? app::tr("CSV file (*.csv)") : app::tr("JSON file (*.json)"),
             [document = set.document, csv] {
-                return MakeBytes([make = document(), csv](const QString&) { return results_bytes(make(), csv); });
+                return MakeBytes([make = document({}), csv](const QString&) { return results_bytes(make(), csv); });
             },
             {}, bitrate_files_of(set.items));
         return;

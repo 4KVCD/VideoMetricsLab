@@ -12,6 +12,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -89,10 +90,16 @@ nlohmann::ordered_json export_document(const std::optional<VideoInfo>& reference
                                        const MachineFacts& machine,
                                        const std::optional<BitrateStats>& reference_bitrate = {});
 
+// Borrow the score summary's readings during preparation of a combined export.
+struct SummaryReadings {
+    std::span<const BundleVideo> videos;
+    std::span<const SummaryBitrates> rates;
+};
+
 // Two-stage document builder: PrepareDocument snapshots UI-thread state (bitrates, machine
 // facts) and returns a thread-safe MakeDocument closure that serializes the JSON off-thread.
 using MakeDocument = std::function<nlohmann::ordered_json()>;
-using PrepareDocument = std::function<MakeDocument()>;
+using PrepareDocument = std::function<MakeDocument(SummaryReadings)>;
 // Returns a PrepareDocument closure for export_document(reference, runs, ...).
 PrepareDocument document_preparer(std::optional<VideoInfo> reference, std::vector<ExportedRun> runs,
                                   std::function<MachineFacts()> machine, BitrateLookup bitrate);

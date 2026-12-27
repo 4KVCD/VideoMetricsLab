@@ -175,24 +175,34 @@ Json export_document(const std::optional<VideoInfo>& reference, const std::vecto
 PrepareDocument document_preparer(std::optional<VideoInfo> reference, std::vector<ExportedRun> runs,
                                   std::function<MachineFacts()> machine, BitrateLookup bitrate) {
     return [reference = std::move(reference), runs = std::move(runs), machine = std::move(machine),
-            bitrate = std::move(bitrate)] {
+            bitrate = std::move(bitrate)](SummaryReadings summary) {
         auto snapshot = runs;
         std::optional<BitrateStats> reference_rate;
         if (bitrate) {
-            for (auto& run : snapshot) {
-                if (const auto file = bitrate_file(*run.result, run.variant_of)) {
-                    run.test_bitrate = bitrate(*file, false, *run.result, run.saved_folder);
-                }
-            }
-            // A document has one reference. Its first matching run owns the saved reading.
-            if (reference) {
-                for (const auto& run : snapshot) {
-                    if (same_path(run.result->source, reference->path)) {
-                        reference_rate = bitrate(reference->path, true, *run.result, run.saved_folder);
-                        break;
+            // Results may include extra graph runs, and different comparisons can share a filename.
+            const auto reading = [&](std::size_t i, const std::filesystem::path& file, bool source) {
+                const auto& run = snapshot[i];
+                if (i < summary.rates.size() && i < summary.videos.size()) {
+                    const auto& video = summary.videos[i];
+                    if (video.result == run.result && video.saved_folder == run.saved_folder &&
+                        file == (source ? run.result->source : video.path)) {
+                        return source ? summary.rates[i].reference : summary.rates[i].test;
                     }
                 }
+                return bitrate(file, source, *run.result, run.saved_folder);
+            };
+            std::optional<std::size_t> reference_row;
+            for (std::size_t i = 0; i < snapshot.size(); ++i) {
+                auto& run = snapshot[i];
+                if (const auto file = bitrate_file(*run.result, run.variant_of)) {
+                    run.test_bitrate = reading(i, *file, false);
+                }
+                // A document has one reference. Its first matching run owns the saved reading.
+                if (reference && !reference_row && same_path(run.result->source, reference->path)) {
+                    reference_row = i;
+                }
             }
+            if (reference_row) reference_rate = reading(*reference_row, reference->path, true);
         }
         return MakeDocument([reference, snapshot = std::move(snapshot), machine = machine(), reference_rate] {
             return export_document(reference, snapshot, machine, reference_rate);

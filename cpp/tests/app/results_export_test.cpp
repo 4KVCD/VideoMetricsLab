@@ -520,7 +520,7 @@ TEST(ResultsExport, DocumentsAndSummariesKeepTheirOwnBitrateReadings) {
         EXPECT_EQ(file, is_reference ? (calls == 3 ? reference->path : result.source) : runs[0].result->distorted);
         return std::optional<BitrateStats>(BitrateStats{1.0, 1, calls});
     };
-    const auto document = document_preparer(reference, runs, [] { return MachineFacts{}; }, live)();
+    const auto document = document_preparer(reference, runs, [] { return MachineFacts{}; }, live)({});
     EXPECT_EQ(calls, 3);
     const auto made = document();
     EXPECT_EQ(calls, 3);
@@ -534,6 +534,8 @@ TEST(ResultsExport, DocumentsAndSummariesKeepTheirOwnBitrateReadings) {
                           run.saved_folder},
                          run.result->source});
     }
+    // In a combined export the document can reuse the readings for these precise rows.
+    const std::vector<BundleVideo> videos{items[0].video, items[1].video};
     const auto summary = summary_maker(std::move(items), Settings{}, live);
     EXPECT_EQ(calls, 7);
     const auto entries = summary();
@@ -543,6 +545,16 @@ TEST(ResultsExport, DocumentsAndSummariesKeepTheirOwnBitrateReadings) {
     EXPECT_EQ(entries[0].reference_bitrate, (BitrateStats{1.0, 1, 5}));
     EXPECT_EQ(entries[1].test_bitrate, (BitrateStats{1.0, 1, 6}));
     EXPECT_EQ(entries[1].reference_bitrate, (BitrateStats{1.0, 1, 7}));
+
+    reference->path = runs.front().result->source;
+    const auto prepare = document_preparer(reference, runs, [] { return MachineFacts{}; }, live);
+    const std::vector<SummaryBitrates> rates{{entries[0].test_bitrate, entries[0].reference_bitrate},
+                                             {entries[1].test_bitrate, entries[1].reference_bitrate}};
+    const auto combined = prepare({videos, rates})();
+    EXPECT_EQ(calls, 7);
+    EXPECT_EQ(combined.at("videos").at(0).at("bitrate").at("bytes"), 4);
+    EXPECT_EQ(combined.at("videos").at(1).at("bitrate").at("bytes"), 6);
+    EXPECT_EQ(combined.at("reference").at("bitrate").at("bytes"), 5);
 }
 
 }  // namespace
