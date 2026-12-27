@@ -29,7 +29,8 @@ Every metric is defined once in the metric registry (`cpp/core/src/metrics.cpp`)
    - **Measured GPU time and VRAM cost** in `metric_costs` (`gpu_share.cpp`, noting test GPU and method) so the GPU scheduler packs passes accurately.
    - Documentation and CLI help: update `docs/USER_GUIDE.md`, the shared comparison and BD-rate key list, and the target list in `cli/argument_texts.cpp`. The describe test checks all three against the registry.
 
-   Next, run `vml_app_tests --gtest_filter=VideosTable.*` to add its column in `app/row_cells.h`/`.cpp`, then run the full test suite and update the ~20 exhaustive metric-list tests (verifying only the new metric changed).
+   Append the key to `app/video_metric_columns.inc` before building. Keep the existing physical column numbers stable.
+   Check the mapping with `vml_app_tests --gtest_filter=VideosTable.*`, then run the full test suite and update the ~20 exhaustive metric-list tests (verifying only the new metric changed).
 
 4. **Update docs & translations:**
    - If the metric is GPU-only via Vship, update the GPU-only notice in `app/row_metrics.cpp`.

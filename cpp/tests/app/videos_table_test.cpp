@@ -17,10 +17,13 @@
 namespace vml::app {
 namespace {
 
-// A metric without a column would have its scores nowhere in the table, and
-// one in another's column would show that one's: column_of_each_metric
-// (row_cells.cpp) has each metric once, in a column of its own.
 TEST(VideosTable, EveryMetricHasAColumnOfItsOwn) {
+    EXPECT_EQ(col_psnr, 6);
+    EXPECT_EQ(col_vmaf, 8);
+    EXPECT_EQ(metric_column_of(-1), nullptr);
+    EXPECT_EQ(metric_column_of(col_bitrate), nullptr);
+    EXPECT_EQ(metric_column_of(col_remove), nullptr);
+    EXPECT_EQ(metric_column_of(column_count), nullptr);
     std::map<std::string, int> columns_of;
     std::set<int> columns;
     for (const MetricColumn& item : metric_columns()) {
@@ -29,7 +32,7 @@ TEST(VideosTable, EveryMetricHasAColumnOfItsOwn) {
     }
     for (const MetricDefinition& metric : metrics()) {
         EXPECT_EQ(columns_of[std::string(metric.key)], 1)
-            << metric.key << " needs a column (the enum in app/row_cells.h) in column_of_each_metric (app/row_cells.cpp)";
+            << metric.key << " needs a column in app/video_metric_columns.inc";
     }
     EXPECT_EQ(columns_of.size(), metrics().size());
 }

@@ -270,10 +270,7 @@ TEST(MetricList, SettingsListsAllSeventeenOpen) {
 TEST(MetricList, TheTablesColumnsAreInTheRegistrysOrder) {
     std::vector<std::string> registry;
     for (const MetricDefinition& metric : metrics()) {
-        if (std::any_of(metric_columns().begin(), metric_columns().end(),
-                        [&metric](const MetricColumn& item) { return metric.key == item.key; })) {
-            registry.emplace_back(metric.key);
-        }
+        registry.emplace_back(metric.key);
     }
     std::vector<std::string> table;
     for (const MetricColumn& item : metric_columns()) {
@@ -472,6 +469,12 @@ TEST_F(MetricsPanelInWindow, ADraggedMetricColumnSetsTheOrderShown) {
     header->moveSection(header->visualIndex(col_cambi), header->visualIndex(col_psnr));
     EXPECT_EQ(first_keys(6), (std::vector<std::string>{"vmaf", "vmaf_neg", "vmaf_v1", "vmaf_hdr", "cambi", "psnr"}));
     EXPECT_EQ(header->visualIndex(col_cambi) + 1, header->visualIndex(col_psnr));
+    ASSERT_EQ(metric_columns().size(), shown_metrics().size());
+    for (std::size_t i = 0; i < metric_columns().size(); ++i) {
+        const auto* physical = metric_column_of(metric_columns()[i].column);
+        ASSERT_NE(physical, nullptr);
+        EXPECT_EQ(physical->key, shown_metrics()[i]->key);
+    }
     const std::vector<std::string> saved = saved_order();
     ASSERT_GE(saved.size(), 6U);
     EXPECT_EQ(std::vector<std::string>(saved.begin(), saved.begin() + 6), first_keys(6));
