@@ -213,15 +213,9 @@ private:
     static QLabel* saved_badge(const std::string& key, const QString& text, const QString& tip);
     // Renders the selected comparison's score cards (one per metric or one per saved version).
     void show_scores(const SavedComparison& saved);
-    // Formatted provenance fields extracted from a saved score file.
-    struct Made {
-        QString device;
-        QString made;
-        QString model;
-    };
-    Made made_of(const MetricResult& score) const;
-    // Returns a short reason if `file` cannot be used (unreadable or outdated), or empty if usable.
-    QString unusable_note(const std::filesystem::path& file) const;
+    const ScoreStats* read_stats(const std::filesystem::path& file) const;
+    void fill_provenance(SavedScoreRow& row, const MetricResult& score) const;
+    static QString unusable_note(const SavedScore* score);
     // Resolves the score file used for `key` on `saved` (user pick, else Settings' rule).
     std::optional<std::filesystem::path> used_file(const SavedComparison& saved, const std::string& key) const;
     // Builds the SavedScoreRow list for SavedScoresPanel.
@@ -315,7 +309,6 @@ private:
     // Cancels an in-flight details read when selection changes or the list refreshes.
     CancelToken details_cancel_;
     std::filesystem::path details_reading_folder_;  // Folder currently being read by details_reading_
-    void fill_details(const SavedComparison& saved);
 };
 
 }  // namespace vml::app

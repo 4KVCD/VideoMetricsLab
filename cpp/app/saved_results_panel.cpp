@@ -39,7 +39,6 @@
 #include <algorithm>
 #include <chrono>
 #include <set>
-#include <type_traits>
 #include <utility>
 #include <variant>
 
@@ -80,19 +79,30 @@ QString time_text(std::chrono::system_clock::time_point when) {
 }
 
 // Formats a saved score's aggregate value using its metric's precision (or "—" if unavailable).
-QString score_text(const std::string& key, const MetricResult& score) {
-    const std::optional<double> value =
-        std::visit([](const auto& metric) -> std::optional<double> {
-            if constexpr (std::is_same_v<std::decay_t<decltype(metric)>, SequenceMetricResult>) {
-                return metric.score;
-            } else {
-                return metric.aggregate();
-            }
-        }, score);
+QString score_text(const std::string& key, const MetricResult& score, const ScoreStats* stats) {
+    std::optional<double> value;
+    if (const auto* sequence = std::get_if<SequenceMetricResult>(&score)) {
+        value = sequence->score;  // Whole-video JOD is independent of the timeline mean.
+    } else {
+        const auto& frames = std::get<FrameMetricResult>(score);
+        if (!stats || frames.key != saved_as(key)) {
+            value = frames.aggregate();  // Unknown metric or archive key differs from its file name.
+        } else if (stats->count) {
+            value = stats->mean;
+        }
+    }
     if (const MetricDefinition* metric = find_metric(key); metric != nullptr) {
         return qt_text(metric->format_value(value));
     }
     return value ? QString::number(*value) : QStringLiteral("—");
+}
+
+const MetricProvenance& score_provenance(const MetricResult& score) {
+    return std::visit([](const auto& metric) -> const MetricProvenance& { return metric.provenance; }, score);
+}
+
+QString score_device(const MetricProvenance& provenance) {
+    return made_on_gpu(provenance) ? QStringLiteral("GPU") : QStringLiteral("CPU");
 }
 
 QString metric_label(const std::string& key) {
@@ -634,7 +644,7 @@ void SavedResultsPanel::show_details() {
     details_name_->set_text(qt_text(saved.label), qt_text(saved.label));
     if (details_read_.folder == saved.folder) {
         details_button_->setEnabled(true);
-        fill_details(saved);
+        show_scores(saved);
         return;
     }
     // Load full score files off the UI thread so large per-frame histories do not freeze selection.
@@ -651,11 +661,10 @@ void SavedResultsPanel::show_details() {
             if (cancel.cancelled()) {
                 return read;  // Incomplete read is discarded by finished handler
             }
-            if (read.scores.contains(file.file)) {
-                continue;  // Shared file (e.g. YUV metric's Y plane) already read
-            }
-            read.scores[file.file] = read_saved_score(file.file);
-            if (const std::optional<SavedScore>& score = read.scores[file.file]) {
+            const auto [entry, added] = read.scores.try_emplace(file.file);
+            if (!added) continue;  // A Y plane can share the plain metric's file.
+            entry->second = read_saved_score(file.file);
+            if (const auto& score = entry->second) {
                 if (const MetricDefinition* metric = find_metric(file.key)) {
                     const std::vector<float>& values = std::visit(
                         [](const auto& result) -> const std::vector<float>& { return result.values; }, score->metric);
@@ -673,15 +682,17 @@ void SavedResultsPanel::wait_for_details() {
     QCoreApplication::sendPostedEvents(details_reading_);
 }
 
-void SavedResultsPanel::fill_details(const SavedComparison& saved) { show_scores(saved); }
-
 const SavedScore* SavedResultsPanel::read_score(const std::filesystem::path& file) const {
     const auto read = details_read_.scores.find(file);
     return read != details_read_.scores.end() && read->second ? &*read->second : nullptr;
 }
 
-QString SavedResultsPanel::unusable_note(const std::filesystem::path& file) const {
-    const SavedScore* score = read_score(file);
+const ScoreStats* SavedResultsPanel::read_stats(const std::filesystem::path& file) const {
+    const auto found = details_read_.stats.find(file);
+    return found == details_read_.stats.end() ? nullptr : &found->second;
+}
+
+QString SavedResultsPanel::unusable_note(const SavedScore* score) {
     if (score == nullptr) {
         return app::tr("can't be read");
     }
@@ -693,16 +704,12 @@ std::optional<std::filesystem::path> SavedResultsPanel::used_file(const SavedCom
                                                                   const std::string& key) const {
     if (const auto picked = picked_.find(saved.folder); picked != picked_.end()) {
         if (const auto file = picked->second.find(key);
-            file != picked->second.end() && unusable_note(file->second).isEmpty()) {
+            file != picked->second.end() && unusable_note(read_score(file->second)).isEmpty()) {
             return file->second;
         }
     }
-    // Apply Settings > Saved Results' selection rule, reusing cached reads for the shown folder.
-    const bool shown = details_read_.folder == saved.folder;
-    SavedScoreReads kept;
-    const auto score_of = [this, shown, &kept](const std::filesystem::path& file) {
-        return shown ? read_score(file) : read_once(kept, file);
-    };
+    // Cards, details and used_score all require the selected folder's completed read.
+    const auto score_of = [this](const std::filesystem::path& file) { return read_score(file); };
     const auto videos = [this, &saved, &key](const SavedScoreChoice& choice) {
         return host_.videos_would_use(saved, key, choice);
     };
@@ -726,55 +733,45 @@ void SavedResultsPanel::pick_score(const std::string& key, const std::filesystem
     show_details();
 }
 
-SavedResultsPanel::Made SavedResultsPanel::made_of(
-    const MetricResult& score) const {
-    Made made;
-    const MetricProvenance& provenance =
-        std::visit([](const auto& metric) -> const MetricProvenance& { return metric.provenance; }, score);
-    made.device = made_on_gpu(provenance) ? QStringLiteral("GPU") : QStringLiteral("CPU");
-    made.made = qt_text(made_text(provenance)).trimmed();
+void SavedResultsPanel::fill_provenance(SavedScoreRow& row, const MetricResult& score) const {
+    const auto& provenance = score_provenance(score);
+    row.device = score_device(provenance);
+    row.made = qt_text(made_text(provenance)).trimmed();
     if (const auto model = provenance.parameters.find("model"); model != provenance.parameters.end()) {
         // Display the short model name for bundled VMAF models rather than the full path.
-        made.model = qt_text(model_shown(qt_text(model->second).remove(QLatin1Char('"')).toStdString()));
+        row.model = qt_text(model_shown(qt_text(model->second).remove(QLatin1Char('"')).toStdString()));
     }
     if (const auto* cvvdp = std::get_if<SequenceMetricResult>(&score)) {
         if (const std::optional<CvvdpSettings> display = cvvdp_display_of(*cvvdp)) {
             const std::optional<CvvdpPreset> preset = matching_cvvdp_preset(*display, settings_.cvvdp_presets_json, "");
-            made.model = preset ? app::tr(qt_text(preset->name)) : app::tr("a display of its own");
+            row.model = preset ? app::tr(qt_text(preset->name)) : app::tr("a display of its own");
         }
     }
-    return made;
 }
 
 std::vector<SavedScoreRow> SavedResultsPanel::detail_rows(const SavedComparison& saved) const {
     std::vector<SavedScoreRow> rows;
+    rows.reserve(saved.scores.size());
     for (const std::string& key : in_order_shown(saved.keys())) {
-        const std::optional<std::filesystem::path> used = used_file(saved, key);
-        const int versions = static_cast<int>(std::count_if(
-            saved.scores.begin(), saved.scores.end(), [&key](const SavedScoreFile& file) { return file.key == key; }));
-        for (const SavedScoreFile& file : saved.scores) {
-            if (file.key != key) {
-                continue;
-            }
-            SavedScoreRow row;
+        const auto used = used_file(saved, key);
+        const auto files = score_files_in_load_order(saved, key, {});
+        for (const SavedScoreFile* file : files) {
+            SavedScoreRow& row = rows.emplace_back();
             row.key = key;
-            row.file = file.file;
-            row.saved = time_text(file.saved);
-            row.note = unusable_note(file.file);
-            row.used = used && *used == file.file;
-            row.versions = versions;
-            row.score = QStringLiteral("\u2014");
-            if (const SavedScore* score = read_score(file.file)) {
-                row.score = score_text(key, score->metric);
-                const Made made = made_of(score->metric);
-                row.device = made.device;
-                row.made = made.made;
-                row.model = made.model;
-                if (const auto stats = details_read_.stats.find(file.file); stats != details_read_.stats.end()) {
-                    row.stats = stats->second;
-                }
+            row.file = file->file;
+            row.saved = time_text(file->saved);
+            row.used = used == row.file;
+            row.versions = static_cast<int>(files.size());
+            const SavedScore* score = read_score(row.file);
+            row.note = unusable_note(score);
+            if (score) {
+                const ScoreStats* stats = read_stats(row.file);
+                row.score = score_text(key, score->metric, stats);
+                if (stats) row.stats = *stats;
+                fill_provenance(row, score->metric);
+            } else {
+                row.score = QStringLiteral("\u2014");
             }
-            rows.push_back(std::move(row));
         }
     }
     return rows;
@@ -819,25 +816,22 @@ void SavedResultsPanel::show_scores(const SavedComparison& saved) {
     int placed = 0;
     QWidget* last_pick = nullptr;
     for (const std::string& key : in_order_shown(saved.keys())) {
-        const std::optional<std::filesystem::path> used = used_file(saved, key);
-        std::vector<const SavedScoreFile*> files;
-        for (const SavedScoreFile& file : saved.scores) {
-            if (file.key == key && (each || (used && file.file == *used))) {
-                files.push_back(&file);
-            }
-        }
-        const int versions = static_cast<int>(std::count_if(
-            saved.scores.begin(), saved.scores.end(), [&key](const SavedScoreFile& file) { return file.key == key; }));
-        const bool picks = each && files.size() > 1;
+        const auto used = used_file(saved, key);
+        const auto files = score_files_in_load_order(saved, key, {});
+        const int versions = static_cast<int>(files.size());
+        const bool picks = each && versions > 1;
+        const QString label = metric_label(key);
         QButtonGroup* group = nullptr;  // Owned by the first radio button in this metric's group
         for (const SavedScoreFile* file : files) {
+            const bool active = used == file->file;
+            if (!each && !active) continue;
             const SavedScore* score = read_score(file->file);
-            const QString value = score != nullptr ? score_text(key, score->metric) : QStringLiteral("\u2014");
-            const QString note = unusable_note(file->file);
-            QString line = note.isEmpty() && score != nullptr ? made_of(score->metric).device : note;
+            const QString value = score ? score_text(key, score->metric, read_stats(file->file)) : QStringLiteral("\u2014");
+            const QString note = unusable_note(score);
+            QString line = note.isEmpty() && score ? score_device(score_provenance(score->metric)) : note;
             QString tip;
             QString badge;  // Highlighted count badge (e.g. "2 saved") when multiple versions exist
-            if (each && files.size() > 1) {
+            if (picks) {
                 line += QStringLiteral(" \u00B7 ") + time_text(file->saved);
             } else if (versions > 1) {
                 badge = ntr("{count} saved", "{count} saved", versions);
@@ -848,11 +842,10 @@ void SavedResultsPanel::show_scores(const SavedComparison& saved) {
                           versions);
             }
             QWidget* name = nullptr;
-            const QString label = metric_label(key);
             if (picks) {
                 auto* pick = new QRadioButton(label);
                 pick->setObjectName("pick_" + QString::fromStdString(key));
-                pick->setChecked(used && *used == file->file);
+                pick->setChecked(active);
                 pick->setEnabled(note.isEmpty());
                 pick->setToolTip(app::tr("Use this score"));
                 group = group != nullptr ? group : new QButtonGroup(pick);
