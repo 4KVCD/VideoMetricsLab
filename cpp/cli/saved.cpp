@@ -6,6 +6,7 @@
 #include <functional>
 #include <map>
 #include <optional>
+#include <set>
 #include <stdexcept>
 #include <utility>
 
@@ -103,73 +104,28 @@ bool report_groups(OutputArguments output, const Settings& settings, std::vector
                             },
                             print_error, {output.json_path, output.segments_report}};
     StillsFfmpeg stills_ffmpeg(settings);
-    std::vector<std::string> asked;
-    for (const Group& group : groups) {
-        for (const TestVideo& video : group.videos) {
-            for (const std::string& key : video.metrics) {
-                if (std::find(asked.begin(), asked.end(), key) == asked.end()) {
-                    asked.push_back(key);
-                }
-            }
-        }
-    }
-    asked = reported_metrics(asked);
-    if (output.segments_saved) {
-        take_saved_segments_of_scores(output, settings, asked, reporter.message);
-    }
-    if (const std::optional<std::string> refused = segments_refusal(output.segments, asked)) {
-        throw UsageError(*refused);
-    }
-    const SegmentRules rules = segment_rules(output);
-    bool written = true;
-    std::string tables;
-    Json batch = Json::array();
-    for (Group& group : groups) {
-        std::vector<TestVideo>& videos = group.videos;
-        const std::vector<Summaries> summaries = summarize(videos);
-        if (output.run_dir) {
-            written = write_run_files(videos, python_path(*output.run_dir), reporter) && written;
-        }
-        if (output.csv) {
-            written = write_csvs(videos, python_path(*output.csv), reporter) && written;
-        }
-        if (output.frames_json) {
-            written = write_csvs(videos, python_path(*output.frames_json), reporter, true) && written;
-        }
-        if (output.score_summary) {
-            written = write_score_summary(videos, group.source.path, python_path(*output.score_summary), settings,
-                                          reporter) &&
-                      written;
-        }
-        if (!rules.conditions.empty() && output.segments_dir) {
-            written =
-                write_segment_files(videos, rules, python_path(*output.segments_dir), reporter) && written;
-        }
-        if (output.stills) {
-            written = write_stills(videos, stills_ffmpeg, output.stills_from.value_or(default_stills_from),
-                                   static_cast<std::size_t>(output.stills_count.value_or(default_still_count)), rules,
-                                   python_path(*output.stills), reporter) &&
-                      written;
-        }
-        Json document = results_document(group.source, videos, summaries, false);
-        document["read_from"] = read_from;
-        add_segments_json(document, videos, rules);
-        batch.push_back(std::move(document));
-        tables += (tables.empty() ? "" : "\n") + output_tables(output, rules, group.source, videos, summaries, false);
-    }
-    if (output.segments_report) {
-        std::vector<std::pair<const TestVideo*, std::filesystem::path>> all;
+    if (output.segments_saved || !output.segments.empty()) {
+        std::set<std::string> keys;
         for (const Group& group : groups) {
             for (const TestVideo& video : group.videos) {
-                all.emplace_back(&video, group.source.path);
+                keys.insert(video.metrics.begin(), video.metrics.end());
             }
         }
-        written = write_segments_report(all, rules, python_path(*output.segments_report), "every video", reporter) &&
-                  written;
+        // video_of already removed unknown metrics. Saved fallback rules use registry order.
+        const auto asked = in_metric_order({keys.begin(), keys.end()});
+        if (output.segments_saved) {
+            take_saved_segments_of_scores(output, settings, asked, reporter.message);
+        }
+        if (const auto refused = segments_refusal(output.segments, asked)) throw UsageError(*refused);
     }
-    // Single reference emits one results document; multiple references wrap them in `{"batch": [...]}` like `compare --batch`.
-    const Json document = batch.size() == 1 ? batch.front() : Json{{"batch", batch}};
-    return give_results(output, document, tables, reporter) && written;
+    ResultReport report{output, settings, stills_ffmpeg, reporter, segment_rules(output),
+                        groups.size() > 1, read_from};
+    for (Group& group : groups) {
+        const auto summaries = summarize(group.videos);
+        report.write_files(group.videos, group.source.path);
+        report.add(group.source, group.videos, summaries);
+    }
+    return report.finish();
 }
 
 std::string metrics_text(const SavedComparison& comparison) {

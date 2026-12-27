@@ -10,6 +10,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "test_video.h"
@@ -82,16 +83,30 @@ bool write_run_files(std::vector<TestVideo>& videos, const std::filesystem::path
 bool write_difference_csv(const std::vector<TestVideo>& videos, const std::filesystem::path& folder,
                           const Reporter& reporter);
 
-// Builds the complete text output for one reference: results_table() followed
-// by `--worst` dips and `--segments` weak segments.
-std::string output_tables(const OutputArguments& output, const SegmentRules& rules, const VideoInfo& source,
-                          const std::vector<TestVideo>& videos, const std::vector<Summaries>& summaries,
-                          bool cancelled, const std::optional<nlohmann::ordered_json>& difference = std::nullopt);
+class StillsFfmpeg;
 
-// Delivers final output: writes JSON to stdout for `--json -`, otherwise prints
-// `tables` to stdout and writes `document` to `output.json_path` if set.
-// Returns false if any write failed.
-bool give_results(const OutputArguments& output, const nlohmann::ordered_json& document, const std::string& tables,
-                  const Reporter& reporter);
+// One command can report several references. Each group's exports and quality checks must
+// finish before formatting its results. The videos stay alive until finish() writes the combined report.
+struct ResultReport {
+    const OutputArguments& output;
+    const Settings& settings;
+    StillsFfmpeg& stills;
+    const Reporter& reporter;
+    SegmentRules rules;
+    bool batch;
+    std::string read_from{};  // Empty for compare, otherwise the saved scores or run file source.
+    bool written = true;
+    nlohmann::ordered_json document{};
+    std::string tables{};
+    std::vector<std::pair<const TestVideo*, std::filesystem::path>> segments{};
+
+    void write_files(std::vector<TestVideo>& videos, const std::filesystem::path& reference, bool difference = false);
+    // Returns the current entry for compare's extra metadata, or nullptr for text only.
+    nlohmann::ordered_json* add(const VideoInfo& source, std::vector<TestVideo>& videos,
+                                const std::vector<Summaries>& summaries, bool cancelled = false,
+                                const std::optional<nlohmann::ordered_json>& difference = std::nullopt,
+                                const RunRecord* record = nullptr);
+    bool finish();
+};
 
 }  // namespace vml::cli

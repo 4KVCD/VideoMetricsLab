@@ -766,16 +766,20 @@ void CompareCommand::write_outputs(RunWatch& watch) {
     watch.run_ended();
     outcome_.cancelled = outcome_.cancelled || cancel_.cancelled();  // Re-check right after run_ended().
     outcome_.run_timed_out = watch.timed_out();
-    // CLI does not support pausing, so paused_seconds is always 0.0.
-    RunRecord record{UserInterface::command_line,
-                     arguments_.command_line,
-                     started_utc_,
-                     utc_text(std::chrono::system_clock::now()),
-                     std::chrono::duration<double>(Clock::now() - began_).count(),
-                     0.0,
-                     1,
-                     this_machine(tools_.ffmpeg.path, format_version(tools_.ffmpeg.version), tools_.ffmpeg.build)};
-    // Probe bitrate statistics after capturing RunRecord wall time so scoring duration stays clean.
+    // Capture scoring time before bitrate reads, even for text-only runs that send notifications.
+    RunRecord record;
+    if (arguments_.json_path) {
+        record = RunRecord{UserInterface::command_line,
+                           arguments_.command_line,
+                           started_utc_,
+                           utc_text(std::chrono::system_clock::now()),
+                           std::chrono::duration<double>(Clock::now() - began_).count(),
+                           0.0,  // The CLI cannot pause.
+                           1,
+                           this_machine(tools_.ffmpeg.path, format_version(tools_.ffmpeg.version), tools_.ffmpeg.build)};
+    } else if (arguments_.notify) {
+        record.wall_seconds = std::chrono::duration<double>(Clock::now() - began_).count();
+    }
     if (!outcome_.cancelled && arguments_.bitrate_stats &&
         (arguments_.json_path || arguments_.score_summary || arguments_.run_dir)) {
         watch.reading_bitrate();
@@ -783,22 +787,13 @@ void CompareCommand::write_outputs(RunWatch& watch) {
         watch.run_ended();
     }
     StillsFfmpeg stills_ffmpeg(tools_.ffmpeg);  // Reuse the already-verified FFmpeg.
-    const bool timed = arguments_.timeout || arguments_.video_timeout;
-    const bool written =
-        write_results(arguments_, settings_, comparisons_, outcome_.cancelled,
-                      timed ? std::optional(outcome_.timed_out()) : std::nullopt, record,
-                      profile_json(chosen_, scores_, options_from_settings(arguments_, gpu_from_settings_)), fields_,
-                      stills_ffmpeg, *progress_);
-    outcome_.written = outcome_.written && written;
-    *stage_ = RunStage::results_given;
-    // Aggregate quality-gate results computed during write_results().
-    for (const std::unique_ptr<Comparison>& comparison : comparisons_) {
-        if (comparison->planner) {
-            for (const TestVideo& video : comparison->planner->videos) {
-                outcome_.gate_failed = outcome_.gate_failed || !gate_passed(video.checks);
-            }
-        }
+    nlohmann::ordered_json profile;
+    if (arguments_.json_path) {
+        profile = profile_json(chosen_, scores_, options_from_settings(arguments_, gpu_from_settings_));
     }
+    outcome_.written = write_results(arguments_, settings_, comparisons_, outcome_, record, profile, fields_,
+                                     stills_ffmpeg, *progress_) && outcome_.written;
+    *stage_ = RunStage::results_given;
     if (arguments_.notify) {
         notify_of_run(settings_, comparisons_, outcome_.cancelled, outcome_.every_ok,
                       record.wall_seconds.value_or(0.0), *progress_);

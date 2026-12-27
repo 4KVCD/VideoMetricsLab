@@ -238,7 +238,8 @@ struct ComparisonCase {
     Json write(const test::Folder& files, const NameFields& fields = {}) {
         args.json_path = path_text(files / "results.json");
         StillsFfmpeg stills(settings);
-        EXPECT_TRUE(write_results(args, settings, groups, false, std::nullopt, RunRecord{}, {}, fields, stills, quiet));
+        CompareOutcome outcome;
+        EXPECT_TRUE(write_results(args, settings, groups, outcome, RunRecord{}, {}, fields, stills, quiet));
         return test::read_json(files / "results.json");
     }
 };

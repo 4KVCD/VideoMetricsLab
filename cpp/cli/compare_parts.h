@@ -233,9 +233,8 @@ std::optional<std::string> compare_outputs_refusal(const CompareArguments& argum
                                                     const Comparisons& comparisons);
 std::vector<std::string> unused_argument_notes(const Comparisons& comparisons);
 bool write_results(const CompareArguments& arguments, const Settings& settings, const Comparisons& comparisons,
-                   bool cancelled, const std::optional<bool>& timed_out, const RunRecord& record,
-                   const nlohmann::ordered_json& profile, const NameFields& fields,
-                   StillsFfmpeg& stills_ffmpeg, Progress& progress);
+                   CompareOutcome& outcome, const RunRecord& record, const nlohmann::ordered_json& profile,
+                   const NameFields& fields, StillsFfmpeg& stills_ffmpeg, Progress& progress);
 void notify_of_run(const Settings& settings, const Comparisons& comparisons, bool cancelled, bool every_ok,
                    double seconds, Progress& progress);
 std::optional<std::string> name_paths(CompareArguments& arguments, const Comparisons& comparisons,

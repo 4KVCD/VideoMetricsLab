@@ -199,143 +199,87 @@ void name_files(std::vector<TestVideo>& videos, const std::filesystem::path& ref
 
 namespace {
 
-// Exports all per-comparison files (run files, CSVs, segments, stills),
-// evaluates quality gates, appends text tables, and returns the comparison JSON.
-nlohmann::ordered_json comparison_results(const CompareArguments& arguments, const Settings& settings,
-                                          Comparison& comparison, bool cancelled, const RunRecord& record,
-                                          const NameFields& fields, StillsFfmpeg& stills_ffmpeg, std::string& tables,
-                                          bool& written, const Reporter& reporter) {
-    std::vector<TestVideo>& videos = comparison.planner->videos;
-    const std::vector<Summaries> summaries = summarize(videos);
-    const std::optional<nlohmann::ordered_json> difference =
-        arguments.difference ? difference_metrics(videos, summaries) : std::nullopt;
-    if (arguments.difference && !difference) {
-        const auto missing = std::find_if(videos.begin(), videos.end(), [](const TestVideo& v) { return !v.result; });
-        reporter.failed("No difference: " + (missing != videos.end() ? missing->name() : "a video") +
-                         " has no result.");
-    }
-    if (arguments.name) {
-        name_files(videos, comparison.reference, *arguments.name, fields);
-    }
-    if (arguments.run_dir) {
-        written = write_run_files(videos, python_path(*arguments.run_dir), reporter) && written;
-    }
-    if (arguments.frames_json) {
-        written = write_csvs(videos, python_path(*arguments.frames_json), reporter, true) && written;
-    }
-    if (arguments.score_summary) {
-        written = write_score_summary(videos, comparison.reference, python_path(*arguments.score_summary), settings,
-                                      reporter) &&
-                  written;
-    }
-    if (arguments.csv) {
-        const std::filesystem::path folder = python_path(*arguments.csv);
-        written = write_csvs(videos, folder, reporter) && written;
-        if (arguments.difference) {
-            written = write_difference_csv(videos, folder, reporter) && written;
-        }
-    }
-    const SegmentRules rules = segment_rules(arguments);
-    if (!rules.conditions.empty() && arguments.segments_dir) {
-        written = write_segment_files(videos, rules, python_path(*arguments.segments_dir), reporter) && written;
-    }
-    // Evaluate `--require` and `--fail-on-segments` quality gates for JSON and text output.
-    if (!arguments.require.empty() || arguments.fail_on_segments) {
-        const bool on_segments = arguments.fail_on_segments && !rules.conditions.empty();
-        for (std::size_t v = 0; v < videos.size(); ++v) {
-            TestVideo& video = videos[v];
-            video.checks =
-                gate_checks(gate_video(video), summaries[v], arguments.require, on_segments ? &rules : nullptr);
-            if (!gate_passed(video.checks)) {
-                std::string failing;
-                for (const GateCheck& check : video.checks) {
-                    if (check.passed && !*check.passed) {
-                        failing += (failing.empty() ? "" : ", ") + check.rule;
-                    }
+void check_gates(const CompareArguments& arguments, std::vector<TestVideo>& videos,
+                 const std::vector<Summaries>& summaries, const SegmentRules& rules,
+                 const Reporter& reporter, CompareOutcome& outcome) {
+    const bool on_segments = arguments.fail_on_segments && !rules.conditions.empty();
+    for (std::size_t v = 0; v < videos.size(); ++v) {
+        TestVideo& video = videos[v];
+        video.checks =
+            gate_checks(gate_video(video), summaries[v], arguments.require, on_segments ? &rules : nullptr);
+        if (!gate_passed(video.checks)) {
+            outcome.gate_failed = true;
+            std::string failing;
+            for (const GateCheck& check : video.checks) {
+                if (check.passed && !*check.passed) {
+                    failing += (failing.empty() ? "" : ", ") + check.rule;
                 }
-                reporter.message(video.name() + ": quality gate FAILED: " + failing);
             }
+            reporter.message(video.name() + ": quality gate FAILED: " + failing);
         }
     }
-    if (arguments.stills) {
-        written = write_stills(videos, stills_ffmpeg, arguments.stills_from.value_or(default_stills_from),
-                               static_cast<std::size_t>(arguments.stills_count.value_or(default_still_count)), rules,
-                               python_path(*arguments.stills), reporter) &&
-                  written;
-    }
-    // Build JSON after CSV/stills exports so output paths are recorded on each video.
-    nlohmann::ordered_json document =
-        results_document(comparison.source, videos, summaries, cancelled, difference, &record);
-    add_segments_json(document, videos, rules);
-    if (arguments.log_file) {
-        document["log_file"] = platform::path_text(python_path(*arguments.log_file));
-    }
-    tables += (tables.empty() ? "" : "\n") +
-              output_tables(arguments, rules, comparison.source, videos, summaries, cancelled, difference);
-    if (const std::string gates = gate_text(videos); !gates.empty()) {
-        tables += "\n" + gates;
-    }
-    return document;
 }
 
 }  // namespace
 
-// Emits all comparison outputs (tables or `--json -`, JSON file, `--scores-csv`,
-// `--segments-report`). Wraps `--batch` runs in a `"batch"` array. Returns false on any write error.
+// Batch failures have a compact shape. Single-reference failures include run and profile metadata.
 bool write_results(const CompareArguments& arguments, const Settings& settings, const Comparisons& comparisons,
-                   bool cancelled, const std::optional<bool>& timed_out, const RunRecord& record,
-                   const nlohmann::ordered_json& profile, const NameFields& fields,
-                   StillsFfmpeg& stills_ffmpeg, Progress& progress) {
+                   CompareOutcome& outcome, const RunRecord& record, const nlohmann::ordered_json& profile,
+                   const NameFields& fields, StillsFfmpeg& stills_ffmpeg, Progress& progress) {
     Reporter reporter{[&progress](const std::string& text) { progress.message(text); },
-                            [&progress](const std::string& text) { progress.problem(text); }};
+                      [&progress](const std::string& text) { progress.problem(text); }};
     for (const auto& output : output_files(arguments)) {
         reporter.destinations.push_back(output.second);
     }
-    bool written = true;
-    std::string tables;
-    nlohmann::ordered_json batch = nlohmann::ordered_json::array();
-    nlohmann::ordered_json document;
-    for (const std::unique_ptr<Comparison>& comparison : comparisons) {
+    ResultReport report{arguments, settings, stills_ffmpeg, reporter, segment_rules(arguments),
+                        arguments.batch.has_value()};
+    if (report.batch && arguments.json_path) report.document["batch"] = nlohmann::ordered_json::array();
+    const bool gates = !arguments.require.empty() || arguments.fail_on_segments;
+    for (const auto& comparison : comparisons) {
         if (!comparison->error.empty()) {
             const std::string reference = platform::path_text(comparison->reference);
-            tables += (tables.empty() ? "" : "\n") + reference + ": not compared: " + comparison->error + "\n";
-            batch.push_back(
-                {{"reference", reference}, {"error", comparison->error}, {"error_code", comparison->error_code}});
-            if (!arguments.batch) {
-                document = error_document(reference, comparison->error, comparison->error_code, &record);
-                document["profile"] = profile;
+            if (arguments.json_path != "-") {
+                if (!report.tables.empty()) report.tables += "\n";
+                report.tables += reference + ": not compared: " + comparison->error + "\n";
+            }
+            if (arguments.json_path) {
+                if (report.batch) {
+                    report.document["batch"].push_back(
+                        {{"reference", reference}, {"error", comparison->error}, {"error_code", comparison->error_code}});
+                } else {
+                    report.document = error_document(reference, comparison->error, comparison->error_code, &record);
+                    report.document["profile"] = profile;
+                }
             }
             continue;
         }
-        document = comparison_results(arguments, settings, *comparison, cancelled, record, fields, stills_ffmpeg,
-                                      tables, written, reporter);
-        document["profile"] = profile;
-        if (timed_out) {
-            document["timed_out"] = *timed_out;  // Present when --timeout or --video-timeout was set.
+        auto& videos = comparison->planner->videos;
+        const std::vector<Summaries> summaries = summarize(videos);
+        const std::optional<nlohmann::ordered_json> difference =
+            arguments.difference ? difference_metrics(videos, summaries) : std::nullopt;
+        if (arguments.difference && !difference) {
+            const auto missing = std::find_if(videos.begin(), videos.end(), [](const TestVideo& v) { return !v.result; });
+            reporter.failed("No difference: " + (missing != videos.end() ? missing->name() : "a video") +
+                             " has no result.");
         }
-        batch.push_back(document);
-    }
-    if (arguments.batch) {
-        document = {{"batch", std::move(batch)}};
+        if (arguments.name) {
+            name_files(videos, comparison->reference, *arguments.name, fields);
+        }
+        report.write_files(videos, comparison->reference, arguments.difference);
+        if (gates) check_gates(arguments, videos, summaries, report.rules, reporter, outcome);
+        if (auto* entry = report.add(comparison->source, videos, summaries, outcome.cancelled, difference, &record)) {
+            if (arguments.log_file) (*entry)["log_file"] = platform::path_text(python_path(*arguments.log_file));
+            (*entry)["profile"] = profile;
+            if (arguments.timeout || arguments.video_timeout) (*entry)["timed_out"] = outcome.timed_out();
+        }
+        if (gates && arguments.json_path != "-") {
+            if (const auto text = gate_text(videos); !text.empty()) report.tables += "\n" + text;
+        }
     }
     if (arguments.scores_csv) {
-        written = write_scores_csv(python_path(*arguments.scores_csv), comparisons, progress) && written;
+        report.written = write_scores_csv(python_path(*arguments.scores_csv), comparisons, progress) && report.written;
     }
-    if (arguments.segments_report) {
-        // Combine all test videos from all references into one segments report.
-        std::vector<std::pair<const TestVideo*, std::filesystem::path>> videos;
-        for (const std::unique_ptr<Comparison>& comparison : comparisons) {
-            if (comparison->error.empty() && comparison->planner) {
-                for (const TestVideo& video : comparison->planner->videos) {
-                    videos.emplace_back(&video, comparison->reference);
-                }
-            }
-        }
-        written = write_segments_report(videos, segment_rules(arguments), python_path(*arguments.segments_report),
-                                        "every test video", reporter) &&
-                  written;
-    }
-    return give_results(arguments, document, tables, reporter) && written;
+    return report.finish();
 }
 
 // Sends run-end notifications (`--notify`) configured in Settings > Notifications
