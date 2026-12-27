@@ -10,16 +10,6 @@
 
 namespace vml {
 
-namespace {
-
-void remember_key(std::vector<std::string>& keys, const std::string& key) {
-    if (std::find(keys.begin(), keys.end(), key) == keys.end()) {
-        keys.push_back(key);
-    }
-}
-
-}  // namespace
-
 MetricProvenance current_ffmpeg_provenance(const std::string& key, const std::string& version,
                                            std::map<std::string, std::string> parameters, const std::string& build) {
     const bool xpsnr = key == "xpsnr";
@@ -50,9 +40,9 @@ std::optional<double> FrameMetricResult::aggregate() const {
     return aggregate_scores(scores, aggregation);
 }
 
-FrameMetricResult sampled_every(FrameMetricResult result, int step) {
+std::optional<FrameMetricResult> sampled_subset(const FrameMetricResult& result, int step) {
     if (step <= 1 || std::none_of(result.frame.begin(), result.frame.end(), [step](int f) { return f % step != 0; })) {
-        return result;
+        return std::nullopt;
     }
     FrameMetricResult kept{result.key, {}, {}, {}, result.provenance, result.av1_grain_dav1d};
     const bool exact = result.exact.size() == result.frame.size();
@@ -69,17 +59,54 @@ FrameMetricResult sampled_every(FrameMetricResult result, int step) {
     return kept;
 }
 
-void MetricResultSet::add(FrameMetricResult result) {
-    remember_key(keys_, result.key);
-    sequences_.erase(result.key);
-    const std::string key = result.key;
-    frames_.insert_or_assign(key, std::move(result));
+void MetricResultSet::store(std::shared_ptr<const MetricResult> result) {
+    const auto& key = std::visit([](const auto& series) -> const std::string& { return series.key; }, *result);
+    const auto [entry, inserted] = entries_.insert_or_assign(key, std::move(result));
+    if (inserted) keys_.push_back(entry->first);
+}
+
+void MetricResultSet::add(MetricResult result) {
+    store(std::make_shared<const MetricResult>(std::move(result)));
+}
+
+bool MetricResultSet::copy_from(const MetricResultSet& other, std::string_view key) {
+    const auto found = other.entries_.find(key);
+    if (found == other.entries_.end()) return false;
+    store(found->second);
+    return true;
+}
+
+void MetricResultSet::add_all(const MetricResultSet& other) {
+    for (const auto& key : other.keys()) copy_from(other, key);
 }
 
 void MetricResultSet::remove(const std::string& key) {
-    std::erase(keys_, key);
-    frames_.erase(key);
-    sequences_.erase(key);
+    if (const auto found = entries_.find(key); found != entries_.end()) {
+        std::erase(keys_, found->first);
+        entries_.erase(found);
+    }
+}
+
+const MetricResult* MetricResultSet::find(std::string_view key) const {
+    const auto found = entries_.find(key);
+    return found == entries_.end() ? nullptr : found->second.get();
+}
+
+const FrameMetricResult* MetricResultSet::frame(std::string_view key) const {
+    return std::get_if<FrameMetricResult>(find(key));
+}
+
+const SequenceMetricResult* MetricResultSet::sequence(std::string_view key) const {
+    return std::get_if<SequenceMetricResult>(find(key));
+}
+
+std::span<const int> MetricResultSet::frame_axis() const {
+    for (const auto& metric : metrics()) {
+        if (metric.kind == MetricKind::frame) {
+            if (const auto* series = frame(metric.key)) return series->frame;
+        }
+    }
+    return {};
 }
 
 void drop_planes_not_in(MetricResultSet& scores, const std::vector<std::string>& wanted) {
@@ -103,39 +130,6 @@ void drop_planes_of_scored_metrics(MetricResultSet& scores) {
             scores.remove(key);
         }
     }
-}
-
-void MetricResultSet::add(SequenceMetricResult result) {
-    remember_key(keys_, result.key);
-    frames_.erase(result.key);
-    const std::string key = result.key;
-    sequences_.insert_or_assign(key, std::move(result));
-}
-
-void MetricResultSet::copy_from(const MetricResultSet& other, const std::string& key) {
-    if (const FrameMetricResult* frame = other.frame(key)) {
-        add(*frame);
-    } else if (const SequenceMetricResult* sequence = other.sequence(key)) {
-        add(*sequence);
-    }
-}
-
-void MetricResultSet::add_all(const MetricResultSet& other) {
-    for (const std::string& key : other.keys()) {
-        copy_from(other, key);
-    }
-}
-
-bool MetricResultSet::has(const std::string& key) const { return frames_.contains(key) || sequences_.contains(key); }
-
-const FrameMetricResult* MetricResultSet::frame(const std::string& key) const {
-    const auto found = frames_.find(key);
-    return found == frames_.end() ? nullptr : &found->second;
-}
-
-const SequenceMetricResult* MetricResultSet::sequence(const std::string& key) const {
-    const auto found = sequences_.find(key);
-    return found == sequences_.end() ? nullptr : &found->second;
 }
 
 std::optional<MetricResultSet> with_v1_in_its_column(const ComparisonResult& result) {
@@ -166,31 +160,6 @@ long long scored_frame_count(const ComparisonResult& result) {
         }
     }
     return most > 0 ? most : result.compared_frame_count;
-}
-
-FrameScores frame_scores_from_results(const MetricResultSet& results) {
-    // Match frames by frame index; use the first metric's timestamps since other
-    // metrics' timestamps can differ slightly by floating-point rounding.
-    FrameScores scores;
-    const FrameMetricResult* first = nullptr;
-    for (const MetricDefinition& metric : metrics()) {
-        if (metric.kind != MetricKind::frame) {
-            continue;
-        }
-        const FrameMetricResult* result = results.frame(std::string(metric.key));
-        if (result == nullptr) {
-            continue;
-        }
-        if (first == nullptr) {
-            first = result;
-            scores.frame = result->frame;
-            scores.time = result->time;
-        }
-        if (result->frame == first->frame) {
-            scores.metrics[result->key] = result->values;
-        }
-    }
-    return scores;
 }
 
 }  // namespace vml

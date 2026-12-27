@@ -1005,6 +1005,33 @@ TEST(JobRunner, TheComparedFramesStartAtTheLead) {
     EXPECT_EQ(compared(options, whole_score)["first"], 10);
 }
 
+TEST(MetricResults, SnapshotsKeepTheirSeriesAndUseRegistryOrderForTheFrameAxis) {
+    auto scores = result_with({{"xpsnr", {0, 1, 2, 3}}, {"vmaf", {0, 3}}}).metric_results;
+    SequenceMetricResult video;
+    video.key = "cvvdp";
+    video.score = 9;
+    scores.add(video);
+    const auto saved = scores;
+    ASSERT_EQ(saved.frame_axis().size(), 2U);
+    EXPECT_EQ(saved.frame_axis().back(), 3);
+
+    scores.remove(scores.keys().front());
+    scores.add(FrameMetricResult{"vmaf", {}, {}, {}, {}});
+    EXPECT_TRUE(scores.frame_axis().empty());
+    scores.remove("vmaf");
+    EXPECT_TRUE(scores.frame_axis().empty());
+    video.score = 7;
+    scores.add(video);
+    EXPECT_EQ(saved.sequence("cvvdp")->score, 9);
+    EXPECT_EQ(scores.sequence("cvvdp")->score, 7);
+    EXPECT_TRUE(saved.has("xpsnr"));
+    EXPECT_EQ(saved.frame_axis().size(), 2U);
+    scores.add_all(saved);
+    EXPECT_EQ(scores.keys(), (std::vector<std::string>{"cvvdp", "xpsnr", "vmaf"}));
+    EXPECT_EQ(scores.sequence("cvvdp")->score, 9);
+    EXPECT_EQ(scores.frame_axis().size(), 2U);
+}
+
 // A subsampled run's compared frames are those it scored, not its span: frames 100 to the end of 240 at every 7th
 // scored 105 to 238, 20 frames (the span of 140 said 105 to 244, past the video's end). The CLI's "frames compared"
 // says the same count.

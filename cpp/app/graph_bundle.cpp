@@ -103,7 +103,7 @@ std::vector<BundlePicture> metric_graphs(const std::vector<BundleVideo>& videos,
     for (const MetricDefinition* metric : shown_metrics()) {
         const std::size_t before = pictures.size();
         for (const std::size_t i : every) {
-            if (videos[i].result->has_metric(std::string(metric->key))) {
+            if (videos[i].result->has_metric(metric->key)) {
                 add(names[i], metric, {i});
             }
         }

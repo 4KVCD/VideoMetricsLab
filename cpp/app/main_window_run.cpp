@@ -1043,11 +1043,11 @@ std::shared_ptr<CompletedRun> MainWindow::make_completed_run(const RowData& row_
 QString MainWindow::scores_detail(const ComparisonResult& result) const {
     QStringList labels;
     for (const MetricDefinition* metric : shown_metrics()) {
-        if (result.has_metric(std::string(metric->key))) {
+        if (result.has_metric(metric->key)) {
             labels.append(qt_text(metric->label));
         }
     }
-    const auto frames = static_cast<long long>(frame_scores_from_results(result.metric_results).frame.size());
+    const auto frames = static_cast<long long>(result.metric_results.frame_axis().size());
     return ntr("{count} scored frame; metrics: ", "{count} scored frames; metrics: ", frames) + labels.join(", ");
 }
 

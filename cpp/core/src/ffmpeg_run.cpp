@@ -601,7 +601,7 @@ ComparisonResult score_pair_once(const RunEnvironment& environment, const VideoI
                 metric.exact = exact->second;
             }
             if (options.n_subsample > 1 && options.switches.on("xpsnr") && key != "xpsnr") {
-                metric = sampled_every(std::move(metric), options.n_subsample);
+                if (auto subset = sampled_subset(metric, options.n_subsample)) metric = std::move(*subset);
             }
             result.metric_results.add(std::move(metric));
         }

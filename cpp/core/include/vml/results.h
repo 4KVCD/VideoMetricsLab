@@ -5,8 +5,12 @@
 
 #include <filesystem>
 #include <map>
+#include <memory>
 #include <optional>
+#include <span>
 #include <string>
+#include <string_view>
+#include <variant>
 #include <vector>
 
 #include "vml/bitrate_stats.h"
@@ -60,8 +64,8 @@ struct FrameMetricResult {
     std::optional<double> aggregate() const;
 };
 
-// Subsamples `result` to frames divisible by `step` (preserving `exact` if aligned).
-FrameMetricResult sampled_every(FrameMetricResult result, int step);
+// Returns a new series only when the requested sampling step removes frames.
+std::optional<FrameMetricResult> sampled_subset(const FrameMetricResult& result, int step);
 
 // Whole-video metric result (CVVDP) with optional per-second timeline.
 struct SequenceMetricResult {
@@ -77,25 +81,33 @@ struct SequenceMetricResult {
     bool has_timeline() const { return !values.empty(); }
 };
 
-// Insertion-ordered map of frame and sequence metric results by key.
+using MetricResult = std::variant<FrameMetricResult, SequenceMetricResult>;
+
+// Results are immutable once installed. A snapshot copies the key order and
+// shares the series, so replacing a column leaves every older view intact.
 class MetricResultSet {
 public:
-    void add(FrameMetricResult result);
-    void add(SequenceMetricResult result);
-    void copy_from(const MetricResultSet& other, const std::string& key);
+    void add(MetricResult result);
+    bool copy_from(const MetricResultSet& other, std::string_view key);
     void add_all(const MetricResultSet& other);
     void remove(const std::string& key);
 
-    bool has(const std::string& key) const;
-    const FrameMetricResult* frame(const std::string& key) const;
-    const SequenceMetricResult* sequence(const std::string& key) const;
+    bool has(std::string_view key) const { return entries_.contains(key); }
+    // Borrowed until this key is replaced or removed.
+    const FrameMetricResult* frame(std::string_view key) const;
+    const SequenceMetricResult* sequence(std::string_view key) const;
     const std::vector<std::string>& keys() const { return keys_; }
     bool empty() const { return keys_.empty(); }
 
+    // The first frame metric in registry order determines the displayed frame axis.
+    std::span<const int> frame_axis() const;
+
 private:
+    void store(std::shared_ptr<const MetricResult> result);
+    const MetricResult* find(std::string_view key) const;
+
     std::vector<std::string> keys_;
-    std::map<std::string, FrameMetricResult> frames_;
-    std::map<std::string, SequenceMetricResult> sequences_;
+    std::map<std::string, std::shared_ptr<const MetricResult>, std::less<>> entries_;
 };
 
 // Removes plane metrics not present in `wanted` (runs compute and save all
@@ -105,14 +117,6 @@ void drop_planes_not_in(MetricResultSet& scores, const std::vector<std::string>&
 // Hides child planes whose parent metric (or saved_as luma metric) is present
 // when Settings::show_yuv_planes is off, while keeping explicitly requested standalone planes.
 void drop_planes_of_scored_metrics(MetricResultSet& scores);
-
-// Aligned per-frame table sharing the first available frame metric's frame axis.
-struct FrameScores {
-    std::vector<int> frame;
-    std::vector<double> time;
-    std::map<std::string, std::vector<float>> metrics;
-};
-FrameScores frame_scores_from_results(const MetricResultSet& results);
 
 // Frame-count shortfall diagnostic (frame_pairing.h) recorded when a full-length
 // run scores fewer frame pairs than both videos' durations imply.
@@ -173,7 +177,7 @@ struct ComparisonResult {
     std::optional<BitrateStats> source_bitrate;
     std::optional<BitrateStats> distorted_bitrate;
 
-    bool has_metric(const std::string& key) const { return metric_results.has(key); }
+    bool has_metric(std::string_view key) const { return metric_results.has(key); }
 };
 
 // Migrates legacy results where a bundled VMAF v1 model was saved under `"vmaf"`

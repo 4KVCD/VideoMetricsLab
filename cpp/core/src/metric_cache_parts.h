@@ -84,6 +84,6 @@ std::vector<std::pair<nlohmann::json, double>> other_parameters(const std::files
                                                                 const ComparisonRecipe& recipe);
 
 // Loads a single valid metric score from `folder` matching `spec` and preferred `backend` (skipping stale scores).
-std::optional<LoadedMetric> load_metric(const SavedFolder& folder, const MetricRequestSpec& spec, Device backend);
+std::optional<MetricResult> load_metric(const SavedFolder& folder, const MetricRequestSpec& spec, Device backend);
 
 }  // namespace vml::cache_parts

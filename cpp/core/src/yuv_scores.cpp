@@ -56,7 +56,7 @@ bool has_exact(const FrameMetricResult* result) {
 // if it carries exact unrounded per-frame values, otherwise nullptr.
 const FrameMetricResult* exact_luma(const MetricResultSet& results, std::string_view y) {
     for (const std::string_view key : {y, saved_as(y)}) {
-        if (const FrameMetricResult* plane = results.frame(std::string(key)); has_exact(plane)) {
+        if (const FrameMetricResult* plane = results.frame(key); has_exact(plane)) {
             return plane;
         }
     }

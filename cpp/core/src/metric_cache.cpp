@@ -257,16 +257,16 @@ std::vector<std::pair<nlohmann::json, double>> other_parameters(const std::files
     return found;
 }
 
-std::optional<LoadedMetric> load_metric(const SavedFolder& folder, const MetricRequestSpec& spec, Device backend) {
+std::optional<MetricResult> load_metric(const SavedFolder& folder, const MetricRequestSpec& spec, Device backend) {
     const std::filesystem::path& directory = folder.directory;
     const DecodingMarks& marks = folder.pair.marks;
-    const auto stale = [&folder](const LoadedMetric& metric) {
+    const auto stale = [&folder](const MetricResult& metric) {
         return stale_score(provenance_of(metric), folder.pair);
     };
     const ComparedSize compared = [&folder] { return compared_size(folder.context); };
     if (saved_as(spec.key) != spec.key) {
         // YUV metric luma plane: load from the shared plain-metric file, falling back to legacy own_metric_path().
-        std::optional<LoadedMetric> result = load_metric(folder, saved_spec(spec), backend);
+        std::optional<MetricResult> result = load_metric(folder, saved_spec(spec), backend);
         if (!result) {
             result = load_metric_file(own_metric_path(directory, spec), spec, marks);
             return result && !stale(*result) ? result : std::nullopt;
@@ -279,14 +279,14 @@ std::optional<LoadedMetric> load_metric(const SavedFolder& folder, const MetricR
             if (backend == Device::cpu && is_vship_id(found.request.implementation_compatibility_id)) {
                 continue;
             }
-            std::optional<LoadedMetric> result = answer_of(found.record, found.request, marks);
+            std::optional<MetricResult> result = answer_of(found.record, found.request, marks);
             if (result && !stale(*result)) {
                 return result;
             }
         }
         return std::nullopt;
     }
-    std::optional<LoadedMetric> result = load_metric_file(metric_path(directory, spec), spec, marks);
+    std::optional<MetricResult> result = load_metric_file(metric_path(directory, spec), spec, marks);
     if (result && stale(*result)) {
         return std::nullopt;
     }
@@ -301,7 +301,7 @@ std::optional<LoadedMetric> load_metric(const SavedFolder& folder, const MetricR
     }
     if (!result && spec.key == "vmaf_v1" && spec.backend_id == "ffmpeg") {
         for (const FoundScore& found : old_v1_scores(directory, spec, compared)) {
-            std::optional<LoadedMetric> old = answer_of(found.record, found.request, marks);
+            std::optional<MetricResult> old = answer_of(found.record, found.request, marks);
             if (old && std::holds_alternative<FrameMetricResult>(*old)) {
                 FrameMetricResult v1 = std::get<FrameMetricResult>(std::move(*old));
                 v1.key = "vmaf_v1";

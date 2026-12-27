@@ -15,7 +15,7 @@ bool worst_is_high(const MetricDefinition& metric) { return metric.direction == 
 std::map<std::string, long long> identical_frame_counts(const ComparisonResult& result) {
     std::map<std::string, long long> counts;
     for (const MetricDefinition& metric : metrics()) {
-        if (const FrameMetricResult* frame = result.metric_results.frame(std::string(metric.key))) {
+        if (const FrameMetricResult* frame = result.metric_results.frame(metric.key)) {
             const auto count = std::count_if(frame->values.begin(), frame->values.end(),
                                              [](float value) { return std::isinf(value) && value > 0; });
             if (count > 0) {
@@ -151,7 +151,7 @@ std::span<const float> scores_in_range(const MetricCurve& curve, std::pair<int, 
 
 std::optional<double> range_mean(const ComparisonResult& result, const MetricDefinition& metric,
                                  std::pair<int, int> range) {
-    const FrameMetricResult* frame = result.metric_results.frame(std::string(metric.key));
+    const FrameMetricResult* frame = result.metric_results.frame(metric.key);
     if (frame == nullptr) {
         return std::nullopt;
     }

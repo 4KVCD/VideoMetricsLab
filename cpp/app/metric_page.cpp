@@ -27,7 +27,7 @@ std::vector<MetricCurve::Other> other_metrics(const ComparisonResult& result, co
     const auto scored = [](std::span<const float> values) {
         return std::any_of(values.begin(), values.end(), [](float v) { return !std::isnan(v); });
     };
-    const FrameMetricResult* own = result.metric_results.frame(std::string(metric.key));
+    const FrameMetricResult* own = result.metric_results.frame(metric.key);
     std::vector<MetricCurve::Other> others;
     for (const MetricDefinition* each : shown_metrics()) {
         if (each == &metric) {

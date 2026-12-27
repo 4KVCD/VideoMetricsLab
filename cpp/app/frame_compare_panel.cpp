@@ -1862,7 +1862,7 @@ QString FrameComparePanel::score_text(const FrameComparisonEntry& entry) const {
         if (metric.kind != MetricKind::frame) {
             continue;
         }
-        const FrameMetricResult* scores = entry.scores->metric_results.frame(std::string(metric.key));
+        const FrameMetricResult* scores = entry.scores->metric_results.frame(metric.key);
         if (scores == nullptr) {
             continue;
         }

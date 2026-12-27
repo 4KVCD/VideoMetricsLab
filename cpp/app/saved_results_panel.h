@@ -219,7 +219,7 @@ private:
         QString made;
         QString model;
     };
-    Made made_of(const std::variant<FrameMetricResult, SequenceMetricResult>& score) const;
+    Made made_of(const MetricResult& score) const;
     // Returns a short reason if `file` cannot be used (unreadable or outdated), or empty if usable.
     QString unusable_note(const std::filesystem::path& file) const;
     // Resolves the score file used for `key` on `saved` (user pick, else Settings' rule).

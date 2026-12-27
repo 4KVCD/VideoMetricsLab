@@ -19,10 +19,8 @@
 
 namespace vml::cache_parts {
 
-using LoadedMetric = std::variant<FrameMetricResult, SequenceMetricResult>;
-
 // Returns the MetricProvenance stored in a loaded metric variant.
-const MetricProvenance& provenance_of(const LoadedMetric& metric);
+const MetricProvenance& provenance_of(const MetricResult& metric);
 
 // Returns true if score metadata matches the current cache format version.
 bool current_format(const nlohmann::json& metadata);
@@ -61,10 +59,10 @@ std::optional<SavedScoreRecord> read_score(const std::filesystem::path& path);
 std::optional<double> single_score(const SavedScoreRecord& record);
 
 // Decodes `record` if it matches `spec`, current format, and `marks`; otherwise nullopt.
-std::optional<LoadedMetric> answer_of(const SavedScoreRecord& record, const MetricRequestSpec& spec,
+std::optional<MetricResult> answer_of(const SavedScoreRecord& record, const MetricRequestSpec& spec,
                                       const DecodingMarks& marks);
 // Reads `path` and delegates to answer_of(); returns nullopt if missing or mismatched.
-std::optional<LoadedMetric> load_metric_file(const std::filesystem::path& path, const MetricRequestSpec& spec,
+std::optional<MetricResult> load_metric_file(const std::filesystem::path& path, const MetricRequestSpec& spec,
                                              const DecodingMarks& marks);
 
 // Single-pass score-file read for Saved Results audits (saved_audit.h), returning both raw

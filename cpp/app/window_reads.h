@@ -125,7 +125,7 @@ struct SavedScoresLookup {
 // GUI-thread callbacks invoked during a background saved-score lookup.
 struct LookupAnswers {
     // Called only when saved scores are found for a row (cache misses are silent).
-    std::function<void(const SavedScoresFound& found)> saved_found = {};
+    std::function<void(SavedScoresFound&& found)> saved_found = {};
     // Called for every row whose lookup includes CVVDP so an empty result clears stale entries.
     std::function<void(const OtherDisplaysFound& found)> other_displays_found = {};
     // Called when a row's test video or reference might match a saved remux and needs full-stream hashing.

@@ -119,7 +119,7 @@ Timeline timeline_from(const nlohmann::json& frames, const nlohmann::json& times
 }
 
 // Deserializes a frame or sequence metric result written by metric_to_dict().
-std::variant<FrameMetricResult, SequenceMetricResult> metric_from_dict(const nlohmann::json& data) {
+MetricResult metric_from_dict(const nlohmann::json& data) {
     if (!data.is_object()) {
         throw std::invalid_argument("metric result must be an object");
     }
@@ -358,8 +358,8 @@ std::pair<ComparisonResult, std::string> run_from_json(const nlohmann::json& dat
         }
         // Fall back to inferring frame count from the highest scored frame index if missing.
         if (result.compared_frame_count <= 0) {
-            if (const FrameScores frames = frame_scores_from_results(result.metric_results); !frames.frame.empty()) {
-                result.compared_frame_count = frames.frame.back() + 1LL;
+            if (const auto frames = result.metric_results.frame_axis(); !frames.empty()) {
+                result.compared_frame_count = frames.back() + 1LL;
             }
         }
         v1_from_old_vmaf_column(result);

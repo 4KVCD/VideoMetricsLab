@@ -18,7 +18,7 @@ namespace {
 std::optional<MetricLine> frame_line(const std::shared_ptr<const ComparisonResult>& result,
                                      const MetricDefinition& metric) {
     // Frame metrics are either present for the run or absent entirely.
-    const FrameMetricResult* scores = result->metric_results.frame(std::string(metric.key));
+    const FrameMetricResult* scores = result->metric_results.frame(metric.key);
     if (scores == nullptr || scores->values.empty()) {
         return std::nullopt;
     }
@@ -52,7 +52,7 @@ std::optional<MetricLine> timeline(const std::shared_ptr<const ComparisonResult>
     // Per-second timeline for sequence metrics (e.g. CVVDP JOD): plot each
     // sample at the midpoint of its second so hover picks the enclosing second.
     // Statistics summarize the per-second values; the table shows the overall score.
-    const SequenceMetricResult* seconds = result->metric_results.sequence(std::string(metric.key));
+    const SequenceMetricResult* seconds = result->metric_results.sequence(metric.key);
     if (seconds == nullptr || !seconds->has_timeline()) {
         return std::nullopt;
     }

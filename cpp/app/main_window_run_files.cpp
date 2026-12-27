@@ -47,7 +47,7 @@ void take_vship_of(std::string_view key, std::string_view id, DeviceChoices& dev
 // columns, model selector, range, leads, and Vship build match how it was scored.
 void take_run_options(VmafOptions& options, const ComparisonResult& result) {
     const auto has = [&result](std::string_view key) {
-        return result.metric_results.frame(std::string(key)) != nullptr;
+        return result.metric_results.frame(key) != nullptr;
     };
     for (const std::string_view key : switched_metrics()) {
         options.set_metric_enabled(key, has(key));

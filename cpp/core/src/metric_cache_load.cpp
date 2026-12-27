@@ -76,7 +76,7 @@ bool fit_seconds(SequenceMetricResult& metric, long long end, long long video_fr
 }
 
 // True if `metric` covers the whole video (from `recipe.leads.source` to EOF).
-bool of_whole_videos(const LoadedMetric& metric, const ComparisonRecipe& recipe) {
+bool of_whole_videos(const MetricResult& metric, const ComparisonRecipe& recipe) {
     if (!provenance_of(metric).parameters.contains("range_frames")) {
         return true;
     }
@@ -90,7 +90,7 @@ bool of_whole_videos(const LoadedMetric& metric, const ComparisonRecipe& recipe)
 }
 
 // Validates and (for legacy duration-limited caches) trims `metric` to match `recipe`'s range.
-bool fit_to_range(LoadedMetric& metric, const ComparisonRecipe& recipe, const nlohmann::json& context) {
+bool fit_to_range(MetricResult& metric, const ComparisonRecipe& recipe, const nlohmann::json& context) {
     if (recipe.range_start <= 0 && recipe.range_end <= 0) {
         return of_whole_videos(metric, recipe);
     }
@@ -130,9 +130,9 @@ bool fit_to_range(LoadedMetric& metric, const ComparisonRecipe& recipe, const nl
 }
 
 // Loads a metric from `folder` and verifies/fits it to `recipe`'s range.
-std::optional<LoadedMetric> load_in_range(const SavedFolder& folder, const MetricRequestSpec& spec, Device backend,
+std::optional<MetricResult> load_in_range(const SavedFolder& folder, const MetricRequestSpec& spec, Device backend,
                                           const ComparisonRecipe& recipe) {
-    std::optional<LoadedMetric> metric = load_metric(folder, spec, backend);
+    std::optional<MetricResult> metric = load_metric(folder, spec, backend);
     if (metric && !fit_to_range(*metric, recipe, folder.context)) {
         return std::nullopt;
     }
@@ -214,7 +214,7 @@ std::optional<long long> cut_seconds(SequenceMetricResult& metric, long long sta
 }
 
 // Slices a whole-video score to `recipe`'s range and stamps range_frames in provenance.
-bool cut_to_range(LoadedMetric& metric, const ComparisonRecipe& recipe, const nlohmann::json& whole_context) {
+bool cut_to_range(MetricResult& metric, const ComparisonRecipe& recipe, const nlohmann::json& whole_context) {
     if (!of_whole_videos(metric, recipe)) {
         return false;
     }
@@ -459,17 +459,17 @@ std::vector<SavedFolder> unscaled_folders(const std::filesystem::path& base, con
 }
 
 // True if `metric` was produced by Vship (preferred over CPU for auto-device GPU requests).
-bool made_by_vship(const LoadedMetric& metric) { return is_vship_id(provenance_of(metric).implementation_compatibility_id); }
+bool made_by_vship(const MetricResult& metric) { return is_vship_id(provenance_of(metric).implementation_compatibility_id); }
 
 // Picks between `own` and `load_other()` (evaluated lazily), preferring Vship over CPU for GPU auto-perceptual requests.
-std::optional<LoadedMetric> better_of(std::optional<LoadedMetric> own,
-                                      const std::function<std::optional<LoadedMetric>()>& load_other,
+std::optional<MetricResult> better_of(std::optional<MetricResult> own,
+                                      const std::function<std::optional<MetricResult>()>& load_other,
                                       const MetricRequestSpec& spec, Device backend) {
     const bool ranked = is_auto_direct_metric(spec) && backend == Device::gpu;
     if (own && (!ranked || made_by_vship(*own))) {
         return own;
     }
-    std::optional<LoadedMetric> other = load_other();
+    std::optional<MetricResult> other = load_other();
     if (other && (!own || made_by_vship(*other))) {
         return other;
     }
@@ -665,9 +665,9 @@ RecipeFolders recipe_folders(const std::filesystem::path& base, const std::files
 }
 
 // Loads `spec` from `folders`, consulting fallback folders if `others` is true.
-std::optional<LoadedMetric> load_from(const RecipeFolders& folders, const MetricRequestSpec& spec, Device backend,
+std::optional<MetricResult> load_from(const RecipeFolders& folders, const MetricRequestSpec& spec, Device backend,
                                       const ComparisonRecipe& recipe, bool others) {
-    std::optional<LoadedMetric> metric;
+    std::optional<MetricResult> metric;
     if (folders.own) {
         metric = load_in_range(*folders.own, spec, backend, recipe);
     }
@@ -676,11 +676,11 @@ std::optional<LoadedMetric> load_from(const RecipeFolders& folders, const Metric
     }
     const auto or_in = [&](const SavedFolder& folder, bool whole_videos) {
         metric = better_of(std::move(metric),
-                           [&]() -> std::optional<LoadedMetric> {
+                           [&]() -> std::optional<MetricResult> {
                                if (!whole_videos) {
                                    return load_in_range(folder, spec, backend, recipe);
                                }
-                               std::optional<LoadedMetric> cut = load_metric(folder, spec, backend);
+                               std::optional<MetricResult> cut = load_metric(folder, spec, backend);
                                return cut && cut_to_range(*cut, recipe, folder.context) ? std::move(cut) : std::nullopt;
                            },
                            spec, backend);
@@ -747,8 +747,8 @@ std::optional<std::pair<ComparisonResult, std::string>> load_saved_result(
         const Device backend = chosen == backends.end() ? Device::gpu : chosen->second;
         // Do not borrow from fallback folders for metrics explicitly being recalculated.
         const bool others = !not_from_other_recipes.contains(spec.key);
-        if (std::optional<LoadedMetric> metric = load_from(folders, spec, backend, recipe, others)) {
-            std::visit([&results](auto&& loaded) { results.add(std::move(loaded)); }, std::move(*metric));
+        if (std::optional<MetricResult> metric = load_from(folders, spec, backend, recipe, others)) {
+            results.add(std::move(*metric));
         }
     };
     for (const MetricRequestSpec& spec : specs) {

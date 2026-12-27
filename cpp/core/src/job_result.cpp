@@ -54,15 +54,13 @@ void conform(ComparisonResult& result, const VmafJob& job) {
     if (step <= 1 || (result.has_metric("xpsnr") && result.metric_results.keys().size() == 1)) {
         return;
     }
-    MetricResultSet conformed;
-    for (const std::string& key : result.metric_results.keys()) {
-        if (const FrameMetricResult* frame = result.metric_results.frame(key)) {
-            conformed.add(key == "xpsnr" ? *frame : sampled_every(*frame, step));
-        } else {
-            conformed.add(*result.metric_results.sequence(key));
+    auto& scores = result.metric_results;
+    for (const auto& key : scores.keys()) {
+        if (key == "xpsnr") continue;
+        if (const auto* series = scores.frame(key)) {
+            if (auto subset = sampled_subset(*series, step)) scores.add(std::move(*subset));
         }
     }
-    result.metric_results = std::move(conformed);
 }
 
 ComparisonResult comparison_from_direct(const VmafJob& job, const VmafOptions& options,

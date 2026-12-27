@@ -487,6 +487,21 @@ TEST_F(WindowAskingTest, RecalculateTakesTheVideosOfItsMenu) {
     EXPECT_TRUE(said().contains("Cleared 1 result"));
 }
 
+TEST_F(WindowAskingTest, RecalculateKeepsUntickedScoresWithoutChangingThePriorGraphSnapshot) {
+    const auto row = add_row("C:/clips/a.mkv");  // only PSNR is ticked
+    score(row);
+    const auto snapshot = row->completed_run;
+    snapshot->result.metric_results.add(test::scores("ssim", {0.95F, 0.9F}));
+    recalculate(row, [] {});
+    ASSERT_NE(row->completed_run, nullptr);
+    EXPECT_EQ(row->completed_run->graph_identity, snapshot->graph_identity);
+    EXPECT_FALSE(row->completed_run->result.has_metric("psnr"));
+    EXPECT_TRUE(snapshot->result.has_metric("psnr"));
+    ASSERT_TRUE(row->completed_run->result.has_metric("ssim"));
+    EXPECT_EQ(row->completed_run->result.metric_results.frame("ssim")->values,
+              snapshot->result.metric_results.frame("ssim")->values);
+}
+
 // Nothing is forgotten where the scores it was asked of are no more: those
 // there now are another reference's, or a run's since.
 TEST_F(WindowAskingTest, RecalculateForgetsNoScoresItWasNotAskedOf) {

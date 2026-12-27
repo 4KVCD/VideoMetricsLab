@@ -421,7 +421,7 @@ private:
     void on_cache_lookup_finished(bool was_current);
     SavedScoresQuery saved_scores_query(const RowData& row_data) const;
     CancelToken start_lookup(SavedScoresLookup lookup, LookupAnswers answers, std::function<void()> finished);
-    void on_saved_found(const SavedScoresFound& found);
+    void on_saved_found(SavedScoresFound&& found);
     void on_other_displays_found(const OtherDisplaysFound& found);
     void show_table_menu(const QPoint& position);
     void recompute_rows(const std::vector<int>& rows, bool forget_saved = true);

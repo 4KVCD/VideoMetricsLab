@@ -176,7 +176,7 @@ std::optional<std::tuple<std::vector<int>, std::vector<double>, std::vector<floa
 
 // Decodes a SavedScoreRecord into a FrameMetricResult or SequenceMetricResult under `key`.
 // Loads double-precision "exact" array only when `with_exact` is true.
-std::optional<LoadedMetric> decoded_score(const SavedScoreRecord& record, const std::string& key, bool with_exact) {
+std::optional<MetricResult> decoded_score(const SavedScoreRecord& record, const std::string& key, bool with_exact) {
     const auto& [metadata, arrays] = record;
     const std::optional<MetricProvenance> provenance = provenance_from(metadata.at("provenance"));
     const nlohmann::json& kind = metadata.at("kind");
@@ -227,7 +227,7 @@ std::optional<double> single_score(const SavedScoreRecord& record) {
     return value && value->size() == 1 ? std::optional(value->front()) : std::nullopt;
 }
 
-std::optional<LoadedMetric> answer_of(const SavedScoreRecord& record, const MetricRequestSpec& spec,
+std::optional<MetricResult> answer_of(const SavedScoreRecord& record, const MetricRequestSpec& spec,
                                       const DecodingMarks& marks) {
     const nlohmann::json& metadata = record.metadata;
     try {
@@ -236,9 +236,11 @@ std::optional<LoadedMetric> answer_of(const SavedScoreRecord& record, const Metr
             metadata.value("request", nlohmann::json()) != spec.identity()) {
             return std::nullopt;
         }
-        std::optional<LoadedMetric> score = decoded_score(record, spec.key, true);
+        std::optional<MetricResult> score = decoded_score(record, spec.key, true);
         if (auto* frames = score ? std::get_if<FrameMetricResult>(&*score) : nullptr) {
-            *frames = sampled_every(std::move(*frames), spec.coverage ? spec.coverage->step : 1);
+            if (auto subset = sampled_subset(*frames, spec.coverage ? spec.coverage->step : 1)) {
+                *frames = std::move(*subset);
+            }
         }
         return score;
     } catch (const nlohmann::json::exception&) {
@@ -246,7 +248,7 @@ std::optional<LoadedMetric> answer_of(const SavedScoreRecord& record, const Metr
     }
 }
 
-std::optional<LoadedMetric> load_metric_file(const std::filesystem::path& path, const MetricRequestSpec& spec,
+std::optional<MetricResult> load_metric_file(const std::filesystem::path& path, const MetricRequestSpec& spec,
                                              const DecodingMarks& marks) {
     std::error_code error;
     if (!std::filesystem::is_regular_file(path, error)) {
@@ -311,7 +313,7 @@ std::optional<SavedScore> saved_score_of(const SavedScoreRecord& record, const P
             return std::nullopt;
         }
         // Skip loading "exact" (8 B/frame) since browsing/reporting only needs float32 values.
-        std::optional<LoadedMetric> score = decoded_score(record, key.get<std::string>(), false);
+        std::optional<MetricResult> score = decoded_score(record, key.get<std::string>(), false);
         if (!score) {
             return std::nullopt;
         }
@@ -327,7 +329,7 @@ std::optional<SavedScore> saved_score_of(const SavedScoreRecord& record, const P
 
 }  // namespace
 
-const MetricProvenance& provenance_of(const LoadedMetric& metric) {
+const MetricProvenance& provenance_of(const MetricResult& metric) {
     return std::visit([](const auto& result) -> const MetricProvenance& { return result.provenance; }, metric);
 }
 

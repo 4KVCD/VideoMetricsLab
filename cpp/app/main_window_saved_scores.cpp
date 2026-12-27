@@ -113,7 +113,7 @@ bool MainWindow::start_cache_lookup(const std::vector<std::filesystem::path>& pa
     }
     lookups_.look_up(
         {texts, cache_folder(), rows_.reference()->path, std::move(queries)}, std::move(looked_up),
-        {.saved_found = [this](const SavedScoresFound& found) { on_saved_found(found); },
+        {.saved_found = [this](SavedScoresFound&& found) { on_saved_found(std::move(found)); },
          .other_displays_found = [this](const OtherDisplaysFound& found) { on_other_displays_found(found); }},
         [this](bool was_current) { on_cache_lookup_finished(was_current); });
     return true;
@@ -148,7 +148,7 @@ void MainWindow::start_stream_check() {
     }
     lookups_.check_streams(
         {texts, cache_folder(), rows_.reference()->path, std::move(queries), true}, std::move(checked),
-        {.saved_found = [this](const SavedScoresFound& found) { on_saved_found(found); },
+        {.saved_found = [this](SavedScoresFound&& found) { on_saved_found(std::move(found)); },
          .other_displays_found = [this](const OtherDisplaysFound& found) { on_other_displays_found(found); },
          .stream_check_started =
              [this](const QString& path) {
@@ -218,7 +218,7 @@ void MainWindow::on_cache_lookup_finished(bool was_current) {
     }
 }
 
-void MainWindow::on_saved_found(const SavedScoresFound& found) {
+void MainWindow::on_saved_found(SavedScoresFound&& found) {
     // Applies cached scores to the matching row if its request token still matches.
     if (!rows_.reference()) {
         return;
@@ -231,14 +231,14 @@ void MainWindow::on_saved_found(const SavedScoresFound& found) {
     if (row_data.video_info && row_data.video_info->frame_rate_unknown()) {
         return;  // Raw stream needs a known frame rate before cached scores apply.
     }
-    const AnalysisRequest request = analysis_request_of(row_data);
+    AnalysisRequest request = analysis_request_of(row_data);
     if (lookup_token(rows_.reference()->path, row_data.identity_path(), request) != found.token) {
         return;
     }
     // Backfill file identity and remux stream hash off the UI thread for comparisons
     // saved by older versions (supplying test_rate from the saved result if the row
     // has not been probed yet).
-    ComparisonRecipe recorded = request.recipe;
+    ComparisonRecipe& recorded = request.recipe;
     if (!(recorded.test_rate > 0.0)) {
         recorded.test_rate = found.result.distorted_info.fps;
     }
@@ -251,14 +251,19 @@ void MainWindow::on_saved_found(const SavedScoresFound& found) {
                 records->add(base, distorted);
             }
         });
-    const std::shared_ptr<CompletedRun> previous = row_data.completed_run;
+    auto& scores = found.result.metric_results;
+    auto saved_keys = scores.keys();
+    metrics_.drop_hidden_planes(scores);
+    const auto& previous = row_data.completed_run;
+    if (previous && std::ranges::all_of(scores.keys(), [&](const auto& key) { return previous->result.has_metric(key); })) {
+        return;  // This lookup would add nothing to the row.
+    }
     auto run = std::make_shared<CompletedRun>();
-    run->result = found.result;
-    run->saved_keys = found.result.metric_results.keys();
+    run->saved_keys = std::move(saved_keys);
+    run->result = std::move(found.result);
     // Label and key by row_data.path (not the underlying media path) so variant rows stay distinct.
     run->result.distorted = row_data.path;
     run->label = text_of(row_data.path.stem());
-    metrics_.drop_hidden_planes(run->result.metric_results);
     // Merge current probe metadata (start_offset, container, film grain, bitrate) into the saved result.
     const bool test_read = row_data.video_info.has_value();
     run->result.source_info.take_current_reading(*rows_.reference());
@@ -270,15 +275,7 @@ void MainWindow::on_saved_found(const SavedScoresFound& found) {
     if (previous) {
         // Reuse graph_identity so the series keeps its color and visibility toggle in Metric Graphs.
         run->graph_identity = previous->graph_identity;
-    }
-    if (row_data.completed_run) {
-        // Merge newly found cached metrics with any metrics the row already displays
-        // (skipping if the cached result adds nothing new).
-        const MetricResultSet& shown = row_data.completed_run->result.metric_results;
-        const std::vector<std::string> saved = run->result.metric_results.keys();
-        if (std::all_of(saved.begin(), saved.end(), [&shown](const std::string& key) { return shown.has(key); })) {
-            return;
-        }
+        const MetricResultSet& shown = previous->result.metric_results;
         for (const std::string& key : shown.keys()) {
             if (run->result.has_metric(key)) {
                 continue;
@@ -300,7 +297,7 @@ void MainWindow::on_saved_found(const SavedScoresFound& found) {
     if (row_data.options.resample_test) {
         set_resample_row_info(*row, *row_data.options.resample_test);
     } else {
-        set_row_info(*row, row_data.video_info ? *row_data.video_info : found.result.distorted_info);
+        set_row_info(*row, row_data.video_info ? *row_data.video_info : row_data.completed_run->result.distorted_info);
     }
     set_row_metrics(*row);
     // Feed Bitrate Viewer before Metric Graphs so the reference claims its series color first.
@@ -455,7 +452,7 @@ void MainWindow::drop_metric_results(int row, const std::vector<std::string>& ke
         row_data.metric_failures.erase(key);
     }
     const std::shared_ptr<CompletedRun> run = row_data.completed_run;
-    const auto dropped = [&keys](const std::string& key) {
+    const auto dropped = [&keys](std::string_view key) {
         return std::find(keys.begin(), keys.end(), key) != keys.end();
     };
     if (!run || std::none_of(keys.begin(), keys.end(), [&run](const std::string& key) {
@@ -464,33 +461,23 @@ void MainWindow::drop_metric_results(int row, const std::vector<std::string>& ke
         set_row_metrics(row);
         return;
     }
-    MetricResultSet kept;
-    for (const std::string& key : run->result.metric_results.keys()) {
-        if (dropped(key)) {
-            continue;
-        }
-        kept.copy_from(run->result.metric_results, key);
-    }
     row_data.analysis_status.reset();
-    if (kept.empty()) {
+    if (std::ranges::all_of(run->result.metric_results.keys(), dropped)) {
         graph_panel_->remove_by_identities({run->graph_identity}, {row_data.path});
         row_data.completed_run.reset();
         row_data.status_detail.clear();
     } else {
-        // Clone into a new CompletedRun rather than mutating the shared object held by GraphPanel.
-        auto rest = std::make_shared<CompletedRun>();
-        rest->result = run->result;
-        rest->label = run->label;
-        rest->result.metric_results = std::move(kept);
-        // Preserve graph_identity to keep series color and visibility state.
-        rest->graph_identity = run->graph_identity;
-        rest->partial = run->partial;
-        rest->facts = run->facts;
-        rest->record = run->record;
-        rest->from_saved_scores = run->from_saved_scores;
-        rest->saved_keys = run->saved_keys;
-        graph_panel_->add_run(
-            {std::shared_ptr<const ComparisonResult>(rest, &rest->result), rest->label, rest->graph_identity});
+        // The graph can still hold the previous snapshot. Only the score series are shared.
+        auto rest = std::make_shared<CompletedRun>(*run);
+        for (const auto& key : keys) rest->result.metric_results.remove(key);
+        for (const auto& [column, key] : metric_columns()) {
+            if (dropped(key)) {
+                rest->scores.erase(column);
+                rest->identical.erase(column);
+            }
+        }
+        rest->picture_shift.reset();
+        graph_panel_->add_run(graph_run_of(rest));
         row_data.completed_run = std::move(rest);
     }
     set_row_metrics(row);

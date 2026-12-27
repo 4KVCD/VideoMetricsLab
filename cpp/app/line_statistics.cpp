@@ -51,7 +51,7 @@ ScoreStats statistics_of(const MetricCurve& curve, const MetricDefinition& metri
 LineStatistics line_statistics(const MetricCurve& curve, const ComparisonResult& result,
                                const MetricDefinition& metric, std::optional<std::pair<int, int>> range,
                                const QString& label, const VideoLook& look) {
-    const SequenceMetricResult* sequence = result.metric_results.sequence(std::string(metric.key));
+    const SequenceMetricResult* sequence = result.metric_results.sequence(metric.key);
     return {label, look, statistics_of(curve, metric, range),
             sequence != nullptr && !range ? std::optional(sequence->score) : std::nullopt};
 }

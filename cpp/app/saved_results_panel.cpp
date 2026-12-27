@@ -80,7 +80,7 @@ QString time_text(std::chrono::system_clock::time_point when) {
 }
 
 // Formats a saved score's aggregate value using its metric's precision (or "—" if unavailable).
-QString score_text(const std::string& key, const std::variant<FrameMetricResult, SequenceMetricResult>& score) {
+QString score_text(const std::string& key, const MetricResult& score) {
     const std::optional<double> value =
         std::visit([](const auto& metric) -> std::optional<double> {
             if constexpr (std::is_same_v<std::decay_t<decltype(metric)>, SequenceMetricResult>) {
@@ -729,7 +729,7 @@ void SavedResultsPanel::pick_score(const std::string& key, const std::filesystem
 }
 
 SavedResultsPanel::Made SavedResultsPanel::made_of(
-    const std::variant<FrameMetricResult, SequenceMetricResult>& score) const {
+    const MetricResult& score) const {
     Made made;
     const MetricProvenance& provenance =
         std::visit([](const auto& metric) -> const MetricProvenance& { return metric.provenance; }, score);

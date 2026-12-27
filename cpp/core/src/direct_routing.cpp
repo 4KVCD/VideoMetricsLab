@@ -559,12 +559,7 @@ private:
             if (failure_of(failures, key) != nullptr) {
                 continue;
             }
-            const MetricResultSet& found = gpu_output.metrics.has(key) ? gpu_output.metrics : cpu_output.metrics;
-            if (const FrameMetricResult* frame = found.frame(key)) {
-                output.metrics.add(*frame);
-            } else if (const SequenceMetricResult* sequence = found.sequence(key)) {
-                output.metrics.add(*sequence);
-            } else {
+            if (!output.metrics.copy_from(gpu_output.metrics, key) && !output.metrics.copy_from(cpu_output.metrics, key)) {
                 throw DirectRunError("Selected backend did not produce " + key + ".");
             }
         }

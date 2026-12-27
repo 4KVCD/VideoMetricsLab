@@ -54,9 +54,9 @@ LookupAnswers SavedLookups::current_only(LookupAnswers answers) {
         if (!answer) {
             return answer;
         }
-        return [this, generation, answer = std::move(answer)](const auto& given) {
+        return [this, generation, answer = std::move(answer)](auto&& given) {
             if (generation == generation_) {
-                answer(given);
+                answer(std::forward<decltype(given)>(given));
             }
         };
     };

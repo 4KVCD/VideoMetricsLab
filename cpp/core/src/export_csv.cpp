@@ -46,7 +46,7 @@ std::vector<std::string> column_keys(const MetricResultSet& scores) {
     }
     for (const MetricDefinition& metric : metrics()) {
         if (metric.kind == MetricKind::frame && !is_one_of(first_columns, metric.key) &&
-            (!scored_only_column(metric) || scores.frame(std::string(metric.key)) != nullptr)) {
+            (!scored_only_column(metric) || scores.frame(metric.key) != nullptr)) {
             keys.emplace_back(metric.key);
         }
     }

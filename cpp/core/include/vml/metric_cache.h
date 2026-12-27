@@ -203,7 +203,7 @@ std::string lookup_token(const std::filesystem::path& source, const std::filesys
 // Raw saved metric loaded directly from an `.npz` file (for Saved Results
 // browsing), flagged `outdated` if current validity rules would reject it.
 struct SavedScore {
-    std::variant<FrameMetricResult, SequenceMetricResult> metric;
+    MetricResult metric;
     bool outdated = false;
 };
 std::optional<SavedScore> read_saved_score(const std::filesystem::path& file);

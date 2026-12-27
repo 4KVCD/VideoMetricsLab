@@ -159,8 +159,8 @@ void look_up_row(const SavedScoresLookup& lookup, const QString& path, const Loo
                                  request.metric_backends, query.supplemental, query.not_from_other_recipes,
                                  &stream_reads);
         found && answers.saved_found) {
-        post([call = answers.saved_found, found = SavedScoresFound{path, std::move(found->first), token}] {
-            call(found);
+        post([call = answers.saved_found, found = SavedScoresFound{path, std::move(found->first), token}]() mutable {
+            call(std::move(found));
         });
     }
     if (auto others = other_cvvdp_scores(lookup.base, lookup.source, query.identity, request.recipe, request.metrics,
