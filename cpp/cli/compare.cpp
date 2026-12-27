@@ -11,7 +11,6 @@
 #include <cstdio>
 #include <functional>
 #include <future>
-#include <iterator>
 #include <map>
 #include <memory>
 #include <optional>
@@ -665,7 +664,7 @@ void CompareCommand::gather_jobs() {
         if (comparison->planner) {
             append(targets_, comparison->planner->job_targets());
             std::vector<VmafJob>& planned = comparison->planner->jobs;
-            jobs_.insert(jobs_.end(), std::make_move_iterator(planned.begin()), std::make_move_iterator(planned.end()));
+            append(jobs_, std::move(planned));
             planned.clear();
         }
     }

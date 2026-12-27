@@ -4,7 +4,6 @@
 #include <QTimer>
 
 #include <algorithm>
-#include <iterator>
 #include <optional>
 #include <set>
 #include <stdexcept>
@@ -88,7 +87,7 @@ std::function<QStringList()> BundleOutput::writer(MakeFiles make, std::vector<Bu
         }
         auto [files, frames] = make();
         // Worst-frame placeholders refer to existing positions. Append graphs after them.
-        files.insert(files.end(), std::make_move_iterator(graphs.begin()), std::make_move_iterator(graphs.end()));
+        append(files, std::move(graphs));
         auto placed = in_video_folders(made_files(std::move(files), frames), output.folders, output.shared);
         if (output.loose) {
             return write_loose(output.destination, placed);
