@@ -16,7 +16,6 @@
 class QAbstractButton;
 class QAction;
 class QCheckBox;
-class QGridLayout;
 class QLabel;
 class QPushButton;
 class QScrollArea;
@@ -46,13 +45,12 @@ class ShortcutsDialog : public AppDialog {
 
 public:
     // `show_all` initializes the "Show all tabs" checkbox (preserved per session by MainWindow).
-    explicit ShortcutsDialog(QWidget* parent = nullptr, bool show_all = false);
+    explicit ShortcutsDialog(QWidget* parent = nullptr, bool show_all = false, TabKeys tab = {});
     // Updates the displayed tab context and refreshes the list.
     void show_tab(TabKeys keys);
     // Shows/raises the dialog, focusing the scroll area and setting Close as default.
     void present();
-    // Rebuilds rows from current key bindings and resizes to fit the screen.
-    void refresh();
+
     // Lays out in two columns if they fit within `room`, falling back to one column otherwise.
     void fit_to(QSize room);
     // Returns the current heading text (e.g. "Keys on Video Compare").
@@ -71,16 +69,23 @@ signals:
     void show_all_toggled(bool on);
 
 private:
+    void refresh(bool rebuild = true);
     void fill();
     void fit_to_screen();
     void add_tab_keys();
     void use_tab_keys();
-    void add_heading(const QString& text);
-    void add_row(const QString& keys, const QString& action);
+    void add_heading(const QString& text, bool right);
+    void add_row(const QString& keys, const QString& action, bool right);
+    QSize arrange(bool stacked);
 
-    // Two-column layout (window/tabs/Videos/Worst Frames on left; graphs/Video Compare/mouse on right)
-    // to keep the dialog shorter than the screen; collapses to one column when `one_side_` is true.
-    QGridLayout* grid_ = nullptr;
+    // The same labels serve both layouts. The scroll area's content widget owns them.
+    struct Row {
+        QLabel* first;
+        QLabel* action;  // Null for a heading spanning both cells.
+        bool right;
+    };
+    std::vector<Row> rows_;
+    bool stacked_ = false;
     QScrollArea* scroll_ = nullptr;
     QLabel* heading_ = nullptr;
     QCheckBox* show_all_ = nullptr;
@@ -88,9 +93,6 @@ private:
     // Tab-switching QActions keyed by action ID (tab_1, ...).
     std::vector<std::pair<std::string, QAction*>> tab_actions_;
     TabKeys tab_;
-    int side_ = 0;
-    int rows_[2] = {0, 0};
-    bool one_side_ = false;
 };
 
 }  // namespace vml::app

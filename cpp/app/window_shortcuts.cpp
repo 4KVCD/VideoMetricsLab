@@ -151,8 +151,9 @@ TabKeys WindowShortcuts::tab_keys(int index) const {
 void WindowShortcuts::show_list() {
     // Raise if already open; otherwise create fresh with WA_DeleteOnClose so
     // hiding/re-showing a custom-titlebar dialog doesn't drift by 3 px under Qt 6.12.
+    TabKeys keys = tab_keys(window_.tabs.currentIndex());
     if (list_ == nullptr || !list_->isVisible()) {
-        list_ = new ShortcutsDialog(&window_.window, list_shows_all_);
+        list_ = new ShortcutsDialog(&window_.window, list_shows_all_, std::move(keys));
         list_->setAttribute(Qt::WA_DeleteOnClose);
         connect(list_, &ShortcutsDialog::show_all_toggled, this,
                 [this](bool on) { list_shows_all_ = on; });
@@ -176,8 +177,9 @@ void WindowShortcuts::show_list() {
             }
         });
         list_->set_tab_keys_on(window_.settings.keyboard_shortcuts);
+    } else {
+        list_->show_tab(std::move(keys));
     }
-    list_->show_tab(tab_keys(window_.tabs.currentIndex()));  // refresh for current tab
     list_->present();
 }
 

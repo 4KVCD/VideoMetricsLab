@@ -53,8 +53,8 @@ void set_tip_before_shortcut(QAbstractButton* button, const QString& tip) {
     button->setProperty(kept, tip);
 }
 
-ShortcutsDialog::ShortcutsDialog(QWidget* parent, bool show_all)
-    : AppDialog(parent, app::tr("Keyboard shortcuts")) {
+ShortcutsDialog::ShortcutsDialog(QWidget* parent, bool show_all, TabKeys tab)
+    : AppDialog(parent, app::tr("Keyboard shortcuts")), tab_(std::move(tab)) {
     setObjectName(QStringLiteral("shortcutsDialog"));
     auto* layout = new QVBoxLayout(body());
     // Anchor heading (single-line) and "Show all tabs" at the leading top corner so
@@ -152,16 +152,18 @@ void ShortcutsDialog::present() {
 }
 
 void ShortcutsDialog::show_tab(TabKeys keys) {
+    const bool same_rows = show_all_->isChecked() || (keys.groups == tab_.groups && keys.mouse == tab_.mouse);
     tab_ = std::move(keys);
-    refresh();
+    refresh(!same_rows);
 }
 
-void ShortcutsDialog::refresh() {
-    // Rebuilding labels destroys any focused label inside the list; restore focus to scroll_
-    // so arrow-key scrolling keeps working.
+void ShortcutsDialog::refresh(bool rebuild) {
     QWidget* focus = focusWidget();
     const bool in_list = focus != nullptr && scroll_->widget()->isAncestorOf(focus);
     heading_->setText(heading());
+    if (rebuild) {
+        fill();
+    }
     fit_to_screen();
     if (in_list) {
         scroll_->setFocus(Qt::OtherFocusReason);
@@ -179,46 +181,38 @@ QString ShortcutsDialog::heading() const {
 }
 
 void ShortcutsDialog::fill() {
-    // Recreate QGridLayout on each fill because QGridLayout retains old row minimum heights
-    // after takeAt(), which would leave empty vertical gaps when shrinking the list.
-    if (grid_ != nullptr) {
-        while (QLayoutItem* item = grid_->takeAt(0)) {
-            delete item->widget();
-            delete item;
-        }
-        delete grid_;
+    delete scroll_->widget()->layout();
+    for (const Row& row : rows_) {
+        delete row.first;
+        delete row.action;
     }
-    grid_ = new QGridLayout(scroll_->widget());
-    grid_->setHorizontalSpacing(24);
-    grid_->setColumnStretch(1, 1);
-    grid_->setColumnStretch(4, 1);
-    grid_->setColumnMinimumWidth(2, 16);  // Gutter between left and right columns
-    rows_[0] = rows_[1] = 0;
+    rows_.clear();
     // Populate global groups plus active tab's groups (or all groups), skipping unbound actions.
     const bool all = show_all_->isChecked();
     const auto shown = [&](KeyGroup group) {
         return all || group == KeyGroup::window || group == KeyGroup::tabs ||
                std::find(tab_.groups.begin(), tab_.groups.end(), group) != tab_.groups.end();
     };
-    const auto right = [this](KeyGroup group) {
-        return !one_side_ && (group == KeyGroup::graphs || group == KeyGroup::video_compare);
-    };
+
     const std::vector<FixedKey> fixed_list = fixed_keys();
     for (const KeyGroup group : key_groups()) {
         if (!shown(group)) {
             continue;
         }
-        side_ = right(group) ? 1 : 0;
+        const bool right = group == KeyGroup::graphs || group == KeyGroup::video_compare;
         bool headed = false;
         const auto row = [&](const QString& keys, const QString& action) {
             if (!headed) {
-                add_heading(group_text(group));
+                add_heading(group_text(group), right);
                 headed = true;
             }
-            add_row(keys, action);
+            add_row(keys, action, right);
         };
         for (const KeyAction& action : key_actions()) {
-            if (const std::vector<QKeySequence> keys = keys_for(action.id); action.group == group && !keys.empty()) {
+            if (action.group != group) {
+                continue;
+            }
+            if (const auto keys = keys_for(action.id); !keys.empty()) {
                 row(keys_text(keys), action_text(action.id));
             }
         }
@@ -230,18 +224,18 @@ void ShortcutsDialog::fill() {
     }
     // Append active Video Compare mouse gestures under its keyboard shortcuts.
     if (all || tab_.mouse) {
-        side_ = right(KeyGroup::video_compare) ? 1 : 0;
         bool headed = false;
         for (const MouseGesture& gesture : mouse_gestures()) {
             if (const std::string action = action_for_gesture(gesture.id); !action.empty()) {
                 if (!headed) {
-                    add_heading(app::tr("The mouse on Video Compare's video"));
+                    add_heading(app::tr("The mouse on Video Compare's video"), true);
                     headed = true;
                 }
-                add_row(gesture_text(gesture.id), action_text(action));
+                add_row(gesture_text(gesture.id), action_text(action), true);
             }
         }
     }
+    arrange(false);
 }
 
 void ShortcutsDialog::fit_to_screen() {
@@ -322,24 +316,46 @@ void ShortcutsDialog::fit_to_screen() {
 #endif
 }
 
-void ShortcutsDialog::fit_to(QSize room) {
-    // Try two columns first; fall back to one column if too wide for `room`, then add scrollbars as needed.
+QSize ShortcutsDialog::arrange(bool stacked) {
+    // A fresh grid clears old spacer heights. Its widgets stay with the content.
     QWidget* content = scroll_->widget();
-    const auto filled = [&](bool one_side) {
-        one_side_ = one_side;
-        fill();
-        // Explicitly show newly created labels so sizeHint() includes them immediately.
-        for (int at = 0; at < grid_->count(); ++at) {
-            if (QWidget* widget = grid_->itemAt(at)->widget()) {
-                widget->show();
+    delete content->layout();
+    auto* grid = new QGridLayout(content);
+    grid->setHorizontalSpacing(24);
+    grid->setColumnStretch(1, 1);
+    grid->setColumnStretch(4, 1);
+    grid->setColumnMinimumWidth(2, 16);
+    int next[2] = {};
+    for (const Row& row : rows_) {
+        const int side = !stacked && row.right ? 1 : 0;
+        int& line = next[side];
+        const int column = side * 3;
+        if (row.action == nullptr) {
+            if (line > 0) {
+                grid->setRowMinimumHeight(line++, 8);
             }
+            grid->addWidget(row.first, line, column, 1, 2, Qt::AlignTop);
+        } else {
+            grid->addWidget(row.first, line, column, Qt::AlignTop);
+            grid->addWidget(row.action, line, column + 1, Qt::AlignTop);
+            row.action->show();
         }
-        content->adjustSize();
-        return content->sizeHint();
-    };
-    QSize wanted = filled(false);
-    if (wanted.width() > room.width()) {
-        wanted = filled(true);
+        row.first->show();
+        ++line;
+    }
+    stacked_ = stacked;
+    content->adjustSize();
+    return content->sizeHint();
+}
+
+void ShortcutsDialog::fit_to(QSize room) {
+    QSize wanted = scroll_->widget()->sizeHint();
+    // Two columns cannot fit if even the stacked list is too wide.
+    if (stacked_ && wanted.width() <= room.width()) {
+        wanted = arrange(false);
+    }
+    if (!stacked_ && wanted.width() > room.width()) {
+        wanted = arrange(true);
     }
     const bool scrolls = wanted.height() > room.height();
     const int width = wanted.width() + (scrolls ? scroll_->verticalScrollBar()->sizeHint().width() : 0);
@@ -361,27 +377,19 @@ QLabel* list_label(const QString& text) {
 
 }  // namespace
 
-void ShortcutsDialog::add_heading(const QString& text) {
+void ShortcutsDialog::add_heading(const QString& text, bool right) {
     auto* heading = list_label(text);
     QFont bold = heading->font();
     bold.setWeight(QFont::DemiBold);  // Match the "title" role weight
     heading->setFont(bold);
     theme::set_role(heading, "title");
-    int& row = rows_[side_];
-    if (row > 0) {
-        ++row;  // 8 px spacer row above each section heading after the first
-        grid_->setRowMinimumHeight(row - 1, 8);
-    }
-    grid_->addWidget(heading, row++, side_ * 3, 1, 2, Qt::AlignTop);
+    rows_.push_back({heading, nullptr, right});
 }
 
-void ShortcutsDialog::add_row(const QString& keys, const QString& action) {
+void ShortcutsDialog::add_row(const QString& keys, const QString& action, bool right) {
     auto* key = list_label(keys);
     key->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    int& row = rows_[side_];
-    grid_->addWidget(key, row, side_ * 3, Qt::AlignTop);
-    grid_->addWidget(list_label(action), row, side_ * 3 + 1, Qt::AlignTop);
-    ++row;
+    rows_.push_back({key, list_label(action), right});
 }
 
 }  // namespace vml::app
