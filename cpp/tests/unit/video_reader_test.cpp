@@ -5,7 +5,9 @@
 
 #include <algorithm>
 #include <chrono>
+#include <filesystem>
 #include <future>
+#include <stdexcept>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -85,53 +87,59 @@ TEST(TaskPool, KeepsAThreadForNowTasksWhileLaterOnesRun) {
     EXPECT_EQ(events.said, (std::vector<std::string>{"now", "later"}));
 }
 
-// Every video's read is told (a failure too) before all_read, each rate
-// after it, and done last; the results hold the sampled rate and each
-// failure's text.
-TEST(VideoReads, TellsEachReadThenAllReadThenTheRates) {
-    Events events;
-    TaskPool pool(3);
-    const auto read = [](std::size_t index, const CancelToken&) {
-        if (index == 1) {
-            throw ProbeError("damaged");
+// With one worker a completed read cannot settle the batch while others are
+// queued. With several, only the order between stages is guaranteed.
+TEST(VideoReads, OnlyReadableVideosAreSampledAndFailuresKeepTheProbedRate) {
+    for (const unsigned workers : {0U, 1U, 3U}) {
+        SCOPED_TRACE(workers);
+        Events events;
+        TaskPool pool(std::max(1U, workers));
+        const bool empty = workers == 0;
+        std::promise<void> done;
+        VideoReads::Listener listener;
+        listener.read = [&](std::size_t index, const VideoRead&) { events.add("read " + std::to_string(index)); };
+        listener.all_read = [&] { events.add("all"); };
+        listener.sampled = [&](std::size_t index, const VideoInfo& estimate) {
+            events.add(std::to_string(index) + " at " + std::to_string(estimate.bit_rate));
+        };
+        listener.done = [&] {
+            events.add("done");
+            done.set_value();
+        };
+        const auto read = [](std::size_t index, const CancelToken&) {
+            if (index == 1) throw ProbeError("damaged");
+            VideoInfo info;
+            info.bit_rate = 1000;
+            return info;
+        };
+        const auto sample = [&](std::size_t index, const CancelToken&) -> std::optional<VideoInfo> {
+            events.add("sample " + std::to_string(index));
+            if (index == 0) throw std::runtime_error("sample failed");
+            if (index == 3) return std::nullopt;
+            VideoInfo estimate;
+            estimate.bit_rate = 900;
+            return estimate;
+        };
+        std::vector<std::filesystem::path> paths;
+        if (!empty) paths = {"a.mkv", "b.mkv", "c.mkv", "d.mkv"};
+        const auto reads = VideoReads::start(pool, paths, read, sample, listener);
+        done.get_future().wait();
+        if (empty) {
+            EXPECT_EQ(events.said, (std::vector<std::string>{"all", "done"}));
+            continue;
         }
-        VideoInfo info;
-        info.bit_rate = 1000;
-        return info;
-    };
-    const auto sample = [](std::size_t index, const CancelToken&) -> std::optional<VideoInfo> {
-        if (index != 2) {
-            return std::nullopt;
+        ASSERT_EQ(events.said.size(), 10U);
+        std::sort(events.said.begin(), events.said.begin() + 4);
+        std::sort(events.said.begin() + 5, events.said.end() - 1);
+        EXPECT_EQ(events.said, (std::vector<std::string>{"read 0", "read 1", "read 2", "read 3", "all",
+                                                         "2 at 900", "sample 0", "sample 2", "sample 3", "done"}));
+        EXPECT_FALSE(reads->result(1).info);
+        EXPECT_EQ(reads->result(1).error(), "damaged");
+        for (const std::size_t i : {0U, 2U, 3U}) {
+            ASSERT_TRUE(reads->result(i).info);
+            EXPECT_EQ(reads->result(i).info->bit_rate, i == 2 ? 900 : 1000);
         }
-        VideoInfo estimate;
-        estimate.bit_rate = 900;
-        return estimate;
-    };
-    VideoReads::Listener listener;
-    listener.read = [&events](std::size_t index, const VideoRead&) { events.add("read " + std::to_string(index)); };
-    listener.all_read = [&events] { events.add("all read"); };
-    listener.sampled = [&events](std::size_t index, const VideoInfo& estimate) {
-        events.add("sampled " + std::to_string(index) + " at " + std::to_string(estimate.bit_rate));
-    };
-    std::promise<void> done;
-    listener.done = [&events, &done] {
-        events.add("done");
-        done.set_value();
-    };
-    const std::shared_ptr<VideoReads> reads = VideoReads::start(pool, {"a.mkv", "b.mkv", "c.mkv"}, read, sample, listener);
-    done.get_future().wait();  // told after wait() would return
-
-    ASSERT_EQ(events.said.size(), 6u);
-    std::vector<std::string> reads_told(events.said.begin(), events.said.begin() + 3);
-    std::sort(reads_told.begin(), reads_told.end());  // in the order they ended
-    EXPECT_EQ(reads_told, (std::vector<std::string>{"read 0", "read 1", "read 2"}));
-    EXPECT_EQ(events.said[3], "all read");
-    EXPECT_EQ(events.said[4], "sampled 2 at 900");
-    EXPECT_EQ(events.said[5], "done");
-    EXPECT_EQ(reads->result(0).info->bit_rate, 1000);
-    EXPECT_FALSE(reads->result(1).info);
-    EXPECT_EQ(reads->result(1).error(), "damaged");
-    EXPECT_EQ(reads->result(2).info->bit_rate, 900);
+    }
 }
 
 // A batch cancelled before any video is read reads none, and is told

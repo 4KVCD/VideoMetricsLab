@@ -663,16 +663,31 @@ TEST(Decisions, ACropEnteredByHandIsCutAsEntered) {
     // Even an empty crop drops the odd rows and columns.
     const auto odd = video(853, 481);
     EXPECT_EQ(box_from_edges({}, odd, "the source"), (CropBox{852, 480, 0, 0}));
-    // Nothing is detected (no FFmpeg is run): the test video, given no crop, is compared whole
-    const auto [source_crop, test_crop] = crops_for(CropChoice(CropMode::manual, {22, 22, 0, 0}), "no ffmpeg", hd, hd,
-                                                    CancelToken(), std::nullopt, std::nullopt, "bicubic");
-    EXPECT_EQ(source_crop, (CropBox{1920, 1036, 0, 22}));
-    EXPECT_EQ(test_crop, std::nullopt);
 
     const auto box = box_from_edges({2, 2, 0, 0}, odd, "the source");
     ASSERT_TRUE(box);
     EXPECT_EQ(box, (CropBox{852, 476, 0, 2}));
     EXPECT_EQ(box_from_edges(edges_of_box(*box, odd), odd, "the source"), box);
+}
+
+TEST(Decisions, ResolutionTestsUseTheCroppedSourceOnBothSides) {
+    DirectMetricRequest request;
+    request.source = video(1920, 1080, "source.mkv");
+    request.distorted = video(1920, 1036, "cropped.mkv");
+    request.options.crop_mode = CropMode::manual;
+    request.options.manual_source_crop = {22, 22, 0, 0};
+    const CropBox cropped{1920, 1036, 0, 22};
+    const auto crops = [&] { return direct_metric_crops(request, {}, CancelToken{}); };
+    EXPECT_EQ(crops(), CropPair(cropped, std::nullopt));
+    request.distorted = request.source;
+    EXPECT_THROW(crops(), DirectRunError);  // different aspect ratios in a normal comparison
+    request.options.resample_test = ResampleTarget{1280, "720p"};
+    EXPECT_EQ(crops(), CropPair(cropped, cropped));
+    EXPECT_EQ(with_resample_test_video(request, cropped).distorted.resample_via, Size(1280, 690));
+    request.options.manual_source_crop = {0, 0, 320, 320};
+    EXPECT_THROW(crops(), DirectRunError);  // target already as wide as the picture
+    request.options.manual_source_crop = {21, 0, 0, 0};
+    EXPECT_THROW(crops(), DirectRunError);  // odd edge
 }
 
 // A few rows can be residual bars (#12). A genuine resize or two uncropped pictures need no warning.
@@ -708,7 +723,8 @@ TEST(Decisions, PictureShapesDistinguishBlackBarsFromScaling) {
     EXPECT_EQ(near->target, Size(1920, 1036));
 }
 
-void check_reference_boxes() {
+// Map cropped encodes to the rows and columns visible in the source (#18, #20).
+TEST(Decisions, BlackBarBoxesCoverTheSamePicture) {
     ASSERT_FALSE(decisions()["common_picture"].empty());
     for (const Json& item : decisions()["common_picture"]) {
         const auto [source, test_box] =
@@ -717,11 +733,7 @@ void check_reference_boxes() {
         EXPECT_EQ(source, test::crop_from(item["shared"][0])) << item.dump();
         EXPECT_EQ(test_box, test::crop_from(item["shared"][1])) << item.dump();
     }
-}
 
-// Map a cropped encode to the rows and columns the source actually shows (#18, #20).
-TEST(Decisions, BlackBarBoxesCoverTheSamePicture) {
-    check_reference_boxes();
     const Size hd{1920, 1080}, uhd{3840, 2160};
     const CropBox bars{1920, 800, 0, 140};
     const CropBox thin{1920, 1078, 0, 0};
@@ -749,6 +761,14 @@ TEST(Decisions, BlackBarBoxesCoverTheSamePicture) {
         {"extra dark row", hd, {1920, 800}, bars, {1920, 798, 0, 2}, {1920, 798, 0, 142}, {1920, 798, 0, 2}},
         {"thin right edge", hd, {1920, 816}, {1918, 816, 0, 132}, whole, {1918, 816, 0, 132}, {1918, 816, 0, 0}},
         {"ambiguous edge", hd, {1640, 816}, pillar, {1640, 816, 0, 0}},
+        {"thin left", hd, {1920, 816}, {1918, 816, 2, 132}, whole, {1918, 816, 2, 132}, {1918, 816, 2, 0}},
+        {"both thin", hd, {1920, 816}, {1916, 816, 2, 132}, whole, {1916, 816, 2, 132}, {1916, 816, 2, 0}},
+        {"four columns", hd, {1920, 816}, {1916, 816, 0, 132}, whole},
+        {"too high", hd, {1920, 1078}, bars, {1920, 800, 0, 137}, {1920, 798, 0, 140}, {1920, 796, 0, 140}},
+        {"scaled", hd, {1280, 720}, {1920, 1076, 0, 2}, {1280, 720, 0, 0},
+         {1920, 1068, 0, 6}, {1280, 712, 0, 4}},
+        {"rounded scale", hd, {720, 404}, {1920, 1076, 0, 2}, {720, 404, 0, 0},
+         {1920, 1068, 0, 6}, {720, 400, 0, 2}},
         // Independently rounded boxes would show different rows and fail the shape check.
         {"HD rows", hd, {854, 480}, bars, sd_box, {1920, 792, 0, 144}, {854, 352, 0, 64}, true},
         {"UHD rows", uhd, {854, 480}, {3840, 1600, 0, 280}, sd_box, {3840, 1584, 0, 288}, {854, 352, 0, 64}, true},
@@ -765,21 +785,7 @@ TEST(Decisions, BlackBarBoxesCoverTheSamePicture) {
         }
     }
 
-    const auto source = video(1920, 1080);
-    const auto cut = video(1920, 1078);
-    EXPECT_EQ(test_crop_beside_source_box(thin, cut), std::nullopt);
-    const CropBox too_high{1920, 800, 0, 137};
-    EXPECT_NE(common_picture(source, cut, bars, too_high).second, too_high);
-    for (const CropBox frame : {CropBox{1280, 720, 0, 0}, CropBox{720, 404, 0, 0}}) {
-        SCOPED_TRACE(frame.w);
-        EXPECT_NE(common_picture(source, video(frame.w, frame.h), CropBox{1920, 1076, 0, 2}, frame).second, frame);
-    }
-
-    // Thin edges can come from rounding one dark line. A four-column edge cannot.
-    const auto cropped = [&](CropBox box) { return common_picture(source, video(1920, 816), box, whole).second; };
-    EXPECT_EQ(cropped({1918, 816, 2, 132}), (CropBox{1918, 816, 2, 0}));
-    EXPECT_EQ(cropped({1916, 816, 2, 132}), (CropBox{1916, 816, 2, 0}));
-    EXPECT_EQ(cropped({1916, 816, 0, 132}), whole);
+    EXPECT_EQ(test_crop_beside_source_box(thin, video(1920, 1078)), std::nullopt);
 }
 
 // Frame Compare's crops for a pair not scored yet (crops_of_files): a file's
@@ -789,21 +795,18 @@ TEST(Decisions, AutomaticAndSourceOnlyCropsHandleUnknownBoxesAndOddSizes) {
     const VideoInfo test = video(1280, 720, "test.mkv");
     const CropBox bars{1920, 800, 0, 140};
     const CropBox test_bars{1280, 534, 0, 93};
-    using Crops = std::pair<std::optional<CropBox>, std::optional<CropBox>>;
-    // One file with itself keeps each box; Source only without the source's box cuts nothing.
-    EXPECT_EQ(crops_of_files(CropMode::automatic, source, source, bars, std::nullopt), Crops(bars, std::nullopt));
-    EXPECT_EQ(crops_of_files(CropMode::source_only, source, test, std::nullopt, test_bars), Crops());
-    const Crops detected[] = {{bars, std::nullopt}, {std::nullopt, test_bars}, {bars, test_bars}};
-    for (const auto& [left, right] : detected) {
-        SCOPED_TRACE(!left ? "test only" : !right ? "source only" : "both boxes");
-        EXPECT_EQ(crops_of_files(CropMode::automatic, source, test, left, right),
-                  common_picture(source, test, left, right));
-    }
-    // Source only: the source's box beside the test's full frame.
-    EXPECT_EQ(crops_of_files(CropMode::source_only, source, test, bars, test_bars),
-              Crops(bars, test_crop_beside_source_box(bars, test)));
-    EXPECT_FALSE(crops_need_pictures(CropMode::automatic, source, test, bars, std::nullopt));
-    EXPECT_FALSE(crops_need_pictures(CropMode::automatic, source, source, bars, bars));
+    using enum CropMode;
+    EXPECT_EQ(crops_of_files(automatic, source, source, bars, {}), CropPair(bars, std::nullopt));
+    EXPECT_EQ(crops_of_files(automatic, source, test, bars, {}), CropPair(bars, std::nullopt));
+    EXPECT_EQ(crops_of_files(automatic, source, test, {}, test_bars), CropPair(std::nullopt, test_bars));
+    // At 3:2 the first shared even lines inside both pictures are 144 and 96.
+    const CropPair shared{CropBox{1920, 792, 0, 144}, CropBox{1280, 528, 0, 96}};
+    EXPECT_EQ(crops_of_files(automatic, source, test, bars, test_bars), shared);
+    EXPECT_EQ(crops_of_files(source_only, source, test, {}, test_bars), CropPair{});
+    EXPECT_EQ(crops_of_files(source_only, source, test, bars, test_bars), CropPair(bars, std::nullopt));
+    EXPECT_EQ(crops_from_detected(automatic, true, source, test, bars, test_bars), CropPair(bars, bars));
+    EXPECT_FALSE(crops_need_pictures(automatic, source, test, bars, {}));
+    EXPECT_FALSE(crops_need_pictures(automatic, source, source, bars, bars));
 
     // Source only trims a lone odd sample, leaving other bars intact.
     const CropBox whole_on_even_samples{852, 480, 0, 0};
@@ -846,18 +849,14 @@ TEST(Decisions, AWholeFrameBoxIsNoBoxOnEveryRoute) {
     EXPECT_EQ(planned(whole), planned(std::nullopt));
 
     // Sizes not one factor apart (the cropped encode): both boxes as detected.
-    EXPECT_EQ(common_picture(source, test, bars, whole), std::pair(std::optional(bars), std::optional(whole)));
+    EXPECT_EQ(common_picture(source, test, bars, whole), CropPair(bars, whole));
     // One factor apart: the source's bars cut from the test video too, unless the source has none.
-    VideoInfo half = source;
-    half.width = 1920;
-    half.height = 1080;
+    const auto half = video(1920, 1080);
     const CropBox half_whole{1920, 1080, 0, 0};
     const CropBox source_whole{3840, 2160, 0, 0};
     EXPECT_EQ(common_picture(source, half, source_whole, half_whole),
-              std::pair(std::optional(source_whole), std::optional(half_whole)));
-    const std::optional<CropBox> test_cut = common_picture(source, half, bars, half_whole).second;
-    ASSERT_TRUE(test_cut);
-    EXPECT_FALSE(test_cut->is_noop(1920, 1080));
+              CropPair(source_whole, half_whole));
+    EXPECT_EQ(common_picture(source, half, bars, half_whole), CropPair(bars, CropBox{1920, 804, 0, 138}));
 }
 
 // Use the in-app VVC pictures for detection, including film grain. A raw stream is sampled by byte offset.
@@ -890,7 +889,7 @@ Json portable_model(const std::string& value) {
     return value;
 }
 
-void check_model_choices() {
+TEST(Decisions, VmafModelSelectionAndDisplay) {
     ASSERT_FALSE(decisions()["models"].empty());
     for (const Json& item : decisions()["models"]) {
         VmafOptions options;
@@ -914,10 +913,7 @@ void check_model_choices() {
         EXPECT_EQ(model_for_resolution(item["size"][0].get<int>(), item["size"][1].get<int>()),
                   item["model"].get<std::string>());
     }
-}
 
-TEST(Decisions, VmafModelSelectionAndDisplay) {
-    check_model_choices();
     // A bundled model is displayed by version regardless of installation path or separator.
     EXPECT_EQ(model_shown("path=C:/Apps/VideoMetricsLab/resources/models/vmaf_v1.0.16/vmaf_v1.0.16_3d0h.json"),
               "version=vmaf_v1.0.16_3d0h");
@@ -1015,32 +1011,23 @@ TEST(LongCpuRun, CountsTheRangeAndTheMetricsCalculated) {
     ASSERT_TRUE(put);
     EXPECT_EQ(put->keys, std::vector<std::string>{"ssimulacra2"});
     EXPECT_FALSE(put->no_gpu);
-    options.set_time_range(0, 600'000);  // 10 minutes: not long
-    EXPECT_FALSE(long_cpu_run({"ssimulacra2"}, film, film, options, no_gpu));
-    options.set_time_range(1'800'000, 0);  // the last 30 minutes
-    const auto last = long_cpu_run({"ssimulacra2"}, film, film, options, no_gpu);
-    ASSERT_TRUE(last);
-    EXPECT_NEAR(last->video_seconds, 1800, 1e-9);
 
-    // The sample starts at minute 20. Resolution tests ignore the lead.
+    // A sample starts at minute 20. Resolution tests ignore the lead.
     VideoInfo sample = film;
     sample.duration = 1800;
-    VmafOptions led;
-    led.leads.source = 1200 * 24;
-    const auto check_duration = [&](const VideoInfo& test, double seconds) {
-        SCOPED_TRACE(seconds);
-        const auto run = long_cpu_run({"ssimulacra2"}, film, test, led, no_gpu);
-        ASSERT_TRUE(run);
-        EXPECT_DOUBLE_EQ(run->video_seconds, seconds);
+    const auto duration = [&](const VideoInfo& test, ComparedRange range) {
+        options.set_compared_range(range);
+        const auto run = long_cpu_run({"ssimulacra2"}, film, test, options, no_gpu);
+        return run ? std::optional(run->video_seconds) : std::nullopt;
     };
-    check_duration(sample, 1800);
-    led.set_compared_range({2000 * 24, 2700 * 24, RangeUnit::frames});
-    check_duration(sample, 700);
-    led.set_compared_range({2000 * 24, 2600 * 24, RangeUnit::frames});
-    EXPECT_FALSE(long_cpu_run({"ssimulacra2"}, film, sample, led, no_gpu));  // 10 minutes
-    led.set_compared_range({});
-    led.resample_test = ResampleTarget{1280, "720p"};
-    check_duration(film, 3600);
+    EXPECT_FALSE(duration(film, {0, 600}));
+    EXPECT_EQ(duration(film, {1800, 0}), 1800);
+    options.leads.source = 1200 * 24;
+    EXPECT_EQ(duration(sample, {}), 1800);
+    EXPECT_EQ(duration(sample, {2000 * 24, 2700 * 24, RangeUnit::frames}), 700);
+    EXPECT_FALSE(duration(sample, {2000 * 24, 2600 * 24, RangeUnit::frames}));
+    options.resample_test = ResampleTarget{1280, "720p"};
+    EXPECT_EQ(duration(film, {}), 3600);
 
     using Estimate = std::pair<long long, std::string_view>;
     EXPECT_EQ(rough_time(3 * 86400.0), (Estimate{3, "day"}));

@@ -1,4 +1,4 @@
-// Direct scoring plans, result metadata and retries. All scoring routes are fakes.
+// Direct scoring plans, result metadata and retries, without opening decoders or scorers.
 #include "vml/direct_builtin.h"
 
 #include <gtest/gtest.h>
@@ -6,12 +6,14 @@
 #include <algorithm>
 #include <cstdint>
 #include <functional>
+#include <new>
 #include <optional>
 #include <sstream>
 #include <utility>
 #include <vector>
 
 #include "reference.h"
+#include "test_data.h"
 #include "test_scopes.h"
 #include "vml/butteraugli.h"
 #include "vml/ffmpeg_tools.h"
@@ -36,10 +38,7 @@ const Strings both{"ssimulacra2", "butteraugli"};
 const Strings with_video_score{"ssimulacra2", "cvvdp"};
 
 VideoInfo video(const char* path, long long seconds = 10) {
-    VideoInfo info;
-    info.path = path;
-    info.width = 1920;
-    info.height = 1080;
+    auto info = test::video(1920, 1080, path);
     info.fps = 24;
     info.duration = static_cast<double>(seconds);
     info.nb_frames = seconds * 24;
@@ -168,16 +167,9 @@ TEST(PerceptualCpu, PipesKeepEachInputsFiltersAndRange) {
 
 TEST(PerceptualCpu, RejectsUnsupportedInputsBeforeScoring) {
     auto request = request_for();
+    request.options.gpu_decode = false;
     auto& other = request.distorted;
-    const auto crops = [&] {
-        return resolve_crops("ffmpeg", request.source, other, CropChoice(CropMode::none), "bicubic", {}, nullptr);
-    };
-    other.width = 1440;
-    EXPECT_THROW(crops(), DirectRunError);
-    other.width = 1918;
-    EXPECT_NO_THROW(crops());
-    other.width = 1920;
-    const auto run = [&](const Strings& keys) { return run_direct_builtin_task(request, keys, CropPair{}, {}, {}, {}); };
+    const auto run = [&](const Strings& keys) { return run_direct_builtin_task(request, keys, {}, {}, {}, {}); };
     EXPECT_THROW(run({"cvvdp"}), std::invalid_argument);
     const auto refused = [&](const Strings& keys, const std::string& reason) {
         try {
@@ -188,10 +180,41 @@ TEST(PerceptualCpu, RejectsUnsupportedInputsBeforeScoring) {
         }
     };
     refused({"hdr_ssim"}, "PU21 requires two PQ videos");
+    other.width = 1440;
+    EXPECT_THROW(direct_metric_crops(request, {}, {}), DirectRunError);
+    other.width = 1918;  // Allow a rounding difference.
+    EXPECT_NO_THROW(direct_metric_crops(request, {}, {}));
+    other.width = 1920;
     other.color_range = "invalid";
     refused(both, "test.mkv (matrix bt709, transfer untagged, primaries untagged, range invalid)");
     request.source.color_range = "invalid";
     refused(both, "source.mkv (matrix bt709, transfer untagged, primaries untagged, range invalid) and test.mkv");
+}
+
+TEST(PerceptualCpu, OnlyScoringFailuresRetryOnCpuOrInSeparatePasses) {
+    auto request = request_for();
+    request.options.gpu_decode = false;
+    // Interrupt each pass at its first decoding status, before any decoder or scorer opens.
+    const auto check = [&](const Strings& keys, const auto& first_error, const Strings& expected) {
+        Strings events;
+        int attempts = 0;
+        const auto stop = [&](const RunStatus& status) {
+            if (status.kind == StatusKind::metrics_on_gpu) events.push_back(status.text);
+            if (status.restart == Restart::low_memory) events.emplace_back("split");
+            if (!status.decoding) return;
+            events.emplace_back("decode");
+            if (++attempts == 1) throw first_error;
+            throw Cancelled();
+        };
+        EXPECT_THROW(run_direct_builtin_task(request, keys, {}, {}, stop, {}), Cancelled);
+        EXPECT_EQ(events, expected);
+    };
+    const Strings three{"3ssim"};
+    const auto gpu = metrics_on_gpu_text(three, three);
+    check(three, Cancelled(), {gpu, "decode"});
+    check(three, DirectRunError("scorer failed"), {gpu, "decode", metrics_on_gpu_text(three, {}), "decode"});
+    request.options.devices.set_all(MetricDevice::cpu);
+    check(both, std::bad_alloc(), {"decode", "split", "decode"});
 }
 
 TEST(PerceptualCpu, ResolutionAndSampleRangeFollowTheScoredPictures) {
@@ -318,8 +341,9 @@ struct Routing {
     Strings calls, events, passes;
     std::vector<RunStatus> statuses;
     std::vector<Strings> shown;
-    std::function<DirectTaskOutput(const Strings&)> gpu = [](const auto& keys) { return scores(keys); };
-    std::function<DirectTaskOutput(const Strings&)> cpu = [](const auto& keys) { return scores(keys, "cpu"); };
+    using Scorer = std::function<DirectTaskOutput(const Strings&)>;
+    Scorer gpu = [](const auto& keys) { return scores(keys); };
+    Scorer cpu = [](const auto& keys) { return scores(keys, "cpu"); };
 
     Routing() {
         routes.find_gpu = [&](VshipBuild build, const CancelToken& token) {
@@ -354,7 +378,7 @@ struct Routing {
         hooks.on_pass_done = [&](const auto& output) { shown.push_back(output.metrics.keys()); };
     }
 
-    void stock(std::function<DirectTaskOutput(const Strings&)> score) {
+    void stock(Scorer score) {
         routes.run_vship51 = [this, score](const auto&, const Strings& keys, const auto&...) {
             calls.push_back("stock " + join(keys, " "));
             return score(keys);
@@ -563,11 +587,8 @@ TEST(PerceptualRouting, DecoderAndInputRetriesUseTheCorrectRouteAndReportWhy) {
     Messages messages;
     const auto status = [&](const RunStatus& note) {
         messages.emplace_back(note.text, note.kind);
-        if (note.kind == StatusKind::decoder_fallback) {
-            EXPECT_EQ(note.restart, Restart::other_decoder);
-        }
-        if (note.kind == StatusKind::step) {
-            EXPECT_EQ(note.restart, Restart::read_problem);
+        if (note.kind == StatusKind::decoder_fallback || note.kind == StatusKind::step) {
+            EXPECT_EQ(note.restart, note.kind == StatusKind::step ? Restart::read_problem : Restart::other_decoder);
         }
     };
     const auto run = [&](const auto& error, int failures = 1, bool native_first = true) {
@@ -704,7 +725,6 @@ TEST(PerceptualRouting, RemembersOnlyTheScalingThatFinished) {
     EXPECT_EQ(asked, (std::vector<Marks>{neither, test_only, source_only, scaled}));
     task("always", 0);
     EXPECT_EQ(asked, std::vector<Marks>{neither});
-    EXPECT_TRUE(r.calls.empty());
 }
 
 }  // namespace

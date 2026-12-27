@@ -20,7 +20,6 @@
 #include "vml/gpu_decoders.h"
 #include "vml/gpu_frames.h"
 #include "vml/gpu_vmaf.h"
-#include "vml/model_select.h"
 #include "vml/pair_job.h"
 #include "vml/platform/system.h"
 #include "vml/run_json.h"
@@ -84,22 +83,31 @@ TEST_F(ScorePass, CancellationStopsTheFirstHalfAfterAMemorySplit) {
     EXPECT_EQ(events, (std::vector{Restart::none, Restart::low_memory, Restart::none}));
 }
 
-TEST_F(ScorePass, KeepsBothModelRefusalsWithoutStartingADecoder) {
-    input.color_transfer = "bt709";
+TEST_F(ScorePass, HdrFailureKeepsTheV1RefusalButCancellationStopsTheRun) {
     auto options = options_for_metrics({}, {"vmaf_v1", "vmaf_hdr"});
     options.devices.set_all(MetricDevice::cpu);
-    options.model_v1 = model_option_for_file(platform::path_text(builtin_model_path("vmaf_v1_3d0h")));
-    const auto scores = run_parts::score_fitting(run, options, "", {}, interrupt);
-    EXPECT_TRUE(events.empty());
-    EXPECT_TRUE(scores.cpu_keys.empty() && scores.gpu_keys.empty());
-    std::map<std::string, std::string> failures;
-    for (const auto& part : scores.parts) {
-        EXPECT_TRUE(part.frame.empty() && part.metrics.empty());
-        failures.insert(part.failed.begin(), part.failed.end());
-    }
-    ASSERT_EQ(failures.size(), 2u);
-    EXPECT_NE(failures.at("vmaf_hdr").find("bt709"), std::string::npos);
-    EXPECT_NE(failures.at("vmaf_v1").find("256x144"), std::string::npos);
+    options.gpu_decode = false;
+    options.crop_mode = CropMode::none;
+    int attempts = 0;
+    const auto stop = [&](const RunStatus& status) {
+        if (!status.decoding) return;
+        if (++attempts == 1) throw VmafRunError("test failure");
+        throw Cancelled();
+    };
+    const auto compare = [&](const char* transfer) {
+        input.color_transfer = transfer;
+        const auto result = run_vmaf(environment, input, input, options, {}, stop, cancel);
+        EXPECT_TRUE(result.metric_results.empty());
+        EXPECT_TRUE(result.model_hdr.empty() && !result.model_choice_hdr);
+        EXPECT_EQ(result.metric_failures.size(), 2u);
+        EXPECT_NE(result.metric_failures.at("vmaf_v1").find("256x144"), std::string::npos);
+        return result.metric_failures.at("vmaf_hdr");
+    };
+    EXPECT_NE(compare("bt709").find("bt709"), std::string::npos);
+    EXPECT_EQ(attempts, 0);
+    EXPECT_EQ(compare("smpte2084"), "HDR VMAF failed: test failure");
+    EXPECT_THROW(compare("smpte2084"), Cancelled);
+    EXPECT_EQ(attempts, 2);
 }
 
 TEST(FfmpegRun, UsesReportedGpuFeaturesAndTheLongestScoredSpan) {

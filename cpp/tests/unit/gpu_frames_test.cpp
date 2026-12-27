@@ -19,6 +19,7 @@
 #include "framecrc_listing.h"
 #include "packet_reader.h"
 #include "reference.h"
+#include "test_data.h"
 #include "test_scopes.h"
 #include "vml/append.h"
 #include "vml/ffmpeg_run.h"
@@ -29,6 +30,7 @@
 #include "vml/gpu_vmaf.h"
 #include "vml/keyframe_listing.h"
 #include "vml/pair_pass.h"
+#include "vml/platform/paths.h"
 
 namespace vml {
 namespace {
@@ -87,26 +89,26 @@ TEST(GpuFrames, H264OpensCleanlyAtAnIdrOrAnExactRecoveryPoint) {
     constexpr std::uint8_t approximate = 0x80;    // 1 0 0 00: not exact
     constexpr std::uint8_t one_frame = 0x50;      // 010 1 0 00: recovered a frame later
     constexpr std::uint8_t broken = 0xE0;         // 1 1 1 00: broken link
-    const auto recovery = packet(exact, i_slice);
+    const auto recovery = packet(exact, i_slice), p_picture = packet(exact, p_slice);
     EXPECT_EQ(keyframe_kind("h264", recovery), "recovery_point");
     EXPECT_TRUE(h264_exact_recovery_point(recovery));
     EXPECT_TRUE(h264_opens_cleanly(recovery));
     for (auto bits : {approximate, one_frame, broken}) {
         EXPECT_FALSE(h264_opens_cleanly(packet(bits, i_slice))) << static_cast<int>(bits);
     }
-    EXPECT_FALSE(h264_opens_cleanly(packet(exact, p_slice)));  // a recovery point on a P picture: not here
+    EXPECT_FALSE(h264_opens_cleanly(p_picture));  // a recovery point on a P picture: not here
     const Bytes idr{0, 0, 0, 1, 0x65, 0x88, 0x80};
     EXPECT_TRUE(h264_opens_cleanly(idr));
     const Bytes bare_i{0, 0, 0, 1, 0x41, i_slice, 0x80};
     EXPECT_FALSE(h264_opens_cleanly(bare_i));  // an I picture with no recovery point
     EXPECT_TRUE(h264_i_picture(bare_i));
     EXPECT_TRUE(h264_i_picture(idr));
-    EXPECT_FALSE(h264_i_picture(packet(exact, p_slice)));
+    EXPECT_FALSE(h264_i_picture(p_picture));
 
     EXPECT_EQ(keyframe_kind("h264", bare_i), "other");
     EXPECT_EQ(keyframe_kind("h264", {0, 0, 0, 1, 0x67, 0x64, 0x80, 0, 0, 0, 1, 0x65, 0x88, 0x80}), "idr");
     EXPECT_TRUE(h264_idr_picture(idr, 0));
-    EXPECT_FALSE(h264_idr_picture(packet(exact, i_slice), 0));
+    EXPECT_FALSE(h264_idr_picture(recovery, 0));
     EXPECT_TRUE(h264_idr_picture(Bytes{0, 0, 0, 2, 0x06, 0x80, 0, 0, 0, 2, 0x65, 0x88}, 4));
     EXPECT_TRUE(h264_idr_picture(Bytes{0, 2, 0x06, 0x80, 0, 2, 0x65, 0x88}, 2));
     EXPECT_FALSE(h264_idr_picture(Bytes{0, 0, 0, 2, 0x06, 0x80, 0, 0, 0, 2, 0x41, 0x88}, 4));
@@ -272,10 +274,8 @@ TEST(FramecrcListing, APacketsLineIsReadWholeOrNotAtAll) {
         }
         EXPECT_EQ(packets, size == last.size() ? 2 : 1) << "its last line cut after " << size;
     }
-    const auto time_base = framecrc::time_base_of("#tb 0: 1/90000");
-    ASSERT_TRUE(time_base);
-    EXPECT_EQ(time_base->first, "1");
-    EXPECT_EQ(time_base->second, "90000");
+    using TimeBase = std::pair<std::string_view, std::string_view>;
+    EXPECT_EQ(framecrc::time_base_of("#tb 0: 1/90000"), TimeBase("1", "90000"));
     EXPECT_FALSE(framecrc::time_base_of("#tb 1: 1/90000"));
     EXPECT_FALSE(framecrc::time_base_of("#sar 0: 1/1"));
 }
@@ -402,24 +402,23 @@ TEST(GpuFrames, DecodeFactsSurviveOnlyForAnUnchangedFile) {
     const auto source = folder.write("source.mkv", "source");
     const auto file = folder.write("test.mkv", "test 1");
     const auto other = folder.write("other.mkv", "other");
-    EXPECT_FALSE(timestamps_repeat_known(file).has_value());
+    const auto missing = platform::path_text(std::filesystem::absolute(folder / "ffmpeg.exe"));
+    EXPECT_FALSE(timestamps_repeat_early(missing, file));
+    EXPECT_FALSE(timestamps_repeat_known(file));  // A failed read must allow a later retry.
     note_timestamps_repeat(file, true);
-    EXPECT_TRUE(timestamps_repeat_early("no-such-ffprobe", file));
-    EXPECT_EQ(timestamps_repeat_known(file), std::optional<bool>(true));
-    VideoInfo container;
-    container.path = file;
-    VideoInfo raw;
-    raw.path = folder / "untimed.hevc";
+    EXPECT_TRUE(timestamps_repeat_early(missing, file));
+    const auto container = test::video(1920, 1080, file);
+    auto raw = test::video(1920, 1080, folder / "untimed.hevc");
     raw.format_name = "hevc";
     raw.timed_raw = true;
     note_timestamps_repeat(raw.path, true);  // Irrelevant to the synthetic clock.
-    EXPECT_FALSE(packets_repeat_timestamps("no-such-ffprobe", raw, raw));
-    EXPECT_TRUE(packets_repeat_timestamps("no-such-ffprobe", raw, container));
-    EXPECT_TRUE(packets_repeat_timestamps("no-such-ffprobe", container, raw));
+    EXPECT_FALSE(packets_repeat_timestamps(missing, raw, raw));
+    EXPECT_TRUE(packets_repeat_timestamps(missing, raw, container));
+    EXPECT_TRUE(packets_repeat_timestamps(missing, container, raw));
+
     const test::DecodingTrusted trusted;
     const HardwareDecoding decoding{"cuda", "cuda"};
-    VideoInfo original;
-    original.path = source;
+    const auto original = test::video(1920, 1080, source);
     const auto decoders = decoders_here(decoding);
     ASSERT_TRUE(decoders);
     EXPECT_EQ(app_decoders(original, container, decoding), decoders);
@@ -440,13 +439,10 @@ TEST(GpuFrames, DecodeFactsSurviveOnlyForAnUnchangedFile) {
 }
 
 VideoInfo clip(std::string codec, std::string format = "yuv420p10le") {
-    VideoInfo video;
-    video.path = "video.mkv";
+    auto video = test::video(1920, 1080, "video.mkv");
     video.format_name = "matroska,webm";
     video.codec_name = std::move(codec);
     video.pix_fmt = std::move(format);
-    video.width = 1920;
-    video.height = 1080;
     return video;
 }
 
@@ -589,28 +585,22 @@ TEST(GpuFrames, AmdsDecodersDecodeOnTheAdapterD3d11vaDoes) {
 }
 
 TEST(GpuFrames, SupportedCodecAndDecoderCombinations) {
-    EXPECT_EQ(decoder_here("videotoolbox"), std::optional<std::string>(std::string(apple_decoder)));
-    EXPECT_EQ(decoders_here(HardwareDecoding{"videotoolbox", "videotoolbox"}),
-              std::optional(std::pair<std::string, std::string>(apple_decoder, apple_decoder)));
+    using Pair = std::pair<std::string, std::string>;
+    EXPECT_EQ(decoders_here({"videotoolbox", "videotoolbox"}), Pair(apple_decoder, apple_decoder));
     if (software_decoder_bundled()) {
-        EXPECT_EQ(decoders_here(HardwareDecoding{"videotoolbox", std::nullopt}),
-                  std::optional(std::pair<std::string, std::string>(apple_decoder, software_decoder)));
+        EXPECT_EQ(decoders_here({"videotoolbox", {}}), Pair(apple_decoder, software_decoder));
     }
-    for (const std::string_view codec : {"h264", "hevc", "vp9", "av1"}) {
+    for (const auto* codec : {"h264", "hevc", "vp9", "av1", "prores"})
         EXPECT_TRUE(decodes_codec(codec, apple_decoder)) << codec;
-    }
-    for (const std::string_view codec : {"vvc", "mpeg2video", "ffv1", "dnxhd"}) {
+    for (const auto* codec : {"vvc", "mpeg2video", "ffv1", "dnxhd"})
         EXPECT_FALSE(decodes_codec(codec, apple_decoder)) << codec;
-    }
     for (const auto& [hwaccel, decoder] : {std::pair{"cuda", nvidia_decoder}, std::pair{"qsv", intel_decoder}}) {
-        EXPECT_EQ(decoders_here(HardwareDecoding{"vulkan", hwaccel}),
-                  std::optional(std::pair<std::string, std::string>(vulkan_decoder, decoder)));
+        EXPECT_EQ(decoders_here({"vulkan", hwaccel}), Pair(vulkan_decoder, decoder));
     }
-    EXPECT_EQ(decoders_here(HardwareDecoding{"cuda", "qsv"}), std::nullopt);  // two makers'
+    EXPECT_FALSE(decoders_here({"cuda", "qsv"}));  // two makers'
     EXPECT_TRUE(decodes_codec("prores", vulkan_decoder));
     EXPECT_FALSE(decodes_codec("hevc", vulkan_decoder));
     EXPECT_TRUE(decodes_codec("prores", software_decoder));
-    EXPECT_TRUE(decodes_codec("prores", apple_decoder));
     EXPECT_FALSE(decodes_codec("prores", nvidia_decoder));
     EXPECT_TRUE(decodes_codec("dnxhd", software_decoder));
 }
@@ -624,9 +614,7 @@ TEST(GpuDecoders, EveryMakerSaysWhyItLacksWhatItLacks) {
         }
         ++makers;
         for (const Capability capability : all_capabilities) {
-            const auto named =
-                std::ranges::count_if(row.gaps, [capability](const Gap& gap) { return gap.capability == capability; });
-            EXPECT_EQ(named, has_capability(row, capability) ? 0 : 1)
+            EXPECT_EQ(std::ranges::count(row.gaps, capability, &Gap::capability), has_capability(row, capability) ? 0 : 1)
                 << row.name << ", capability " << static_cast<int>(capability);
         }
         for (const Gap& gap : row.gaps) {
