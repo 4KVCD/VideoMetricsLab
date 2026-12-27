@@ -1215,10 +1215,22 @@ TEST_F(GraphPanelTest, AHiddenPanelShowsWhatAShownOneDoesOnceShown) {
         add_frames(b, "psnr", {0, 1, 2}, {40.0F, 41.0F, 42.0F});
         panel.add_runs({{shared(vmaf_result("a.mkv", {90.0F, 91.0F, 92.0F})), "a", "a"},
                         {shared(b), "b", "b"},
-                        {shared(vmaf_result("c.mkv", {70.0F, 71.0F, 72.0F})), "c", "c"}});
-        panel.add_run({shared(vmaf_result("a.mkv", {60.0F, 61.0F, 62.0F})), "a", "a"});  // a's new result
+                        {shared(vmaf_result("a.mkv", {70.0F, 71.0F, 72.0F})), "c", "c"}});
+        panel.set_order({"missing", "c", "c", "a"});
+        // The fallback picks c. Repeating c must not also remove a at the same path.
+        panel.remove_by_identities({"old", "c", "c"}, {"a.mkv", "a.mkv", "a.mkv"});
+        const auto kept = panel.runs();
+        ASSERT_EQ(kept.size(), 2u);
+        EXPECT_EQ(kept.front().identity, "a");
+        EXPECT_EQ(kept.back().identity, "b");
+        panel.add_run({shared(vmaf_result("c.mkv", {75.0F, 76.0F, 77.0F})), "c", "c"});
         panel.remove_by_identities({"c"});
         panel.set_order({"b", "a"});
+        panel.add_run({shared(vmaf_result("a.mkv", {60.0F, 61.0F, 62.0F})), "a", "a"});  // a's new result
+        const auto ordered = panel.runs();
+        ASSERT_EQ(ordered.size(), 2u);
+        EXPECT_EQ(ordered.front().identity, "b");
+        EXPECT_EQ(ordered.back().identity, "a");
     };
     change(always);
     change(later);

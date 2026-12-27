@@ -219,6 +219,7 @@ private:
     VideoColors* colors_;
     // Series keyed by monotonically increasing ID; renumbered in apply_order() to match table order.
     std::map<int, SeriesEntry> entries_;
+    std::map<std::string, int> by_identity_;  // Stable run identity to current series ID.
     VideoNameRule name_rule_;
     std::vector<std::string> order_;
     int next_id_ = 0;

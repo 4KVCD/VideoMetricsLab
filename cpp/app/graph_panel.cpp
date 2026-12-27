@@ -606,10 +606,8 @@ bool GraphPanel::add_series(const Run& run) {
     // Map synthetic resolution-test / companion paths back to the underlying video's color key.
     const std::filesystem::path path = color_path(*run.result);
     const VideoLook look = colors_->look_for(path);
-    for (auto& [id, existing] : entries_) {
-        if (existing.identity != identity) {
-            continue;
-        }
+    if (const auto found = by_identity_.find(identity); found != by_identity_.end()) {
+        SeriesEntry& existing = entries_.at(found->second);
         if (existing.result == run.result && existing.label == label) {
             return false;
         }
@@ -630,6 +628,7 @@ bool GraphPanel::add_series(const Run& run) {
                       identical_frame_counts(*run.result)};
     entry.name = name;
     entry.dash = look.dash;
+    by_identity_.emplace(std::move(identity), id);
     entries_.emplace(id, std::move(entry));
     return true;
 }
@@ -693,27 +692,26 @@ void GraphPanel::set_order(std::vector<std::string> identities) {
 
 bool GraphPanel::apply_order() {
     // Reassigns ascending series IDs to match `order_`; returns true if any series moved.
-    std::map<std::string, std::size_t> position;
-    for (std::size_t index = 0; index < order_.size(); ++index) {
-        position.emplace(order_[index], index);
-    }
+    if (order_.empty() || entries_.size() < 2) return false;
     std::vector<int> wanted;
+    wanted.reserve(entries_.size());
+    std::set<int> listed;
+    for (const auto& identity : order_) {
+        const auto found = by_identity_.find(identity);
+        if (found != by_identity_.end() && listed.insert(found->second).second) wanted.push_back(found->second);
+    }
+    // Lines without a table row follow in their current order.
     for (const auto& [id, entry] : entries_) {
-        wanted.push_back(id);
+        if (!listed.contains(id)) wanted.push_back(id);
     }
-    const auto place = [&](int id) {
-        const auto found = position.find(entries_.at(id).identity);
-        return std::pair(found == position.end() ? order_.size() : found->second, id);
-    };
-    if (std::is_sorted(wanted.begin(), wanted.end(), [&](int a, int b) { return place(a) < place(b); })) {
-        return false;
-    }
-    std::stable_sort(wanted.begin(), wanted.end(), [&](int a, int b) { return place(a) < place(b); });
+    if (std::ranges::is_sorted(wanted)) return false;
     std::map<int, int> renumbered;
     std::map<int, SeriesEntry> entries;
     for (const int old : wanted) {
+        auto& entry = entries_.at(old);
+        by_identity_.at(entry.identity) = next_id_;
         renumbered.emplace(old, next_id_);
-        entries.emplace(next_id_++, std::move(entries_.at(old)));
+        entries.emplace(next_id_++, std::move(entry));
     }
     entries_ = std::move(entries);
     for (const auto& [key, page] : pages_) {
@@ -724,27 +722,28 @@ bool GraphPanel::apply_order() {
 
 void GraphPanel::remove_by_identities(const std::vector<std::string>& identities,
                                       const std::vector<std::filesystem::path>& paths) {
-    // Batch-removes matching series in a single refresh (one-by-one took ~12 s for 300 series).
-    std::map<std::string, int> by_identity;
-    for (const auto& [id, entry] : entries_) {
-        by_identity.emplace(entry.identity, id);
-    }
+    if (entries_.empty()) return;
+    std::map<std::filesystem::path::string_type, std::vector<int>> by_path;
+    std::set<int> selected;
     std::vector<int> chosen;
     for (std::size_t i = 0; i < identities.size(); ++i) {
-        std::optional<int> id;
-        if (const auto found = by_identity.find(identities[i]); found != by_identity.end()) {
-            id = found->second;
-        } else if (i < paths.size()) {
-            for (const auto& [candidate, entry] : entries_) {
-                if (std::find(chosen.begin(), chosen.end(), candidate) == chosen.end() &&
-                    same_path(entry.result->distorted, paths[i])) {
-                    id = candidate;
-                    break;
-                }
+        if (const auto found = by_identity_.find(identities[i]); found != by_identity_.end()) {
+            if (selected.insert(found->second).second) chosen.push_back(found->second);
+            continue;  // Even a repeated identity takes precedence over its path.
+        }
+        if (i >= paths.size()) continue;
+        if (by_path.empty()) {
+            // Only older runs need path matching. Pop the first unused line in display order.
+            for (auto it = entries_.rbegin(); it != entries_.rend(); ++it) {
+                by_path[same_path_key(it->second.result->distorted)].push_back(it->first);
             }
         }
-        if (id && std::find(chosen.begin(), chosen.end(), *id) == chosen.end()) {
-            chosen.push_back(*id);
+        auto& candidates = by_path[same_path_key(paths[i])];
+        while (!candidates.empty() && selected.contains(candidates.back())) candidates.pop_back();
+        if (!candidates.empty()) {
+            chosen.push_back(candidates.back());
+            selected.insert(candidates.back());
+            candidates.pop_back();
         }
     }
     remove_runs(chosen);
@@ -757,6 +756,7 @@ void GraphPanel::remove_runs(const std::vector<int>& series_ids) {
         if (found == entries_.end()) {
             continue;
         }
+        by_identity_.erase(found->second.identity);
         entries_.erase(found);
         removed.push_back(id);
     }
