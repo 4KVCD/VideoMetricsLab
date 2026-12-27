@@ -8,7 +8,6 @@
 
 #include "i18n.h"
 #include "window_helpers.h"
-#include "vml/score_summary.h"
 #include "vml/export_csv.h"
 #include "vml/metrics.h"
 #include "vml/platform/system.h"
@@ -319,6 +318,21 @@ std::vector<std::filesystem::path> write_loose_export(const std::filesystem::pat
     return paths;
 }
 
+ScoreSummaryEntry summary_entry(const BundleVideo& video, const std::filesystem::path& reference,
+                                const std::string& presets, const SummaryBitrates& rates) {
+    return {video.label.toStdString(), video.path, reference, score_summary(*video.result, presets, video.saved),
+            rates.test, rates.reference};
+}
+
+std::string results_bytes(const nlohmann::ordered_json& document, bool csv) {
+    return csv ? results_csv(document) : python_json_dumps(document) + "\n";
+}
+
+std::string summary_bytes(const std::vector<ScoreSummaryEntry>& entries, const std::vector<std::string>& columns,
+                          bool csv) {
+    return csv ? score_summary_csv(entries, columns) : python_json_dumps(score_summary_json(entries, columns)) + "\n";
+}
+
 std::vector<SummaryFile> score_summary_files(const std::vector<BundleVideo>& videos,
                                              const std::filesystem::path& reference, const QString& name) {
     // Use the first occurrence for the name and order, retaining each original row for its bitrate.
@@ -431,12 +445,8 @@ std::vector<BundleFile> export_files(const Settings& settings, const std::vector
     if (wanted("results") && (json || csv)) {
         const Json made = document();
         const std::string stem = file_safe(name + QStringLiteral(" - results")).toStdString();
-        if (json) {
-            files.push_back({stem + ".json", python_json_dumps(made) + "\n"});
-        }
-        if (csv) {
-            files.push_back({stem + ".csv", results_csv(made)});
-        }
+        if (json) files.push_back({stem + ".json", results_bytes(made, false)});
+        if (csv) files.push_back({stem + ".csv", results_bytes(made, true)});
     }
     if (wanted("score_summary") && (json || csv) && !videos.empty()) {
         // Emit one score-summary file per reference (Saved Results can export comparisons
@@ -448,23 +458,12 @@ std::vector<BundleFile> export_files(const Settings& settings, const std::vector
             for (const std::size_t i : summary.videos) {
                 const BundleVideo& video = videos[i];
                 const std::filesystem::path& own = video.result->source.empty() ? reference : video.result->source;
-                ScoreSummaryEntry& entry = entries.emplace_back(
-                    ScoreSummaryEntry{video.label.toStdString(), video.path, own,
-                                      score_summary(*video.result, settings.cvvdp_presets_json, video.saved)});
-                if (!rates.empty()) {
-                    const auto& rate = rates.at(i);
-                    entry.test_bitrate = rate.test;
-                    entry.reference_bitrate = rate.reference;
-                }
+                entries.push_back(summary_entry(video, own, settings.cvvdp_presets_json,
+                                                rates.empty() ? SummaryBitrates{} : rates.at(i)));
             }
-            if (json) {
-                files.push_back({summary.stem + ".json",
-                                 python_json_dumps(score_summary_json(entries, settings.saved_details_columns)) +
-                                     "\n"});
-            }
-            if (csv) {
-                files.push_back({summary.stem + ".csv", score_summary_csv(entries, settings.saved_details_columns)});
-            }
+            const auto& columns = settings.saved_details_columns;
+            if (json) files.push_back({summary.stem + ".json", summary_bytes(entries, columns, false)});
+            if (csv) files.push_back({summary.stem + ".csv", summary_bytes(entries, columns, true)});
         }
     }
     const bool per_frame = (json || csv) && wanted("frames");

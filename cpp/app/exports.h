@@ -5,10 +5,8 @@
 
 #include <QString>
 
-#include <chrono>
 #include <filesystem>
 #include <functional>
-#include <map>
 #include <optional>
 #include <string>
 #include <utility>
@@ -23,7 +21,6 @@
 #include "results_export.h"
 #include "saved_results_panel.h"
 #include "vml/run_record.h"
-#include "vml/score_summary.h"
 #include "vml/weak_frames.h"
 
 namespace vml {
@@ -40,9 +37,7 @@ struct ExportItem {
     BundleVideo video;
     // Reference video path (from the Videos tab or the saved comparison record).
     std::filesystem::path reference;
-    // Populated for Saved Results exports: per-metric save timestamps (for the "saved" column)
-    // and the comparison folder (for looking up cached bitrates).
-    std::map<std::string, std::chrono::system_clock::time_point> saved{};
+    // Saved Results uses the comparison folder for cached bitrate lookups.
     std::optional<std::filesystem::path> saved_folder{};
 };
 
@@ -142,6 +137,7 @@ private:
 ExportOutcome refused_export(const QString& why);
 // Returns true if every comparison in `results` shares the same reference video.
 bool one_reference(const std::vector<LoadedSavedResult>& results);
+BundleVideo saved_video(const LoadedSavedResult& saved);
 // Converts Saved Results entries into ExportItems preserving their order.
 std::vector<ExportItem> saved_export_items(const std::vector<LoadedSavedResult>& results);
 // Builds a PrepareDocument for Saved Results entries (including reference metadata when all share one reference).
@@ -154,10 +150,6 @@ std::function<std::vector<ScoreSummaryEntry>()> summary_maker(std::vector<Export
                                                               const Settings& settings, const BitrateLookup& bitrate);
 // Returns true if Settings > Exports include selects graphs or weak segments (which require a single reference).
 bool needs_one_reference(const Settings& settings);
-// Serializes an export results document or score summary table to JSON or CSV bytes.
-std::string results_bytes(const nlohmann::ordered_json& document, bool csv);
-std::string summary_bytes(const std::vector<ScoreSummaryEntry>& entries, const std::vector<std::string>& columns,
-                          bool csv);
 // File dialog filter string for opening or saving run files (.metrics.json).
 QString run_file_filter();
 

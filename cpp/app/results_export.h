@@ -19,6 +19,7 @@
 #include "vml/bitrate_stats.h"
 #include "vml/results.h"
 #include "vml/run_record.h"
+#include "vml/score_summary.h"
 #include "vml/settings.h"
 #include "vml/video.h"
 #include "vml/weak_frames.h"
@@ -74,6 +75,13 @@ struct SummaryBitrates {
     std::optional<BitrateStats> test;
     std::optional<BitrateStats> reference;
 };
+
+ScoreSummaryEntry summary_entry(const BundleVideo& video, const std::filesystem::path& reference,
+                                const std::string& presets, const SummaryBitrates& rates);
+// Serializes an export results document or score summary table to JSON or CSV bytes.
+std::string results_bytes(const nlohmann::ordered_json& document, bool csv);
+std::string summary_bytes(const std::vector<ScoreSummaryEntry>& entries, const std::vector<std::string>& columns,
+                          bool csv);
 
 // Builds the combined JSON results document for `runs` against `reference`, including
 // aggregated run/machine metadata and any available bitrate statistics.

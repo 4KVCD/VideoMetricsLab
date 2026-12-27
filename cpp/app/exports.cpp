@@ -87,11 +87,15 @@ bool one_reference(const std::vector<LoadedSavedResult>& results) {
     });
 }
 
+BundleVideo saved_video(const LoadedSavedResult& saved) {
+    return {saved.result, saved.label, saved.result->distorted, {}, saved.saved};
+}
+
 std::vector<ExportItem> saved_export_items(const std::vector<LoadedSavedResult>& results) {
     std::vector<ExportItem> items;
+    items.reserve(results.size());
     for (const LoadedSavedResult& saved : results) {
-        items.push_back(
-            {{saved.result, saved.label, saved.result->distorted}, saved.result->source, saved.saved, saved.folder});
+        items.push_back({saved_video(saved), saved.result->source, saved.folder});
     }
     return items;
 }
@@ -128,8 +132,7 @@ std::function<std::vector<ScoreSummaryEntry>()> summary_maker(std::vector<Export
         entries.reserve(items.size());
         for (std::size_t i = 0; i < items.size(); ++i) {
             const auto& item = items[i];
-            entries.push_back({item.video.label.toStdString(), item.video.path, item.reference,
-                               score_summary(*item.video.result, presets, item.saved), rates[i].test, rates[i].reference});
+            entries.push_back(summary_entry(item.video, item.reference, presets, rates[i]));
         }
         return entries;
     };
@@ -140,15 +143,6 @@ QString run_file_filter() { return app::tr("Run files (*{suffix})", {{"suffix", 
 bool needs_one_reference(const Settings& settings) {
     const std::vector<std::string> items = exported_items(settings);
     return ticked(items, "graphs") || ticked(items, "weak_segments");
-}
-
-std::string results_bytes(const nlohmann::ordered_json& document, bool csv) {
-    return csv ? results_csv(document) : python_json_dumps(document) + "\n";
-}
-
-std::string summary_bytes(const std::vector<ScoreSummaryEntry>& entries, const std::vector<std::string>& columns,
-                          bool csv) {
-    return csv ? score_summary_csv(entries, columns) : python_json_dumps(score_summary_json(entries, columns)) + "\n";
 }
 
 Exports::Exports(Parts parts)

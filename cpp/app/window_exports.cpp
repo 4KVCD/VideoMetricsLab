@@ -281,7 +281,7 @@ void WindowExports::export_saved_contents(const std::vector<LoadedSavedResult>& 
     std::vector<std::filesystem::path> folders;
     std::vector<std::optional<std::filesystem::path>> saved_folders;
     for (const LoadedSavedResult& saved : results) {
-        videos.push_back({saved.result, saved.label, saved.result->distorted, {}, saved.saved});
+        videos.push_back(saved_video(saved));
         folders.push_back(saved.folder);
         saved_folders.emplace_back(saved.folder);
     }
