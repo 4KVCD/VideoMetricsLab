@@ -1406,6 +1406,7 @@ bool FrameComparePanel::on_video_mouse(QObject* watched, QEvent* event) {
         const auto* wheel = static_cast<QWheelEvent*>(event);
         const int delta = wheel->angleDelta().y();
         if (delta == 0) {
+            wheel_notches_.add(*wheel);  // A touchpad can begin a new gesture without moving.
             return false;
         }
         const bool ctrl = wheel->modifiers().testFlag(Qt::ControlModifier);

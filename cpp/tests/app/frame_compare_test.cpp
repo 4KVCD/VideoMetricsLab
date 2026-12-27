@@ -87,6 +87,34 @@ auto save_bindings() {
     return qScopeGuard([keys = key_bindings(), mouse = mouse_bindings()] { use_bindings(keys, mouse); });
 }
 
+// Send each input directly to its surface. A double-click replaces the second press in Qt.
+struct Pointer {
+    QWidget* surface;
+
+    void button(QEvent::Type type, Qt::MouseButton which = Qt::LeftButton, int dx = 0) const {
+        const QPointF at = surface->rect().center() + QPoint(dx, 0);
+        QMouseEvent event(type, at, surface->mapToGlobal(at), which,
+                          type == QEvent::MouseButtonRelease ? Qt::NoButton : which, Qt::NoModifier);
+        QApplication::sendEvent(surface, &event);
+    }
+    void click() const {
+        button(QEvent::MouseButtonPress);
+        button(QEvent::MouseButtonRelease);
+    }
+    void double_click() const {
+        click();
+        button(QEvent::MouseButtonDblClick);
+        button(QEvent::MouseButtonRelease);
+    }
+    void wheel(int delta, Qt::KeyboardModifiers modifiers = Qt::NoModifier,
+               Qt::ScrollPhase phase = Qt::NoScrollPhase) const {
+        const QPointF at = surface->rect().center();
+        QWheelEvent event(at, surface->mapToGlobal(at), {}, QPoint(0, delta), Qt::NoButton, modifiers, phase, false);
+        event.setTimestamp(1000);  // No idle reset between inputs.
+        QApplication::sendEvent(surface, &event);
+    }
+};
+
 // A tab with its stand-in for the window, used as the tab itself.
 struct Rig {
     explicit Rig(PreviewColorMode mode = PreviewColorMode::display_aware, std::string ffmpeg = "ffmpeg",
@@ -253,19 +281,6 @@ protected:
         VideoCompareView& view;
     };
 
-    struct Gestures : Playback {
-        Gestures() : Playback(PreviewColorMode::display_aware, "ffmpeg") {
-            panel->set_runs({tagged(folder)});
-            show();
-            for (auto* child : view.findChildren<StreamSurface*>()) {
-                if (child->isVisible()) {
-                    surface = child;
-                }
-            }
-        }
-        test::Folder folder;
-        QWidget* surface = nullptr;
-    };
     static bool showing_source(const FrameComparePanel& panel) { return panel.showing_source_; }
     static Zoom& zoom(FrameComparePanel& panel) { return panel.zoom_; }
     static int generation(const FrameComparePanel& panel) { return panel.generation_; }
@@ -626,12 +641,7 @@ TEST_F(FramePanelTest, TheComboKeepsLettersButWorstFrameShortcutsFollowTheVideo)
     const auto mouse = parse_mouse_bindings(R"({"forward": "next_worst", "back": "previous_worst"})");
     ASSERT_EQ(mouse.size(), 2U);
     use_bindings({}, mouse);
-    const auto press = [&panel](Qt::MouseButton button) {
-        const QPointF at = panel->viewer->rect().center();
-        QMouseEvent event(QEvent::MouseButtonPress, at, panel->viewer->mapToGlobal(at), button, button,
-                          Qt::NoModifier);
-        QApplication::sendEvent(panel->viewer, &event);
-    };
+    const auto press = [&](Qt::MouseButton button) { Pointer{panel->viewer}.button(QEvent::MouseButtonPress, button); };
     press(Qt::ForwardButton);
     press(Qt::ForwardButton);
     EXPECT_EQ(panel->frame_spin->value(), 70);
@@ -1232,103 +1242,110 @@ TEST_F(FramePanelTest, ArrivingFocusesTheControlsNotTheVideo) {
     panel->cancel();
 }
 
-TEST_F(FramePanelTest, TheMouseGesturesWorkOnEitherPlaybacksVideo) {
-    const Gestures panel;
+TEST_F(FramePanelTest, ANewScrollGestureStartsWithNoPartialFrame) {
+    const Rig panel;
+    panel->set_runs({unscored("encode")});
+    panel->show();
+    ASSERT_EQ(shown_page(*panel), panel->viewer);
+    panel->set_frame(24);
+    const Pointer mouse{panel->viewer};
+    mouse.wheel(-60, Qt::NoModifier, Qt::ScrollUpdate);
+    panel.expect_frame(24);
+    // A touchpad can begin a new gesture with zero delta before the idle timeout.
+    mouse.wheel(0, Qt::NoModifier, Qt::ScrollBegin);
+    mouse.wheel(-60, Qt::NoModifier, Qt::ScrollUpdate);
+    panel.expect_frame(24);
+    mouse.wheel(-60, Qt::NoModifier, Qt::ScrollUpdate);
+    panel.expect_frame(25);
+    panel->cancel();
+}
+
+TEST_F(FramePanelTest, PlaybackGesturesSeparateClicksHoldsDragsAndWheelActions) {
+    const test::Folder folder;
+    const Playback panel(PreviewColorMode::display_aware, "ffmpeg");
     auto& view = panel.view;
+    panel->set_runs({tagged(folder)});
+    panel.show();
     ASSERT_EQ(shown_page(*panel), &view);
+    QWidget* surface = nullptr;
+    for (auto* child : view.findChildren<StreamSurface*>()) {
+        if (child->isVisible()) surface = child;
+    }
+    ASSERT_NE(surface, nullptr);
+    const Pointer mouse{surface};
     const auto bindings = save_bindings();
+    panel->play_button->click();
+    ASSERT_TRUE(view.playback_requested());
+    mouse.click();
+    EXPECT_TRUE(view.playback_requested());
+    mouse.double_click();
+    EXPECT_TRUE(view.playback_requested());
+    EXPECT_EQ(zoom(*panel).factor, 1.0);
+
+    // Show source immediately. A double-click must undo that toggle before fitting.
+    use_bindings({}, {{"click", "show_source"}});
+    mouse.click();
+    EXPECT_TRUE(showing_source(*panel));
+    mouse.click();
+    EXPECT_FALSE(showing_source(*panel));
+    mouse.double_click();
+    EXPECT_FALSE(showing_source(*panel));
+    EXPECT_FALSE(zoom(*panel).factor);
+    EXPECT_TRUE(view.playback_requested());
+
+    // No event loop between inputs. Play/Pause acts on release, never after a drag.
+    use_bindings({}, {{"click", "play_pause"}, {"double_click", ""}});
+    mouse.button(QEvent::MouseButtonPress);
+    EXPECT_TRUE(view.playback_requested());
+    mouse.button(QEvent::MouseButtonRelease);
+    EXPECT_FALSE(view.playback_requested());
+    mouse.click();
+    EXPECT_TRUE(view.playback_requested());
+    mouse.button(QEvent::MouseButtonPress);
+    mouse.button(QEvent::MouseButtonRelease, Qt::LeftButton, QApplication::startDragDistance() + 1);
+    EXPECT_TRUE(view.playback_requested());
+    mouse.click();
+    EXPECT_FALSE(view.playback_requested());
+    mouse.button(QEvent::MouseButtonDblClick);
+    EXPECT_FALSE(view.playback_requested());
+    mouse.button(QEvent::MouseButtonRelease);
+    EXPECT_TRUE(view.playback_requested());
+
     use_bindings({}, {{"click", "show_source"}, {"double_click", ""}});
-    const auto check = [&](QWidget* surface, const char* name) {
+    const auto check = [&](Pointer input, const char* name) {
         SCOPED_TRACE(name);
-        ASSERT_NE(surface, nullptr);
+        panel->zoom_combo->setCurrentIndex(0);  // Start each surface fitted so the drag handler lets clicks through.
+        emit panel->zoom_combo->activated(0);
+        EXPECT_FALSE(zoom(*panel).factor);
         for (bool source : {true, false}) {
-            QTest::mouseClick(surface, Qt::LeftButton, Qt::NoModifier, surface->rect().center());
+            QTest::mouseClick(input.surface, Qt::LeftButton, Qt::NoModifier, input.surface->rect().center());
             EXPECT_EQ(showing_source(*panel), source);
         }
+        input.button(QEvent::MouseButtonPress, Qt::MiddleButton);
+        EXPECT_TRUE(panel->showing_label->text().startsWith("SOURCE"));
+        input.button(QEvent::MouseButtonRelease, Qt::MiddleButton);
+        EXPECT_TRUE(panel->showing_label->text().startsWith("TEST"));
+
         const int frame = panel->frame_spin->value();
-        const QPointF at = surface->rect().center();
-        QWheelEvent down(at, surface->mapToGlobal(at), QPoint(), QPoint(0, -120), Qt::NoButton, Qt::NoModifier,
-                         Qt::NoScrollPhase, false);
-        QApplication::sendEvent(surface, &down);
-        EXPECT_EQ(panel->frame_spin->value(), frame + 1);
+        input.wheel(120, Qt::ControlModifier);
+        EXPECT_EQ(panel->zoom_combo->currentText(), "200%");
+        panel.expect_frame(frame);
+        input.wheel(-120, Qt::ControlModifier);
+        EXPECT_EQ(panel->zoom_combo->currentText(), "100%");
+        panel.expect_frame(frame);
+        input.wheel(-120);
+        panel.expect_frame(frame + 1);
+        EXPECT_EQ(zoom(*panel).factor, 1.0);
     };
-    check(panel.surface, "FFmpeg's surface");
+    check(mouse, "FFmpeg's surface");
 #ifdef VML_NATIVE_PLAYBACK
     // Made by the native pool as it starts (native_pool.cpp), over the view.
     auto* native = new PairedFrameWidget(&view);
     native->setGeometry(view.rect());
     native->show();
     native->raise();
-    check(native, "native playback's surface");
+    check({native}, "native playback's surface");
 #endif
-    panel->cancel();
-}
-
-// No event loop between these inputs. A delayed single-click would miss the assertions.
-TEST_F(FramePanelTest, AClickLeavesPlaybackAloneAndADoubleClickUndoesTheSource) {
-    const Gestures panel;
-    auto& view = panel.view;
-    ASSERT_EQ(shown_page(*panel), &view);
-    auto* surface = panel.surface;
-    const auto bindings = save_bindings();
-    ASSERT_NE(surface, nullptr);
-    const QPointF at = surface->rect().center();
-    const auto send = [&](QEvent::Type type, Qt::MouseButtons buttons) {
-        QMouseEvent event(type, at, surface->mapToGlobal(at), Qt::LeftButton, buttons, Qt::NoModifier);
-        QApplication::sendEvent(surface, &event);
-    };
-    const auto click = [&] {
-        send(QEvent::MouseButtonPress, Qt::LeftButton);
-        send(QEvent::MouseButtonRelease, Qt::NoButton);
-    };
-    const auto double_click = [&] {
-        click();
-        send(QEvent::MouseButtonDblClick, Qt::LeftButton);
-        send(QEvent::MouseButtonRelease, Qt::NoButton);
-    };
-
-    panel->play_button->click();
-    ASSERT_TRUE(view.playback_requested());
-    click();
-    EXPECT_TRUE(view.playback_requested());
-    double_click();
-    EXPECT_TRUE(view.playback_requested());
-    EXPECT_EQ(zoom(*panel).factor, 1.0);
-
-    use_bindings({}, {{"click", "show_source"}});
-    click();
-    EXPECT_TRUE(showing_source(*panel));  // no event loop run: not the timer's
-    click();
-    EXPECT_FALSE(showing_source(*panel));
-    double_click();
-    EXPECT_FALSE(showing_source(*panel));
-    EXPECT_FALSE(zoom(*panel).factor);  // back to fitted
-    EXPECT_TRUE(view.playback_requested());
-
-    // The click given Play/Pause (so the double-click nothing): it pauses
-    // on the release, at once (no event loop run: not the timer's), and a
-    // drag (panning a zoomed frame) leaves the video playing.
-    use_bindings({}, {{"click", "play_pause"}, {"double_click", ""}});
-    send(QEvent::MouseButtonPress, Qt::LeftButton);
-    EXPECT_TRUE(view.playback_requested());  // not on the press
-    send(QEvent::MouseButtonRelease, Qt::NoButton);
-    EXPECT_FALSE(view.playback_requested());
-    click();
-    EXPECT_TRUE(view.playback_requested());
-    send(QEvent::MouseButtonPress, Qt::LeftButton);
-    const QPointF moved = at + QPointF(QApplication::startDragDistance() + 1, 0);
-    QMouseEvent dropped(QEvent::MouseButtonRelease, moved, surface->mapToGlobal(moved), Qt::LeftButton, Qt::NoButton,
-                        Qt::NoModifier);
-    QApplication::sendEvent(surface, &dropped);
-    EXPECT_TRUE(view.playback_requested());
-    // Two quick clicks as Windows sends them (the second press comes as a
-    // double-click only): each one toggles.
-    click();
-    EXPECT_FALSE(view.playback_requested());
-    send(QEvent::MouseButtonDblClick, Qt::LeftButton);
-    EXPECT_FALSE(view.playback_requested());  // not on the press
-    send(QEvent::MouseButtonRelease, Qt::NoButton);
-    EXPECT_TRUE(view.playback_requested());
     panel->cancel();
 }
 
