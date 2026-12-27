@@ -123,6 +123,7 @@ inline std::filesystem::path::string_type same_path_key(const std::filesystem::p
 
 // Resolves both paths (absolute + weakly_canonical) before comparing via same_path().
 inline bool same_file(const std::filesystem::path& a, const std::filesystem::path& b) {
+    if (a.native() == b.native()) return true;
     const auto resolved = [](const std::filesystem::path& path) {
         std::error_code error;
         const std::filesystem::path absolute = std::filesystem::absolute(path, error);

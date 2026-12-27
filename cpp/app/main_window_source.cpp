@@ -252,21 +252,28 @@ void MainWindow::check_rows_against_new_source(const std::filesystem::path& path
     // CVVDP displays, invalidate scores from different references, and reload cache.
     const std::vector<QString> dropped = remove_rows_owned_by_the_previous_source();
     follow_reference_cvvdp();  // Must run before cache lookup so CVVDP display keys match.
+    const auto grain = rows_.reference() ? film_grain_route_identity(*rows_.reference()) : std::nullopt;
+    // Most completed rows share one source. Resolve aliases once per group, never across switches.
+    std::filesystem::path previous = path;
+    bool matches = true;
     std::vector<int> stale;
+    std::vector<std::filesystem::path> paths;
+    paths.reserve(rows_.size());
     for (int row = 0; row < static_cast<int>(rows_.size()); ++row) {
         const RowData& row_data = *rows_[static_cast<std::size_t>(row)];
-        if (!row_data.completed_run || !same_file(row_data.completed_run->result.source, path) ||
-            film_grain_route_identity(row_data.completed_run->result.source_info) !=
-                film_grain_route_identity(*rows_.reference())) {
+        paths.push_back(row_data.path);
+        const auto& run = row_data.completed_run;
+        if (rows_.reference() && run && run->result.source != previous) {
+            previous = run->result.source;
+            matches = same_file(previous, path);
+        }
+        if (!rows_.reference() || !run || !matches || film_grain_route_identity(run->result.source_info) != grain) {
             stale.push_back(row);
+        } else {
+            set_row_metrics(row);
         }
     }
-    invalidate_completed_results(stale);
-    std::vector<std::filesystem::path> paths;
-    for (int row = 0; row < static_cast<int>(rows_.size()); ++row) {
-        set_row_metrics(row);
-        paths.push_back(rows_[static_cast<std::size_t>(row)]->path);
-    }
+    invalidate_completed_results(stale);  // Also refreshes each invalidated row.
     start_cache_lookup(paths);
     say_what_the_previous_source_took(dropped);
 }
