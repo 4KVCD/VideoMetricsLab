@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
-#include <set>
 #include <stdexcept>
 #include <system_error>
 
@@ -18,12 +17,12 @@ namespace vml {
 
 namespace {
 
-// Identity string for a custom VMAF model file: canonical path + size + mtime (or path alone if unreadable).
-std::string custom_model_identity(const std::string& path) {
-    const std::filesystem::path resolved = identity_path(platform::path_from_text(path));
+// Missing videos have a sentinel stamp. Missing custom models historically use the path alone.
+std::string stamped_path(const std::filesystem::path& path, const char* missing) {
+    const std::filesystem::path resolved = identity_path(path);
     const std::optional<platform::FileStamp> stamp = platform::file_stamp(resolved);
     return platform::path_text(resolved) +
-           (stamp ? ":" + std::to_string(stamp->size) + ":" + std::to_string(stamp->modified_ns) : "");
+           (stamp ? ":" + std::to_string(stamp->size) + ":" + std::to_string(stamp->modified_ns) : missing);
 }
 
 }  // namespace
@@ -56,7 +55,7 @@ nlohmann::json ComparisonRecipe::identity() const {
         // Omit for seconds so existing seconds-based saved comparisons keep their identity.
         identity["range_unit"] = range_unit_text(range_unit);
     }
-    if (!resample_test && scale_algorithm != VmafOptions{}.scale_algorithm) {
+    if (!resample_test && scale_algorithm != default_scaler) {
         identity["scale_algorithm"] = scale_algorithm;
     }
     if (resample_test && resample_test->scaler != default_resample_scaler) {
@@ -91,8 +90,8 @@ nlohmann::json MetricRequestSpec::identity() const {
             {"implementation_compatibility_id", implementation_compatibility_id}};
 }
 
-const MetricRequestSpec* AnalysisRequest::metric(const std::string& key) const {
-    const auto found = std::find_if(metrics.begin(), metrics.end(), [&key](const auto& spec) { return spec.key == key; });
+const MetricRequestSpec* AnalysisRequest::metric(std::string_view key) const {
+    const auto found = std::ranges::find(metrics, key, &MetricRequestSpec::key);
     return found == metrics.end() ? nullptr : &*found;
 }
 
@@ -114,18 +113,61 @@ MetricBackends metric_backends_of(const DeviceChoices& devices) {
     return backends;
 }
 
-FrameCoverage frame_coverage(const std::string& key, const std::vector<std::string>& metric_keys, int n_subsample) {
-    const bool subsampled = n_subsample > 1;
-    if (needs_every_frame(key)) {
-        return FrameCoverage{"full", 1};
+MetricRequestSpec metric_spec(const VmafOptions& options, const MetricDefinition& metric, const CvvdpSettings& cvvdp) {
+    const auto key = metric.key;
+    MetricRequestSpec spec;
+    spec.key = key;
+    // Coverage describes this output, independently of which other metrics share its input.
+    const int step = needs_every_frame(key) ? 1 : options.n_subsample;
+    spec.coverage = FrameCoverage{step > 1 ? "sampled" : "full", metric.ffmpeg_binding ? std::max(1, step) : step};
+    if (!metric.ffmpeg_binding) {
+        spec.backend_id = "perceptual";
+        if (metric.scorer == MetricScorer::structural) {
+            spec.implementation_compatibility_id = score_identity::structural(key);
+            return spec;
+        }
+        if (key == "cvvdp") {
+            spec.parameters = cvvdp.parameters();
+        }
+        // Keep Vship-fast scores separate from stock Vship 5.1.x (Vulkan/HIP/CUDA).
+        const bool stock = vship_build_in_use(options.devices.vship_build(key)) != VshipBuild::fast;
+        if (metric.scorer == MetricScorer::vship_only) {
+            spec.implementation_compatibility_id = stock ? score_identity::vship51_gpu(key) : score_identity::vship_gpu(key);
+        } else {
+            spec.implementation_compatibility_id =
+                stock ? score_identity::vship51_gpu_or_cpu(key) : score_identity::gpu_or_cpu(key);
+        }
+        return spec;
     }
-    if (!metric_definition(key).ffmpeg_binding) {
-        return FrameCoverage{subsampled ? "sampled" : "full", n_subsample};
+    spec.backend_id = "ffmpeg";
+    if (metric.uses_vmaf_model()) {
+        // Auto/custom models resolve at run time and are stored in score provenance instead.
+        const std::string& choice = options.model_choice;
+        const bool chosen_by_the_run = choice == auto_model_choice || choice == custom_model_choice;
+        const auto& path = options.custom_model_path;
+        spec.parameters = {{"model", chosen_by_the_run ? std::string() : choice},
+                           {"model_choice", choice},
+                           {"custom_model",
+                            path.empty() ? std::string() : stamped_path(platform::path_from_text(path), "")}};
+    } else if (key == "vmaf_v1" || key == "vmaf_hdr") {
+        const std::string& choice = key == "vmaf_v1" ? options.model_choice_v1 : options.model_choice_hdr;
+        spec.parameters = {{"model", choice == auto_model_choice ? std::string() : choice}, {"model_choice", choice}};
+    } else if (key == "vmaf_neg") {
+        spec.parameters = {{"model", "version=vmaf_v0.6.1neg"}};
     }
-    const bool libvmaf_requested = std::any_of(metric_keys.begin(), metric_keys.end(), [](const std::string& asked) {
-        return metric_definition(asked).ffmpeg_binding.has_value() && asked != "xpsnr";
-    });
-    return libvmaf_requested && subsampled ? FrameCoverage{"sampled", n_subsample} : FrameCoverage{"full", 1};
+    spec.implementation_compatibility_id =
+        std::string(key == "xpsnr" ? score_identity::xpsnr : score_identity::libvmaf);
+    return spec;
+}
+
+std::vector<MetricRequestSpec> metric_specs(const VmafOptions& options, const std::vector<std::string>& keys,
+                                            const CvvdpSettings& cvvdp) {
+    std::vector<MetricRequestSpec> specs;
+    specs.reserve(keys.size());
+    for (const auto& key : keys) {
+        specs.push_back(metric_spec(options, metric_definition(key), cvvdp));
+    }
+    return specs;
 }
 
 AnalysisRequest analysis_request(const VmafOptions& options, const std::vector<std::string>& metric_keys,
@@ -134,22 +176,17 @@ AnalysisRequest analysis_request(const VmafOptions& options, const std::vector<s
     AnalysisRequest request;
     // Manual leads with no explicit range score the overlapping span (pair_setup),
     // so normalize the recipe range to match saved scores.
-    VmafOptions ranged;
-    if (const std::optional<ComparedRange> common =
-            lead_common_range(source, distorted, options.compared_range(), options.pair_leads())) {
-        ranged = options;
-        ranged.set_compared_range(*common);
-    }
-    const VmafOptions& used = ranged.range_end > 0 ? ranged : options;
+    const ComparedRange range = options.compared_range();
+    request.recipe.leads = options.pair_leads();
+    const ComparedRange used = lead_common_range(source, distorted, range, request.recipe.leads).value_or(range);
     request.recipe.crop_mode = options.crop_mode;
     request.recipe.scale_algorithm = options.scale_algorithm;
     request.recipe.scale_direction = options.scale_direction;
-    request.recipe.range_start = used.range_start;
-    request.recipe.range_end = used.range_end;
+    request.recipe.range_start = used.start;
+    request.recipe.range_end = used.end;
     request.recipe.resample_test = options.resample_test;
     // Full-video comparisons share one identity regardless of range_unit.
-    request.recipe.range_unit = used.compared_range().whole() ? RangeUnit::seconds : used.range_unit;
-    request.recipe.leads = options.pair_leads();
+    request.recipe.range_unit = used.whole() ? RangeUnit::seconds : used.unit;
     if (options.crop_mode == CropMode::manual) {
         request.recipe.manual_source_crop = options.manual_source_crop;
         request.recipe.manual_test_crop = options.manual_test_crop;
@@ -175,72 +212,22 @@ AnalysisRequest analysis_request(const VmafOptions& options, const std::vector<s
         }
         request.metric_backends[key] = backend;
     }
-    for (const std::string& key : metric_keys) {
-        const MetricDefinition& definition = metric_definition(key);
-        MetricRequestSpec spec;
-        spec.key = key;
-        if (!definition.ffmpeg_binding) {
-            spec.backend_id = "perceptual";
-            // Keep Vship-fast scores separate from stock Vship 5.1.x (Vulkan/HIP/CUDA).
-            const bool vship51 = vship_build_in_use(options.devices.vship_build(key)) != VshipBuild::fast;
-            if (key == "cvvdp") {
-                spec.parameters = cvvdp.parameters();
-            }
-            spec.coverage = frame_coverage(key, metric_keys, options.n_subsample);
-            if (definition.scorer == MetricScorer::structural) {
-                spec.implementation_compatibility_id = score_identity::structural(key);
-            } else if (definition.scorer == MetricScorer::vship_only) {
-                spec.implementation_compatibility_id =
-                    vship51 ? score_identity::vship51_gpu(key) : score_identity::vship_gpu(key);
-            } else {
-                spec.implementation_compatibility_id =
-                    vship51 ? score_identity::vship51_gpu_or_cpu(key) : score_identity::gpu_or_cpu(key);
-            }
-            request.metrics.push_back(std::move(spec));
-            continue;
-        }
-        spec.backend_id = "ffmpeg";
-        spec.coverage = frame_coverage(key, metric_keys, options.n_subsample);
-        if (uses_vmaf_model(key)) {
-            // Auto/custom models resolve at run time and are stored in score provenance instead.
-            const std::string& choice = options.model_choice;
-            const bool chosen_by_the_run = choice == auto_model_choice || choice == custom_model_choice;
-            spec.parameters = {{"model", chosen_by_the_run ? std::string() : choice},
-                               {"model_choice", choice},
-                               {"custom_model", options.custom_model_path.empty()
-                                                    ? std::string()
-                                                    : custom_model_identity(options.custom_model_path)}};
-        } else if (key == "vmaf_v1" || key == "vmaf_hdr") {
-            const std::string& choice = key == "vmaf_v1" ? options.model_choice_v1 : options.model_choice_hdr;
-            spec.parameters = {{"model", choice == auto_model_choice ? std::string() : choice}, {"model_choice", choice}};
-        } else if (key == "vmaf_neg") {
-            spec.parameters = {{"model", "version=vmaf_v0.6.1neg"}};
-        }
-        spec.implementation_compatibility_id =
-            std::string(key == "xpsnr" ? score_identity::xpsnr : score_identity::libvmaf);
-        request.metrics.push_back(std::move(spec));
-    }
+    request.metrics = metric_specs(options, metric_keys, cvvdp);
     return request;
 }
 
-std::vector<MetricRequestSpec> displayable_metric_specs(const VmafOptions& options, const CvvdpSettings& cvvdp) {
-    std::vector<std::string> ffmpeg;      // all frame-based FFmpeg metrics in registry order
-    std::vector<std::string> direct;      // all non-FFmpeg direct metrics (Vship and structural)
-    for (const MetricDefinition& metric : metrics()) {
-        if (metric.ffmpeg_binding && metric.kind == MetricKind::frame) {
-            ffmpeg.emplace_back(metric.key);
-        }
-        if (!metric.ffmpeg_binding) {
-            direct.emplace_back(metric.key);
-        }
-    }
+std::vector<MetricRequestSpec> supplemental_metrics(const VmafOptions& options, const CvvdpSettings& cvvdp,
+                                                     const AnalysisRequest& requested) {
+    // The table lists frame-based FFmpeg scores first, then direct metrics, each in registry order.
     std::vector<MetricRequestSpec> specs;
-    std::set<std::string> found;  // deduplicate by serialized identity
-    for (const std::vector<std::string>& keys : {ffmpeg, direct}) {
-        // Film grain belongs to the recipe, not individual metric specs.
-        for (MetricRequestSpec& spec : analysis_request(options, keys, {}, cvvdp, VideoInfo{}, VideoInfo{}).metrics) {
-            if (found.insert(spec.identity().dump()).second) {
-                specs.push_back(std::move(spec));
+    specs.reserve(metrics().size());
+    for (const bool ffmpeg : {true, false}) {
+        for (const auto& metric : metrics()) {
+            if (metric.ffmpeg_binding.has_value() != ffmpeg || (ffmpeg && metric.kind != MetricKind::frame)) {
+                continue;
+            }
+            if (!requested.metric(metric.key)) {
+                specs.push_back(metric_spec(options, metric, cvvdp));
             }
         }
     }
@@ -302,10 +289,7 @@ bool same_size_and_time(const std::string& a, const std::string& b) {
 }
 
 std::string file_identity(const std::filesystem::path& path) {
-    const std::filesystem::path resolved = identity_path(path);
-    const std::optional<platform::FileStamp> stamp = platform::file_stamp(resolved);
-    return platform::path_text(resolved) +
-           (stamp ? ":" + std::to_string(stamp->size) + ":" + std::to_string(stamp->modified_ns) : ":-1:-1");
+    return stamped_path(path, ":-1:-1");
 }
 
 }  // namespace vml

@@ -211,27 +211,6 @@ nlohmann::json older_identity(const ComparisonRecipe& recipe) {
     return identity;
 }
 
-void loaded_model(const MetricResultSet& results, const std::vector<MetricRequestSpec>& specs, const std::string& key,
-                  std::string& model, std::optional<std::string>& choice) {
-    const FrameMetricResult* metric = results.frame(key);
-    const auto spec =
-        std::find_if(specs.begin(), specs.end(), [&key](const MetricRequestSpec& asked) { return asked.key == key; });
-    if (metric == nullptr || spec == specs.end()) {
-        return;
-    }
-    if (const std::optional<nlohmann::json> ran = parameter(metric->provenance, "model");
-        ran && ran->is_string() && !ran->get<std::string>().empty()) {
-        model = ran->get<std::string>();
-    }
-    if (const auto chosen = spec->parameters.find("model_choice"); chosen != spec->parameters.end()) {
-        if (chosen->is_string()) {
-            choice = chosen->get<std::string>();
-        } else {
-            choice.reset();
-        }
-    }
-}
-
 std::vector<std::pair<nlohmann::json, double>> other_parameters(const std::filesystem::path& directory,
                                                                 const MetricRequestSpec& spec, bool ranged,
                                                                 const ComparisonRecipe& recipe) {

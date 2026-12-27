@@ -112,25 +112,22 @@ namespace {
 // Inputs for checking saved-score compatibility (matching CLI rules): the current
 // metric request specs, non-blocking GPU availability for each metric's Vship build,
 // and both videos' color tags.
-struct SavedScoreRule {
+struct RowScoreQuery {
     MetricBackends backends;
     std::vector<MetricRequestSpec> specs;
     std::function<bool(const std::string&)> gpu_can_score;
     std::vector<ColourTags> infos;
 };
 
-SavedScoreRule saved_score_rule(const RowData& row_data, const ComparisonResult& result,
-                                const std::optional<VideoInfo>& source, const std::vector<std::string>& requested) {
-    const MetricBackends backends = metric_backends_of(row_data.options.devices);
-    SavedScoreRule rule{backends,
-                        analysis_request(row_data.options, requested, backends, row_data.cvvdp,
-                                         result.source_info, result.distorted_info)
-                            .metrics,
-                        [devices = row_data.options.devices](const std::string& key) {
-                            return vship_available(devices.vship_build(key));
-                        },
-                        {}};
-    for (const std::optional<VideoInfo>* info : {&source, &row_data.video_info}) {
+RowScoreQuery score_query(const RowData& row, const std::optional<VideoInfo>& source,
+                          const std::vector<std::string>& requested) {
+    RowScoreQuery rule{metric_backends_of(row.options.devices),
+                       metric_specs(row.options, requested, row.cvvdp),
+                       [&devices = row.options.devices](const std::string& key) {
+                           return vship_available(devices.vship_build(key));
+                       },
+                       {}};
+    for (const std::optional<VideoInfo>* info : {&source, &row.video_info}) {
         if (*info) {
             rule.infos.push_back(colour_tags_of(**info));
         }
@@ -153,7 +150,7 @@ std::vector<std::string> RowMetrics::reusable_metric_keys(const RowData& row_dat
         return {};
     }
     const ComparisonResult& result = row_data.completed_run->result;
-    const SavedScoreRule rule = saved_score_rule(row_data, result, rows_.reference(), requested);
+    const auto rule = score_query(row_data, rows_.reference(), requested);
     return reusable_keys(result, rule.specs, rule.backends, rule.gpu_can_score, rule.infos);
 }
 
@@ -164,7 +161,7 @@ MetricResultSet RowMetrics::kept_saved_scores(const RowData& row_data) const {
     }
     const ComparisonResult& result = row_data.completed_run->result;
     const std::vector<std::string> requested = requested_metrics(row_data);
-    const SavedScoreRule rule = saved_score_rule(row_data, result, rows_.reference(), requested);
+    const auto rule = score_query(row_data, rows_.reference(), requested);
     return kept_scores(result, rule.specs, requested, rule.backends, rule.gpu_can_score, rule.infos);
 }
 

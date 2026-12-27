@@ -37,11 +37,12 @@ void MainWindow::use_saved_scores_settings() {
 AnalysisRequest MainWindow::analysis_request_of(const RowData& row_data, bool with_their_planes) const {
     // Single source of truth for building a row's AnalysisRequest so cache
     // lookups and run saves always use identical recipes.
-    const VideoInfo source = rows_.reference().value_or(VideoInfo{});
-    const VideoInfo distorted = row_data.options.resample_test ? source : row_data.video_info.value_or(VideoInfo{});
+    const VideoInfo unknown;
+    const auto& source = rows_.reference() ? *rows_.reference() : unknown;
+    const auto& test = row_data.options.resample_test ? rows_.reference() : row_data.video_info;
     const std::vector<std::string> keys = metrics_.requested_metrics(row_data);
     return analysis_request(row_data.options, with_their_planes ? with_planes(keys) : keys,
-                            metric_backends_of(row_data.options.devices), row_data.cvvdp, source, distorted);
+                            metric_backends_of(row_data.options.devices), row_data.cvvdp, source, test ? *test : unknown);
 }
 
 std::shared_ptr<const RunFacts> MainWindow::saved_facts(const RowData& row_data, const ComparisonResult& shown) const {
@@ -62,10 +63,15 @@ std::shared_ptr<const RunFacts> MainWindow::saved_facts(const RowData& row_data,
 }
 
 SavedScoresQuery MainWindow::saved_scores_query(const RowData& row_data) const {
-    const AnalysisRequest request = analysis_request_of(row_data);
-    const auto forgotten = row_data.forgotten_metrics.find(request.recipe.identity().dump());
-    return {row_data.identity_path(), request, displayable_metric_specs(row_data.options, row_data.cvvdp),
-            forgotten == row_data.forgotten_metrics.end() ? std::set<std::string>() : forgotten->second};
+    SavedScoresQuery query{row_data.identity_path(), analysis_request_of(row_data), {}, {}};
+    query.supplemental = supplemental_metrics(row_data.options, row_data.cvvdp, query.request);
+    if (!row_data.forgotten_metrics.empty()) {
+        const auto forgotten = row_data.forgotten_metrics.find(query.request.recipe.identity().dump());
+        if (forgotten != row_data.forgotten_metrics.end()) {
+            query.not_from_other_recipes = forgotten->second;
+        }
+    }
+    return query;
 }
 
 CancelToken MainWindow::start_lookup(SavedScoresLookup lookup, LookupAnswers answers, std::function<void()> finished) {

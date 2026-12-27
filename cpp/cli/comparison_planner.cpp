@@ -121,13 +121,12 @@ void queue(TestVideo& video, const VideoInfo& source, PairSetup setup, const Cvv
         detect_vship_device(VshipBuild::fast, gpu_probes_token());
     }
     video.request = analysis_request(video.options, video.metrics, backends, cvvdp, source, *video.info);
-    video.saved_metrics =
-        analysis_request(video.options, with_planes(video.metrics), backends, cvvdp, source, *video.info).metrics;
+    auto planes = metric_specs(video.options, companion_planes(video.metrics), cvvdp);
     std::optional<ComparisonResult> saved;
     if (use_saved) {
         // Also load cached Y planes for PSNR YUV and SSIM YUV so U and V can be computed alone (`keep_exact_lumas`).
         std::vector<MetricRequestSpec> lumas;
-        std::copy_if(video.saved_metrics.begin(), video.saved_metrics.end(), std::back_inserter(lumas),
+        std::copy_if(planes.begin(), planes.end(), std::back_inserter(lumas),
                      [](const MetricRequestSpec& spec) { return spec.key == "psnr_yuv_y" || spec.key == "ssim_yuv_y"; });
         if (auto found = load_result(cache_folder, source.path, video.saved_path(), video.request.recipe,
                                      video.request.metrics, video.request.metric_backends, lumas, {},
@@ -182,6 +181,10 @@ void queue(TestVideo& video, const VideoInfo& source, PairSetup setup, const Cvv
     }
     if (kept.empty()) {
         saved.reset();
+    }
+    // Save computed planes as well. A fully cached run backfills only the requested scores.
+    for (auto& plane : planes) {
+        video.request.metrics.push_back(std::move(plane));
     }
     jobs.push_back(pair_job(source, *video.info, std::move(setup), video.metrics, backends, cvvdp, std::move(saved),
                             std::move(kept), video.path));

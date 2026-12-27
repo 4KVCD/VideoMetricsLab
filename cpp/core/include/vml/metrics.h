@@ -111,6 +111,8 @@ struct MetricDefinition {
     bool own_ffmpeg_filter = false;
 
     bool is_plane() const { return !plane_of.empty(); }
+    // VMAF and VMAF YUV use the same model selection.
+    bool uses_vmaf_model() const { return key == "vmaf" || scorer == MetricScorer::vmaf_of_planes; }
     // True if toggled by a dedicated boolean option (MetricSwitches).
     bool has_switch() const { return ffmpeg_binding && !ffmpeg_binding->bool_option.empty(); }
 
@@ -182,6 +184,8 @@ bool scored_in_app(std::string_view key);
 // Expands `keys` with required input metrics (e.g., adds VMAF for VMAF YUV).
 std::vector<std::string> with_metric_inputs(std::vector<std::string> keys);
 
+// Child keys of requested YUV metrics, excluding planes already requested.
+std::vector<std::string> companion_planes(const std::vector<std::string>& keys);
 // Appends child plane keys for any YUV metric present in `keys`.
 std::vector<std::string> with_planes(std::vector<std::string> keys);
 

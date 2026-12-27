@@ -442,6 +442,10 @@ VideosWouldUse::VideosWouldUse(const Settings& settings, std::function<bool(Vshi
     : settings_(settings), gpu_can_score_(std::move(gpu_can_score)) {}
 
 bool VideosWouldUse::operator()(const SavedComparison& saved, const std::string& key, const SavedScoreChoice& choice) {
+    const auto* metric = find_metric(key);
+    if (!metric || !choice.provenance) {
+        return false;
+    }
     auto found = videos_.find(saved.folder);
     if (found == videos_.end()) {
         std::optional<Videos> videos;
@@ -453,7 +457,7 @@ bool VideosWouldUse::operator()(const SavedComparison& saved, const std::string&
         }
         found = videos_.emplace(saved.folder, std::move(videos)).first;
     }
-    if (!found->second || !choice.provenance) {
+    if (!found->second) {
         return false;
     }
     const VideoInfo& source = found->second->source;
@@ -461,23 +465,17 @@ bool VideosWouldUse::operator()(const SavedComparison& saved, const std::string&
     VmafOptions options;  // default options as used by the Videos tab
     settings_.take_default_routes(options);
     settings_.take_default_metrics(options);
-    const std::optional<CvvdpPreset> display =
-        cvvdp_preset_named(settings_.cvvdp_default_preset, settings_.cvvdp_presets_json);
-    const CvvdpSettings cvvdp = display ? display->settings : automatic_cvvdp_preset(&source).settings;
     try {
-        const AnalysisRequest request =
-            analysis_request(options, {key}, metric_backends_of(options.devices), cvvdp, source, distorted);
-        for (const MetricRequestSpec& spec : request.metrics) {
-            if (spec.key != key) {
-                continue;
-            }
-            const VshipBuild build = options.devices.vship_build(key);
-            return run_takes(
-                saved.folder, spec, choice.file, *choice.provenance,
-                chosen_backend(key, options.devices),
-                [this, build](const std::string&) { return gpu_can_score_(build); }, colour_tags(source, distorted),
-                found->second->resolution_test);
+        CvvdpSettings cvvdp;
+        if (key == "cvvdp") {
+            const auto display = cvvdp_preset_named(settings_.cvvdp_default_preset, settings_.cvvdp_presets_json);
+            cvvdp = display ? display->settings : automatic_cvvdp_preset(&source).settings;
         }
+        return run_takes(
+            saved.folder, metric_spec(options, *metric, cvvdp), choice.file, *choice.provenance,
+            chosen_backend(key, options.devices),
+            [this, &options](const std::string& name) { return gpu_can_score_(options.devices.vship_build(name)); },
+            colour_tags(source, distorted), found->second->resolution_test);
     } catch (const std::invalid_argument&) {
         // Metric cannot be computed under current settings, so Videos tab would not use it.
     }

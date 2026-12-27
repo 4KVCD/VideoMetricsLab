@@ -4420,7 +4420,7 @@ TEST(MetricCache, LoadsThePythonAppsSavedScores) {
 }
 
 // What the window finds for a row in saved scores of before v2.1: the scores its ticked metrics ask for, every other
-// score it can show (displayable_metric_specs), and CVVDP's scores for other displays.
+// score it can show (supplemental_metrics), and CVVDP's scores for other displays.
 TEST(MetricCache, FindsWhatTheWindowShowsAsThePythonApp) {
     const nlohmann::json saved = test::load_reference("metric_cache.json").at("saved");
     const test::Folder folder;
@@ -4429,13 +4429,23 @@ TEST(MetricCache, FindsWhatTheWindowShowsAsThePythonApp) {
     for (const nlohmann::json& item : saved.at("window_loads")) {
         SCOPED_TRACE(item.at("name").get<std::string>());
         const AnalysisRequest request = test::request_from(item);
-        const std::vector<MetricRequestSpec> shown =
-            displayable_metric_specs(test::options_from(item.at("options")), test::cvvdp_from(item));
+        const auto options = test::options_from(item.at("options"));
+        const auto cvvdp = test::cvvdp_from(item);
         std::vector<std::string> identities;
-        for (const MetricRequestSpec& spec : shown) {
+        std::vector<std::string> extra;
+        for (const auto& spec : supplemental_metrics(options, cvvdp, {})) {
             identities.push_back(python_json_compact(spec.identity()));
+            if (!request.metric(spec.key)) {
+                extra.push_back(identities.back());
+            }
         }
         EXPECT_EQ(nlohmann::json(identities), item.at("displayable"));
+        const auto shown = supplemental_metrics(options, cvvdp, request);
+        std::vector<std::string> actual;
+        for (const auto& spec : shown) {
+            actual.push_back(python_json_compact(spec.identity()));
+        }
+        EXPECT_EQ(actual, extra);
         expect_loaded(load_result(base, folder / "s.mp4", folder / "t.mp4", request.recipe, request.metrics,
                                   request.metric_backends, shown),
                       item.at("loaded"), saved.at("label"));

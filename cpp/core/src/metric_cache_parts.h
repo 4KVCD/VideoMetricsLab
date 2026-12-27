@@ -42,10 +42,6 @@ std::string hash_of(const std::string& source_identity, const std::string& disto
 // Builds the pre-2026-10-03 recipe identity (always includes `scale_algorithm`, omits `resample_test.scaler`).
 nlohmann::json older_identity(const ComparisonRecipe& recipe);
 
-// Populates `model` and `choice` for VMAF / VMAF v1 / HDR VMAF from a loaded score's provenance and matching spec.
-void loaded_model(const MetricResultSet& results, const std::vector<MetricRequestSpec>& specs, const std::string& key,
-                  std::string& model, std::optional<std::string>& choice);
-
 // Writes a comparison's identity.json (file identities, sampled hashes, video/stream fingerprints, test rate).
 // When `only_if_missing` is true, preserves an existing identity.json.
 void record_identity(FolderEdit& edit, const std::filesystem::path& directory, const std::filesystem::path& source,

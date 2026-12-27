@@ -69,6 +69,8 @@ Because runs snapshot row options at start, editing a row mid-run affects only t
 
 ### Cache identity
 
+Build the pair recipe once. Use `metric_spec` for the identity of an individual score. The GUI can enumerate available scores without opening a pair. The CLI asks for missing exact luma scores during lookup and adds companion planes to the save set only when it queues work.
+
 Classify each new option before storing it. Check the on-disk hit and miss behavior in MetricCache as well as the serialized identity.
 
 - **Score inputs** change the comparison recipe (active crop, resolved leads, range, scaling, grain) or metric request (model, sampling coverage, display, score-affecting implementation).
@@ -78,7 +80,7 @@ Classify each new option before storing it. Check the on-disk hit and miss behav
 ### Attempt ownership
 
 1. The scheduler reserves work from requested keys. `PassSampling` keeps a full-rate input requirement distinct from each metric's exported samples. A CPU XPSNR lane needs every picture even when SSIM retains a longer interval.
-2. Before each attempt, `retain_sides` removes refused participants. `PassRoster` snapshots the remaining keys for memory accounting and decoding. A transport retry keeps the roster. Removing a side scorer starts a different attempt.
+2. Before each attempt, `GpuPlan::with_sides` selects the active participants without changing the requested plan. `PassRoster` snapshots the remaining keys for memory accounting and decoding. A transport retry keeps the roster. Removing a side scorer starts a different attempt.
 3. A worker's frame count and column names must describe the complete binary file. `ScorePayload` validates names, exact-column membership and remaining bytes before allocating score vectors.
 4. `job_retry.cpp` retains the pass history when an attempt fails. A decoder replacement also withdraws derived results, removes the stale failure and republishes any saved result that became visible. Cancellation never schedules replacement work.
 5. `SubmissionFence` tracks both feeders before redirecting the first one and records an index only after successful queue submission. Recycle a direct slot on fence completion, including the last drain. A failed wait cannot authorize recycling. A copied input may be returned once both copies finish. If a feeder cannot be joined, keep its storage alive until the worker exits.

@@ -10,15 +10,16 @@
 #include "score_validity.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <functional>
+#include <span>
 #include <stdexcept>
 #include <string_view>
 #include <tuple>
 #include <variant>
 
 #include "vml/analysis_request.h"
-#include "vml/append.h"
 #include "vml/frame_pairing.h"
 #include "vml/frame_range.h"
 #include "vml/frame_sync.h"
@@ -475,10 +476,42 @@ std::optional<LoadedMetric> better_of(std::optional<LoadedMetric> own,
     return own;
 }
 
+// Both lists remain owned by the caller. Requested settings take precedence over supplemental ones.
+using ScoreLists = std::array<std::span<const MetricRequestSpec>, 2>;
+
+const MetricRequestSpec* find_spec(ScoreLists lists, std::string_view key) {
+    for (const auto list : lists) {
+        const auto found = std::ranges::find(list, key, &MetricRequestSpec::key);
+        if (found != list.end()) {
+            return &*found;
+        }
+    }
+    return nullptr;
+}
+
+void loaded_model(const MetricResultSet& results, const MetricRequestSpec* spec, std::string& model,
+                  std::optional<std::string>& choice) {
+    const FrameMetricResult* metric = spec ? results.frame(spec->key) : nullptr;
+    if (!metric) {
+        return;
+    }
+    if (const std::optional<nlohmann::json> ran = parameter(metric->provenance, "model");
+        ran && ran->is_string() && !ran->get<std::string>().empty()) {
+        model = ran->get<std::string>();
+    }
+    if (const auto chosen = spec->parameters.find("model_choice"); chosen != spec->parameters.end()) {
+        if (chosen->is_string()) {
+            choice = chosen->get<std::string>();
+        } else {
+            choice.reset();
+        }
+    }
+}
+
 // Reconstructs a ComparisonResult and label from `context`, populated with `results`. Returns nullopt if malformed.
 std::optional<std::pair<ComparisonResult, std::string>> comparison_from(
     const nlohmann::json& context, const ComparisonRecipe& recipe, MetricResultSet results,
-    const std::vector<MetricRequestSpec>& loaded_for) {
+    ScoreLists loaded_for) {
     try {
         // Fall back to `recipe` defaults for fields missing from older context.json files.
         ComparisonResult result;
@@ -532,17 +565,21 @@ std::optional<std::pair<ComparisonResult, std::string>> comparison_from(
         if (!context.contains("frames_short")) {
             // Recompute frames_short for legacy caches saved before it was stored.
             int step = 1;
-            for (const MetricRequestSpec& spec : loaded_for) {
-                step = std::max(step, spec.coverage ? spec.coverage->step : 1);
+            for (const auto list : loaded_for) {
+                for (const auto& spec : list) {
+                    step = std::max(step, spec.coverage ? spec.coverage->step : 1);
+                }
             }
             result.frames_short = frames_short_of_lengths(
                 result,
                 compares_to_the_end(result.source_info, result.distorted_info, recipe.compared_range(), result.leads),
                 step);
         }
-        loaded_model(result.metric_results, loaded_for, "vmaf", result.model, result.model_choice);
-        loaded_model(result.metric_results, loaded_for, "vmaf_v1", result.model_v1, result.model_choice_v1);
-        loaded_model(result.metric_results, loaded_for, "vmaf_hdr", result.model_hdr, result.model_choice_hdr);
+        loaded_model(result.metric_results, find_spec(loaded_for, "vmaf"), result.model, result.model_choice);
+        loaded_model(result.metric_results, find_spec(loaded_for, "vmaf_v1"), result.model_v1,
+                     result.model_choice_v1);
+        loaded_model(result.metric_results, find_spec(loaded_for, "vmaf_hdr"), result.model_hdr,
+                     result.model_choice_hdr);
         std::optional<std::string> label = optional_string("label");
         if (!label || label->empty()) {
             label = platform::path_text(result.distorted.stem());
@@ -665,7 +702,7 @@ std::optional<LoadedMetric> load_from(const RecipeFolders& folders, const Metric
 // Builds the ComparisonResult and label from the highest-priority available folder in `folders`.
 std::optional<std::pair<ComparisonResult, std::string>> comparison_in(
     const RecipeFolders& folders, const ComparisonRecipe& recipe, MetricResultSet results,
-    const std::vector<MetricRequestSpec>& loaded_for) {
+    ScoreLists loaded_for) {
     const auto& [own, automatic, whole, automatic_whole, unscaled] = folders;
     if (own) {
         return comparison_from(own->context, recipe, std::move(results), loaded_for);
@@ -727,9 +764,7 @@ std::optional<std::pair<ComparisonResult, std::string>> load_saved_result(
     if (results.empty()) {
         return std::nullopt;
     }
-    std::vector<MetricRequestSpec> loaded_for = specs;  // All specs whose scores may be in `results`.
-    append(loaded_for, supplemental);
-    return comparison_in(folders, recipe, std::move(results), loaded_for);
+    return comparison_in(folders, recipe, std::move(results), {specs, supplemental});
 }
 
 }  // namespace
@@ -775,14 +810,7 @@ std::optional<OtherCvvdpScores> other_cvvdp_scores(const std::filesystem::path& 
                                                    const std::vector<MetricRequestSpec>& supplemental,
                                                    const std::set<std::string>& not_from_other_recipes,
                                                    StreamReads* reads) {
-    const MetricRequestSpec* spec = nullptr;
-    for (const std::vector<MetricRequestSpec>* list : {&specs, &supplemental}) {
-        for (const MetricRequestSpec& asked : *list) {
-            if (spec == nullptr && asked.key == "cvvdp") {
-                spec = &asked;
-            }
-        }
-    }
+    const auto* spec = find_spec({specs, supplemental}, "cvvdp");
     if (spec == nullptr) {
         return std::nullopt;
     }

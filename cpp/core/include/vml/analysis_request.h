@@ -8,6 +8,7 @@
 #include <filesystem>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "vml/cvvdp.h"
@@ -62,10 +63,6 @@ struct FrameCoverage {
     int step = 1;
 };
 
-// Returns effective FrameCoverage for `key` given `n_subsample`: libvmaf metrics,
-// SSIMULACRA2, and Butteraugli honor subsampling; CVVDP and XPSNR score every frame.
-FrameCoverage frame_coverage(const std::string& key, const std::vector<std::string>& metric_keys, int n_subsample);
-
 // Cache-key specification for one metric within a comparison.
 struct MetricRequestSpec {
     std::string key;
@@ -78,11 +75,18 @@ struct MetricRequestSpec {
     nlohmann::json identity() const;
 };
 
+struct MetricDefinition;
+
+// Individual score keys do not depend on the video pair or its comparison recipe.
+MetricRequestSpec metric_spec(const VmafOptions& options, const MetricDefinition& metric, const CvvdpSettings& cvvdp);
+std::vector<MetricRequestSpec> metric_specs(const VmafOptions& options, const std::vector<std::string>& keys,
+                                            const CvvdpSettings& cvvdp);
+
 // Default perceptual backend preference (GPU, falling back to CPU when unavailable).
 // GPU and CPU scores differ due to YUV->RGB conversion, so CPU scores only count
 // as matching when GPU is unavailable.
 inline const MetricBackends automatic_metric_backends{{"butteraugli", Device::gpu},
-                                                              {"ssimulacra2", Device::gpu}};
+                                                       {"ssimulacra2", Device::gpu}};
 
 // The device chosen for a metric whose CPU and GPU scores differ (SSIMULACRA2, Butteraugli); std::nullopt for any
 // other metric, whose saved scores count whichever device made them.
@@ -96,18 +100,18 @@ struct AnalysisRequest {
     std::vector<MetricRequestSpec> metrics;
     MetricBackends metric_backends;
 
-    const MetricRequestSpec* metric(const std::string& key) const;
+    const MetricRequestSpec* metric(std::string_view key) const;
 };
 
 // Builds an AnalysisRequest from VmafOptions and video metadata, selecting the
-// active Vship build via vship_build_in_use(). Throws std::invalid_argument for unknown metrics.
+// active Vship build via vship_build_in_use(). Unknown metric keys throw std::out_of_range.
 AnalysisRequest analysis_request(const VmafOptions& options, const std::vector<std::string>& metric_keys,
                                  const MetricBackends& metric_backends, const CvvdpSettings& cvvdp,
                                  const VideoInfo& source, const VideoInfo& distorted);
 
-// Builds lookup specs for all metrics the GUI table can display from cache
-// (regardless of which metrics are currently checked for calculation).
-std::vector<MetricRequestSpec> displayable_metric_specs(const VmafOptions& options, const CvvdpSettings& cvvdp);
+// Remaining scores the window can display without having requested them.
+std::vector<MetricRequestSpec> supplemental_metrics(const VmafOptions& options, const CvvdpSettings& cvvdp,
+                                                     const AnalysisRequest& requested);
 
 // Resolves `path` to an absolute path with existing symlink components resolved.
 std::filesystem::path identity_path(const std::filesystem::path& path);

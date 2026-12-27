@@ -51,10 +51,7 @@ PairSetup pair_setup(const VideoInfo& source, const VideoInfo& test, VmafOptions
     // (only when at least one requested metric honors subsampling; XPSNR and
     // CVVDP always score every frame). Add +1 frame to open-ended estimates to
     // absorb duration rounding.
-    int step = 1;
-    for (const std::string& key : metric_keys) {
-        step = std::max(step, frame_coverage(key, metric_keys, options.n_subsample).step);
-    }
+    const int step = std::ranges::all_of(metric_keys, needs_every_frame) ? 1 : std::max(1, options.n_subsample);
     FrameRange range = run_range(options, source);
     if (!range.end) {
         if (const long long pairs = estimate_total_frames(source, options, options.resample_test ? nullptr : &test);

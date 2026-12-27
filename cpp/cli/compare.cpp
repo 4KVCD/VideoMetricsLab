@@ -106,13 +106,13 @@ StartedGpuChecks start_gpu_checks(const CompareArguments& arguments, const Setti
 }
 
 // Builds a SaveTarget for `video` in `folder`, or std::nullopt if saving is disabled.
-std::optional<SaveTarget> save_target(const TestVideo& video, const std::vector<MetricRequestSpec>& metrics,
+std::optional<SaveTarget> save_target(const TestVideo& video,
                                       const std::optional<std::filesystem::path>& folder) {
     if (!folder || !video.save_scores) {
         return std::nullopt;
     }
     return SaveTarget{*folder, video.saved_path(), video.request.recipe, platform::path_text(video.path.stem()),
-                      metrics};
+                      video.request.metrics};
 }
 
 std::string ffmpeg_problem(const ToolsStatus& status) {
@@ -677,7 +677,7 @@ void CompareCommand::gather_jobs() {
             video.result && !video.result->scored_bit_rate && scored_test_frames(*video.result).has_value();
         if (video.from_cache && (to_count || rate_to_read)) {
             saved_runs_.push_back({std::make_shared<const ComparisonResult>(*video.result),
-                                   save_target(video, video.request.metrics, saved_in())});
+                                   save_target(video, saved_in())});
             saved_targets_.push_back(&video);
         }
     };
@@ -725,7 +725,7 @@ void CompareCommand::run_jobs(const StartedGpuChecks& gpu_checks) {
     }
     for (std::size_t index = 0; index < jobs_.size(); ++index) {
         const TestVideo& video = *targets_[index];
-        request.jobs.push_back({std::move(jobs_[index]), save_target(video, video.saved_metrics, saved_in())});
+        request.jobs.push_back({std::move(jobs_[index]), save_target(video, saved_in())});
     }
     request.saved = std::move(saved_runs_);
     request.environment = run_environment(tools_, request.jobs);

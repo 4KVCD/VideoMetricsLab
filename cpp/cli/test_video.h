@@ -36,8 +36,6 @@ struct TestVideo {
     std::vector<std::string> metrics;  // Active metric keys to compare.
     // Cache lookup/save recipe for this comparison.
     AnalysisRequest request;
-    // Metric specs persisted on save (includes companion plane metrics via with_planes).
-    std::vector<MetricRequestSpec> saved_metrics;
     // Whether scores may be read from and written to the results cache (disabled
     // for `--colour` overrides, borrowed color tags, and raw streams whose cache
     // key does not capture those inputs).

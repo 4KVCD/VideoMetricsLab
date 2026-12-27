@@ -7,6 +7,7 @@
 #include <map>
 #include <stdexcept>
 
+#include "vml/append.h"
 #include "vml/number_format.h"
 #include "vml/python_text.h"
 #include "vml/translatable.h"
@@ -395,7 +396,7 @@ bool can_share_decode(std::string_view key, int bit_depth) {
 }
 
 bool uses_vmaf_model(std::string_view key) {
-    return key == "vmaf" || metric_definition(key).scorer == vmaf_of_planes;
+    return metric_definition(key).uses_vmaf_model();
 }
 
 bool is_vmaf_model_key(std::string_view key) { return scorer_of(key) == vmaf_model; }
@@ -415,15 +416,19 @@ bool scored_in_app(std::string_view key) {
            !has_own_ffmpeg_filter(key);
 }
 
-std::vector<std::string> with_planes(std::vector<std::string> keys) {
-    const std::vector<std::string> asked = keys;
-    for (const MetricDefinition& metric : metrics()) {
-        const std::string key(metric.key);
-        if (metric.is_plane() && std::find(asked.begin(), asked.end(), metric.plane_of) != asked.end() &&
-            std::find(asked.begin(), asked.end(), key) == asked.end()) {
-            keys.push_back(key);
+std::vector<std::string> companion_planes(const std::vector<std::string>& keys) {
+    std::vector<std::string> planes;
+    for (const auto& metric : metrics()) {
+        if (metric.is_plane() && std::ranges::find(keys, metric.plane_of) != keys.end() &&
+            std::ranges::find(keys, metric.key) == keys.end()) {
+            planes.emplace_back(metric.key);
         }
     }
+    return planes;
+}
+
+std::vector<std::string> with_planes(std::vector<std::string> keys) {
+    append(keys, companion_planes(keys));
     return keys;
 }
 
