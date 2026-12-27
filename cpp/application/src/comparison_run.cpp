@@ -287,7 +287,7 @@ class PassSpeeds {
 public:
     void read() {
         SpeedHistory history = load_speed_history(speed_history_file());
-        MachineFacts machine = this_machine({}, {});
+        MachineFacts machine = history.machine_for_estimates();
         const std::lock_guard lock(mutex_);
         history_ = std::move(history);
         machine_ = std::move(machine);
@@ -724,7 +724,9 @@ private:
                 // ETAs (speed_history.h) on the WriteQueue, using the current
                 // CPU and last-probed GPU metadata.
                 writes_.submit([shared, speeds = speeds_] {
-                    record_run_speeds(*shared, this_machine({}, {}), speed_history_file());
+                    if (!shared->passes.empty()) {
+                        record_run_speeds(*shared, this_machine({}, {}), speed_history_file());
+                    }
                     speeds->read();
                 });
             }
@@ -737,8 +739,6 @@ private:
             events.recorded_speed = [speeds = speeds_](const PassState& pass, long long pixels) {
                 return speeds->of(pass, pixels);
             };
-        }
-        if (fake_ == FakeRun::none) {
             events.part_bit_rate = [this](const VideoInfo& test, long long first, long long end,
                                           const CancelToken& cancel) { return part_rate(test, first, end, cancel); };
         }

@@ -102,15 +102,16 @@ void add_made(HealthRow& row, const nlohmann::json& metadata) {
 AuditEstimate estimate(const std::vector<std::string>& keys, const AuditOptions& options, long long pixels,
                        long long frames) {
     AuditEstimate estimate;
+    const bool can_estimate = options.speeds && !options.speeds->empty() && pixels > 0 && frames > 0;
     for (const std::string& key : keys) {
         if (is_plane_metric(key)) {
             continue;  // plane metrics are computed alongside their parent metric
         }
-        const Device on = options.device_of ? options.device_of(key) : Device::gpu;
-        const auto each =
-            options.speeds != nullptr && frames > 0
-                ? options.speeds->estimate_metric(key, on, pixels, options.machine)
-                : std::nullopt;
+        std::optional<SpeedEstimate> each;
+        if (can_estimate) {
+            const Device on = options.device_of ? options.device_of(key) : Device::gpu;
+            each = options.speeds->estimate_metric(key, on, pixels, options.machine);
+        }
         if (each) {
             estimate.seconds = estimate.seconds.value_or(0.0) + each->seconds_per_frame * static_cast<double>(frames);
         } else {

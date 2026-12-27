@@ -149,7 +149,7 @@ std::optional<SpeedEstimate> SpeedHistory::estimate_metric(const std::string& ke
 
 std::optional<SpeedEstimate> SpeedHistory::estimate(const PassState& pass, long long pixels,
                                                     const MachineFacts& machine) const {
-    if (pixels <= 0) return {};
+    if (empty() || pixels <= 0) return {};
     std::vector<std::pair<std::string, Device>> metrics;
     for (const MetricState& metric : pass.metrics) {
         metrics.emplace_back(metric.key, metric.place);

@@ -247,10 +247,6 @@ SavedAuditDialog::~SavedAuditDialog() {
 AuditOptions SavedAuditDialog::options() const {
     AuditOptions options;
     options.wanted = wanted_;
-    options.rule = saved_score_rule(*settings_);
-    options.segments = segments_;
-    options.speeds = &speeds_;
-    options.machine = machine_;
     options.device_of = [settings = settings_](const std::string& key) { return metric_device(*settings, key); };
     return options;
 }
@@ -263,19 +259,20 @@ void SavedAuditDialog::scan() {
                              {{"done", std::min(1, static_cast<int>(list_.size()))},
                               {"count", static_cast<int>(list_.size())}}));
     AuditOptions options = this->options();
-    options.speeds = nullptr;  // Loaded inside the worker thread
-    scanning_->setFuture(QtConcurrent::run([list = list_, settings = settings_, options, cancel = cancel_,
-                                            done = done_]() mutable {
+    options.rule = saved_score_rule(*settings_);
+    options.segments = segments_;
+    scanning_->setFuture(QtConcurrent::run([list = list_, settings = settings_, options = std::move(options),
+                                            cancel = cancel_, done = done_]() mutable {
         Scan scan;
         scan.speeds = load_speed_history(speed_history_file());
         options.speeds = &scan.speeds;
-        options.machine = this_machine({}, {});  // Snapshot current CPU and GPU for estimates
-        scan.machine = options.machine;
+        options.machine = scan.speeds.machine_for_estimates();
         // Match the tab's "videos" pick rule, assuming GPU available until probed otherwise.
         VideosWouldUse would_use(*settings, vship_available);
         options.would_use = &would_use;
         scan.audit = audit_saved(
             list, options, [&cancel] { return cancel.cancelled(); }, [&done](int read, int) { *done = read; });
+        scan.machine = std::move(options.machine);
         return scan;
     }));
     update_buttons();
@@ -289,11 +286,17 @@ void SavedAuditDialog::wait_for_scan() {
 void SavedAuditDialog::set_wanted(const std::vector<std::string>& keys) {
     wanted_ = keys;
     fill_wanted_menu();
-    if (scanned_) {
-        audit_gaps(audit_, options());
-        fill_card();
-        show_summary();
-    }
+    update_gaps();
+}
+
+void SavedAuditDialog::update_gaps() {
+    if (!scanned_) return;
+    AuditOptions options = this->options();
+    options.speeds = &speeds_;
+    options.machine = machine_;
+    audit_gaps(audit_, options);
+    fill_card();
+    show_summary();
 }
 
 void SavedAuditDialog::fill_wanted_menu() {
@@ -320,11 +323,7 @@ void SavedAuditDialog::fill_wanted_menu() {
                 }
             }
             wanted_ = std::move(keys);  // No need to rebuild the menu; its checkbox already toggled
-            if (scanned_) {
-                audit_gaps(audit_, options());
-                fill_card();
-                show_summary();
-            }
+            update_gaps();
         });
     }
 }

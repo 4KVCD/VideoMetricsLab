@@ -457,8 +457,7 @@ int audit(const SavedArguments& arguments, const Settings& settings, const std::
     options.would_use = &would_use;
     options.segments = segment_profile_in_use(settings).rules;
     options.speeds = &speeds;
-    // Use this machine's CPU and configured GPU to match speed-history entries for time estimates.
-    options.machine = this_machine({}, {});
+    options.machine = speeds.machine_for_estimates();
     options.device_of = [&settings](const std::string& key) { return metric_device(settings, key); };
     // Apply `--filter` before auditing, matching the GUI's filtered audit behavior.
     std::vector<SavedComparison> audited;

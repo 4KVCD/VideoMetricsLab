@@ -62,6 +62,8 @@ public:
     std::optional<SpeedEstimate> estimate_metric(const std::string& key, Device on, long long pixels,
                                                  const MachineFacts& machine) const;
     bool empty() const { return samples_.empty() && passes_.empty(); }
+    // Hardware only matters when there are recorded speeds to match.
+    MachineFacts machine_for_estimates() const { return empty() ? MachineFacts{} : this_machine({}, {}); }
 
     // Serializes/deserializes speeds.json (format 2); unreadable entries are skipped.
     nlohmann::json to_json() const;

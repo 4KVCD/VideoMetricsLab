@@ -61,6 +61,7 @@ private:
     void show_summary();
     void update_buttons();
     void fill_wanted_menu();
+    void update_gaps();
     // Wraps `table` with a top-right SaveButton for `report`.
     QWidget* report_card(QTableWidget* table, AuditReport report);
     // Quick-saves `report` in configured formats, or prompts Save As for `format` ("json"/"csv").
