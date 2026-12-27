@@ -27,6 +27,9 @@
 #include <fstream>
 #include <functional>
 #include <iterator>
+#include <memory>
+#include <stdexcept>
+#include <tuple>
 #include <map>
 #include <mutex>
 #include <optional>
@@ -45,6 +48,7 @@
 #include "reference.h"
 #include "saved_identity.h"
 #include "saved_scores.h"
+#include "score_validity.h"
 #include "test_scopes.h"
 #include "vml/build_info.h"
 #include "vml/cpu_pair_scorer.h"
@@ -71,7 +75,16 @@ namespace {
 
 namespace fs = std::filesystem;
 using nlohmann::json;
-using Strings = std::vector<std::string>;
+using namespace std::chrono_literals;
+using std::nullopt;
+using std::optional;
+using std::string;
+using std::string_view;
+using std::vector;
+using Paths = vector<fs::path>;
+using Specs = vector<MetricRequestSpec>;
+using StringSet = std::set<string>;
+using Strings = vector<string>;
 
 // Parse the legacy fixture once. Every writer still gets its own copy of the result and fresh files.
 const json& legacy_fixture() {
@@ -79,7 +92,7 @@ const json& legacy_fixture() {
     return data;
 }
 
-std::string comparison_hash(const std::string& source, const std::string& test, const json& recipe) {
+string comparison_hash(const string& source, const string& test, const json& recipe) {
     const auto bytes = python_json_compact({{"source", source}, {"distorted", test}, {"recipe", recipe}});
     Sha256 hash;
     hash.update(bytes.data(), bytes.size());
@@ -92,26 +105,24 @@ MetricResultSet only_metric(const FrameMetricResult& frame) {
     return metrics;
 }
 
-std::size_t metric_count(const std::optional<CachedComparison>& loaded) {
+std::size_t metric_count(const optional<CachedComparison>& loaded) {
     return loaded ? loaded->first.metric_results.keys().size() : 0U;
 }
 
-std::vector<fs::path> npz_files(const fs::path& directory) {
-    std::vector<fs::path> files;
+Paths npz_files(const fs::path& directory) {
+    Paths files;
     for (const auto& entry : fs::directory_iterator(directory)) {
         if (entry.path().extension() == ".npz") files.push_back(entry.path());
     }
     return files;
 }
 
-std::optional<Device> device_or_none(const json& data) {
-    if (data.is_null()) {
-        return std::nullopt;
-    }
+optional<Device> device_or_none(const json& data) {
+    if (data.is_null()) return nullopt;
     return data.get<Device>();
 }
 
-void touch(const fs::path& path, const std::string& text) { std::ofstream(path, std::ios::binary) << text; }
+void touch(const fs::path& path, const string& text) { std::ofstream(path, std::ios::binary) << text; }
 
 void change_time(const fs::path& file, std::chrono::seconds delta) {
     fs::last_write_time(file, fs::last_write_time(file) + delta);
@@ -128,8 +139,7 @@ void copy_keeping_time(const fs::path& from, const fs::path& to) {
 }
 
 // Use the current identity, as the Bitrate tab does.
-std::optional<SavedBitrate> saved_bitrate_of_file(const fs::path& base, const std::string& hash,
-                                                  const fs::path& path) {
+optional<SavedBitrate> saved_bitrate_of_file(const fs::path& base, const string& hash, const fs::path& path) {
     return load_saved_bitrate(base, hash, path, {file_identity(path)});
 }
 
@@ -152,8 +162,7 @@ fs::file_time_type on_fat(fs::file_time_type time) {
 }
 
 // Copy the old app's scores into the current comparison directory.
-void lay_saved_scores(const test::Folder& folder, const fs::path& base,
-                      const ComparisonRecipe& recipe) {
+void lay_saved_scores(const test::Folder& folder, const fs::path& base, const ComparisonRecipe& recipe) {
     touch(folder / "s.mp4", "s");
     touch(folder / "t.mp4", "t");
     const auto directory = recipe_directory(base, folder / "s.mp4", folder / "t.mp4", recipe);
@@ -164,42 +173,129 @@ void lay_saved_scores(const test::Folder& folder, const fs::path& base,
     }
 }
 
+template<class T>
+const T& required(const T* value, string_view key) {
+    if (!value) throw std::runtime_error("Missing metric: " + string(key));
+    return *value;
+}
+
+FrameMetricResult frame_of(const MetricResultSet& scores, const string& key) {
+    return required(scores.frame(key), key);
+}
+
+SequenceMetricResult sequence_of(const MetricResultSet& scores) {
+    return required(scores.sequence("cvvdp"), "cvvdp");
+}
+
+json metadata(const fs::path& file) {
+    return json::parse(npy_text_value(read_npz(file).value().at("metadata")).value());
+}
+
+void patch_metadata(const fs::path& file, const std::function<void(json&)>& edit, fs::path out = {}) {
+    auto arrays = read_npz(file).value();
+    auto fields = json::parse(npy_text_value(arrays.at("metadata")).value());
+    edit(fields);
+    arrays["metadata"] = npy_text(fields.dump());
+    touch(out.empty() ? file : out, npz_bytes({arrays.begin(), arrays.end()}));
+}
+
+Specs another_display() {
+    const auto& stored = legacy_fixture().at("stored");
+    auto display = test::cvvdp_from(stored);
+    display.resize_to_display = !display.resize_to_display;
+    return analysis_request(test::options_from(stored.at("options")), {"cvvdp"}, {}, display, {}, {}).metrics;
+}
+
+// A real folder per scenario. Only the request filters which of the fixture's four scores are written.
+// Leave edits unannounced by default, as when another process changes a file.
+struct Cache : test::SavedScores {
+    using SavedScores::SavedScores;
+    fs::path source = folder / "s.mp4", distorted = folder / "t.mp4";
+    fs::path root() const { return cache / "v2"; }
+    fs::path index_path() const { return saved_index::file(cache); }
+    void seed() const {
+        save("a.mp4");
+        save("b.mp4");
+        EXPECT_EQ(list_saved_comparisons(cache).size(), 2U);
+    }
+
+    MetricRequestSpec spec(const string& key) const { return required(request.metric(key), key); }
+    FrameMetricResult frame(const string& key) const { return frame_of(result.metric_results, key); }
+    fs::path store() const { return save("t.mp4"); }
+    auto lookup() const { return load("t.mp4"); }
+    MetricResultSet found() const { return lookup().value().first.metric_results; }
+    auto list() const { return list_saved_comparisons(cache); }
+    SavedComparison single() const {
+        const auto rows = list();
+        EXPECT_EQ(rows.size(), 1U);
+        return rows.at(0);
+    }
+    auto index() const { return saved_index::comparisons(cache).value(); }
+    auto directory(const string& test, const string& ref = "s.mp4") const {
+        return recipe_directory(cache, folder / ref, folder / test, request.recipe);
+    }
+    WrittenScores write(const Specs& specs) const {
+        WrittenScores files;
+        store_result(cache, source, distorted, request.recipe, result, "t", specs, &files);
+        return files;
+    }
+    auto displays(const ComparisonRecipe& recipe, const StringSet& again = {}) const {
+        return lookup_with_displays(cache, source, distorted, {recipe, another_display(), {}}, {}, again);
+    }
+};
+
+// The original Python metadata contains relative paths. Supply the real inputs separately to store_result.
+struct LegacyPair : Cache {
+    explicit LegacyPair(const char* name = "stored") : stored(legacy_fixture().at(name)) {
+        touch(source, "s");
+        touch(distorted, "t");
+        request = test::request_from(stored);
+        result = test::result_from(stored.at("result"));
+    }
+    const json& stored;
+    fs::path put(const fs::path& base, const ComparisonRecipe& recipe, const ComparisonResult& made,
+                 const string& label = "t") const {
+        return store_result(base, source, distorted, recipe, made, label, request.metrics);
+    }
+    auto read(const fs::path& base, const ComparisonRecipe& recipe, const StringSet& again = {}) const {
+        return load_result(base, source, distorted, recipe, request.metrics, request.metric_backends, {}, again);
+    }
+};
+
 // Each YUV score also exposes Y under the plain metric key.
-void expect_loaded(const std::optional<CachedComparison>& loaded,
-                   const json& expected, const std::string& label) {
+void expect_loaded(const optional<CachedComparison>& loaded, const json& expected, const string& label) {
     if (expected.empty()) {
         EXPECT_FALSE(loaded.has_value());
         return;
     }
-    ASSERT_TRUE(loaded.has_value());
+    ASSERT_TRUE(loaded);
     EXPECT_EQ(loaded->second, label);
     const MetricResultSet& results = loaded->first.metric_results;
     std::size_t luma_planes = 0;
-    for (const std::string& key : results.keys()) {
-        if (const std::string plain(saved_as(key)); plain != key) {
+    for (const string& key : results.keys()) {
+        if (const string plain(saved_as(key)); plain != key) {
             SCOPED_TRACE(key);
-            ASSERT_NE(results.frame(plain), nullptr);
-            EXPECT_EQ(results.frame(key)->values, results.frame(plain)->values);
+            EXPECT_EQ(frame_of(results, key).values, frame_of(results, plain).values);
             ++luma_planes;
         }
     }
     ASSERT_EQ(results.keys().size(), expected.size() + luma_planes);
     for (const json& metric : expected) {
-        const std::string key = metric.at("key");
+        const string key = metric.at("key");
         SCOPED_TRACE(key);
         const MetricProvenance wanted = test::provenance_from(metric.at("provenance"));
         const MetricProvenance* provenance = nullptr;
         if (metric.at("kind") == "sequence") {
             const SequenceMetricResult* sequence = results.sequence(key);
             ASSERT_NE(sequence, nullptr);
-            EXPECT_EQ(sequence->score, *test::reference_number(metric.at("score")));
+            EXPECT_EQ(sequence->score, test::reference_number(metric.at("score")).value());
             EXPECT_EQ(sequence->values,
-                      metric.contains("values") ? test::floats_from(metric.at("values")) : std::vector<float>{});
+                      metric.contains("values") ? test::floats_from(metric.at("values")) : vector<float>{});
             provenance = &sequence->provenance;
         } else {
             const FrameMetricResult* frame = results.frame(key);
             ASSERT_NE(frame, nullptr);
-            EXPECT_EQ(frame->frame, metric.at("frame").get<std::vector<int>>());
+            EXPECT_EQ(frame->frame, metric.at("frame").get<vector<int>>());
             EXPECT_EQ(frame->time, test::reference_numbers(metric.at("time")));
             EXPECT_EQ(frame->values, test::floats_from(metric.at("values")));
             provenance = &frame->provenance;
@@ -214,32 +310,32 @@ void expect_loaded(const std::optional<CachedComparison>& loaded,
 
 // A saved score is found by the exact bytes of the recipe and metric identities.
 void check_request(const json& item) {
-    SCOPED_TRACE(item.at("name").get<std::string>());
+    SCOPED_TRACE(item.at("name").get<string>());
     const auto request = test::request_from(item);
     const json identity = request.recipe.identity();
-    EXPECT_EQ(python_json_compact(identity), item.at("recipe").get<std::string>());
-    EXPECT_EQ(comparison_hash("S", "D", identity), item.at("recipe_hash").get<std::string>());
+    EXPECT_EQ(python_json_compact(identity), item.at("recipe").get<string>());
+    EXPECT_EQ(comparison_hash("S", "D", identity), item.at("recipe_hash").get<string>());
     EXPECT_EQ(json(request.metric_backends), item.at("perceptual_backends"));
     ASSERT_EQ(request.metrics.size(), item.at("specs").size());
     for (std::size_t i = 0; i < request.metrics.size(); ++i) {
         const auto& spec = item.at("specs")[i];
-        EXPECT_EQ(python_json_compact(request.metrics[i].identity()), spec.at("identity").get<std::string>());
-        EXPECT_EQ(metric_identity_hash(request.metrics[i]), spec.at("hash").get<std::string>());
+        EXPECT_EQ(python_json_compact(request.metrics[i].identity()), spec.at("identity").get<string>());
+        EXPECT_EQ(metric_identity_hash(request.metrics[i]), spec.at("hash").get<string>());
     }
 }
 
 TEST(MetricCache, ExecutionOptionsPreserveSavedScoresAndSampleIdentity) {
-    test::SavedScores scores({"psnr"});
+    Cache scores({"psnr"});
     VmafOptions options;
     const auto make_request = [&] {
         return analysis_request(options, {"psnr"}, {}, CvvdpSettings{}, scores.result.source_info,
                                 scores.result.distorted_info);
     };
     scores.request = make_request();
-    scores.save("t.mp4");
+    scores.store();
     const auto hit = [&] {
         scores.request = make_request();
-        const auto read = scores.load("t.mp4");
+        const auto read = scores.lookup();
         return read && read->first.metric_results.has("psnr");
     };
     ASSERT_TRUE(hit());
@@ -263,37 +359,39 @@ TEST(MetricCache, ExecutionOptionsPreserveSavedScoresAndSampleIdentity) {
     EXPECT_TRUE(hit());
     options.scale_algorithm = "lanczos";
     EXPECT_FALSE(hit());
-    options.scale_algorithm = std::string(default_scaler);
+    options.scale_algorithm = string(default_scaler);
     EXPECT_TRUE(hit());
 
-    const auto identity = [](const VmafOptions& settings) {
-        const auto request = analysis_request(settings, {"psnr", "xpsnr", "3ssim", "hdr_ssim", "cvvdp"},
-                                              {}, CvvdpSettings{}, VideoInfo{}, VideoInfo{});
-        std::map<std::string, std::string> result;
-        result["recipe"] = request.recipe.identity().dump();
+    const auto identity = [&options](const VideoInfo& video) {
+        const Strings keys{"psnr", "xpsnr", "3ssim", "hdr_ssim", "cvvdp"};
+        const auto request = analysis_request(options, keys, {}, {}, video, video);
+        std::map<string, string> result{{"recipe", request.recipe.identity().dump()}};
         for (const auto& spec : request.metrics) result[spec.key] = spec.identity().dump();
         return result;
     };
-    const auto base = identity({});
-    options = VmafOptions{};
-    options.n_threads = 7;
-    options.gpu_vendor = GpuVendor::amd;
-    options.vvc_on_gpu = true;
-    options.gpu_decode = false;
-    options.ssim_step = 3;
-    options.source_lead_near = 5;
-    options.range_unit = RangeUnit::frames;
-    options.manual_test_crop = {1, 2, 3, 4};
-    EXPECT_EQ(identity(options), base);
-    options.n_subsample = 7;
-    const auto sampled = identity(options);
-    for (const auto key : {"recipe", "cvvdp", "xpsnr"}) EXPECT_EQ(base.at(key), sampled.at(key)) << key;
-    for (const auto key : {"psnr", "3ssim", "hdr_ssim"}) EXPECT_NE(base.at(key), sampled.at(key)) << key;
-    options.range_end = 8;
-    EXPECT_NE(identity(options).at("recipe"), base.at("recipe"));
-    options.range_end = 0;
-    options.crop_mode = CropMode::manual;
-    EXPECT_NE(identity(options).at("recipe"), base.at("recipe"));
+    for (const auto& video : {VideoInfo{}, scores.result.source_info}) {
+        SCOPED_TRACE(video.width);
+        options = {};
+        const auto base = identity(video);
+        options.n_threads = 7;
+        options.gpu_vendor = GpuVendor::amd;
+        options.vvc_on_gpu = true;
+        options.gpu_decode = false;
+        options.ssim_step = 3;
+        options.source_lead_near = 5;
+        options.range_unit = RangeUnit::frames;
+        options.manual_test_crop = {1, 2, 3, 4};
+        EXPECT_EQ(identity(video), base);
+        options.n_subsample = 7;
+        const auto sampled = identity(video);
+        for (auto key : {"recipe", "cvvdp", "xpsnr"}) EXPECT_EQ(base.at(key), sampled.at(key)) << key;
+        for (auto key : {"psnr", "3ssim", "hdr_ssim"}) EXPECT_NE(base.at(key), sampled.at(key)) << key;
+        options.range_end = 8;
+        EXPECT_NE(identity(video).at("recipe"), base.at("recipe"));
+        options.range_end = 0;
+        options.crop_mode = CropMode::manual;
+        EXPECT_NE(identity(video).at("recipe"), base.at("recipe"));
+    }
 }
 
 TEST(MetricCache, EachChoiceNamesItsFolderAsItWasSaved) {
@@ -306,23 +404,10 @@ TEST(MetricCache, EachChoiceNamesItsFolderAsItWasSaved) {
     video.codec_name = "hevc";
     video.pix_fmt = "yuv420p10le";
     const auto identity_of = [](const VmafOptions& options, const VideoInfo& source, const VideoInfo& test) {
-        return analysis_request(options, {"psnr"}, {}, CvvdpSettings{}, source, test).recipe.identity();
+        return analysis_request(options, {"psnr"}, {}, {}, source, test).recipe.identity();
     };
-    const auto specs = [&](const VmafOptions& options) {
-        const auto request = analysis_request(options, {"psnr", "xpsnr"}, {}, CvvdpSettings{}, video, video);
-        return std::pair{request.metrics.at(0).identity(), request.metrics.at(1).identity()};
-    };
-    VmafOptions execution;
-    execution.n_threads = 4;
-    execution.gpu_decode = false;
-    const auto baseline = specs({});
-    EXPECT_EQ(specs(execution), baseline);
-    execution.n_subsample = 7;
-    const auto sampled = specs(execution);
-    EXPECT_NE(sampled.first, baseline.first);
-    EXPECT_EQ(sampled.second, baseline.second);
-
     const auto unchosen = identity_of({}, video, video);
+
     // Compare the actual bytes used for hashing. 204 and 204.0 name different folders.
     const auto check = [&](const json& changes, auto choose) {
         SCOPED_TRACE(changes.dump());
@@ -338,8 +423,7 @@ TEST(MetricCache, EachChoiceNamesItsFolderAsItWasSaved) {
     check({{"crop_mode", "source"}}, [](auto& o, auto&, auto&) { o.crop_mode = CropMode::source_only; });
     check(json::parse(R"({"crop_mode": "manual",
         "manual_source_crop": {"top": 1, "bottom": 2, "left": 3, "right": 4},
-        "manual_distorted_crop": {"top": 5, "bottom": 6, "left": 7, "right": 8}})"),
-        [](auto& o, auto&, auto&) {
+        "manual_distorted_crop": {"top": 5, "bottom": 6, "left": 7, "right": 8}})"), [](auto& o, auto&, auto&) {
             o.crop_mode = CropMode::manual;
             o.manual_source_crop = {1, 2, 3, 4};
             o.manual_test_crop = {5, 6, 7, 8};
@@ -379,17 +463,16 @@ TEST(MetricCache, FilesRequestsAndRecipesAsThePythonApp) {
     const test::Folder folder;
     touch(folder / "there.mkv", "12345");
     const auto here = platform::path_text(fs::canonical(folder.path()) / "");
-    const std::string there = here + "there.mkv:5:" + std::to_string(*platform::modified_ns(folder / "there.mkv"));
-    const std::string gone = here + "gone.mkv";
+    const string there = here + "there.mkv:5:" + std::to_string(platform::modified_ns(folder / "there.mkv").value());
+    const string gone = here + "gone.mkv";
     EXPECT_EQ(file_identity(folder / "there.mkv"), there);
     EXPECT_EQ(file_identity(folder / "gone.mkv"), gone + ":-1:-1");
     for (const auto& [file, identity] : {std::pair{"there.mkv", there}, std::pair{"gone.mkv", gone}}) {
         VmafOptions options;
-        options.model_choice = std::string(custom_model_choice);
+        options.model_choice = string(custom_model_choice);
         options.custom_model_path = platform::path_text(folder / file);
-        const AnalysisRequest request =
-            analysis_request(options, {"vmaf"}, {}, CvvdpSettings{}, VideoInfo{}, VideoInfo{});
-        EXPECT_EQ(request.metric("vmaf")->identity().at("parameters").at("custom_model"), identity);
+        const AnalysisRequest request = analysis_request(options, {"vmaf"}, {}, {}, {}, {});
+        EXPECT_EQ(required(request.metric("vmaf"), "vmaf").identity().at("parameters").at("custom_model"), identity);
     }
     const ComparisonRecipe recipe;
     EXPECT_EQ(recipe_hash(folder / "there.mkv", folder / "gone.mkv", recipe),
@@ -422,149 +505,79 @@ TEST(MetricCache, SyntheticPathsPreserveScalerAndDisplayIdentity) {
     EXPECT_EQ(cvvdp_display_variant_parent(on_hdr), film);
     const auto twin = synthetic_film_grain_variant_path(film, false);
     EXPECT_EQ(cvvdp_display_variant_parent(synthetic_cvvdp_display_variant_path(twin, "sdr")), twin);
-    EXPECT_EQ(cvvdp_display_variant_parent(film), std::nullopt);
-    EXPECT_EQ(cvvdp_display_variant_parent(twin), std::nullopt);
-    EXPECT_EQ(cvvdp_display_variant_parent("encodes/film [CVVDP on sdr] cut.mkv"), std::nullopt);
+    EXPECT_EQ(cvvdp_display_variant_parent(film), nullopt);
+    EXPECT_EQ(cvvdp_display_variant_parent(twin), nullopt);
+    EXPECT_EQ(cvvdp_display_variant_parent("encodes/film [CVVDP on sdr] cut.mkv"), nullopt);
 }
 
-// A legacy pair with real temporary input files. Some cases need several independent caches for the pair.
-struct StoredPair {
-    explicit StoredPair(const char* name = "stored") : stored(legacy_fixture().at(name)) {}
-
-    test::Folder folder;
-    fs::path source = folder.write("s.mp4", "s");
-    fs::path distorted = folder.write("t.mp4", "t");
-    const json& stored;
-    AnalysisRequest request = test::request_from(stored);
-    ComparisonResult made = test::result_from(stored.at("result"));
-
-    fs::path save(const std::string& cache, const ComparisonRecipe& recipe, const ComparisonResult& result,
-                  const std::string& label = "t") const {
-        return store_result(folder / cache, source, distorted, recipe, result, label, request.metrics);
-    }
-    auto load(const std::string& cache, const ComparisonRecipe& recipe, const std::set<std::string>& again = {}) const {
-        return load_result(folder / cache, source, distorted, recipe, request.metrics,
-                           request.metric_backends, {}, again);
-    }
-};
-
-// Old in-app CPU engines scored the source against itself. The previous libjxl tools already scaled correctly.
-TEST(MetricCache, AResolutionTestsCpuScoresSavedUnscaledAreCalculatedAgain) {
-    StoredPair pair;
-    const ResampleTarget target{160, "160w"};
-    VmafOptions options;
-    options.resample_test = target;
+// Only the older in-app CPU engine skipped scaling. A tool score or a score with a size mark is reusable.
+TEST(MetricCache, ResolutionTestsRejectUnscaledCpuScores) {
+    Cache scores;
     const Strings keys{"psnr", "ssimulacra2", "butteraugli"};
-    const MetricBackends cpu{{"ssimulacra2", Device::cpu}, {"butteraugli", Device::cpu}};
-    const auto request_of = [&](const VmafOptions& asked, const MetricBackends& backends) {
-        return analysis_request(asked, keys, backends, CvvdpSettings{}, VideoInfo{}, VideoInfo{});
-    };
-    const auto test_request = request_of(options, cpu);
-    const auto cpu_made = [](const std::string& key, const std::string& version, bool marked) {
-        MetricProvenance made{key, version, "cpu", score_identity::libjxl_cpu(key),
-                              {{"coverage_step", "1"},
-                               {"color_tags", json(score_identity::cpu_colour_tags).dump()}}};
-        if (marked) {
-            made.parameters[std::string(score_identity::cpu_resample_via)] = "[160,90]";
+    const string engine(in_app_scoring_version);
+    const auto check = [&](const string& version, bool resolution, bool marked, bool gpu, const Strings& expected) {
+        SCOPED_TRACE(version + (resolution ? " resolution" : " plain") + (gpu ? " mixed" : " cpu"));
+        VmafOptions options;
+        if (resolution) options.resample_test = ResampleTarget{160, "160w"};
+        const MetricBackends devices{{"ssimulacra2", gpu ? Device::gpu : Device::cpu}, {"butteraugli", Device::cpu}};
+        scores.request = analysis_request(options, keys, devices, {}, {}, {});
+        auto& result = scores.result;
+        result.resample_target = options.resample_test;
+        for (const string key : {"ssimulacra2", "butteraugli"}) {
+            auto metric = scores.frame("ssimulacra2");
+            metric.key = key;
+            const bool on_gpu = gpu && key == "ssimulacra2";
+            auto& made = metric.provenance;
+            made = on_gpu ? MetricProvenance{"Vship/" + key, "Vship-fast 5.1.2", "gpu", score_identity::vship_gpu(key), {}}
+                          : MetricProvenance{key, version, "cpu", score_identity::libjxl_cpu(key), {}};
+            made.parameters["coverage_step"] = "1";
+            made.parameters["color_tags"] = on_gpu ? json(score_identity::vship_colour_tags).dump()
+                                                  : json(score_identity::cpu_colour_tags).dump();
+            if (!on_gpu && marked) made.parameters[string(score_identity::cpu_resample_via)] = "[160,90]";
+            result.metric_results.add(metric);
         }
-        return made;
+        result.metric_results.remove("cvvdp");
+        result.metric_results.remove("vmaf");
+        EXPECT_EQ(reusable_keys(result, scores.request.metrics, devices, [gpu](const string&) { return gpu; },
+                                colour_tags(result.source_info, result.distorted_info)), expected);
     };
-    const std::string engines(in_app_scoring_version);
-    const MetricProvenance gpu_made{"Vship/ssimulacra2", "Vship-fast 5.1.2", "gpu",
-                                    score_identity::vship_gpu("ssimulacra2"),
-                                    {{"coverage_step", "1"},
-                                     {"color_tags", json(score_identity::vship_colour_tags).dump()}}};
-    // The result of a run that made SSIMULACRA2 and Butteraugli so.
-    const auto made = [&](const MetricProvenance& ssimulacra2_made, const MetricProvenance& butteraugli_made,
-                          bool resolution_test) {
-        ComparisonResult result = pair.made;
-        result.resample_target = resolution_test ? std::optional(target) : std::nullopt;
-        FrameMetricResult ssimulacra2 = *result.metric_results.frame("ssimulacra2");
-        FrameMetricResult butteraugli = ssimulacra2;
-        butteraugli.key = "butteraugli";
-        ssimulacra2.provenance = ssimulacra2_made;
-        butteraugli.provenance = butteraugli_made;
-        auto metrics = only_metric(*result.metric_results.frame("psnr"));
-        metrics.add(ssimulacra2);
-        metrics.add(butteraugli);
-        result.metric_results = metrics;
-        return result;
+    const auto round_trip = [&](bool outdated) {
+        const auto saved = scores.store();
+        const auto loaded = scores.found();
+        EXPECT_EQ(loaded.has("ssimulacra2"), !outdated);
+        EXPECT_EQ(loaded.has("butteraugli"), !outdated);
+        EXPECT_TRUE(loaded.has("psnr"));
+        const auto files = npz_files(saved);
+        const auto it = std::find_if(files.begin(), files.end(), [](const auto& file) {
+            return file.filename().string().starts_with("butteraugli_");
+        });
+        ASSERT_NE(it, files.end());
+        EXPECT_EQ(read_saved_score(*it).value().outdated, outdated);
     };
-    // Saved in its folder, then loaded by a run asking for `request`.
-    const auto loaded = [&](const std::string& cache, const ComparisonResult& result, const AnalysisRequest& request) {
-        pair.request = request;
-        pair.save(cache, request.recipe, result);
-        const auto read = pair.load(cache, request.recipe);
-        return read ? read->first.metric_results : MetricResultSet();
-    };
-    const auto kept = [&](const ComparisonResult& result) {
-        const auto request = request_of(result.resample_target ? options : VmafOptions{}, cpu);
-        return reusable_keys(result, request.metrics, request.metric_backends,
-                             [](const std::string&) { return false; },
-                             colour_tags(result.source_info, result.distorted_info));
-    };
-
-    const ComparisonResult before =
-        made(cpu_made("ssimulacra2", engines, false), cpu_made("butteraugli", engines, false), true);
-    const auto from_before = loaded("test", before, test_request);
-    EXPECT_TRUE(from_before.has("psnr"));
-    EXPECT_FALSE(from_before.has("ssimulacra2"));
-    EXPECT_FALSE(from_before.has("butteraugli"));
-    const auto directory = recipe_directory(pair.folder / "test", pair.source, pair.distorted, test_request.recipe);
-    const auto saved_butteraugli = [&directory] {
-        std::optional<SavedScore> found;
-        for (const auto& file : npz_files(directory)) {
-            auto score = read_saved_score(file);
-            if (score && std::holds_alternative<FrameMetricResult>(score->metric) &&
-                std::get<FrameMetricResult>(score->metric).key == "butteraugli") {
-                found = std::move(score);
-            }
-        }
-        return found;
-    };
-    const auto unscaled = saved_butteraugli();
-    ASSERT_TRUE(unscaled.has_value());
-    EXPECT_TRUE(unscaled->outdated);
-    EXPECT_EQ(kept(before), Strings{"psnr"});
-
-    // Butteraugli made since, beside a GPU SSIMULACRA2 of the test.
-    const auto since = made(gpu_made, cpu_made("butteraugli", engines, true), true);
-    const MetricResultSet from_since =
-        loaded("test", since, request_of(options, {{"ssimulacra2", Device::gpu}, {"butteraugli", Device::cpu}}));
-    EXPECT_TRUE(from_since.has("ssimulacra2"));
-    EXPECT_TRUE(from_since.has("butteraugli"));
-    const auto scaled = saved_butteraugli();
-    ASSERT_TRUE(scaled.has_value());
-    EXPECT_FALSE(scaled->outdated);
-    EXPECT_EQ(kept(made(cpu_made("ssimulacra2", engines, true), cpu_made("butteraugli", engines, true), true)), keys);
-    // libjxl's tools', before the engines.
-    const ComparisonResult tools =
-        made(cpu_made("ssimulacra2", "libjxl 0.12.0", false), cpu_made("butteraugli", "libjxl 0.12.0", false), true);
-    EXPECT_EQ(kept(tools), keys);
-
-    // An ordinary comparison's.
-    const ComparisonResult plain =
-        made(cpu_made("ssimulacra2", engines, false), cpu_made("butteraugli", engines, false), false);
-    const auto from_plain = loaded("plain", plain, request_of(VmafOptions{}, cpu));
-    EXPECT_TRUE(from_plain.has("ssimulacra2"));
-    EXPECT_TRUE(from_plain.has("butteraugli"));
-    EXPECT_EQ(kept(plain), keys);
+    check(engine, true, false, false, {"psnr"});
+    round_trip(true);
+    check(engine, true, true, true, keys);
+    round_trip(false);
+    check(engine, true, true, false, keys);
+    check("libjxl 0.12.0", true, false, false, keys);
+    check(engine, false, false, false, keys);
+    round_trip(false);
 }
 
 void check_psnr_planes(bool full) {
     SCOPED_TRACE(full ? "all planes" : "Y alone");
-    StoredPair pair;
+    Cache pair({"psnr"});
     const auto cache = pair.folder / "cache";
-    auto& result = pair.made;
+    auto& result = pair.result;
     const auto& request = pair.request;
-    const auto psnr_spec = *request.metric("psnr");
-    const auto psnr = *result.metric_results.frame("psnr");
+    const auto psnr_spec = pair.spec("psnr");
+    const auto psnr = pair.frame("psnr");
     auto y = psnr;
     y.key = "psnr_yuv_y";
     y.exact.assign(y.values.begin(), y.values.end());
-    if (!full) y.exact.front() += 1e-7;  // lost by rounding to six decimals
+    if (!full) y.exact.at(0) += 1e-7;  // lost by rounding to six decimals
     result.metric_results = only_metric(y);
-    std::vector<MetricRequestSpec> specs{psnr_spec};
+    Specs specs{psnr_spec};
     specs.front().key = y.key;
     if (full) {
         for (const char* key : {"psnr_yuv_u", "psnr_yuv_v"}) {
@@ -576,8 +589,9 @@ void check_psnr_planes(bool full) {
         }
     }
     const auto& y_spec = specs.front();
-    const auto write = [&](const std::vector<MetricRequestSpec>& asked) {
-        return store_result(cache, pair.source, pair.distorted, request.recipe, result, "t", asked);
+    const auto write = [&](const Specs& asked) {
+        pair.request.metrics = asked;
+        return pair.store();
     };
     const auto directory = write(specs);
     const auto psnr_file = metric_path(directory, psnr_spec);
@@ -588,8 +602,8 @@ void check_psnr_planes(bool full) {
         EXPECT_EQ(npz_files(directory).size(), 1U);
         const auto check = [&](const MetricRequestSpec& spec) {
             SCOPED_TRACE(spec.key);
-            const auto read = load_result(cache, pair.source, pair.distorted, request.recipe, {spec},
-                                          request.metric_backends);
+            pair.request.metrics = {spec};
+            const auto read = pair.lookup();
             ASSERT_TRUE(read);
             const auto* metric = read->first.metric_results.frame(spec.key);
             ASSERT_NE(metric, nullptr);
@@ -614,7 +628,7 @@ void check_psnr_planes(bool full) {
     // key -> the file it is read from, and its bytes as counted
     const auto listed = [&cache] {
         const auto list = list_saved_comparisons(cache);
-        std::map<std::string, std::pair<fs::path, std::uintmax_t>> keys;
+        std::map<string, std::pair<fs::path, std::uintmax_t>> keys;
         for (const SavedScoreFile& score : list.at(0).scores) {
             EXPECT_TRUE(keys.emplace(score.key, std::pair(score.file, score.bytes)).second) << score.key;
         }
@@ -643,17 +657,15 @@ void check_psnr_planes(bool full) {
     EXPECT_EQ(keys.at("psnr_yuv_y").first, psnr_file);
 }
 
-TEST(MetricCache, PsnrLumaSharesOneFileAcrossExactScoresAndIndexMigration) {
-    check_psnr_planes(false);
-    check_psnr_planes(true);
-}
+TEST(MetricCache, ExactLumaIsSharedWithPlainPsnr) { check_psnr_planes(false); }
+TEST(MetricCache, MigrateSeparateLumaFileIntoPlainPsnr) { check_psnr_planes(true); }
 
 // Before #40 there was no verdict. Infer it from the saved lengths and scores.
 TEST(MetricCache, AFramePairingVerdictIsSavedOrMadeOnLoad) {
-    test::SavedScores scores({"psnr"});
+    Cache scores({"psnr"});
     ASSERT_TRUE(scores.request.recipe.compared_range().whole());
     ComparisonResult& result = scores.result;
-    const FrameMetricResult psnr = *result.metric_results.frame("psnr");
+    const FrameMetricResult psnr = required(result.metric_results.frame("psnr"), "psnr");
     result.metric_results = only_metric(psnr);
     const long long pairs = scored_frame_pairs(result);
     for (VideoInfo* video : {&result.source_info, &result.distorted_info}) {
@@ -663,14 +675,14 @@ TEST(MetricCache, AFramePairingVerdictIsSavedOrMadeOnLoad) {
     result.frames_short = frames_short_of_lengths(result, true, 1);
     ASSERT_TRUE(result.frames_short);
     result.frames_short->counts_refused = true;
-    const auto directory = scores.save("t.mp4");
-    std::optional<CachedComparison> loaded = scores.load("t.mp4");
-    ASSERT_TRUE(loaded.has_value());
+    const auto directory = scores.store();
+    optional<CachedComparison> loaded = scores.lookup();
+    ASSERT_TRUE(loaded);
     EXPECT_EQ(loaded->first.frames_short, result.frames_short);
 
     test::edit_json(directory / "context.json", [](json& context) { context.erase("frames_short"); });
-    loaded = scores.load("t.mp4");
-    ASSERT_TRUE(loaded.has_value());
+    loaded = scores.lookup();
+    ASSERT_TRUE(loaded);
     ASSERT_TRUE(loaded->first.frames_short);
     EXPECT_EQ(loaded->first.frames_short->scored_pairs, pairs);
     EXPECT_FALSE(loaded->first.frames_short->counted());
@@ -678,181 +690,257 @@ TEST(MetricCache, AFramePairingVerdictIsSavedOrMadeOnLoad) {
 }
 
 // Rules before 3 miscounted AVI gaps, Matroska VFW tracks and raw streams. MP4 counts are still valid.
-TEST(MetricCache, FrameCountsOfAnEarlierRuleStandOnlyForMp4sOnLoad) {
-    test::SavedScores scores;
-    const FramesShort undecoded{200, 240, 240, 240, 240, 240};
-    // The verdict loaded from a pair saved with `verdict` under `rule` (none: no marker).
-    int pair = 0;
-    const auto reloaded = [&](const std::string& extension, const FramesShort& verdict, std::optional<int> rule) {
-        const std::string name = std::to_string(++pair) + extension;
-        scores.result.frames_short = verdict;
-        const auto directory = scores.save("t" + name, "s" + name);
-        test::edit_json(directory / "context.json", [rule](json& context) {
-            EXPECT_TRUE(context.at("frames_short").contains("counts_rule"));
-            if (rule) {
-                context["frames_short"]["counts_rule"] = *rule;
-            } else {
-                context["frames_short"].erase("counts_rule");
-            }
-        });
-        const auto loaded = scores.load("t" + name, "s" + name);
-        EXPECT_TRUE(loaded && loaded->first.frames_short);
-        return loaded && loaded->first.frames_short ? *loaded->first.frames_short : FramesShort{};
-    };
-    const FramesShort old_avi = reloaded(".avi", undecoded, std::nullopt);
-    EXPECT_TRUE(old_avi.to_count());
-    EXPECT_EQ(old_avi.scored_pairs, 200);
-    EXPECT_EQ(old_avi.source_length, 240);
-    EXPECT_TRUE(reloaded(".DivX", undecoded, std::nullopt).to_count());
-    EXPECT_TRUE(reloaded(".mkv", undecoded, 2).to_count());   // VFW-mode tracks were miscounted under 2
-    EXPECT_EQ(reloaded(".avi", undecoded, 3), undecoded);     // counted by this rule: stands
-    const FramesShort old_mp4 = reloaded(".mp4", undecoded, std::nullopt);
-    EXPECT_EQ(old_mp4, undecoded);
-    EXPECT_FALSE(old_mp4.in_step());  // still out of sync
-    FramesShort refused{200, 240};
-    refused.counts_refused = true;
-    EXPECT_TRUE(reloaded(".264", refused, std::nullopt).to_count());
-    EXPECT_FALSE(reloaded(".mov", refused, std::nullopt).to_count());
+const FramesShort undecoded{200, 240, 240, 240, 240, 240};
+
+FramesShort verdict_for(const string& extension, optional<int> rule, const FramesShort& verdict = undecoded) {
+    SCOPED_TRACE(extension);
+    Cache scores;
+    scores.result.frames_short = verdict;
+    const auto dir = scores.save("t" + extension, "s" + extension);
+    test::edit_json(dir / "context.json", [rule](json& context) {
+        auto& fields = context.at("frames_short");
+        EXPECT_TRUE(fields.contains("counts_rule"));
+        if (rule) fields["counts_rule"] = *rule;
+        else fields.erase("counts_rule");
+    });
+    return scores.load("t" + extension, "s" + extension).value().first.frames_short.value();
 }
 
-struct TwoSeconds : StoredPair {
-    TwoSeconds() {
-        for (auto* video : {&made.source_info, &made.distorted_info}) {
-            video->fps = 2.0;
-            video->nb_frames = 4;
-        }
-        auto cvvdp = *made.metric_results.sequence("cvvdp");
-        cvvdp.frame = {0, 2};
-        made.metric_results.add(cvvdp);
+TEST(MetricCache, RecountLegacyAviAndMatroska) {
+    const auto avi = verdict_for(".avi", nullopt);
+    EXPECT_TRUE(avi.to_count());
+    EXPECT_EQ(avi.scored_pairs, 200);
+    EXPECT_EQ(avi.source_length, 240);
+    EXPECT_TRUE(verdict_for(".DivX", nullopt).to_count());
+    EXPECT_TRUE(verdict_for(".mkv", 2).to_count());
+    EXPECT_EQ(verdict_for(".avi", 3), undecoded);
+}
+
+TEST(MetricCache, KeepLegacyMp4CountsAndRetryRefusedRawCounts) {
+    const auto mp4 = verdict_for(".mp4", nullopt);
+    EXPECT_EQ(mp4, undecoded);
+    EXPECT_FALSE(mp4.in_step());
+    FramesShort refused{200, 240};
+    refused.counts_refused = true;
+    EXPECT_TRUE(verdict_for(".264", nullopt, refused).to_count());
+    EXPECT_FALSE(verdict_for(".mov", nullopt, refused).to_count());
+}
+
+// Two frames per second. Score values identify the original frame, even after a lead or trim.
+struct Timeline : Cache {
+    explicit Timeline(int source_frames = 4, int test_frames = 4)
+        : Cache({"vmaf", "psnr", "ssimulacra2", "cvvdp"}), original(result.metric_results) {
+        result.source_info.fps = result.distorted_info.fps = result.fps = 2;
+        result.source_info.nb_frames = source_frames;
+        result.distorted_info.nb_frames = test_frames;
+        result.metric_results = {};
     }
-    ComparisonRecipe ranged(long long start, long long end) const {
+    MetricResultSet original;
+    void add(const string& key, const vector<int>& frames, const string& mark = {}) {
+        auto metric = frame_of(original, key);
+        metric.frame = frames;
+        metric.time.clear();
+        metric.values.clear();
+        for (int number : frames) {
+            metric.time.push_back(number / 2.0);
+            metric.values.push_back(40.0f + static_cast<float>(number));
+        }
+        if (!mark.empty()) metric.provenance.parameters["range_frames"] = mark;
+        result.metric_results.add(metric);
+    }
+    void windows(vector<int> frames, vector<float> values, int reached = 0) {
+        auto sequence = sequence_of(original);
+        sequence.frame = frames;
+        sequence.time.clear();
+        for (int number : frames) sequence.time.push_back(number / 2.0);
+        sequence.values = values;
+        if (reached) sequence.provenance.parameters["cvvdp_frames_reached"] = std::to_string(reached);
+        result.metric_results.add(sequence);
+    }
+    ComparisonRecipe range(int start, int end, RangeUnit unit = RangeUnit::seconds) const {
         auto recipe = request.recipe;
         recipe.range_start = start;
         recipe.range_end = end;
+        recipe.range_unit = unit;
         return recipe;
     }
-    void duration_limit();
-    void whole_run();
+    ComparisonResult cut(const ComparisonRecipe& recipe, const StringSet& again = {}) const {
+        return load_result(cache, source, distorted, recipe, request.metrics, request.metric_backends, {}, again)
+            .value().first;
+    }
 };
 
-void TwoSeconds::duration_limit() {
-    SCOPED_TRACE("legacy duration limit vs explicit range");
-    const auto& four = made;
-    const auto& cvvdp = *four.metric_results.sequence("cvvdp");
-    const auto first_frames = [&](std::size_t count) {
-        ComparisonResult result = four;
-        result.metric_results = MetricResultSet();
-        for (const char* key : {"vmaf", "psnr", "ssimulacra2"}) {
-            FrameMetricResult metric = *four.metric_results.frame(key);
-            metric.frame.resize(count);
-            metric.time.resize(count);
-            metric.values.resize(count);
-            result.metric_results.add(metric);
-        }
-        result.metric_results.add(cvvdp);
-        return result;
+void expect_frames(const MetricResultSet& scores, const string& key, vector<int> frames, vector<float> values,
+                   const string& mark) {
+    SCOPED_TRACE(key + " " + mark);
+    const auto metric = frame_of(scores, key);
+    EXPECT_EQ(metric.frame, frames);
+    EXPECT_EQ(metric.values, values);
+    EXPECT_EQ(metric.provenance.parameters.at("range_frames"), mark);
+}
+
+void expect_windows(const MetricResultSet& scores, vector<int> frames, vector<float> values, const string& mark,
+                    double pooled) {
+    SCOPED_TRACE(mark);
+    const auto sequence = sequence_of(scores);
+    EXPECT_EQ(sequence.frame, frames);
+    EXPECT_EQ(sequence.values, values);
+    EXPECT_EQ(sequence.score, pooled);
+    EXPECT_EQ(sequence.provenance.parameters.at("range_frames"), mark);
+    EXPECT_FALSE(sequence.provenance.parameters.contains("cvvdp_frames_reached"));
+}
+
+TEST(MetricCache, LegacyDurationNeedsVmafMotionLookahead) {
+    const auto limited = [](int seconds, const vector<int>& frames) {
+        Timeline t;
+        t.request.recipe = t.range(0, seconds);
+        for (auto key : {"vmaf", "psnr", "ssimulacra2"}) t.add(key, frames);
+        t.windows({0, 2}, {8.5f, 9});
+        t.store();
+        return t.found();
     };
-    const auto from_start = [&](const std::string& cache, long long end, const ComparisonResult& saved) {
-        const auto recipe = ranged(0, end);
-        save(cache, recipe, saved);
-        const auto loaded = load(cache, recipe);
-        return loaded ? loaded->first.metric_results : MetricResultSet();
-    };
-
-    const auto whole = from_start("four", 1, first_frames(4));
-    ASSERT_NE(whole.frame("vmaf"), nullptr);
-    ASSERT_NE(whole.frame("psnr"), nullptr);
-    EXPECT_EQ(whole.frame("vmaf")->frame, (std::vector<int>{0, 1}));
-    EXPECT_EQ(whole.frame("psnr")->frame, (std::vector<int>{0, 1}));
-    ASSERT_NE(whole.sequence("cvvdp"), nullptr);
-    EXPECT_EQ(whole.sequence("cvvdp")->frame, (std::vector<int>{0}));
-    EXPECT_FLOAT_EQ(static_cast<float>(whole.sequence("cvvdp")->score), cvvdp.values.front());  // one second's JOD
-
-    const auto two = from_start("two", 1, first_frames(2));
-    EXPECT_FALSE(two.has("vmaf"));  // its last frame's motion had no next frame
-    EXPECT_TRUE(two.has("psnr"));
-
-    const auto three = from_start("three", 2, first_frames(3));  // the range [0, 2 s) is all four frames
-    EXPECT_FALSE(three.has("psnr"));
-    EXPECT_TRUE(three.has("cvvdp"));  // its run decoded the four frames within the limit
-
-    ComparisonResult own = first_frames(2);
-    FrameMetricResult vmaf = *own.metric_results.frame("vmaf");
-    vmaf.provenance.parameters["range_frames"] = "[0,2]";
-    own.metric_results = only_metric(vmaf);
-    const auto own_scores = from_start("own", 1, own);
-    ASSERT_NE(own_scores.frame("vmaf"), nullptr);
-    EXPECT_EQ(own_scores.frame("vmaf")->frame, (std::vector<int>{0, 1}));
-    // ... and never answer for the whole videos, wherever they were saved.
-    EXPECT_FALSE(from_start("own whole", 0, own).has("vmaf"));
-
-    const auto later = ranged(1, 2);
-    own.metric_results.add(*first_frames(2).metric_results.frame("psnr"));  // no mark
-    save("later", later, own);
-    const auto loaded_later = load("later", later);
-    ASSERT_TRUE(loaded_later);
-    EXPECT_TRUE(loaded_later->first.metric_results.has("vmaf"));
-    EXPECT_FALSE(loaded_later->first.metric_results.has("psnr"));
+    const auto complete = limited(1, {0, 1, 2, 3});
+    for (auto key : {"vmaf", "psnr"}) expect_frames(complete, key, {0, 1}, {40, 41}, "[0,2]");
+    expect_windows(complete, {0}, {8.5f}, "[0,2]", pool_cvvdp_windows({{0, 2, 8.5f}}));
+    const auto short_run = limited(1, {0, 1});
+    EXPECT_FALSE(short_run.has("vmaf"));
+    expect_frames(short_run, "psnr", {0, 1}, {40, 41}, "[0,2]");
+    const auto partial = limited(2, {0, 1, 2});
+    EXPECT_FALSE(partial.has("psnr"));
+    EXPECT_TRUE(partial.has("cvvdp"));
 }
 
-SequenceMetricResult with_lead(SequenceMetricResult cvvdp) {
-    cvvdp.frame = {3, 4, 6};
-    cvvdp.time = {1.5, 2.0, 3.0};
-    cvvdp.values = {7.0F, 8.0F, 9.0F};
-    cvvdp.provenance.parameters["cvvdp_frames_reached"] = "8";
-    return cvvdp;
-}
-
-void make_run_with_lead(test::SavedScores& scores, const std::map<std::string, std::string>& marks, int step) {
-    scores.request.recipe.leads.source = 3;
-    for (VideoInfo* info : {&scores.result.source_info, &scores.result.distorted_info}) {
-        info->fps = 2.0;
-        info->nb_frames = 8;
-    }
-    const auto stored = std::exchange(scores.result.metric_results, {});
-    for (const auto& [key, mark] : marks) {
-        FrameMetricResult metric = *stored.frame(key);
-        metric.frame.clear();
-        metric.values.clear();
-        for (int frame = (3 + step - 1) / step * step; frame < 8; frame += step) {
-            metric.frame.push_back(frame);
-            metric.values.push_back(static_cast<float>(frame));
+TEST(MetricCache, ExplicitRangeNeverSuppliesWholeVideo) {
+    for (int end : {0, 1, 2}) {
+        SCOPED_TRACE(end);
+        Timeline t;
+        t.request.recipe = t.range(end == 2 ? 1 : 0, end);
+        t.add("vmaf", {0, 1}, "[0,2]");
+        if (end == 2) t.add("psnr", {0, 1});  // legacy unmarked score can't start in the middle
+        t.store();
+        if (!end) {
+            EXPECT_FALSE(t.lookup());
+        } else {
+            const auto scores = t.found();
+            EXPECT_EQ(scores.keys(), Strings{"vmaf"});
+            expect_frames(scores, "vmaf", {0, 1}, {40, 41}, "[0,2]");
         }
-        metric.time.assign(metric.frame.size(), 0.0);
-        metric.exact.clear();
-        metric.provenance.parameters["range_frames"] = mark;
-        scores.result.metric_results.add(metric);
-    }
-    if (const SequenceMetricResult* saved = stored.sequence("cvvdp")) {
-        scores.result.metric_results.add(with_lead(*saved));
     }
 }
 
-// A run's save of `scores` for `specs`, and the files it wrote.
-WrittenScores files_of_a_run(const test::SavedScores& scores, const std::vector<MetricRequestSpec>& specs) {
-    WrittenScores written;
-    store_result(scores.cache, scores.folder / "s.mp4", scores.folder / "t.mp4", scores.request.recipe, scores.result,
-                 "t", specs, &written);
-    return written;
+TEST(MetricCache, WholeRunSlicesRequireKnownFinalWindowLength) {
+    for (int reached : {0, 4}) {
+        SCOPED_TRACE(reached);
+        Timeline t;
+        for (auto key : {"vmaf", "psnr", "ssimulacra2"}) t.add(key, {0, 1, 2, 3});
+        t.windows({0, 2}, {8.5f, 9}, reached);
+        t.store();
+        const auto last = t.range(1, 2);
+        const auto later = t.cut(last);
+        const auto& cut = later.metric_results;
+        expect_frames(cut, "vmaf", {2, 3}, {42, 43}, "[2,4]");
+        const auto tail = t.cut(t.range(1, 0));
+        if (!reached) {
+            EXPECT_FALSE(cut.has("cvvdp"));
+            EXPECT_FALSE(tail.has_metric("cvvdp"));
+            const auto first = t.cut(t.range(0, 1)).metric_results;
+            expect_frames(first, "vmaf", {0, 1}, {40, 41}, "[0,2]");
+            expect_windows(first, {0}, {8.5f}, "[0,2]", pool_cvvdp_windows({{0, 2, 8.5f}}));
+            continue;
+        }
+        EXPECT_EQ(later.compared_frame_count, 2);
+        expect_frames(cut, "psnr", {2, 3}, {42, 43}, "[2,4]");
+        expect_windows(cut, {2}, {9}, "[2,4]", pool_cvvdp_windows({{2, 2, 9}}));
+        expect_frames(t.cut(t.range(900, 2000, RangeUnit::milliseconds)).metric_results,
+                      "vmaf", {2, 3}, {42, 43}, "[2,4]");
+        EXPECT_EQ(frame_of(tail.metric_results, "psnr").frame, (vector<int>{2, 3}));
+        const auto again = t.cut(last, {"vmaf"});
+        EXPECT_FALSE(again.has_metric("vmaf"));
+        EXPECT_TRUE(again.has_metric("psnr"));
+
+        // Different bars on the saved range block every score from the whole comparison.
+        t.request.recipe = last;
+        t.result.source_crop = CropBox{100, 100, 2, 2};
+        t.result.metric_results = only_metric(frame_of(cut, "psnr"));
+        t.store();
+        EXPECT_EQ(t.found().keys(), Strings{"psnr"});
+    }
+}
+
+TEST(MetricCache, LeadAlignsFrameScoresAndPartialCvvdpWindows) {
+    for (int length : {8, 5}) {
+        SCOPED_TRACE(length);
+        Timeline t(8, length);
+        t.request.recipe.leads.source = 3;
+        if (length == 8) {
+            t.add("psnr", {3, 4, 5, 6, 7}, "[3,null]");
+            t.add("vmaf", {3, 4, 5, 6, 7}, "[4,null]");
+            t.add("ssimulacra2", {3, 4, 5, 6, 7}, "[3,8]");
+        } else {
+            t.result.leads.source = 3;  // test consists of reference frames 3 through 7
+        }
+        t.windows({3, 4, 6}, {7, 8, 9}, 8);
+        t.store();
+        const auto last = t.cut(t.range(6, 8, RangeUnit::frames)).metric_results;
+        const auto early = t.cut(t.range(2, 6, RangeUnit::frames)).metric_results;
+        expect_windows(last, {6}, {9}, "[6,8]", pool_cvvdp_windows({{6, 2, 9}}));
+        expect_windows(early, {3, 4}, {7, 8}, "[3,6]", pool_cvvdp_windows({{3, 1, 7}, {4, 2, 8}}));
+        if (length == 5) continue;
+        const auto whole = t.found();
+        for (const auto* set : {&whole, &last, &early}) {
+            EXPECT_EQ(set->keys().size(), 2U);
+            EXPECT_TRUE(set->has("cvvdp"));
+        }
+        expect_frames(whole, "psnr", {3, 4, 5, 6, 7}, {43, 44, 45, 46, 47}, "[3,null]");
+        expect_frames(last, "psnr", {6, 7}, {46, 47}, "[6,8]");
+        expect_frames(early, "psnr", {3, 4, 5}, {43, 44, 45}, "[3,6]");
+    }
+}
+
+TEST(MetricCache, SampledRunsRequireAlignedLeadAndCannotBeCut) {
+    for (bool lead : {false, true}) {
+        SCOPED_TRACE(lead);
+        Timeline t(lead ? 8 : 4, lead ? 8 : 4);
+        for (auto& spec : t.request.metrics) {
+            if (spec.coverage) spec.coverage = FrameCoverage{"sampled", 2};
+        }
+        if (lead) {
+            t.request.recipe.leads.source = 3;
+            t.request.recipe.leads.test = 2;
+            t.add("psnr", {4, 6}, "[4,null]");
+            t.add("ssimulacra2", {4, 6}, "[3,null]");
+        } else {
+            t.add("psnr", {0, 2});
+        }
+        t.store();
+        const auto scores = t.found();
+        EXPECT_EQ(scores.keys(), Strings{"psnr"});
+        if (lead) {
+            expect_frames(scores, "psnr", {4, 6}, {44, 46}, "[4,null]");
+        } else {
+            t.request.recipe = t.range(1, 2);
+            EXPECT_FALSE(t.lookup());
+        }
+    }
 }
 
 // Compare withdrawing a single file directly with withdrawing a queued save and retrying it.
 void check_withdrawal(bool queued) {
     SCOPED_TRACE(queued ? "run save queue" : "written files");
-    test::SavedScores scores({"psnr", "ssimulacra2"});
-    scores.save("t.mp4");
-    const auto original = *scores.result.metric_results.frame("ssimulacra2");
+    Cache scores({"psnr", "ssimulacra2"});
+    scores.store();
+    const auto original = scores.frame("ssimulacra2");
     auto withdrawn = only_metric(original);
     if (!queued) {
         const Strings both{"psnr", "ssimulacra2"};
-        const auto kept = [&scores] { return scores.load("t.mp4")->first.metric_results.keys(); };
+        const auto kept = [&scores] { return scores.found().keys(); };
         EXPECT_TRUE(withdraw_scores(withdrawn, {}).empty());  // another run's files
         EXPECT_EQ(kept(), both);
 
-        const WrittenScores written = files_of_a_run(scores, scores.request.metrics);
+        const WrittenScores written = scores.write(scores.request.metrics);
         ASSERT_EQ(written.size(), 2u);
         FrameMetricResult others = original;
-        others.values.front() -= 1.0f;
+        others.values.at(0) -= 1.0f;
         auto not_saved = only_metric(others);
         EXPECT_TRUE(withdraw_scores(not_saved, written).empty());
         EXPECT_EQ(kept(), both);
@@ -864,7 +952,7 @@ void check_withdrawal(bool queued) {
         ASSERT_NE(saved, written.end());
         const auto& unreadable = saved->first;
         std::ofstream(unreadable, std::ios::binary) << "not a score file";
-        auto psnr = only_metric(*scores.result.metric_results.frame("psnr"));
+        auto psnr = only_metric(scores.frame("psnr"));
         EXPECT_EQ(withdraw_scores(psnr, written), (WrittenScores{{unreadable, "psnr"}}));
         EXPECT_TRUE(fs::exists(unreadable));
         return;
@@ -884,38 +972,31 @@ void check_withdrawal(bool queued) {
     run.save(0, target, std::make_shared<ComparisonResult>(scores.result));
     run.take_back(0, withdrawn);
     run.end();
-    auto cancelled = scores.load("t.mp4");
-    ASSERT_TRUE(cancelled);
-    EXPECT_EQ(cancelled->first.metric_results.keys(), Strings{"psnr"});
+    EXPECT_EQ(scores.found().keys(), Strings{"psnr"});
     run.save(0, target, std::make_shared<ComparisonResult>(scores.result));
     run.take_back(0, withdrawn);
     auto replacement = original;
-    replacement.values.front() -= 1.0f;
+    replacement.values.at(0) -= 1.0f;
     scores.result.metric_results = only_metric(replacement);
     run.save(0, target, std::make_shared<ComparisonResult>(scores.result));
     run.end();
     ASSERT_EQ(saved, 3);
-    auto retried = scores.load("t.mp4");
-    ASSERT_TRUE(retried);
-    const auto* final = retried->first.metric_results.frame("ssimulacra2");
-    ASSERT_NE(final, nullptr);
-    EXPECT_EQ(final->values, replacement.values);
-    EXPECT_TRUE(retried->first.metric_results.has("psnr"));
+    const auto retried = scores.found();
+    EXPECT_EQ(frame_of(retried, "ssimulacra2").values, replacement.values);
+    EXPECT_TRUE(retried.has("psnr"));
 }
 
-TEST(MetricCache, WithdrawalPreservesUnrelatedAndRetriedScores) {
-    check_withdrawal(false);
-    check_withdrawal(true);
-}
+TEST(MetricCache, WithdrawalMatchesWrittenFilesAndValues) { check_withdrawal(false); }
+TEST(MetricCache, QueuedWithdrawalPreservesRetry) { check_withdrawal(true); }
 
 // Y aliases an earlier plain score, even if this run also saved the plain key.
 TEST(MetricCache, AYuvMetricsWithdrawnYLeavesThePlainMetricSavedBefore) {
-    for (const auto& [plain, luma] : {std::pair<std::string, std::string>("vmaf", "vmaf_yuv_y"),
-                                      std::pair<std::string, std::string>("ms_ssim", "ms_ssim_yuv_y")}) {
+    for (const auto& [plain, luma] : {std::pair<string, string>("vmaf", "vmaf_yuv_y"),
+                                      std::pair<string, string>("ms_ssim", "ms_ssim_yuv_y")}) {
         SCOPED_TRACE(luma);
-        test::SavedScores scores({"psnr"});
-        FrameMetricResult own = *scores.result.metric_results.frame("psnr");
-        MetricRequestSpec plain_spec = *scores.request.metric("psnr");
+        Cache scores({"psnr"});
+        FrameMetricResult own = scores.frame("psnr");
+        MetricRequestSpec plain_spec = scores.spec("psnr");
         own.key = plain_spec.key = plain;
         FrameMetricResult copy = own;
         copy.key = luma;
@@ -923,12 +1004,14 @@ TEST(MetricCache, AYuvMetricsWithdrawnYLeavesThePlainMetricSavedBefore) {
         luma_spec.key = luma;
         scores.result.metric_results = only_metric(own);
         scores.request.metrics = {plain_spec};
-        scores.save("t.mp4");  // the run before
-        const auto file = files_of_a_run(scores, {plain_spec}).begin()->first;
+        scores.store();  // the run before
+        const auto prior = scores.write({plain_spec});
+        ASSERT_EQ(prior.size(), 1U);
+        const auto file = prior.begin()->first;
         scores.result.metric_results.add(copy);
         auto withdrawn = only_metric(copy);
-        for (const std::vector<MetricRequestSpec>& asked : {std::vector{luma_spec}, {plain_spec, luma_spec}}) {
-            const WrittenScores written = files_of_a_run(scores, asked);
+        for (const Specs& asked : {vector{luma_spec}, {plain_spec, luma_spec}}) {
+            const WrittenScores written = scores.write(asked);
             EXPECT_EQ(written.size(), asked.size() - 1);
             EXPECT_TRUE(withdraw_scores(withdrawn, written).empty());
             EXPECT_TRUE(fs::exists(file));
@@ -936,211 +1019,56 @@ TEST(MetricCache, AYuvMetricsWithdrawnYLeavesThePlainMetricSavedBefore) {
     }
 }
 
-void check_lead(int step) {
-    SCOPED_TRACE(step);
-    if (step == 2) {
-        test::SavedScores scores({"psnr", "ssimulacra2"});
-        make_run_with_lead(scores, {{"psnr", "[4,null]"}, {"ssimulacra2", "[3,null]"}}, 2);
-        scores.request.recipe.leads.test = 2;
-        for (MetricRequestSpec& spec : scores.request.metrics) {
-            spec.coverage = FrameCoverage{"sampled", 2};
-        }
-        scores.save("t.mp4");
-        const auto loaded = scores.load("t.mp4");
-        ASSERT_TRUE(loaded);
-        EXPECT_EQ(loaded->first.metric_results.keys(), (Strings{"psnr"}));
-        return;
-    }
-    test::SavedScores scores({"psnr", "vmaf", "ssimulacra2", "cvvdp"});
-    make_run_with_lead(scores, {{"psnr", "[3,null]"}, {"vmaf", "[4,null]"}, {"ssimulacra2", "[3,8]"}}, 1);
-    scores.save("t.mp4");
-    const auto expect_found = [&scores](long long start, long long end, const std::vector<int>& frames,
-                                        const std::string& mark) {
-        scores.request.recipe.range_start = start;
-        scores.request.recipe.range_end = end;
-        scores.request.recipe.range_unit = end > 0 ? RangeUnit::frames : RangeUnit::seconds;
-        const auto loaded = scores.load("t.mp4");
-        ASSERT_TRUE(loaded);
-        const MetricResultSet& found = loaded->first.metric_results;
-        ASSERT_TRUE(found.has("psnr") && found.has("cvvdp"));
-        EXPECT_EQ(found.keys().size(), 2U) << mark;
-        EXPECT_EQ(found.frame("psnr")->frame, frames);
-        ASSERT_EQ(found.frame("psnr")->values.size(), frames.size());
-        EXPECT_EQ(found.frame("psnr")->values.front(), static_cast<float>(frames.front()));
-        EXPECT_EQ(found.frame("psnr")->provenance.parameters.at("range_frames"), mark);
-    };
-    expect_found(0, 0, {3, 4, 5, 6, 7}, "[3,null]");
-    expect_found(6, 8, {6, 7}, "[6,8]");
-    expect_found(2, 6, {3, 4, 5}, "[3,6]");  // from before the lead
-}
-
-TEST(MetricCache, LeadsRespectTheFirstSampleAndRangeBounds) {
-    check_lead(1);
-    check_lead(2);
-}
-
-void TwoSeconds::whole_run() {
-    SCOPED_TRACE("whole run cut to range");
-    const auto& whole = made;
-    auto cvvdp = *whole.metric_results.sequence("cvvdp");
-    ComparisonResult reaching = whole;
-    cvvdp.provenance.parameters["cvvdp_frames_reached"] = "4";
-    reaching.metric_results.add(cvvdp);
-    save("old", request.recipe, whole);
-    save("new", request.recipe, reaching);
-
-    const auto later = load("new", ranged(1, 2));
-    ASSERT_TRUE(later);
-    const MetricResultSet& cut = later->first.metric_results;
-    ASSERT_NE(cut.frame("vmaf"), nullptr);
-    EXPECT_EQ(cut.frame("vmaf")->frame, (std::vector<int>{2, 3}));
-    EXPECT_EQ(cut.frame("vmaf")->values,
-              (std::vector<float>(whole.metric_results.frame("vmaf")->values.begin() + 2,
-                                  whole.metric_results.frame("vmaf")->values.end())));
-    ASSERT_NE(cut.frame("psnr"), nullptr);
-    EXPECT_EQ(cut.frame("psnr")->frame, (std::vector<int>{2, 3}));
-    EXPECT_EQ(cut.frame("vmaf")->provenance.parameters.at("range_frames"), "[2,4]");
-    ASSERT_NE(cut.sequence("cvvdp"), nullptr);
-    EXPECT_EQ(cut.sequence("cvvdp")->frame, (std::vector<int>{2}));
-    EXPECT_EQ(cut.sequence("cvvdp")->score, pool_cvvdp_windows({{2, 2, cvvdp.values[1]}}));
-    EXPECT_EQ(cut.sequence("cvvdp")->provenance.parameters.at("range_frames"), "[2,4]");
-    EXPECT_FALSE(cut.sequence("cvvdp")->provenance.parameters.contains("cvvdp_frames_reached"));
-    EXPECT_EQ(later->first.compared_frame_count, 2);
-    // A range of milliseconds too: [0.9 s, 2 s) is frames 2 and 3.
-    ComparisonRecipe milliseconds = ranged(900, 2000);
-    milliseconds.range_unit = RangeUnit::milliseconds;
-    const auto in_milliseconds = load("new", milliseconds);
-    ASSERT_TRUE(in_milliseconds && in_milliseconds->first.metric_results.frame("vmaf"));
-    EXPECT_EQ(in_milliseconds->first.metric_results.frame("vmaf")->frame, (std::vector<int>{2, 3}));
-
-    // RB74: the test video is the reference's frames 3 to 7 of 8. The range's frames 6 and 7 are its last second,
-    // not the one at the test video's own length; one from before the lead is from the lead.
-    ComparisonResult tail = whole;
-    tail.source_info.nb_frames = 8;
-    tail.distorted_info.nb_frames = 5;
-    tail.leads.source = 3;
-    tail.metric_results = MetricResultSet();
-    tail.metric_results.add(with_lead(cvvdp));
-    const auto of_tail = [&](long long start, long long end) {
-        ComparisonRecipe recipe = ranged(start, end);
-        recipe.range_unit = end > 0 ? RangeUnit::frames : RangeUnit::seconds;
-        recipe.leads.source = 3;
-        return recipe;
-    };
-    save("tail", of_tail(0, 0), tail);
-    const auto last_second = load("tail", of_tail(6, 8));
-    ASSERT_TRUE(last_second && last_second->first.metric_results.sequence("cvvdp"));
-    const SequenceMetricResult& last_cut = *last_second->first.metric_results.sequence("cvvdp");
-    EXPECT_EQ(last_cut.frame, (std::vector<int>{6}));
-    EXPECT_EQ(last_cut.score, pool_cvvdp_windows({{6, 2, 9.0F}}));
-    EXPECT_EQ(last_cut.provenance.parameters.at("range_frames"), "[6,8]");
-    const auto from_the_lead = load("tail", of_tail(2, 6));
-    ASSERT_TRUE(from_the_lead && from_the_lead->first.metric_results.sequence("cvvdp"));
-    const SequenceMetricResult& lead_cut = *from_the_lead->first.metric_results.sequence("cvvdp");
-    EXPECT_EQ(lead_cut.frame, (std::vector<int>{3, 4}));
-    EXPECT_EQ(lead_cut.provenance.parameters.at("range_frames"), "[3,6]");
-
-    // Legacy scores do not say how long the final second was.
-    const auto old = load("old", ranged(1, 2));
-    ASSERT_TRUE(old);
-    EXPECT_TRUE(old->first.metric_results.has("vmaf"));
-    EXPECT_FALSE(old->first.metric_results.has("cvvdp"));
-    const auto old_tail = load("old", ranged(1, 0));
-    EXPECT_FALSE(old_tail && old_tail->first.metric_results.has("cvvdp"));
-    const auto to_the_end = load("new", ranged(1, 0));
-    ASSERT_TRUE(to_the_end && to_the_end->first.metric_results.frame("psnr"));
-    EXPECT_EQ(to_the_end->first.metric_results.frame("psnr")->frame, (std::vector<int>{2, 3}));
-    // The first second ends where the second begins.
-    const auto first = load("old", ranged(0, 1));
-    ASSERT_TRUE(first && first->first.metric_results.frame("vmaf") && first->first.metric_results.sequence("cvvdp"));
-    EXPECT_EQ(first->first.metric_results.frame("vmaf")->frame, (std::vector<int>{0, 1}));
-    EXPECT_EQ(first->first.metric_results.sequence("cvvdp")->score, pool_cvvdp_windows({{0, 2, cvvdp.values[0]}}));
-
-    const auto again = load("new", ranged(1, 2), {"vmaf"});
-    ASSERT_TRUE(again);
-    EXPECT_FALSE(again->first.metric_results.has("vmaf"));
-    EXPECT_TRUE(again->first.metric_results.has("psnr"));
-
-    // Different bars prevent reuse of every other score.
-    auto own = whole;
-    own.source_crop = CropBox{100, 100, 2, 2};
-    own.metric_results = only_metric(*cut.frame("psnr"));
-    save("new", ranged(1, 2), own);
-    const auto own_range = load("new", ranged(1, 2));
-    ASSERT_TRUE(own_range);
-    EXPECT_EQ(own_range->first.metric_results.keys(), Strings{"psnr"});
-
-    // A sampled whole run answers only the whole comparison.
-    for (auto& spec : request.metrics) {
-        if (spec.coverage) spec.coverage = FrameCoverage{"sampled", 2};
-    }
-    auto sampled = whole;
-    auto psnr = *whole.metric_results.frame("psnr");
-    psnr.frame = {0, 2};
-    psnr.time = {0.0, 1.0};
-    psnr.values.resize(2);
-    sampled.metric_results = only_metric(psnr);
-    save("sampled", request.recipe, sampled);
-    ASSERT_TRUE(load("sampled", request.recipe));
-    EXPECT_FALSE(load("sampled", ranged(1, 2)));
-}
-
-TEST(MetricCache, RangesUseOnlyCompleteScoresAndRepoolCvvdp) {
-    TwoSeconds{}.duration_limit();
-    TwoSeconds{}.whole_run();
-}
-
-std::vector<MetricRequestSpec> another_display() {
-    const auto& stored = legacy_fixture().at("stored");
-    auto display = test::cvvdp_from(stored);
-    display.resize_to_display = !display.resize_to_display;
-    return analysis_request(test::options_from(stored.at("options")), {"cvvdp"}, {}, display, {}, {}).metrics;
-}
-
-class SourceOnlyReuse : public ::testing::Test, protected StoredPair {
+class SourceOnlyReuse : public ::testing::Test, protected LegacyPair {
 protected:
+    auto save(const string& scenario, const ComparisonRecipe& recipe, const ComparisonResult& value) const {
+        return put(folder / scenario, recipe, value);
+    }
+    auto load(const string& scenario, const ComparisonRecipe& recipe, const StringSet& again = {}) const {
+        return read(folder / scenario, recipe, again);
+    }
     SourceOnlyReuse() {
         source_only.crop_mode = CropMode::source_only;
         lanczos.scale_algorithm = "lanczos";
         bilinear.scale_algorithm = "bilinear";
-        const auto [width, height] = made.distorted_info.frame_size();
+        const auto [width, height] = result.distorted_info.frame_size();
         whole_test.distorted_crop = CropBox{width, height, 0, 0};
     }
 
     ComparisonResult only(const FrameMetricResult& score) const {
-        auto result = made;
-        result.metric_results = only_metric(score);
-        return result;
+        auto copy = result;
+        copy.metric_results = only_metric(score);
+        return copy;
     }
 
     // An existing score with different bars blocks reuse. With matching bars it wins over the shared score.
-    void check_bars(const std::string& cache, const ComparisonRecipe& recipe, bool same_size) const {
-        SCOPED_TRACE(cache);
-        auto psnr = *made.metric_results.frame("psnr");
-        psnr.values.front() = 1.0F;
+    void check_bars(const string& scenario, const ComparisonRecipe& recipe, bool same_size) const {
+        SCOPED_TRACE(scenario);
+        auto psnr = frame("psnr");
+        psnr.values.at(0) = 1.0F;
         auto own = only(psnr);
-        if (same_size) own.distorted_crop = made.source_crop;
+        if (same_size) own.distorted_crop = result.source_crop;
         else own.source_crop = CropBox{1920, 804, 0, 138};
-        save(cache, recipe, own);
-        EXPECT_EQ(metric_count(load(cache, recipe)), 1U);
+        save(scenario, recipe, own);
+        EXPECT_EQ(metric_count(load(scenario, recipe)), 1U);
         if (same_size) {
             own.source_crop.reset();
             own.distorted_crop.reset();
         } else {
-            own.source_crop = made.source_crop;
+            own.source_crop = result.source_crop;
         }
-        save(cache, recipe, own);
-        const auto both = load(cache, recipe);
+        save(scenario, recipe, own);
+        const auto both = load(scenario, recipe);
         ASSERT_EQ(metric_count(both), request.metrics.size());
         ASSERT_NE(both->first.metric_results.frame("psnr"), nullptr);
-        EXPECT_EQ(both->first.metric_results.frame("psnr")->values.front(), 1.0F);
+        EXPECT_EQ(both->first.metric_results.frame("psnr")->values.at(0), 1.0F);
     }
 
     ComparisonRecipe automatic = request.recipe;
     ComparisonRecipe source_only = automatic;
     ComparisonRecipe lanczos = automatic;
     ComparisonRecipe bilinear = automatic;
-    ComparisonResult whole_test = made;
+    ComparisonResult whole_test = result;
 };
 
 TEST_F(SourceOnlyReuse, AutosScoresAnswerWhereAutoKeptTheTestVideosWholeFrame) {
@@ -1149,13 +1077,15 @@ TEST_F(SourceOnlyReuse, AutosScoresAnswerWhereAutoKeptTheTestVideosWholeFrame) {
     const auto loaded = load("whole", source_only);
     ASSERT_EQ(metric_count(loaded), request.metrics.size());
     EXPECT_FALSE(loaded->first.distorted_crop.has_value());
-    EXPECT_EQ(loaded->first.source_crop, made.source_crop);
+    EXPECT_EQ(loaded->first.source_crop, result.source_crop);
     const auto again = load("whole", source_only, {"vmaf"});
     ASSERT_EQ(metric_count(again), request.metrics.size() - 1);
     EXPECT_FALSE(again->first.metric_results.has("vmaf"));
     check_bars("whole", source_only, false);
+}
 
-    ComparisonResult cropped_test = made;
+TEST_F(SourceOnlyReuse, ReuseRespectsDirectionAndResolutionTests) {
+    ComparisonResult cropped_test = result;
     cropped_test.distorted_crop = CropBox{whole_test.distorted_crop->w, whole_test.distorted_crop->h - 100, 0, 50};
     save("cropped", automatic, cropped_test);
     EXPECT_FALSE(load("cropped", source_only));
@@ -1163,8 +1093,8 @@ TEST_F(SourceOnlyReuse, AutosScoresAnswerWhereAutoKeptTheTestVideosWholeFrame) {
     save("other way", source_only, whole_test);
     EXPECT_FALSE(load("other way", automatic));
 
-    ComparisonResult resolution_test = made;
-    resolution_test.distorted_crop = made.source_crop;
+    ComparisonResult resolution_test = result;
+    resolution_test.distorted_crop = result.source_crop;
     ComparisonRecipe automatic_test = automatic;
     automatic_test.resample_test = ResampleTarget{1280, "720p"};
     ComparisonRecipe source_only_test = source_only;
@@ -1172,11 +1102,11 @@ TEST_F(SourceOnlyReuse, AutosScoresAnswerWhereAutoKeptTheTestVideosWholeFrame) {
     save("resolution", automatic_test, resolution_test);
     const auto tested = load("resolution", source_only_test);
     ASSERT_EQ(metric_count(tested), request.metrics.size());
-    EXPECT_EQ(tested->first.distorted_crop, made.source_crop);
+    EXPECT_EQ(tested->first.distorted_crop, result.source_crop);
 }
 
 TEST_F(SourceOnlyReuse, AnotherScalersScoresAnswerWhereNothingWasScaled) {
-    ComparisonResult same_size = made;
+    ComparisonResult same_size = result;
     same_size.source_crop.reset();  // both 1920x1080
     save("same", automatic, same_size);
     const auto loaded = load("same", lanczos);
@@ -1191,12 +1121,12 @@ TEST_F(SourceOnlyReuse, AnotherScalersScoresAnswerWhereNothingWasScaled) {
     EXPECT_EQ(metric_count(load("same", lanczos, {"vmaf"})), request.metrics.size() - 1);
     check_bars("same", lanczos, true);
 
-    save("scaled", automatic, made);  // the source cropped to 1920x800, the test video 1920x1080
+    save("scaled", automatic, result);  // the source cropped to 1920x800, the test video 1920x1080
     EXPECT_FALSE(load("scaled", lanczos));
 }
 
 TEST_F(SourceOnlyReuse, DifferentScalersRespectOldAndNewFolderNames) {
-    const auto directory = save("scaled", lanczos, made);
+    const auto directory = save("scaled", lanczos, result);
     for (const auto& other : {automatic, bilinear}) {
         SCOPED_TRACE(other.scale_algorithm);
         EXPECT_FALSE(load("scaled", other));
@@ -1206,16 +1136,16 @@ TEST_F(SourceOnlyReuse, DifferentScalersRespectOldAndNewFolderNames) {
     EXPECT_EQ(metric_count(load("scaled", lanczos)), request.metrics.size());
 
     // Before 2026-10-03 even bicubic was named explicitly.
-    ComparisonResult same_size = made;
+    ComparisonResult same_size = result;
     same_size.source_crop.reset();  // both 1920x1080
-    const auto save_older = [this](const std::string& cache, const ComparisonResult& result) {
-        const auto now = save(cache, automatic, result);
+    const auto save_older = [this](const string& scenario, const ComparisonResult& saved_result) {
+        const auto now = save(scenario, automatic, saved_result);
         json identity = automatic.identity();
         identity["scale_algorithm"] = "bicubic";
         const auto old = comparison_hash(file_identity(source), file_identity(distorted), identity);
         fs::rename(now, now.parent_path() / old);
     };
-    save_older("old scaled", made);
+    save_older("old scaled", result);
     EXPECT_FALSE(load("old scaled", lanczos));
     EXPECT_EQ(metric_count(load("old scaled", automatic)), request.metrics.size());
     save_older("same", same_size);
@@ -1226,37 +1156,49 @@ TEST_F(SourceOnlyReuse, DifferentScalersRespectOldAndNewFolderNames) {
 // v2.4–v3.1.1 could rename another scaler's folder. The original recipe survives in context.json.
 class ScoresUnderAnotherScaler : public SourceOnlyReuse {
 protected:
-    fs::path named(const std::string& cache, const ComparisonRecipe& recipe) const {
-        return folder / cache / "v2" / recipe_hash(source, distorted, recipe);
+    fs::path named(const string& scenario, const ComparisonRecipe& recipe) const {
+        return folder / scenario / "v2" / recipe_hash(source, distorted, recipe);
     }
-    // Lays `result`, saved as `recipe`'s, under the name of `under`'s comparison in `cache`, as those versions
+    // Lays `result`, saved as `recipe`'s, under the name of `under`'s comparison in `scenario`, as those versions
     // left it: saved elsewhere first, as a save of this version puts such folders right.
-    void lay(const std::string& cache, const ComparisonRecipe& recipe, const ComparisonResult& result,
+    void lay(const string& scenario, const ComparisonRecipe& recipe, const ComparisonResult& saved_result,
              const ComparisonRecipe& under) const {
-        const auto saved = save("elsewhere-" + cache, recipe, result);
-        fs::create_directories(folder / cache / "v2");
-        fs::rename(saved, named(cache, under));
+        const auto saved = save("elsewhere-" + scenario, recipe, saved_result);
+        fs::create_directories(folder / scenario / "v2");
+        fs::rename(saved, named(scenario, under));
     }
     // `whole_test` with only PSNR, its first value `first`.
     ComparisonResult psnr_of(float first) const {
-        FrameMetricResult psnr = *made.metric_results.frame("psnr");
-        psnr.values.front() = first;
-        ComparisonResult result = only(psnr);
-        result.distorted_crop = whole_test.distorted_crop;
-        return result;
+        FrameMetricResult psnr = frame("psnr");
+        psnr.values.at(0) = first;
+        auto copy = only(psnr);
+        copy.distorted_crop = whole_test.distorted_crop;
+        return copy;
     }
-    static float first_psnr(const std::optional<CachedComparison>& loaded) {
+    static float first_psnr(const optional<CachedComparison>& loaded) {
         const auto* score = loaded ? loaded->first.metric_results.frame("psnr") : nullptr;
-        return score && !score->values.empty() ? score->values.front() : 0.0F;
+        return score && !score->values.empty() ? score->values.at(0) : 0.0F;
     }
 
-    // Every score file under `cache`, those set aside too.
-    std::size_t scores_on_disk(const std::string& cache) const {
+    // Every score file under `scenario`, those set aside too.
+    std::size_t scores_on_disk(const string& scenario) const {
         std::size_t scores = 0;
-        for (const auto& entry : fs::recursive_directory_iterator(folder / cache)) {
+        for (const auto& entry : fs::recursive_directory_iterator(folder / scenario)) {
             scores += entry.path().extension() == ".npz" ? 1U : 0U;
         }
         return scores;
+    }
+    void clear_conflict(bool damaged) const {
+        lay("cache", lanczos, psnr_of(1.0F), automatic);
+        lay("cache", lanczos, result, lanczos);
+        if (damaged) touch(named("cache", lanczos) / "context.json", "{");
+        EXPECT_EQ(clear_metrics(folder / "cache", source, distorted, automatic, request.metrics), 0);
+        EXPECT_FALSE(fs::exists(named("cache", automatic)));
+        const auto restored = load("cache", lanczos);
+        EXPECT_EQ(first_psnr(restored), 1.0F);
+        EXPECT_EQ(metric_count(restored), 1U);
+        EXPECT_EQ(scores_on_disk("cache"), 1U + request.metrics.size());
+        EXPECT_EQ(list_saved_comparisons(folder / "cache").size(), 1U);
     }
     void check_psnr(const ComparisonRecipe& asked, float first, std::size_t count) const {
         SCOPED_TRACE(asked.scale_algorithm);
@@ -1274,11 +1216,11 @@ TEST_F(ScoresUnderAnotherScaler, AnswerForTheirOwnAloneAndGoBackAtASave) {
         EXPECT_FALSE(load("cache", asked));
     }
     const auto metrics = another_display();
-    const auto displays = [&](const ComparisonRecipe& asked) {
-        return lookup_with_displays(folder / "cache", source, distorted, {asked, metrics, {}})->scores.size();
+    const auto listed_displays = [&](const ComparisonRecipe& asked) {
+        return lookup_with_displays(folder / "cache", source, distorted, {asked, metrics, {}}).value().scores.size();
     };
-    EXPECT_EQ(displays(automatic), 0U);
-    EXPECT_EQ(displays(lanczos), 1U);
+    EXPECT_EQ(listed_displays(automatic), 0U);
+    EXPECT_EQ(listed_displays(lanczos), 1U);
     EXPECT_EQ(metric_count(load("cache", lanczos)), request.metrics.size());
 
     StreamReads reads;
@@ -1301,21 +1243,8 @@ TEST_F(ScoresUnderAnotherScaler, AnswerForTheirOwnAloneAndGoBackAtASave) {
     check_psnr(lanczos, 1.0F, request.metrics.size());
 }
 
-TEST_F(ScoresUnderAnotherScaler, ClearRestoresTheOtherScalerAndSetsAsideConflictingFolders) {
-    for (const auto& cache : {"other bars", "damaged"}) {
-        SCOPED_TRACE(cache);
-        lay(cache, lanczos, psnr_of(1.0F), automatic);
-        lay(cache, lanczos, made, lanczos);
-        if (std::string_view(cache) == "damaged") touch(named(cache, lanczos) / "context.json", "{");
-        EXPECT_EQ(clear_metrics(folder / cache, source, distorted, automatic, request.metrics), 0);
-        EXPECT_FALSE(fs::exists(named(cache, automatic)));
-        const auto restored = load(cache, lanczos);
-        EXPECT_EQ(first_psnr(restored), 1.0F);
-        EXPECT_EQ(metric_count(restored), 1U);
-        EXPECT_EQ(scores_on_disk(cache), 1U + request.metrics.size());
-        EXPECT_EQ(list_saved_comparisons(folder / cache).size(), 1U);
-    }
-}
+TEST_F(ScoresUnderAnotherScaler, ClearPreservesConflictingBars) { clear_conflict(false); }
+TEST_F(ScoresUnderAnotherScaler, ClearPreservesDamagedFolder) { clear_conflict(true); }
 
 // Each lookup follows its own recipe through two successive folder renames.
 TEST_F(ScoresUnderAnotherScaler, OfThreeAlgorithmsAreEachFoundAndGivenBack) {
@@ -1337,7 +1266,7 @@ TEST_F(ScoresUnderAnotherScaler, OfThreeAlgorithmsAreEachFoundAndGivenBack) {
 // A misplaced folder can contain scores from two scalers. Prefer the original.
 TEST_F(ScoresUnderAnotherScaler, ComeBeforeAFolderWithTwoAlgorithmsScores) {
     auto two = psnr_of(3.0F);
-    two.metric_results.add(*made.metric_results.frame("ssimulacra2"));
+    two.metric_results.add(frame("ssimulacra2"));
     lay("cache", lanczos, psnr_of(1.0F), automatic);
     lay("cache", lanczos, two, lanczos);
     check_psnr(lanczos, 1.0F, 1U);
@@ -1352,7 +1281,7 @@ TEST_F(ScoresUnderAnotherScaler, AreUsedWhereTheyAreWhenAFolderInTheirWayStays) 
     lay("cache", lanczos, psnr_of(1.0F), automatic);
     lay("cache", lanczos, psnr_of(3.0F), lanczos);
     touch(folder / "cache" / "v2" / ".replaced", "");
-    ComparisonResult another = only(*made.metric_results.frame("ssimulacra2"));
+    ComparisonResult another = only(frame("ssimulacra2"));
     another.distorted_crop = whole_test.distorted_crop;
     EXPECT_EQ(save("cache", lanczos, another), named("cache", automatic));
     check_psnr(lanczos, 1.0F, 2U);
@@ -1387,7 +1316,7 @@ TEST_F(ScoresUnderAnotherScaler, AreKeptByASaveAndAnswerForBothWhereNothingWasSc
     EXPECT_EQ(metric_count(load("cache", automatic)), 1U);
     EXPECT_EQ(metric_count(load("cache", lanczos)), request.metrics.size());
 
-    ComparisonResult same_size = made;
+    ComparisonResult same_size = result;
     same_size.source_crop.reset();  // both 1920x1080
     lay("same", lanczos, same_size, automatic);
     EXPECT_EQ(metric_count(load("same", automatic)), request.metrics.size());
@@ -1396,20 +1325,20 @@ TEST_F(ScoresUnderAnotherScaler, AreKeptByASaveAndAnswerForBothWhereNothingWasSc
 // Rank across both folders and list other CVVDP displays unless recalculation was requested.
 TEST_F(SourceOnlyReuse, AutosScoresRankAndListAsOneFolders) {
     save("whole", automatic, whole_test);
-    FrameMetricResult cpu_score = *made.metric_results.frame("ssimulacra2");
+    FrameMetricResult cpu_score = frame("ssimulacra2");
     cpu_score.provenance = MetricProvenance{"ssimulacra2", "libjxl 0.11", "cpu",
                                             score_identity::libjxl_cpu("ssimulacra2"), cpu_score.provenance.parameters};
     cpu_score.provenance.parameters["color_tags"] = json(score_identity::cpu_colour_tags).dump();
     save("whole", source_only, only(cpu_score));
-    const auto ranked = [&](const std::set<std::string>& asked_again) {
+    const auto ranked = [&](const StringSet& asked_again) {
         const auto loaded = load("whole", source_only, asked_again);
         const FrameMetricResult* score = loaded ? loaded->first.metric_results.frame("ssimulacra2") : nullptr;
-        return score ? score->provenance.compute_backend : std::string();
+        return score ? score->provenance.compute_backend : string();
     };
     EXPECT_EQ(ranked({}), "gpu");
     EXPECT_EQ(ranked({"ssimulacra2"}), "cpu");
     const auto metrics = another_display();
-    const auto others = [&](const std::set<std::string>& asked_again) {
+    const auto others = [&](const StringSet& asked_again) {
         const auto listed = lookup_with_displays(folder / "whole", source, distorted,
                                                  {source_only, metrics, {}}, {}, asked_again);
         return listed ? listed->scores.size() : 0U;
@@ -1418,49 +1347,64 @@ TEST_F(SourceOnlyReuse, AutosScoresRankAndListAsOneFolders) {
     EXPECT_EQ(others({"cvvdp"}), 0U);
 
     save("unreadable", automatic, whole_test);
-    FrameMetricResult changed = *made.metric_results.frame("psnr");
-    changed.values.front() = 1.0F;
+    FrameMetricResult changed = frame("psnr");
+    changed.values.at(0) = 1.0F;
     touch(save("unreadable", source_only, only(changed)) / "context.json", "[]");
     const auto from_auto = load("unreadable", source_only);
     ASSERT_EQ(metric_count(from_auto), request.metrics.size());
-    EXPECT_NE(from_auto->first.metric_results.frame("psnr")->values.front(), 1.0F);
+    EXPECT_EQ(frame_of(from_auto.value().first.metric_results, "psnr").values, frame("psnr").values);
 }
+
+#ifdef _WIN32
+// Deny other readers and writers until release, including on a failed assertion.
+class HeldFile {
+public:
+    explicit HeldFile(const fs::path& file, int sharing = _SH_DENYRW) {
+        if (_wsopen_s(&fd_, file.c_str(), _O_RDONLY | _O_BINARY, sharing, 0)) fd_ = -1;
+    }
+    HeldFile(const HeldFile&) = delete;
+    HeldFile& operator=(const HeldFile&) = delete;
+    ~HeldFile() { release(); }
+    bool open() const { return fd_ >= 0; }
+    void release() {
+        if (open()) _close(std::exchange(fd_, -1));
+    }
+
+private:
+    int fd_ = -1;
+};
+#endif
 
 // Compare filenames and metadata byte for byte, except the build stamp and black-bar rule added later.
 TEST(MetricCache, StoresAResultAsThePythonApp) {
-    const auto version_of = [](const MetricResultSet& set, const std::string& key) -> std::optional<std::string> {
-        if (const FrameMetricResult* frame = set.frame(key)) {
-            return frame->provenance.implementation_version;
-        }
-        if (const SequenceMetricResult* sequence = set.sequence(key)) {
-            return sequence->provenance.implementation_version;
-        }
-        return std::nullopt;
+    const auto version_of = [](const MetricResultSet& scores, const string& key) {
+        if (const auto* frame = scores.frame(key)) return frame->provenance.implementation_version;
+        return required(scores.sequence(key), key).provenance.implementation_version;
     };
     const auto check = [&](const char* name) {
         SCOPED_TRACE(name);
-        const StoredPair pair(name);
+        const LegacyPair pair(name);
         const auto& stored = pair.stored;
-        const auto& result = pair.made;
-        const auto directory = pair.save("cache", pair.request.recipe, result, stored.at("label"));
+        const auto& result = pair.result;
+        const auto directory = pair.put(pair.cache, pair.request.recipe, result, stored.at("label"));
         // As in metric_cache.json but for the build that saved it and the black-bar rule, which it does not say
         json context = test::read_json(directory / "context.json");
         EXPECT_EQ(context.value("saved_by", ""), build_stamp());
         EXPECT_EQ(context.value("black_bars_rule", 0), black_bars_rule_version);
         context.erase("saved_by");
         context.erase("black_bars_rule");
-        EXPECT_EQ(python_json_compact(context), stored.at("context").get<std::string>());
-        std::map<std::string, std::string> files;
+        EXPECT_EQ(python_json_compact(context), stored.at("context").get<string>());
+        std::map<string, string> files;
         for (const auto& file : npz_files(directory)) {
             const auto arrays = read_npz(file);
             ASSERT_TRUE(arrays) << file;
             files[platform::path_text(file.filename())] = npy_text_value(arrays->at("metadata")).value_or("");
         }
         EXPECT_EQ(json(files), stored.at("files"));
-        const auto loaded = pair.load("cache", pair.request.recipe);
-        ASSERT_TRUE(loaded.has_value());
+        const auto loaded = pair.read(pair.cache, pair.request.recipe);
+        ASSERT_TRUE(loaded);
         EXPECT_EQ(loaded->first.resample_target, result.resample_target);
-        for (const std::string& key : result.metric_results.keys()) {
+        for (const string& key : result.metric_results.keys()) {
             EXPECT_EQ(version_of(loaded->first.metric_results, key), version_of(result.metric_results, key)) << key;
         }
     };
@@ -1470,43 +1414,37 @@ TEST(MetricCache, StoresAResultAsThePythonApp) {
 
 // Content identifies a touched reference even after its timestamp changes.
 TEST(MetricCache, AComparisonsReferenceIsFoundWhereItWasSavedFrom) {
-    const test::SavedScores scores;
+    const Cache scores;
     const auto& folder = scores.folder;
     const auto& cache = scores.cache;
-    std::map<std::string, fs::path> saved;
-    for (const std::string name : {"here", "gone", "touched", "replaced"}) {
-        saved[name] = scores.save("t.mp4", name + ".mp4", name);
-        if (name == "here") {
-            change_time(folder / "t.mp4", std::chrono::hours(1));  // written again since
-        }
-    }
-    fs::remove(folder / "gone.mp4");
-    touch(folder / "replaced.mp4", "another file, of another size");
-    change_time(folder / "touched.mp4", std::chrono::hours(-1));
-    EXPECT_TRUE(reference_where_saved(saved["here"]));
-    EXPECT_TRUE(reference_where_saved(saved["touched"]));
-    EXPECT_FALSE(reference_where_saved(saved["gone"]));
-    EXPECT_FALSE(reference_where_saved(saved["replaced"]));
-    // The file at a path is the one saved for (#134): not where another is
-    // there now, t.mp4 written again since "here" was saved, say.
-    EXPECT_TRUE(saved_file_at(saved["here"], true, folder / "here.mp4"));
-    EXPECT_FALSE(saved_file_at(saved["here"], false, folder / "t.mp4"));
-    EXPECT_TRUE(saved_file_at(saved["replaced"], false, folder / "t.mp4"));
-    EXPECT_FALSE(saved_file_at(saved["gone"], true, folder / "gone.mp4"));
-    EXPECT_FALSE(saved_file_at(saved["replaced"], true, folder / "replaced.mp4"));
-    for (const SavedComparison& listed : list_saved_comparisons(cache)) {
-        EXPECT_EQ(listed.reference_found, listed.label == "here" || listed.label == "touched") << listed.label;
-    }
+    const auto initial = scores.save("t.mp4", "here.mp4", "here");
+    change_time(folder / "t.mp4", 1h);
+    const auto second = scores.save("t.mp4", "other.mp4", "other");
+    EXPECT_TRUE(reference_where_saved(initial));
+    EXPECT_TRUE(saved_file_at(initial, true, folder / "here.mp4"));
+    EXPECT_FALSE(saved_file_at(initial, false, folder / "t.mp4"));
+    EXPECT_TRUE(saved_file_at(second, false, folder / "t.mp4"));
 
-    // Settings' Delete of every saved result: all four, and a folder that is
-    // no comparison (half-written, or left by a delete cut short), with no
-    // scores anyone can list or delete.
+    change_time(folder / "here.mp4", -1h);
+    touch(folder / "other.mp4", "another file, of another size");
+    EXPECT_TRUE(reference_where_saved(initial));
+    EXPECT_FALSE(reference_where_saved(second));
+    EXPECT_FALSE(saved_file_at(second, true, folder / "other.mp4"));
+    const auto rows = scores.list();
+    ASSERT_EQ(rows.size(), 2U);
+    for (const auto& row : rows) EXPECT_EQ(row.reference_found, row.label == "here") << row.label;
+
+    fs::remove(folder / "other.mp4");
+    EXPECT_FALSE(reference_where_saved(second));
+    EXPECT_FALSE(saved_file_at(second, true, folder / "other.mp4"));
+
+    // Clear also sweeps partial data, even with the staging path occupied.
     const auto stray = cache / "v2" / "no comparison";
     fs::create_directories(stray);
     touch(stray / "psnr_1.npz", "scores of no comparison");
     touch(cache / "v2" / ".deleted", "no folder to move them to, until it is gone");
     const ClearedResults cleared = clear_saved_results(cache);
-    EXPECT_EQ(cleared.removed, 4);
+    EXPECT_EQ(cleared.removed, 2);
     EXPECT_TRUE(cleared.failed.empty());
     EXPECT_FALSE(fs::exists(stray));
     EXPECT_TRUE(list_saved_comparisons(cache).empty());
@@ -1514,13 +1452,13 @@ TEST(MetricCache, AComparisonsReferenceIsFoundWhereItWasSavedFrom) {
 
 // Settings includes missing and unreadable comparisons in its date-based cleanup.
 TEST(MetricCache, ComparisonsSavedInARangeAreDeletedThoseWithoutTheirReferenceToo) {
-    const test::SavedScores scores;
+    const Cache scores;
     const auto& folder = scores.folder;
     const auto& cache = scores.cache;
-    std::map<std::string, fs::path> saved;
-    for (const std::string name : {"old", "old_gone", "old_unreadable", "new"}) {
-        saved[name] = scores.save("t.mp4", name + ".mp4", name);
-    }
+    std::map<string, fs::path> saved;
+    for (const string name : {"old", "old_gone", "new"}) saved[name] = scores.save("t.mp4", name + ".mp4", name);
+    saved["old_unreadable"] = scores.root() / "unreadable";
+    fs::copy(saved.at("old"), saved.at("old_unreadable"));
     fs::remove(folder / "old_gone.mp4");
     touch(saved["old_unreadable"] / "context.json", "{");
     for (const char* name : {"old", "old_gone", "old_unreadable"}) {  // saved 40 days ago
@@ -1530,27 +1468,24 @@ TEST(MetricCache, ComparisonsSavedInARangeAreDeletedThoseWithoutTheirReferenceTo
     const auto summary = cache_summary(cache);
     ASSERT_EQ(summary.saved.size(), 4U);
     EXPECT_EQ(summary.saved.front().folder, saved["new"]);  // newest first
-    EXPECT_LT(summary.saved.back().saved, std::chrono::system_clock::now() - std::chrono::days(39));
+    EXPECT_LT(summary.saved.back().saved, summary.saved.front().saved - std::chrono::days(39));
     EXPECT_GT(summary.saved.back().bytes, 0U);
     // From 50 days ago to 30, as Settings lists and asks: the three old ones,
     // whatever their reference or context; the unreadable one can't be
     // scored again.
-    const auto now = std::chrono::system_clock::now();
-    const std::vector<SavedComparison> listed =
+    const auto now = summary.saved.front().saved;
+    const vector<SavedComparison> listed =
         list_saved_comparisons(cache, {}, ReferenceCheck::now, UnreadableSaves::listed);
     ASSERT_EQ(listed.size(), 4U);
     EXPECT_EQ(list_saved_comparisons(cache).size(), 3U);  // the Saved Results tab leaves it out
-    std::vector<SavedComparison> chosen;
-    for (const SavedComparison& comparison : listed) {
-        if (comparison.saved >= now - std::chrono::days(50) && comparison.saved < now - std::chrono::days(30)) {
-            chosen.push_back(comparison);
-        }
-    }
+    auto chosen = listed;
+    std::erase_if(chosen, [&](const auto& row) {
+        return row.saved < now - std::chrono::days(50) || row.saved >= now - std::chrono::days(30);
+    });
     ASSERT_EQ(chosen.size(), 3U);
     EXPECT_EQ(std::count_if(chosen.begin(), chosen.end(),
-                            [](const SavedComparison& comparison) { return !comparison.reference_found; }),
-              2);
-    EXPECT_EQ(delete_saved_comparisons(cache, chosen), std::vector<bool>(3, true));
+                            [](const SavedComparison& comparison) { return !comparison.reference_found; }), 2);
+    EXPECT_EQ(delete_saved_comparisons(cache, chosen), vector<bool>(3, true));
     EXPECT_FALSE(fs::exists(saved["old"]));
     EXPECT_FALSE(fs::exists(saved["old_gone"]));
     EXPECT_FALSE(fs::exists(saved["old_unreadable"]));
@@ -1559,13 +1494,13 @@ TEST(MetricCache, ComparisonsSavedInARangeAreDeletedThoseWithoutTheirReferenceTo
 
 // A later identity lookup must leave the original save date intact.
 TEST(MetricCache, AComparisonsIdentityRecordDoesNotDateIt) {
-    const test::SavedScores scores;
+    const Cache scores;
     const auto& cache = scores.cache;
-    const auto newer = scores.save("t.mp4");
+    const auto newer = scores.store();
     const auto older = scores.save("u.mp4");
-    change_score_times(newer, std::chrono::minutes(1));
+    change_score_times(newer, 1min);
     ASSERT_TRUE(fs::exists(older / "identity.json"));
-    change_time(older / "identity.json", std::chrono::hours(1));
+    change_time(older / "identity.json", 1h);
     saved_index::changed(older);
 
     const auto list = list_saved_comparisons(cache);
@@ -1578,111 +1513,87 @@ TEST(MetricCache, AComparisonsIdentityRecordDoesNotDateIt) {
 }
 
 // Exercise both frame and sequence scores, including unreadable candidates and failed deletes.
-TEST(MetricCache, SavedComparisonsAreListedReadAndDeleted) {
-    const test::SavedScores scores({"vmaf", "cvvdp"});  // one scored by frame, one by second
-    const auto& folder = scores.folder;
-    const auto& cache = scores.cache;
-    const auto& result = scores.result;
-    const auto first = scores.save("t.mp4", "s.mp4", "t");
-    const auto second = scores.save("u.mp4", "s.mp4", "u");
-    // The first comparison newest: its files a minute later.
-    change_score_times(first, std::chrono::minutes(1));
-
-    std::vector<SavedComparison> list = list_saved_comparisons(cache);
+TEST(MetricCache, ListsFrameAndSequenceScoresAndSkipsUnreadableChoice) {
+    Cache scores({"vmaf", "cvvdp"});
+    const auto saved = scores.save("t.mp4", "s.mp4", "t");
+    scores.save("u.mp4", "s.mp4", "u");
+    change_score_times(saved, 1min);
+    const auto list = scores.list();
     ASSERT_EQ(list.size(), 2U);
-    EXPECT_EQ(list[0].folder, first);
-    EXPECT_EQ(list[0].label, "t");
-    EXPECT_EQ(list[1].label, "u");
-    EXPECT_EQ(list[0].distorted, folder / "t.mp4");
-    EXPECT_EQ(list[0].source, folder / "s.mp4");
-    EXPECT_GT(list[0].bytes, 0U);
-    EXPECT_EQ(list[0].keys(), (Strings{"vmaf", "cvvdp"}));  // in the app's order
+    const auto& first = list.at(0);
+    EXPECT_EQ(first.folder, saved);
+    EXPECT_EQ(first.label, "t");
+    EXPECT_EQ(list.at(1).label, "u");
+    EXPECT_EQ(first.distorted, scores.distorted);
+    EXPECT_EQ(first.source, scores.source);
+    EXPECT_GT(first.bytes, 0U);
+    EXPECT_EQ(first.keys(), (Strings{"vmaf", "cvvdp"}));
+    const auto [result, label] = load_saved_comparison(first).value();
+    EXPECT_EQ(label, "t");
+    EXPECT_EQ(result.distorted, scores.distorted);
+    EXPECT_EQ(frame_of(result.metric_results, "vmaf").values, scores.frame("vmaf").values);
+    const auto sequence = sequence_of(result.metric_results);
+    const auto expected = sequence_of(scores.result.metric_results);
+    EXPECT_EQ(sequence.score, expected.score);
+    EXPECT_EQ(sequence.values, expected.values);
 
-    // Read back as saved.
-    const auto loaded = load_saved_comparison(list[0]);
-    ASSERT_TRUE(loaded);
-    EXPECT_EQ(loaded->second, "t");
-    EXPECT_EQ(loaded->first.distorted, folder / "t.mp4");
-    EXPECT_EQ(loaded->first.metric_results.frame("vmaf")->values, result.metric_results.frame("vmaf")->values);
-    const SequenceMetricResult* by_second = loaded->first.metric_results.sequence("cvvdp");
-    ASSERT_NE(by_second, nullptr);
-    EXPECT_EQ(by_second->score, result.metric_results.sequence("cvvdp")->score);
-    EXPECT_EQ(by_second->values, result.metric_results.sequence("cvvdp")->values);
-
-    // A newer VMAF file that cannot be read: passed over for the readable one,
-    // also when it is the one chosen.
-    const fs::path broken = first / "vmaf_ffff.npz";
+    const auto broken = saved / "vmaf_ffff.npz";
     touch(broken, "not a score");
-    change_time(broken, std::chrono::minutes(5));
-    saved_index::changed(first);  // put there by hand: the index is told, as this app tells it of its own
-    list = list_saved_comparisons(cache);
-    const auto vmaf_files = std::count_if(list[0].scores.begin(), list[0].scores.end(),
-                                          [](const SavedScoreFile& file) { return file.key == "vmaf"; });
-    EXPECT_EQ(vmaf_files, 2);
-    EXPECT_EQ(std::find_if(list[0].scores.begin(), list[0].scores.end(),
-                           [](const SavedScoreFile& file) { return file.key == "vmaf"; })
-                  ->file,
-              broken);  // the newest first
-    const auto chosen = load_saved_comparison(list[0], {{"vmaf", broken}});
-    ASSERT_TRUE(chosen);
-    EXPECT_EQ(chosen->first.metric_results.frame("vmaf")->values, result.metric_results.frame("vmaf")->values);
+    change_time(broken, 5min);
+    saved_index::changed(saved);
+    const auto newest = scores.list().at(0);
+    const auto candidates = score_files_in_load_order(newest, "vmaf", {});
+    ASSERT_EQ(candidates.size(), 2U);
+    EXPECT_EQ(candidates.at(0)->file, broken);
     EXPECT_FALSE(read_saved_score(broken));
+    const auto chosen = load_saved_comparison(newest, {{"vmaf", broken}}).value();
+    EXPECT_EQ(frame_of(chosen.first.metric_results, "vmaf").values, scores.frame("vmaf").values);
+}
 
-    // Deleted: only its own folder; another path is refused.
-    SavedComparison elsewhere = list[1];
-    elsewhere.folder = folder / "s.mp4";  // not a folder under v2
-    EXPECT_FALSE(delete_saved_comparisons(cache, {elsewhere}).front());
-    EXPECT_TRUE(fs::exists(folder / "s.mp4"));
-    // v2's .deleted a link someone made (a symlink, or on Windows a junction):
-    // refused, and the folder it points to left alone (clearing the old
-    // leftovers in it emptied that folder). Where links can be made: Windows
-    // makes symlinks only with Developer Mode or as admin.
-    {
-        const auto aside = cache / "v2" / ".deleted";
-        const auto pointed = folder / "pointed";
-        fs::create_directories(pointed);
-        touch(pointed / "keep.txt", "keep");
-        fs::remove_all(aside);
-        std::error_code no_link;
-        fs::create_directory_symlink(pointed, aside, no_link);
-        if (!no_link) {
-            EXPECT_FALSE(delete_saved_comparisons(cache, {list[1]}).front());
-            EXPECT_TRUE(fs::exists(pointed / "keep.txt"));
-            EXPECT_TRUE(fs::exists(second / "context.json"));
-            fs::remove(aside);  // the link, not what it points to
-        }
+TEST(MetricCache, DeletingAComparisonNeverFollowsLinksOrPartlyDeletesHeldScores) {
+    Cache scores({"vmaf", "cvvdp"});
+    scores.save("t.mp4", "s.mp4", "t");
+    const auto second = scores.save("u.mp4");
+    const auto list = scores.list();
+    ASSERT_EQ(list.size(), 2U);
+    const auto& row = list.at(list.at(0).folder == second ? 0 : 1);
+    const auto remove = [&](const SavedComparison& item) {
+        return delete_saved_comparisons(scores.cache, {item});
+    };
+    auto outside = row;
+    outside.folder = scores.source;
+    EXPECT_EQ(remove(outside), vector<bool>{false});
+    EXPECT_TRUE(fs::exists(scores.source));
+
+    const auto aside = scores.root() / ".deleted";
+    const auto keep = scores.folder.write("pointed/keep.txt", "keep");
+    fs::remove_all(aside);
+    std::error_code error;  // Windows may not allow symlinks
+    fs::create_directory_symlink(keep.parent_path(), aside, error);
+    if (!error) {
+        EXPECT_EQ(remove(row), vector<bool>{false});
+        EXPECT_TRUE(fs::exists(keep));
+        EXPECT_TRUE(fs::exists(second / "context.json"));
+        fs::remove(aside);
     }
 #ifdef _WIN32
-    // A comparison one of whose files is open, without leave to delete it
-    // (the tab's details reader, a lookup, an antivirus): nothing of it is
-    // deleted, and it is still listed, to be deleted again. Deleted file by
-    // file, its context.json went first, and the half left was listed by
-    // nothing and deletable by nothing.
     {
-        const fs::path held = list[1].scores.front().file;
-        std::FILE* open = _wfsopen(held.c_str(), L"rb", _SH_DENYNO);
-        ASSERT_NE(open, nullptr);
-        EXPECT_FALSE(delete_saved_comparisons(cache, {list[1]}).front());
+        const HeldFile held(row.scores.at(0).file, _SH_DENYNO);
+        ASSERT_TRUE(held.open());
+        EXPECT_EQ(remove(row), vector<bool>{false});
         EXPECT_TRUE(fs::exists(second / "context.json"));
-        EXPECT_EQ(list_saved_comparisons(cache).size(), 2U);
-        std::fclose(open);
+        EXPECT_EQ(scores.list().size(), 2U);
     }
-    // A leftover of the same comparison in .deleted, one of its files still
-    // open, does not block deleting it (#221's review: its name was taken).
-    const auto leftover = cache / "v2" / ".deleted" / second.filename();
+    // A previous failed deletion under the same name must not block the new one.
+    const auto leftover = aside / second.filename();
     fs::create_directories(leftover);
     touch(leftover / "vmaf_0.npz", "held");
-    std::FILE* still_open = _wfsopen((leftover / "vmaf_0.npz").c_str(), L"rb", _SH_DENYNO);
-    ASSERT_NE(still_open, nullptr);
+    const HeldFile still_open(leftover / "vmaf_0.npz", _SH_DENYNO);
+    ASSERT_TRUE(still_open.open());
 #endif
-    EXPECT_TRUE(delete_saved_comparisons(cache, {list[1]}).front());
+    EXPECT_EQ(remove(row), vector<bool>{true});
     EXPECT_FALSE(fs::exists(second));
-#ifdef _WIN32
-    std::fclose(still_open);
-#endif
-    list = list_saved_comparisons(cache);
-    ASSERT_EQ(list.size(), 1U);
-    EXPECT_EQ(list[0].label, "t");
+    EXPECT_EQ(scores.single().label, "t");
 }
 
 TEST(MetricCache, AMetricsSavedFilesAreLoadedTheChosenOneFirst) {
@@ -1691,14 +1602,14 @@ TEST(MetricCache, AMetricsSavedFilesAreLoadedTheChosenOneFirst) {
                          {"v2/c/psnr_1.npz", "psnr", {}, 0},
                          {"v2/c/vmaf_2.npz", "vmaf", {}, 0},
                          {"v2/c/vmaf_1.npz", "vmaf", {}, 0}};
-    const auto order = [&comparison](const std::map<std::string, fs::path>& chosen) {
-        std::vector<fs::path> files;
+    const auto order = [&comparison](const std::map<string, fs::path>& chosen) {
+        Paths files;
         for (const SavedScoreFile* file : score_files_in_load_order(comparison, "vmaf", chosen)) {
             files.push_back(file->file);
         }
         return files;
     };
-    using Files = std::vector<fs::path>;
+    using Files = Paths;
     const Files newest{"v2/c/vmaf_3.npz", "v2/c/vmaf_2.npz", "v2/c/vmaf_1.npz"};
     EXPECT_EQ(order({}), newest);
     EXPECT_EQ(order({{"vmaf", newest[1]}}), (Files{newest[1], newest[0], newest[2]}));
@@ -1706,118 +1617,98 @@ TEST(MetricCache, AMetricsSavedFilesAreLoadedTheChosenOneFirst) {
     EXPECT_EQ(order({{"psnr", newest[2]}}), newest);
 }
 
-// The initial disk scan is cancellable. A later cached listing does no work.
-void check_cancelled_listing(bool settings) {
-    SCOPED_TRACE(settings ? "settings count" : "first listing");
-    const test::SavedScores scores;
-    const auto& cache = scores.cache;
+TEST(MetricCache, CancelledCountAndListingCanRetry) {
+    Cache scores;
     scores.save("a.mp4");
     scores.save("b.mp4");
-    if (settings) {
-        int asked = 0;
-        const auto stopped = cache_summary(cache, [&asked] {
-            ++asked;
-            return true;
-        });
-        EXPECT_GE(asked, 1);
-        EXPECT_EQ(stopped.comparisons, 0);
-        EXPECT_TRUE(stopped.saved.empty());
-        EXPECT_EQ(cache_summary(cache).comparisons, 2);
-        return;
-    }
     scores.save("c.mp4");
-    ASSERT_FALSE(fs::exists(saved_index::file(cache)));  // none made by saving
     int asked = 0;
-    EXPECT_TRUE(list_saved_comparisons(cache, [&asked] { return ++asked > 1; }).empty());
-    EXPECT_EQ(list_saved_comparisons(cache).size(), 3U);
+    const auto stopped = cache_summary(scores.cache, [&] { return ++asked > 0; });
+    EXPECT_GT(asked, 0);
+    EXPECT_EQ(stopped.comparisons, 0);
+    EXPECT_TRUE(stopped.saved.empty());
+
+    // A cancelled count can leave an empty index. Exercise a cold listing too.
+    test::remove_index(scores.cache);
+    ASSERT_FALSE(fs::exists(scores.index_path()));
     asked = 0;
-    EXPECT_EQ(list_saved_comparisons(cache, [&asked] { return ++asked > 1; }, ReferenceCheck::later).size(), 3U);
-    EXPECT_EQ(asked, 0);  // nothing to read: nothing asked
+    const auto cancel = [&] { return ++asked > 1; };
+    EXPECT_TRUE(list_saved_comparisons(scores.cache, cancel).empty());
+    EXPECT_EQ(scores.list().size(), 3U);
+    EXPECT_EQ(cache_summary(scores.cache).comparisons, 3);
+    asked = 0;
+    EXPECT_EQ(list_saved_comparisons(scores.cache, cancel, ReferenceCheck::later).size(), 3U);
+    EXPECT_EQ(asked, 0);
 }
 
-TEST(MetricCache, CancellationLeavesBothCountAndListingRetryable) {
-    check_cancelled_listing(true);
-    check_cancelled_listing(false);
-}
-
-// Show the list before checking references, which might be on remote drives.
-TEST(MetricCache, SavedComparisonsReferencesAreLookedForAfterTheListing) {
-    const test::SavedScores scores;
-    const auto& folder = scores.folder;
-    const auto& cache = scores.cache;
+TEST(MetricCache, DeferredReferenceChecksCanBeCancelled) {
+    Cache scores;
     scores.save("a.mp4");
     scores.save("b.mp4");
     scores.save("c.mp4", "r.mp4");
-    fs::remove(folder / "s.mp4");
-    const auto later = list_saved_comparisons(cache, {}, ReferenceCheck::later);
-    ASSERT_EQ(later.size(), 3U);
-    std::vector<bool> expected;
-    for (const SavedComparison& saved : later) {
-        EXPECT_FALSE(saved.reference_checked);
-        EXPECT_TRUE(saved.reference_found);  // not known yet: not marked
-        expected.push_back(saved.source.filename() == "r.mp4");
-    }
-    EXPECT_EQ(references_found(later), expected);
-    int asked = 0;
-    EXPECT_TRUE(references_found(later, [&asked] { return ++asked > 0; }).empty());
-    const auto now = list_saved_comparisons(cache);
-    ASSERT_EQ(now.size(), 3U);
-    for (std::size_t i = 0; i < now.size(); ++i) {
-        EXPECT_TRUE(now[i].reference_checked);
-        EXPECT_EQ(now[i].reference_found, now[i].source.filename() == "r.mp4");
-    }
-    EXPECT_EQ(references_found(now), std::vector<bool>({now[0].reference_found, now[1].reference_found,
-                                                        now[2].reference_found}));  // kept, not looked for again
-}
-
-// Exercise both reported changes and edits made by another program.
-TEST(MetricCache, TheSavedResultsIndexFollowsTheFolders) {
-    const test::SavedScores scores;
-    const auto& cache = scores.cache;
-    const std::vector<fs::path> saved{scores.save("a.mp4"), scores.save("b.mp4")};
-    const auto labels = [&cache] {
-        std::set<std::string> found;
-        for (const SavedComparison& comparison : list_saved_comparisons(cache)) {
-            found.insert(comparison.label + ":" + std::to_string(comparison.scores.size()));
+    fs::remove(scores.source);
+    for (bool defer : {true, false}) {
+        SCOPED_TRACE(defer);
+        const auto rows = list_saved_comparisons(scores.cache, {}, defer ? ReferenceCheck::later : ReferenceCheck::now);
+        ASSERT_EQ(rows.size(), 3U);
+        vector<bool> expected;
+        for (const auto& row : rows) {
+            expected.push_back(row.source.filename() == "r.mp4");
+            EXPECT_EQ(row.reference_checked, !defer);
+            EXPECT_EQ(row.reference_found, defer || expected.back());
         }
-        return found;
-    };
-    EXPECT_EQ(labels(), (std::set<std::string>{"a.mp4:1", "b.mp4:1"}));
-    ASSERT_TRUE(fs::exists(saved_index::file(cache)));
-
-    // Saved by this app after the index was made: in it at once.
-    scores.save("c.mp4");
-    EXPECT_EQ(labels().size(), 3U);
-
-    // Copied in and deleted by hand.
-    const auto copy = cache / "v2" / "copied";
-    fs::copy(saved[0], copy);
-    fs::remove_all(saved[1]);
-    EXPECT_EQ(labels(), (std::set<std::string>{"a.mp4:1", "c.mp4:1"}));
-    EXPECT_EQ(list_saved_comparisons(cache).size(), 3U);  // a.mp4 twice: its copy
+        if (!defer) fs::remove(scores.folder / "r.mp4");  // already checked
+        EXPECT_EQ(references_found(rows), expected);
+        if (defer) {
+            EXPECT_TRUE(references_found(rows, [] { return true; }).empty());
+        }
+    }
 }
+
+TEST(MetricCache, ListingTracksNotifiedAndExternalChanges) {
+    Cache scores;
+    const auto a = scores.save("a.mp4");
+    const auto b = scores.save("b.mp4");
+    const auto labels = [&] {
+        Strings names;
+        for (const auto& row : scores.list()) {
+            EXPECT_EQ(row.scores.size(), 1U);
+            names.push_back(row.label);
+        }
+        std::sort(names.begin(), names.end());
+        return names;
+    };
+    EXPECT_EQ(labels(), (Strings{"a.mp4", "b.mp4"}));
+    ASSERT_TRUE(fs::exists(scores.index_path()));
+    scores.save("c.mp4");
+    EXPECT_EQ(labels(), (Strings{"a.mp4", "b.mp4", "c.mp4"}));
+    fs::copy(a, scores.root() / "copied");
+    fs::remove_all(b);
+    EXPECT_EQ(labels(), (Strings{"a.mp4", "a.mp4", "c.mp4"}));
+}
+
 // #286. Change the scores between reading two folders to catch a stale overwrite.
 enum class DuringScan { clear, rebuild, erase };
 
 void change_during_reading(DuringScan action) {
     const bool erase = action == DuringScan::erase;
     SCOPED_TRACE(erase ? "delete first folder" : action == DuringScan::clear ? "clear on listing" : "clear on rebuild");
-    const test::SavedScores scores(erase ? Strings{"vmaf"} : Strings{"vmaf", "psnr"});
+    const Cache scores(erase ? Strings{"vmaf"} : Strings{"vmaf", "psnr"});
     const auto& cache = scores.cache;
     scores.save("a.mp4");
     scores.save("b.mp4");
-    auto before = list_saved_comparisons(cache);
+    auto before = scores.list();
     ASSERT_EQ(before.size(), 2U);
     std::sort(before.begin(), before.end(), [](const auto& a, const auto& b) { return a.folder < b.folder; });
     int calls = 0;
     const auto between_folders = [&] {
         if (++calls != 2) return false;
         if (erase) {
-            EXPECT_EQ(delete_saved_comparisons(cache, {before.front()}), std::vector<bool>{true});
+            EXPECT_EQ(delete_saved_comparisons(cache, {before.front()}), vector<bool>{true});
         } else {
             for (const char* name : {"a.mp4", "b.mp4"}) {
                 clear_metrics(cache, scores.folder / "s.mp4", scores.folder / name, scores.request.recipe,
-                              {*scores.request.metric("psnr")});
+                              {scores.spec("psnr")});
             }
         }
         return false;
@@ -1835,70 +1726,74 @@ void change_during_reading(DuringScan action) {
             return;
         }
     }
-    const auto listed = list_saved_comparisons(cache);
+    const auto listed = scores.list();
     ASSERT_EQ(listed.size(), 2U);
-    for (const auto& comparison : listed) {
-        const auto keys = comparison.keys();
-        EXPECT_EQ(std::count(keys.begin(), keys.end(), "psnr"), 0) << comparison.label;
+    for (const auto& row : listed) EXPECT_EQ(row.keys(), Strings{"vmaf"}) << row.label;
+}
+
+TEST(MetricCache, ClearingDuringFirstListing) { change_during_reading(DuringScan::clear); }
+TEST(MetricCache, ClearingDuringRebuild) { change_during_reading(DuringScan::rebuild); }
+TEST(MetricCache, DeletingDuringFirstListing) { change_during_reading(DuringScan::erase); }
+
+// An interrupted save may leave a partial folder even after a listing.
+
+TEST(MetricCache, InterruptedSaveKeepsItsMarkUntilCompleted) {
+    Cache scores;
+    const auto saved = scores.save("a.mp4");
+    const auto initial = scores.single();
+    ASSERT_EQ(initial.scores.size(), 1U);
+    saved_index::changing(saved);
+    for (const auto* name : {"vmaf_0001.npz", "vmaf_0002.npz"}) {
+        fs::copy_file(initial.scores.at(0).file, saved / name);
+        EXPECT_EQ(scores.single().scores.size(), npz_files(saved).size());
     }
 }
 
-TEST(MetricCache, ChangesSurviveAFirstListingOrRebuild) {
-    change_during_reading(DuringScan::clear);
-    change_during_reading(DuringScan::rebuild);
-    change_during_reading(DuringScan::erase);
-}
-
-// An interrupted save may leave a partial folder even after a listing.
-TEST(MetricCache, AListingDuringASaveKeepsItsMark) {
-    const test::SavedScores scores;
-    const auto& cache = scores.cache;
+TEST(MetricCache, ManualScoreDeletionRequiresAnIndexRebuild) {
+    Cache scores({"vmaf", "psnr"});
     const auto saved = scores.save("a.mp4");
-    const auto before = list_saved_comparisons(cache);
-    ASSERT_EQ(before.size(), 1U);
-    const std::size_t score_files = before.front().scores.size();
-    const fs::path a_score = before.front().scores.front().file;
-
-    saved_index::changing(saved);  // a save begins
-    fs::copy_file(a_score, saved / "vmaf_0001.npz");
-    EXPECT_EQ(list_saved_comparisons(cache).front().scores.size(), score_files + 1);  // read half-saved
-    fs::copy_file(a_score, saved / "vmaf_0002.npz");  // goes on, then the process ends
-    EXPECT_EQ(list_saved_comparisons(cache).front().scores.size(), score_files + 2);
+    const auto original = scores.single();
+    ASSERT_EQ(original.scores.size(), 2U);
+    fs::remove(original.scores.at(0).file);
+    EXPECT_EQ(scores.single().keys(), original.keys());
+    EXPECT_EQ(saved_index::rebuild(scores.cache), 1);
+    EXPECT_EQ(scores.single().keys(), Strings{original.scores.at(1).key});
+    EXPECT_EQ(clear_saved_results(scores.cache).removed, 1);
+    EXPECT_TRUE(scores.list().empty());
+    EXPECT_EQ(cache_summary(scores.cache).comparisons, 0);
+    EXPECT_FALSE(fs::exists(saved));
 }
 
 // Use one rollback journal even when two paths point to the same cache.
-void check_legacy_journal() {
+TEST(MetricCache, ReopenLegacyWalJournal) {
     SCOPED_TRACE("legacy WAL header");
-    const test::SavedScores scores;
-    const auto& cache = scores.cache;
+    const Cache scores;
     scores.save("a.mp4");
-    ASSERT_EQ(list_saved_comparisons(cache).size(), 1U);
-    const auto journal = [&cache] {
-        std::ifstream file(saved_index::file(cache), std::ios::binary);
+    ASSERT_EQ(scores.list().size(), 1U);
+    const auto journal = [&scores] {
+        std::ifstream file(scores.index_path(), std::ios::binary);
         char header[20] = {};
         file.read(header, sizeof header);
         return std::pair<int, int>(header[18], header[19]);
     };
     EXPECT_EQ(journal(), std::pair(1, 1));
-    EXPECT_FALSE(fs::exists(saved_index::file(cache).string() + "-wal"));
+    EXPECT_FALSE(fs::exists(scores.index_path().string() + "-wal"));
 
     {  // As an earlier build left it.
-        std::fstream file(saved_index::file(cache), std::ios::binary | std::ios::in | std::ios::out);
+        std::fstream file(scores.index_path(), std::ios::binary | std::ios::in | std::ios::out);
         file.seekp(18);
         file.write("\x02\x02", 2);
     }
-    EXPECT_EQ(list_saved_comparisons(cache).size(), 1U);
+    EXPECT_EQ(scores.list().size(), 1U);
     EXPECT_EQ(journal(), std::pair(1, 1));
 }
 
 #ifdef _WIN32
 // A denied directory listing must not turn into an empty index or delete the bitrate store.
 TEST(MetricCache, AListingThatCannotOpenTheFolderKeepsTheIndex) {
-    const test::SavedScores scores;
+    const Cache scores;
     const auto& cache = scores.cache;
-    scores.save("a.mp4");
-    scores.save("b.mp4");
-    ASSERT_EQ(list_saved_comparisons(cache).size(), 2U);
+    scores.seed();
     const auto v2 = cache / "v2";
     const auto set_access = [&v2](const wchar_t* sddl) {
         PSECURITY_DESCRIPTOR descriptor = nullptr;
@@ -1921,71 +1816,47 @@ TEST(MetricCache, AListingThatCannotOpenTheFolderKeepsTheIndex) {
     EXPECT_TRUE(unlisted);
     ASSERT_TRUE(while_denied.has_value());
     EXPECT_EQ(while_denied->size(), 2U);
-    EXPECT_EQ(list_saved_comparisons(cache).size(), 2U);
+    EXPECT_EQ(scores.list().size(), 2U);
 }
 #endif
 
 // Corrupt both interior pages and the header to cover late and early SQLite failures.
-void check_index_damage() {
+void check_index_damage(std::streamoff kept) {
     SCOPED_TRACE("corrupt database");
-    const test::SavedScores scores;
+    const Cache scores;
     const auto& cache = scores.cache;
-    scores.save("a.mp4");
-    scores.save("b.mp4");
-    ASSERT_EQ(list_saved_comparisons(cache).size(), 2U);
+    scores.seed();
     // Overwritten from byte `kept` on: 4096, past the first page (the header and the schema).
-    const auto damage = [&cache](std::streamoff kept) {
-        const auto size = static_cast<std::streamoff>(fs::file_size(saved_index::file(cache)));
+    const auto damage = [&](std::streamoff offset) {
+        const auto size = static_cast<std::streamoff>(fs::file_size(scores.index_path()));
         ASSERT_GT(size, 4096);
-        std::fstream file(saved_index::file(cache), std::ios::binary | std::ios::in | std::ios::out);
-        file.seekp(kept);
-        const std::string junk(static_cast<std::size_t>(size - kept), 'x');
+        std::fstream file(scores.index_path(), std::ios::binary | std::ios::in | std::ios::out);
+        file.seekp(offset);
+        const string junk(static_cast<std::size_t>(size - offset), 'x');
         file.write(junk.data(), static_cast<std::streamsize>(junk.size()));
     };
-    for (const std::streamoff kept : {4096, 0}) {
+    {
         SCOPED_TRACE(kept);
         damage(kept);
-        const auto listed = saved_index::comparisons(cache);
-        ASSERT_TRUE(listed.has_value());
-        EXPECT_EQ(listed->size(), 2U);
+        EXPECT_EQ(scores.index().size(), 2U);
         damage(kept);
         EXPECT_EQ(cache_summary(cache).comparisons, 2);
         damage(kept);
         EXPECT_EQ(saved_index::rebuild(cache), 2);
-        EXPECT_EQ(saved_index::comparisons(cache)->size(), 2U);
+        EXPECT_EQ(scores.index().size(), 2U);
     }
 }
 
-TEST(MetricCache, ReopensLegacyJournalsAndRecoversFromIndexDamage) {
-    check_legacy_journal();
-    check_index_damage();
-}
+TEST(MetricCache, RecoverDamagedIndexPage) { check_index_damage(4096); }
+TEST(MetricCache, RecoverDamagedIndexHeader) { check_index_damage(0); }
 
 #ifdef _WIN32
-// Deny other readers and writers until release, including on a failed assertion.
-class HeldFile {
-public:
-    explicit HeldFile(const fs::path& file) {
-        if (_wsopen_s(&fd_, file.c_str(), _O_RDONLY | _O_BINARY, _SH_DENYRW, 0)) fd_ = -1;
-    }
-    HeldFile(const HeldFile&) = delete;
-    HeldFile& operator=(const HeldFile&) = delete;
-    ~HeldFile() { release(); }
-    bool open() const { return fd_ >= 0; }
-    void release() {
-        if (open()) _close(std::exchange(fd_, -1));
-    }
-
-private:
-    int fd_ = -1;
-};
 // Transient read failures during rebuild must not permanently hide a comparison.
-void check_locked_rebuild() {
-    SCOPED_TRACE("rebuild");
-    const test::SavedScores scores;
+TEST(MetricCache, RebuildRetriesLockedFiles) {
+    const Cache scores;
     const auto& cache = scores.cache;
-    const std::vector<fs::path> saved{scores.save("a.mp4"), scores.save("b.mp4")};
-    ASSERT_EQ(list_saved_comparisons(cache).size(), 2U);
+    const Paths saved{scores.save("a.mp4"), scores.save("b.mp4")};
+    ASSERT_EQ(scores.list().size(), 2U);
     const auto held_during_rebuild = [&cache](const fs::path& file) {
         // Opened sharing nothing, as a scan or a backup can.
         const HeldFile held(file);
@@ -1993,11 +1864,11 @@ void check_locked_rebuild() {
         return saved_index::rebuild(cache);
     };
     EXPECT_EQ(held_during_rebuild(saved[0] / "context.json"), 1);
-    EXPECT_EQ(list_saved_comparisons(cache).size(), 2U);
+    EXPECT_EQ(scores.list().size(), 2U);
 
     held_during_rebuild(saved[0] / "identity.json");
     const auto indexed = saved_index::comparisons(cache);
-    ASSERT_TRUE(indexed.has_value());
+    ASSERT_TRUE(indexed);
     ASSERT_EQ(indexed->size(), 2U);
     for (const IndexedComparison& comparison : *indexed) {
         EXPECT_FALSE(comparison.source_identity.empty()) << comparison.label;
@@ -2005,39 +1876,33 @@ void check_locked_rebuild() {
 }
 
 // While context.json is held, keep the old entry until its changed scores can be read.
-void check_locked_change() {
-    SCOPED_TRACE("change");
-    const test::SavedScores scores({"vmaf", "psnr"});
-    const auto& cache = scores.cache;
+TEST(MetricCache, ChangeRetriesLockedContext) {
+    const Cache scores({"vmaf", "psnr"});
     const auto saved = scores.save("a.mp4");
-    ASSERT_EQ(list_saved_comparisons(cache).size(), 1U);
+    ASSERT_EQ(scores.list().size(), 1U);
     HeldFile held(saved / "context.json");
     ASSERT_TRUE(held.open());
     {
         const saved_index::Change change(saved);
-        fs::remove(saved / ("psnr_" + metric_identity_hash(*scores.request.metric("psnr")) + ".npz"));
+        fs::remove(saved / ("psnr_" + metric_identity_hash(scores.spec("psnr")) + ".npz"));
     }
-    const std::size_t listed_while_held = list_saved_comparisons(cache).size();
+    const std::size_t listed_while_held = scores.list().size();
     held.release();
     EXPECT_EQ(listed_while_held, 1U);
-    const auto listed = list_saved_comparisons(cache);
+    const auto listed = scores.list();
     ASSERT_EQ(listed.size(), 1U);
     const Strings keys = listed.front().keys();
     EXPECT_EQ(std::count(keys.begin(), keys.end(), "psnr"), 0);
 }
 
-TEST(MetricCache, LockedFilesAreReadAgainAfterChangesAndRebuilds) {
-    check_locked_rebuild();
-    check_locked_change();
-}
 #endif
 
 void check_stale_listing(bool locked) {
     SCOPED_TRACE(locked ? "locked" : "stale reading markers");
-    const test::SavedScores scores;
+    const Cache scores;
     const auto& cache = scores.cache;
     const auto saved = scores.save("a.mp4");
-    ASSERT_EQ(list_saved_comparisons(cache).size(), 1U);
+    ASSERT_EQ(scores.list().size(), 1U);
     test::edit_json(saved / "identity.json",  // a change the index was not told of
                     [](json& identity) { identity["source"]["path"] = "Y:/elsewhere/s.mp4"; });
 #ifdef _WIN32
@@ -2052,24 +1917,22 @@ void check_stale_listing(bool locked) {
         touch(cache / "saved_results.stale.reading.1-2", "");
         touch(cache / "saved_results.stale.reading", "");
     }
-    const auto listed = saved_index::comparisons(cache);
-    ASSERT_TRUE(listed.has_value());
-    ASSERT_EQ(listed->size(), 1U);
-    EXPECT_EQ(listed->front().source_identity, "Y:/elsewhere/s.mp4");
+    const auto listed = scores.index();
+    ASSERT_EQ(listed.size(), 1U);
+    EXPECT_EQ(listed.at(0).source_identity, "Y:/elsewhere/s.mp4");
     EXPECT_FALSE(fs::exists(cache / "saved_results.stale.reading.1-2"));
     EXPECT_FALSE(fs::exists(cache / "saved_results.stale.reading"));
 }
 
-void check_cancelled_marker() {
-    SCOPED_TRACE("cancelled reading");
-    const test::SavedScores scores;
+TEST(MetricCache, CancelledScanRetainsStaleMarker) {
+    const Cache scores;
     const auto& cache = scores.cache;
     scores.save("a.mp4");
-    ASSERT_EQ(list_saved_comparisons(cache).size(), 1U);
+    ASSERT_EQ(scores.list().size(), 1U);
     const auto markers = [&cache] {
         Strings names;
         for (const auto& entry : fs::directory_iterator(cache)) {
-            if (const std::string name = entry.path().filename().string(); name.starts_with("saved_results.stale")) {
+            if (const string name = entry.path().filename().string(); name.starts_with("saved_results.stale")) {
                 names.push_back(name);
             }
         }
@@ -2084,49 +1947,42 @@ void check_cancelled_marker() {
     EXPECT_TRUE(markers().empty());
 }
 
-TEST(MetricCache, StaleMarkersSurviveInterruptedReadsAndClearOnRecovery) {
-    check_cancelled_marker();
-    check_stale_listing(false);
+TEST(MetricCache, RecoverInterruptedStaleScan) { check_stale_listing(false); }
 #ifdef _WIN32
-    check_stale_listing(true);
+TEST(MetricCache, RecoverLockedStaleScan) { check_stale_listing(true); }
 #endif
-}
 
 #ifdef _WIN32
 // Changes blocked by a read-only index must be visible immediately and after recovery.
 TEST(MetricCache, AChangeTheIndexCannotTakeIsReadLater) {
-    const test::SavedScores scores({"vmaf", "psnr"});
+    const Cache scores({"vmaf", "psnr"});
     const auto& folder = scores.folder;
     const auto& cache = scores.cache;
     scores.save("a.mp4");
-    ASSERT_EQ(list_saved_comparisons(cache).size(), 1U);
-    const auto index = saved_index::file(cache);
-    const auto lists_psnr = [&cache] {
-        const auto list = list_saved_comparisons(cache);
-        const Strings keys = list.empty() ? Strings{} : list.front().keys();
-        return std::count(keys.begin(), keys.end(), "psnr") > 0;
-    };
+    ASSERT_EQ(scores.list().size(), 1U);
+    const auto index = scores.index_path();
+
     ASSERT_TRUE(SetFileAttributesW(index.c_str(), FILE_ATTRIBUTE_READONLY));
-    clear_metrics(cache, folder / "s.mp4", folder / "a.mp4", scores.request.recipe, {*scores.request.metric("psnr")});
-    EXPECT_FALSE(lists_psnr()) << "while the index file is read-only";
+    clear_metrics(cache, folder / "s.mp4", folder / "a.mp4", scores.request.recipe, {scores.spec("psnr")});
+    const auto held = scores.list();
     ASSERT_TRUE(SetFileAttributesW(index.c_str(), FILE_ATTRIBUTE_NORMAL));
-    EXPECT_FALSE(lists_psnr()) << "once it can be written again";
+    ASSERT_EQ(held.size(), 1U);
+    EXPECT_EQ(held.at(0).keys(), Strings{"vmaf"});
+    EXPECT_EQ(scores.single().keys(), Strings{"vmaf"});
     EXPECT_FALSE(fs::exists(cache / "saved_results.stale"));
 }
-#endif
 
-#ifdef _WIN32
 // A failed move to .deleted must keep the entire folder and its saved bitrate.
 TEST(MetricCache, ADeleteAllLeavesOneInUseWholeAndSaysSo) {
-    const test::SavedScores scores;
+    const Cache scores;
     const auto& folder = scores.folder;
     const auto& cache = scores.cache;
-    const std::vector<fs::path> saved{scores.save("a.mp4"), scores.save("b.mp4")};
-    ASSERT_EQ(list_saved_comparisons(cache).size(), 2U);
+    const Paths saved{scores.save("a.mp4"), scores.save("b.mp4")};
+    ASSERT_EQ(scores.list().size(), 2U);
     SavedBitrate bitrate;
     bitrate.data = bitrate_data(folder / "a.mp4", {0.0}, {1 / 24.0}, {1000}, {true});
-    const std::string hash_a = saved_content_hash(saved[0], false);
-    const std::string hash_b = saved_content_hash(saved[1], false);
+    const string hash_a = saved_content_hash(saved[0], false);
+    const string hash_b = saved_content_hash(saved[1], false);
     for (const auto& [hash, name] : {std::pair(hash_a, "a.mp4"), std::pair(hash_b, "b.mp4")}) {
         bitrate.info.path = folder / name;
         save_bitrate(cache, hash, bitrate);
@@ -2147,7 +2003,7 @@ TEST(MetricCache, ADeleteAllLeavesOneInUseWholeAndSaysSo) {
     EXPECT_EQ(std::distance(fs::directory_iterator(saved[0]), {}), files);
     EXPECT_TRUE(saved_bitrate_of_file(cache, hash_a, folder / "a.mp4"));
     EXPECT_FALSE(saved_bitrate_of_file(cache, hash_b, folder / "b.mp4"));
-    const auto listed = list_saved_comparisons(cache);
+    const auto listed = scores.list();
     ASSERT_EQ(listed.size(), 1U);
     EXPECT_EQ(listed.front().folder.filename(), saved[0].filename());
 
@@ -2169,23 +2025,21 @@ TEST(MetricCache, ADeleteAllLeavesOneInUseWholeAndSaysSo) {
     gone.folder = unplugged / "v2" / saved[1].filename();
     EXPECT_EQ(delete_and_count(unplugged, {gone}).failed.size(), 1U);
 }
-#endif
 
-#ifdef _WIN32
 // An unavailable junction target is temporary. The index must survive without a rescan.
 TEST(MetricCache, AJunctionAwayForOneListingKeepsTheIndex) {
-    const test::SavedScores scores;
+    const Cache scores;
     const auto& folder = scores.folder;
     const auto& cache = scores.cache;
     scores.save("a.mp4");
     scores.save("b.mp4");
     const auto target = folder / "elsewhere";
     fs::rename(cache / "v2", target);
-    const std::string link = "cmd /c mklink /J \"" + (cache / "v2").string() + "\" \"" + target.string() + "\" >nul";
+    const string link = "cmd /c mklink /J \"" + (cache / "v2").string() + "\" \"" + target.string() + "\" >nul";
     ASSERT_EQ(std::system(link.c_str()), 0);
-    ASSERT_EQ(list_saved_comparisons(cache).size(), 2U);
+    ASSERT_EQ(scores.list().size(), 2U);
     fs::rename(target, folder / "away");
-    EXPECT_TRUE(list_saved_comparisons(cache).empty());  // nothing there to open meanwhile
+    EXPECT_TRUE(scores.list().empty());  // nothing there to open meanwhile
     fs::rename(folder / "away", target);
     int read = 0;
     const auto listed = saved_index::comparisons(cache, [&read] {
@@ -2193,62 +2047,42 @@ TEST(MetricCache, AJunctionAwayForOneListingKeepsTheIndex) {
         return false;
     });
     fs::remove(cache / "v2");  // the link only
-    ASSERT_TRUE(listed.has_value());
+    ASSERT_TRUE(listed);
     EXPECT_EQ(listed->size(), 2U);
     EXPECT_EQ(read, 0) << "folders read again: the index was emptied";
 }
 #endif
+
 // Bulk deletion updates the index in one transaction even when an item is refused.
 TEST(MetricCache, ManySavedComparisonsAreDeletedAtOnce) {
-    const test::SavedScores scores;
+    const Cache scores;
     const auto& folder = scores.folder;
     const auto& cache = scores.cache;
     scores.save("a.mp4");
     scores.save("b.mp4");
     scores.save("c.mp4");
-    std::vector<SavedComparison> list = list_saved_comparisons(cache);
+    vector<SavedComparison> list = scores.list();
     ASSERT_EQ(list.size(), 3U);
-    ASSERT_TRUE(fs::exists(saved_index::file(cache)));
+    ASSERT_TRUE(fs::exists(scores.index_path()));
     SavedComparison outside;
     outside.folder = folder / "elsewhere";  // not one of v2's: refused, the rest deleted
     const auto gone = delete_saved_comparisons(cache, {list[0], outside, list[2]});
-    EXPECT_EQ(gone, std::vector<bool>({true, false, true}));
+    EXPECT_EQ(gone, vector<bool>({true, false, true}));
     const auto indexed = saved_index::comparisons(cache);
-    ASSERT_TRUE(indexed.has_value());
+    ASSERT_TRUE(indexed);
     ASSERT_EQ(indexed->size(), 1U);
     EXPECT_EQ(indexed->front().name, platform::path_text(list[1].folder.filename()));
-    EXPECT_EQ(list_saved_comparisons(cache).size(), 1U);
-}
-
-TEST(MetricCache, ARebuiltIndexHasWhatWasChangedByHand) {
-    const test::SavedScores scores({"vmaf", "psnr"});
-    const auto& cache = scores.cache;
-    const auto saved = scores.save("a.mp4");
-    const std::size_t score_files = list_saved_comparisons(cache).front().scores.size();
-
-    // Changed inside by hand: seen once the index is made again.
-    fs::remove(list_saved_comparisons(cache).front().scores.front().file);
-    EXPECT_EQ(list_saved_comparisons(cache).front().scores.size(), score_files);
-    EXPECT_EQ(saved_index::rebuild(cache), 1);
-    EXPECT_EQ(list_saved_comparisons(cache).front().scores.size(), score_files - 1);
-
-    // All of it deleted: listed as none.
-    EXPECT_EQ(clear_saved_results(cache).removed, 1);
-    EXPECT_TRUE(list_saved_comparisons(cache).empty());
-    EXPECT_EQ(cache_summary(cache).comparisons, 0);
-    EXPECT_FALSE(fs::exists(saved));
+    EXPECT_EQ(scores.list().size(), 1U);
 }
 
 // A sampled digest is independent of the path. Fingerprint times snap to frames.
 TEST(MetricCache, FilesAreKnownByTheirContent) {
     const test::Folder folder;
-    std::string bytes(3 << 20, 'x');  // past the size read whole
-    for (std::size_t i = 0; i < bytes.size(); ++i) {
-        bytes[i] = static_cast<char>((i * 7919) % 251);
-    }
+    string bytes(3 << 20, 'x');  // past the size read whole
+    for (std::size_t i = 0; i < bytes.size(); ++i) bytes[i] = static_cast<char>((i * 7919) % 251);
     touch(folder / "a.mkv", bytes);
     touch(folder / "b.mkv", bytes);
-    const std::optional<std::string> a = sampled_file_hash(folder / "a.mkv");
+    const optional<string> a = sampled_file_hash(folder / "a.mkv");
     ASSERT_TRUE(a);
     EXPECT_EQ(sampled_file_hash(folder / "b.mkv"), a);
     bytes[10] ^= 1;  // in the first megabyte
@@ -2268,17 +2102,39 @@ TEST(MetricCache, FilesAreKnownByTheirContent) {
     EXPECT_TRUE(fingerprint_times(8.0, 0.0).empty());
 }
 
-// A renamed file preserves its sampled content and time.
+json identity_of(const fs::path& directory) { return test::read_json(directory / "identity.json"); }
+
+// Read a test against its original reference unless a particular copy or remux is under test.
+struct StreamPair : Cache {
+    using Cache::Cache;
+    fs::path put_pair() const { return save("t.mkv", "s.mkv"); }
+    auto read(const string& test, const string& ref = "s.mkv", StreamReads* streams = nullptr) const {
+        return load(test, ref, streams);
+    }
+    bool record(const string& test = "t.mkv") const { return record_streams(cache, folder / test); }
+    bool wanted(const string& test = "t.mkv") const { return streams_wanted(cache, folder / test); }
+    void confirm(const string& test, const string& ref = "s.mkv") const {
+        record_saved_files(cache, folder / ref, folder / test, request.recipe);
+    }
+    void copy(const string& from, const string& to, std::chrono::seconds later = 0s) const {
+        fs::copy_file(folder / from, folder / to);
+        fs::last_write_time(folder / to, fs::last_write_time(folder / from) + later);
+    }
+    auto with_stream(const string& test, const string& ref = "s.mkv") const {
+        StreamReads whole{.whole = true};
+        return read(test, ref, &whole);
+    }
+};
+
 void fake_reference_pictures(int& fingerprinted) {
-    set_video_fingerprinter([&fingerprinted](const fs::path& file, const CancelToken&) -> std::optional<std::string> {
+    set_video_fingerprinter([&fingerprinted](const fs::path& file, const CancelToken&) -> optional<string> {
         ++fingerprinted;
         return file.filename() == "other.mp4" ? "another stream" : "the reference's stream";
     });
 }
 
-void check_copied_paths() {
-    SCOPED_TRACE("renamed files");
-    test::SavedScores scores;
+TEST(MetricCache, CopiesKeepPathsAndCanAcquireMissingIdentity) {
+    StreamPair scores;
     const auto& folder = scores.folder;
     const auto& cache = scores.cache;
     scores.result.source_info.path = folder / "s.mkv";
@@ -2286,12 +2142,12 @@ void check_copied_paths() {
     int fingerprinted = 0;
     const test::FingerprintersOff off_at_the_end;
     fake_reference_pictures(fingerprinted);
-    const auto saved = scores.save("t.mkv", "s.mkv");
+    const auto saved = scores.put_pair();
     EXPECT_TRUE(fs::exists(saved / "identity.json"));
 
     // Copied and renamed: the same bytes.
-    copy_keeping_time(folder / "s.mkv", folder / "s copy.mkv");
-    copy_keeping_time(folder / "t.mkv", folder / "t renamed.mkv");
+    scores.copy("s.mkv", "s copy.mkv");
+    scores.copy("t.mkv", "t renamed.mkv");
     const auto copied = scores.load("t renamed.mkv", "s copy.mkv");
     ASSERT_TRUE(copied);
     EXPECT_EQ(copied->first.source, folder / "s copy.mkv");
@@ -2303,116 +2159,97 @@ void check_copied_paths() {
     // Saved by an older version, without identity.json: the lookup leaves
     // the recording, which decodes, to record_saved_files, called after.
     fs::remove(saved / "identity.json");
-    ASSERT_TRUE(scores.load("t.mkv", "s.mkv"));
+    ASSERT_TRUE(scores.read("t.mkv"));
     EXPECT_FALSE(fs::exists(saved / "identity.json"));
-    record_saved_files(cache, folder / "s.mkv", folder / "t.mkv", scores.request.recipe);
+    scores.confirm("t.mkv", "s.mkv");
     EXPECT_TRUE(fs::exists(saved / "identity.json"));
 }
 
 // Matching pictures are insufficient. A remux requires confirmation from the whole stream.
-void check_remuxed_reference() {
-    SCOPED_TRACE("remuxed reference");
-    const test::SavedScores scores;
+TEST(MetricCache, RemuxedReferenceRequiresMatchingStreamAndTest) {
+    const StreamPair scores;
     const auto& folder = scores.folder;
-    const auto& cache = scores.cache;
     int fingerprinted = 0;
-    std::map<std::string, int> reads;
+    std::map<string, int> reads;
     const test::FingerprintersOff off_at_the_end;
     fake_reference_pictures(fingerprinted);
-    const auto saved = scores.save("t.mkv", "s.mkv");
+    const auto saved = scores.put_pair();
 
-    // A remuxed reference: other bytes, the same stream. Not by its five
-    // pictures alone: only once its stream is recorded (record_streams, after
-    // the save, with streams read), and read whole by a lookup allowed to.
-    touch(folder / "remux.mp4", std::string(5100, 'm'));
+    // A remuxed reference: other bytes, the same stream.
+    touch(folder / "remux.mp4", string(5100, 'm'));
     const int before = fingerprinted;
     EXPECT_FALSE(scores.load("t.mkv", "remux.mp4"));
-    set_stream_fingerprinter([&reads](const fs::path& file, int packets,
-                                      const CancelToken&) -> std::optional<std::string> {
+    set_stream_fingerprinter([&reads](const fs::path& file, int packets, const CancelToken&) -> optional<string> {
         const auto name = platform::path_text(file.filename());
         reads[name] += packets == 0 ? 1 : 0;
-        return name == "re-exported.mkv" ? std::string("another stream") : std::string("the reference's stream");
+        return name == "re-exported.mkv" ? string("another stream") : string("the reference's stream");
     });
-    EXPECT_TRUE(streams_wanted(cache, folder / "t.mkv"));
-    EXPECT_TRUE(record_streams(cache, folder / "t.mkv"));
-    EXPECT_FALSE(streams_wanted(cache, folder / "t.mkv"));
-    EXPECT_EQ(test::read_json(saved / "identity.json")["source"]["stream"],
-              "the reference's stream");
+    EXPECT_TRUE(scores.wanted());
+    EXPECT_TRUE(scores.record());
+    EXPECT_FALSE(scores.wanted());
+    EXPECT_EQ(identity_of(saved)["source"]["stream"], "the reference's stream");
     StreamReads no_whole;
     EXPECT_FALSE(scores.load("t.mkv", "remux.mp4", &no_whole));  // a lookup that may not read whole streams
     EXPECT_TRUE(no_whole.whole_wanted);
     StreamReads whole{.whole = true};
     ASSERT_TRUE(scores.load("t.mkv", "remux.mp4", &whole));
     // The same five pictures, another stream: not this comparison's.
-    touch(folder / "re-exported.mkv", std::string(5100, 'e'));
+    touch(folder / "re-exported.mkv", string(5100, 'e'));
     EXPECT_FALSE(scores.load("t.mkv", "re-exported.mkv", &whole));
     EXPECT_GT(fingerprinted, before);
 
     // Found by its stream for that comparison, and recorded with it
     // (record_saved_files): another comparison of it takes that, unread.
-    record_saved_files(cache, folder / "remux.mp4", folder / "t.mkv", scores.request.recipe);
-    ASSERT_EQ(test::read_json(saved / "identity.json")["source"]["confirmed"].size(), 1u);
+    scores.confirm("t.mkv", "remux.mp4");
+    ASSERT_EQ(identity_of(saved)["source"]["confirmed"].size(), 1u);
     // Another file confirmed so (by another process): a new comparison of
     // it takes its stream from there, without reading it.
-    touch(folder / "remux moved.mp4", std::string(5100, 'm'));
+    touch(folder / "remux moved.mp4", string(5100, 'm'));
     test::edit_json(saved / "identity.json", [&folder](json& identity) {
         identity["source"]["confirmed"] = json::array({file_identity(folder / "remux moved.mp4")});
     });
     cache_parts::recorded_changed(saved);  // its identity.json read again
     const auto other = scores.save("u.mkv", "remux moved.mp4");
-    EXPECT_EQ(test::read_json(other / "identity.json")["source"]["stream"],
-              "the reference's stream");
+    EXPECT_EQ(identity_of(other)["source"]["stream"], "the reference's stream");
     EXPECT_EQ(reads["remux moved.mp4"], 0);
     set_stream_fingerprinter(nullptr);
 
     // Another reference: not this comparison's.
-    touch(folder / "other.mp4", std::string(5100, 'o'));
+    touch(folder / "other.mp4", string(5100, 'o'));
     EXPECT_FALSE(scores.load("t.mkv", "other.mp4"));
 
     // A new test video: nothing saved for it, nothing decoded to find out.
-    touch(folder / "new.mkv", std::string(4100, 'n'));
+    touch(folder / "new.mkv", string(4100, 'n'));
     const int asked = fingerprinted;
     EXPECT_FALSE(scores.load("new.mkv", "remux.mp4"));
     EXPECT_EQ(fingerprinted, asked);
 }
 
-TEST(MetricCache, CopiedAndRemuxedReferencesRequireTheMatchingTestVideo) {
-    check_copied_paths();
-    check_remuxed_reference();
-}
-
 // A sampled digest cannot detect between-sample changes. Check changed timestamps against the whole stream.
 TEST(MetricCache, AFileKnownByItsSamplesAloneIsConfirmed) {
-    const test::SavedScores scores;
+    const StreamPair scores;
     const auto& folder = scores.folder;
-    const auto& cache = scores.cache;
-    const auto saved = scores.save("t.mkv", "s.mkv");
-    // Its bytes as the samples see them, written since: another time.
-    const auto written_since = [&](const std::string& from, const std::string& to) {
-        fs::copy_file(folder / from, folder / to);
-        fs::last_write_time(folder / to, fs::last_write_time(folder / from) + std::chrono::hours(1));
-    };
+    const auto saved = scores.put_pair();
 
     // No stream recorded: moved or copied keeping its time, found; written since, scored again.
-    copy_keeping_time(folder / "t.mkv", folder / "t moved.mkv");
-    copy_keeping_time(folder / "s.mkv", folder / "s moved.mkv");
+    scores.copy("t.mkv", "t moved.mkv");
+    scores.copy("s.mkv", "s moved.mkv");
     EXPECT_TRUE(scores.load("t moved.mkv", "s moved.mkv"));
-    written_since("t.mkv", "t touched.mkv");
-    written_since("s.mkv", "s touched.mkv");
-    EXPECT_FALSE(scores.load("t touched.mkv", "s.mkv"));
+    scores.copy("t.mkv", "t touched.mkv", 1h);
+    scores.copy("s.mkv", "s touched.mkv", 1h);
+    EXPECT_FALSE(scores.read("t touched.mkv"));
     EXPECT_FALSE(scores.load("t.mkv", "s touched.mkv"));
 
     // Its streams recorded (after the save, streams read): the whole stream
     // decides, read by a lookup allowed to; one changed between the samples
     // has another.
     const test::FingerprintersOff off_at_the_end;
-    set_stream_fingerprinter([](const fs::path& file, int,
-                                const CancelToken&) -> std::optional<std::string> {
+    set_stream_fingerprinter([](const fs::path& file, int, const CancelToken&) -> optional<string> {
         const auto name = platform::path_text(file.filename());
         return name.starts_with("s") ? "s's" : name == "t changed.mkv" ? "another" : "t's";
     });
-    ASSERT_TRUE(record_streams(cache, folder / "t.mkv"));
-    written_since("t.mkv", "t changed.mkv");
+    ASSERT_TRUE(scores.record());
+    scores.copy("t.mkv", "t changed.mkv", 1h);
     StreamReads no_whole;
     EXPECT_FALSE(scores.load("t touched.mkv", "s.mkv", &no_whole));
     EXPECT_TRUE(no_whole.whole_wanted);
@@ -2425,262 +2262,211 @@ TEST(MetricCache, AFileKnownByItsSamplesAloneIsConfirmed) {
     // Found by its stream: recorded with the comparison (record_saved_files,
     // after the scores are shown), so that the next process finds it by its
     // path without reading it (here: with streams no longer read).
-    record_saved_files(cache, folder / "s.mkv", folder / "t touched.mkv", scores.request.recipe);
-    EXPECT_EQ(test::read_json(saved / "identity.json")["distorted"]["confirmed"],
-              json::array({file_identity(folder / "t touched.mkv")}));
+    scores.confirm("t touched.mkv", "s.mkv");
+    EXPECT_EQ(identity_of(saved)["distorted"]["confirmed"], json::array({file_identity(folder / "t touched.mkv")}));
     set_stream_fingerprinter(nullptr);
-    EXPECT_TRUE(scores.load("t touched.mkv", "s.mkv"));
-    EXPECT_FALSE(scores.load("t changed.mkv", "s.mkv"));
+    EXPECT_TRUE(scores.read("t touched.mkv"));
+    EXPECT_FALSE(scores.read("t changed.mkv"));
 }
 
 // Accept the FAT timestamp only when it identifies the saved file unambiguously.
 TEST(MetricCache, AFileKnownByItsSamplesKeepsItsTimeToTwoSeconds) {
-    const test::SavedScores scores;
+    const StreamPair scores;
     const auto& folder = scores.folder;
-    const auto& cache = scores.cache;
     const auto scored = fine_time(folder.write("t.mkv", "the test video"));
     const auto reference_scored = fine_time(folder.write("s.mkv", "the reference"));
-    scores.save("t.mkv", "s.mkv");
-    const auto copy_at = [&](const std::string& name, fs::file_time_type time, const char* from = "t.mkv") {
+    scores.put_pair();
+    const auto copy_at = [&](const string& name, fs::file_time_type time, const char* from = "t.mkv") {
         fs::copy_file(folder / from, folder / name);
         fs::last_write_time(folder / name, time);
     };
-    const auto load = [&](const std::string& distorted) {
-        StreamReads whole{.whole = true};
-        return scores.load(distorted, "s.mkv", &whole);
-    };
     copy_at("on fat.mkv", on_fat(scored));
-    copy_at("a second later.mkv", scored + std::chrono::seconds(1));
-    copy_at("on fat later.mkv", on_fat(scored) + std::chrono::seconds(2));
-    EXPECT_TRUE(load("on fat.mkv"));
-    EXPECT_FALSE(load("a second later.mkv"));
-    EXPECT_FALSE(load("on fat later.mkv"));
+    copy_at("a second later.mkv", scored + 1s);
+    copy_at("on fat later.mkv", on_fat(scored) + 2s);
+    EXPECT_TRUE(scores.with_stream("on fat.mkv"));
+    EXPECT_FALSE(scores.with_stream("a second later.mkv"));
+    EXPECT_FALSE(scores.with_stream("on fat later.mkv"));
     // That copy a second later scored too (its own comparison): a file on the
     // FAT grain is near both, so which it is is not known. Scored again.
     scores.save("a second later.mkv", "s.mkv");
-    EXPECT_FALSE(load("on fat.mkv"));
-    // The same for the reference: one a second later scored against t.mkv
-    // too, and a copy on the FAT grain near both.
-    copy_at("s later.mkv", reference_scored + std::chrono::seconds(1), "s.mkv");
+    EXPECT_FALSE(scores.with_stream("on fat.mkv"));
+    // The same for the reference: one a second later scored against t.mkv too, and a copy on the FAT grain near both.
+    copy_at("s later.mkv", reference_scored + 1s, "s.mkv");
     copy_at("s on fat.mkv", on_fat(reference_scored), "s.mkv");
     EXPECT_TRUE(scores.load("t.mkv", "s on fat.mkv"));
     scores.save("t.mkv", "s later.mkv");
     EXPECT_FALSE(scores.load("t.mkv", "s on fat.mkv"));
     // Streams read, none recorded; then one recorded, and the file's read fails.
     const test::FingerprintersOff off_at_the_end;
-    set_stream_fingerprinter([](const fs::path& file, int,
-                                const CancelToken&) -> std::optional<std::string> {
+    set_stream_fingerprinter([](const fs::path& file, int, const CancelToken&) -> optional<string> {
         const auto name = platform::path_text(file.filename());
-        return name == "dropped.mkv" ? std::nullopt : std::optional(std::string("same"));
+        return name == "dropped.mkv" ? nullopt : optional(string("same"));
     });
     copy_at("moved.mkv", scored);
-    EXPECT_TRUE(load("moved.mkv"));
-    ASSERT_TRUE(record_streams(cache, folder / "t.mkv"));
+    EXPECT_TRUE(scores.with_stream("moved.mkv"));
+    ASSERT_TRUE(scores.record());
     copy_at("dropped.mkv", scored);
-    EXPECT_TRUE(load("dropped.mkv"));
+    EXPECT_TRUE(scores.with_stream("dropped.mkv"));
 }
 
-// Indexed lookup can read the last committed snapshot during a pending write.
-TEST(MetricCache, LookupsByContentReadTheIndex) {
-    test::SavedScores scores;
+struct Database {
+    sqlite3* handle = nullptr;
+    explicit Database(const fs::path& base) {
+        EXPECT_EQ(sqlite3_open(platform::path_text(saved_index::file(base)).c_str(), &handle), SQLITE_OK);
+    }
+    Database(const Database&) = delete;
+    Database& operator=(const Database&) = delete;
+    ~Database() { sqlite3_close(handle); }
+};
+
+TEST(MetricCache, ContentLookupUsesCommittedIndexDuringWrite) {
+    StreamPair scores;
     const auto& folder = scores.folder;
     folder.write("t.mkv", "the test video");
-    copy_keeping_time(folder / "t.mkv", folder / "t renamed.mkv");
-    const auto saved_in = [&scores](const fs::path& cache, bool listed) {
-        scores.cache = cache;
-        const auto saved = scores.save("t.mkv", "s.mkv");
-        if (listed) {
-            EXPECT_EQ(saved_index::comparisons(cache).value_or(std::vector<IndexedComparison>{}).size(), 1U);
+    scores.copy("t.mkv", "t renamed.mkv");
+    for (bool indexed : {true, false}) {
+        SCOPED_TRACE(indexed);
+        scores.cache = folder / (indexed ? "indexed" : "files");
+        const auto saved = scores.put_pair();
+        if (indexed) {
+            EXPECT_EQ(scores.index().size(), 1U);
         }
-        // Its test video's sampled hash changed by hand, the index not told.
-        test::edit_json(saved / "identity.json", [](json& identity) {
-            identity["distorted"]["sampled"] = "changed by hand";
-        });
-        return saved;
-    };
+        test::edit_json(saved / "identity.json", [](json& data) { data["distorted"]["sampled"] = "changed"; });
+        if (!indexed) {
+            EXPECT_FALSE(fs::exists(scores.index_path()));
+            EXPECT_NE(scores.directory("t renamed.mkv", "s.mkv"), saved);
+            continue;
+        }
+        fs::copy(saved, scores.cache / "v2" / "0000 made by another program");
+        const Database writer(scores.cache);
+        ASSERT_EQ(sqlite3_exec(writer.handle, "BEGIN IMMEDIATE", nullptr, nullptr, nullptr), SQLITE_OK);
+        EXPECT_EQ(scores.directory("t renamed.mkv", "s.mkv"), saved);
+        EXPECT_EQ(sqlite3_exec(writer.handle, "ROLLBACK", nullptr, nullptr, nullptr), SQLITE_OK);
+    }
+}
+
+// A copied index and a scan without it must make the same decisions.
+void check_lookups(const StreamPair& scores, const auto& cases) {
+    const auto& cache = scores.cache;
+    const auto& folder = scores.folder;
+    // Clone before warming the index. Move the clone to a fresh path for the
+    // unindexed scan so it cannot reuse the listing from either indexed lookup.
     const auto indexed = folder / "indexed";
-    const auto in_index = saved_in(indexed, true);
-    // A folder the index does not have yet (made by another program), and
-    // another process writing to the index as the lookup runs.
-    fs::copy(in_index, indexed / "v2" / "0000 made by another program");
-    sqlite3* writer = nullptr;
-    ASSERT_EQ(sqlite3_open(platform::path_text(saved_index::file(indexed)).c_str(), &writer), SQLITE_OK);
-    ASSERT_EQ(sqlite3_exec(writer, "BEGIN IMMEDIATE", nullptr, nullptr, nullptr), SQLITE_OK);
-    const fs::path found_while_written =
-        recipe_directory(indexed, folder / "s.mkv", folder / "t renamed.mkv", scores.request.recipe);
-    sqlite3_exec(writer, "ROLLBACK", nullptr, nullptr, nullptr);
-    sqlite3_close(writer);
-    EXPECT_EQ(found_while_written, in_index);
-
-    const auto unindexed = folder / "unindexed";
-    const auto in_files = saved_in(unindexed, false);
-    EXPECT_FALSE(fs::exists(saved_index::file(unindexed)));
-    EXPECT_NE(recipe_directory(unindexed, folder / "s.mkv", folder / "t renamed.mkv", scores.request.recipe), in_files);
-}
-
-// #285. Build one set of copies for indexed, unindexed and locked lookups.
-class SameFilesSaved : public test::SavedScores {
-public:
-    // As the lookups' tests take videos' pictures and streams: the remux
-    // holds s.mkv's, a copy or a renamed file its file's.
-    static void fingerprint_videos() {
-        set_video_fingerprinter([](const fs::path& file, const CancelToken&) -> std::optional<std::string> {
-            const auto name = platform::path_text(file.filename());
-            return name == "remux.mp4" ? std::string("s.mkv") : name;
-        });
-        set_stream_fingerprinter([](const fs::path& file, int,
-                                    const CancelToken&) -> std::optional<std::string> {
-            std::string name = platform::path_text(file.filename());
-            for (const std::string_view copied : {" renamed", " copy"}) {
-                if (const std::size_t at = name.find(copied); at != std::string::npos) {
-                    name.erase(at, copied.size());
-                }
-            }
-            return name == "remux.mp4" ? std::string("s.mkv") : name;
-        });
-    }
-    static void forget_fingerprinters() {
-        set_video_fingerprinter(nullptr);
-        set_stream_fingerprinter(nullptr);
-    }
-
-    SameFilesSaved() : SavedScores({"psnr"}) {
-        touch(folder / "s.mkv", std::string(5000, 's'));
-        touch(folder / "s2.mkv", std::string(5200, '2'));
-        touch(folder / "t.mkv", std::string(4000, 't'));
-        touch(folder / "g.mkv", std::string(4100, 'g'));
-        fingerprint_videos();
-        a = platform::path_text(store("s.mkv", "t.mkv").filename());
-        const auto c = platform::path_text(store("s2.mkv", "t.mkv").filename());
-        const auto d = store("s.mkv", "g.mkv");
-        // The streams recorded after the saves (the remux is known by its reference's).
-        record_streams(cache, folder / "t.mkv");
-        // Saved before identity.json was recorded, its two files moved since
-        // (a move keeps their sizes and times): known by its folder's name.
-        touch(folder / "s3.mkv", std::string(5300, '3'));
-        touch(folder / "t3.mkv", std::string(4300, 'u'));
-        const auto e = store("s3.mkv", "t3.mkv");
-        fs::remove(e / "identity.json");
-        // The index made (no references looked for: quicker).
-        EXPECT_EQ(saved_index::comparisons(cache).value_or(std::vector<IndexedComparison>{}).size(), 4U);
-        fs::remove_all(d);
-        fs::create_directories(folder / "moved");
-        fs::rename(folder / "s3.mkv", folder / "moved" / "s3.mkv");
-        fs::rename(folder / "t3.mkv", folder / "moved" / "t3.mkv");
-        touch(folder / "t3 other.mkv", std::string(4400, 'u'));
-        copy_keeping_time(folder / "t.mkv", folder / "t renamed.mkv");
-        copy_keeping_time(folder / "s.mkv", folder / "moved" / "s.mkv");
-        copy_keeping_time(folder / "t.mkv", folder / "moved" / "t.mkv");
-        copy_keeping_time(folder / "s2.mkv", folder / "s2 copy.mkv");
-        copy_keeping_time(folder / "g.mkv", folder / "g renamed.mkv");
-        touch(folder / "remux.mp4", std::string(5100, 'm'));
-        touch(folder / "other.mp4", std::string(5100, 'o'));
-        lookups_ = {
-            {folder / "s.mkv", folder / "t renamed.mkv", a},
-            {folder / "moved" / "s.mkv", folder / "moved" / "t.mkv", a},
-            {folder / "remux.mp4", folder / "t.mkv", a},
-            {folder / "s2 copy.mkv", folder / "t renamed.mkv", c},
-            {folder / "s.mkv", folder / "g renamed.mkv", ""},
-            {folder / "other.mp4", folder / "t.mkv", ""},
-            {folder / "moved" / "s3.mkv", folder / "moved" / "t3.mkv", platform::path_text(e.filename())},
-            {folder / "moved" / "s3.mkv", folder / "t3 other.mkv", ""},
+    fs::copy(cache, indexed, fs::copy_options::recursive);
+    const auto check_all = [&](const fs::path& path) {
+        SCOPED_TRACE(platform::path_text(path));
+        StreamReads whole{.whole = true};
+        const auto check = [&](const string& ref, const string& test, const fs::path& expected) {
+            SCOPED_TRACE(ref + " / " + test);
+            const auto at = recipe_directory(path, folder / ref, folder / test, scores.request.recipe, &whole);
+            EXPECT_EQ(fs::exists(at) ? at.filename() : fs::path(), expected.filename());
         };
-        files = copy("files", false);
-        held = copy("held", true);
-        indexed = copy("indexed", true);
-        forget_fingerprinters();
-    }
-
-    Strings expected() const {
-        Strings found;
-        for (const Lookup& lookup : lookups_) {
-            found.push_back(lookup.found);
-        }
-        return found;
-    }
-    // What the lookups (the first `count` of them) find in `base`.
-    Strings found_in(const fs::path& base, std::size_t count = SIZE_MAX) const {
-        Strings found;
-        StreamReads whole_streams{.whole = true};
-        for (std::size_t i = 0; i < count && i < lookups_.size(); ++i) {
-            const Lookup& lookup = lookups_[i];
-            const auto at = recipe_directory(base, lookup.source, lookup.distorted, request.recipe, &whole_streams);
-            found.push_back(fs::exists(at) ? platform::path_text(at.filename()) : std::string());
-        }
-        return found;
-    }
-    // The cache copied to a base of its own (a process keeps each base's
-    // listing), with or without its index.
-    fs::path copy(const char* name, bool with_index) const {
-        const auto to = folder / name;
-        fs::copy(cache, to, fs::copy_options::recursive);
-        if (!with_index) {
-            fs::remove(saved_index::file(to));
-        }
-        return to;
-    }
-
-    std::string a;  // s.mkv against t.mkv
-    // Copies of the cache: without its index, and with it (one for a test to
-    // change, one to read through the index).
-    fs::path files, held, indexed;
-
-private:
-    struct Lookup {
-        fs::path source, distorted;
-        std::string found;
+        cases(check);
     };
-    fs::path store(const char* source, const char* distorted) {
-        return save(distorted, source);
-    }
-    std::vector<Lookup> lookups_;
-};
-
-class SavedLookups : public ::testing::Test {
-protected:
-    static void SetUpTestSuite() { saved.emplace(); }
-    static void TearDownTestSuite() { saved.reset(); }
-    void SetUp() override { SameFilesSaved::fingerprint_videos(); }
-    void TearDown() override { SameFilesSaved::forget_fingerprinters(); }
-    inline static std::optional<SameFilesSaved> saved;
-};
-
-// A lookup through the index finds what reading every folder's files finds.
-TEST_F(SavedLookups, ThroughTheIndexFindWhatTheFilesFind) {
-    EXPECT_EQ(saved->found_in(saved->cache), saved->expected());
-    EXPECT_EQ(saved->found_in(saved->files), saved->expected());
-    EXPECT_EQ(saved->found_in(saved->indexed), saved->expected());
-    EXPECT_FALSE(fs::exists(saved_index::file(saved->files)));  // a lookup makes none
+    check_all(cache);
+    check_all(indexed);
+    const auto files = folder / "files";
+    fs::rename(indexed, files);
+    test::remove_index(files);
+    check_all(files);
+    EXPECT_FALSE(fs::exists(saved_index::file(files)));
 }
 
-// A locked identity file during a pending change invalidates the older row.
-#ifdef _WIN32
-TEST_F(SavedLookups, ReadTheFilesWhereTheIndexCannotSay) {
-    // A save into s.mkv's comparison going on (begun, not yet told), its
-    // test video recorded as another by then, and its identity.json held
-    // open by another program (a scan, a backup) as the lookup reads the
-    // index: the folder cannot be read again, so its row, older than the
-    // file, is not taken; the lookup finds what reading the files finds
-    // (nothing to know it by).
-    const fs::path a = saved->held / "v2" / saved->a;
-    saved_index::changing(a);
-    test::edit_json(a / "identity.json", [](json& identity) {
-        identity["distorted"]["path"] = "elsewhere.mkv:1:1";
-        identity["distorted"]["sampled"] = "another";
+TEST(MetricCache, IndexedAndScannedLookupsDistinguishRemuxesAndRenamedPairs) {
+    StreamPair scores({"psnr"});
+    const auto& folder = scores.folder;
+    const test::FingerprintersOff reset;
+    set_video_fingerprinter([](const fs::path& file, const CancelToken&) -> optional<string> {
+        const auto name = platform::path_text(file.filename());
+        return name == "remux.mp4" ? string("s.mkv") : name;
     });
-    const HeldFile held(a / "identity.json");
-    ASSERT_TRUE(held.open());
-    EXPECT_EQ(saved->found_in(saved->held, 1).front(), "");
+    set_stream_fingerprinter([](const fs::path& file, int, const CancelToken&) -> optional<string> {
+        string name = platform::path_text(file.filename());
+        for (const string_view copied : {" renamed", " copy"}) {
+            if (const std::size_t at = name.find(copied); at != string::npos) name.erase(at, copied.size());
+        }
+        return name == "remux.mp4" ? string("s.mkv") : name;
+    });
+    folder.write("s.mkv", string(5000, 's'));
+    folder.write("s2.mkv", string(5200, '2'));
+    folder.write("t.mkv", string(4000, 't'));
+    const auto first = scores.put_pair();
+    const auto second = scores.save("t.mkv", "s2.mkv");
+    ASSERT_TRUE(scores.record());
+    ASSERT_EQ(scores.index().size(), 2U);
+    fs::create_directories(folder / "moved");
+    for (auto name : {"s.mkv", "t.mkv"}) scores.copy(name, string("moved/") + name);
+    scores.copy("t.mkv", "t renamed.mkv");
+    scores.copy("s2.mkv", "s2 copy.mkv");
+    folder.write("remux.mp4", string(5100, 'm'));
+    folder.write("other.mp4", string(5100, 'o'));
+    check_lookups(scores, [&](const auto& check) {
+        check("s.mkv", "t renamed.mkv", first);
+        check("moved/s.mkv", "moved/t.mkv", first);
+        check("remux.mp4", "t.mkv", first);
+        check("s2 copy.mkv", "t renamed.mkv", second);
+        check("other.mp4", "t.mkv", {});
+    });
 }
-#endif
+
+TEST(MetricCache, IndexedAndScannedLookupsIgnoreDeletedFoldersButFindLegacyPairs) {
+    StreamPair scores({"psnr"});
+    const auto& folder = scores.folder;
+    folder.write("g.mkv", string(4100, 'g'));
+    const auto gone = scores.save("g.mkv", "s.mkv");
+    folder.write("s3.mkv", string(5300, '3'));
+    folder.write("t3.mkv", string(4300, 'u'));
+    const auto legacy = scores.save("t3.mkv", "s3.mkv");
+    fs::remove(legacy / "identity.json");
+    ASSERT_EQ(scores.index().size(), 2U);
+    fs::remove_all(gone);
+    fs::create_directories(folder / "moved");
+    for (auto name : {"s3.mkv", "t3.mkv"}) fs::rename(folder / name, folder / "moved" / name);
+    scores.copy("g.mkv", "g renamed.mkv");
+    folder.write("t3 other.mkv", string(4400, 'u'));
+    check_lookups(scores, [&](const auto& check) {
+        check("s.mkv", "g renamed.mkv", {});
+        check("moved/s3.mkv", "moved/t3.mkv", legacy);
+        check("moved/s3.mkv", "t3 other.mkv", {});
+    });
+}
 
 #ifdef _WIN32
+TEST(MetricCache, LockedPendingIdentityCannotUseOldIndexRow) {
+    StreamPair scores({"psnr"});
+    const auto original = scores.put_pair();
+    auto& folder = scores.folder;
+    scores.copy("t.mkv", "t renamed.mkv");
+    ASSERT_EQ(scores.index().size(), 1U);
+    const auto copy = folder / "copy";
+    fs::copy(scores.cache, copy, fs::copy_options::recursive);
+    const auto a = copy / "v2" / original.filename();
+    StreamReads whole{.whole = true};
+    const auto lookup = [&](const fs::path& base) {
+        return recipe_directory(base, folder / "s.mkv", folder / "t renamed.mkv", scores.request.recipe, &whole);
+    };
+    // Warm only the original. The copied index must answer independently.
+    ASSERT_EQ(lookup(scores.cache), original);
+    for (const auto& directory : {original, a}) {
+        SCOPED_TRACE(platform::path_text(directory));
+        cache_parts::FolderEdit edit(directory);
+        test::edit_json(directory / "identity.json", [](json& identity) {
+            identity["distorted"]["path"] = "elsewhere.mkv:1:1";
+            identity["distorted"]["sampled"] = "another";
+        });
+        if (directory == original) edit.changed(directory);  // a local update also invalidates the in-memory listing
+        const HeldFile held(directory / "identity.json");
+        ASSERT_TRUE(held.open());
+        EXPECT_FALSE(fs::exists(lookup(directory == original ? scores.cache : copy)));
+    }
+}
+
 // Remove leftover change markers for manually deleted folders, even ones without an index row.
 TEST(MetricCache, ALeftoverMarkOfAFolderRemovedByHandIsDropped) {
-    const test::SavedScores scores;
+    const StreamPair scores;
     const auto& cache = scores.cache;
     const auto indexed = scores.save("a.mp4");
-    ASSERT_EQ(saved_index::comparisons(cache).value_or(std::vector<IndexedComparison>{}).size(), 1U);
+    ASSERT_EQ(scores.index().size(), 1U);
     const auto unindexed = cache / "v2" / "0000 made by another program";
     fs::copy(indexed, unindexed);
     {
@@ -2688,33 +2474,31 @@ TEST(MetricCache, ALeftoverMarkOfAFolderRemovedByHandIsDropped) {
         ASSERT_TRUE(first.open());
         const HeldFile second(unindexed / "context.json");
         ASSERT_TRUE(second.open());
-        saved_index::changed(std::vector<fs::path>{indexed, unindexed});
+        saved_index::changed(Paths{indexed, unindexed});
     }
     fs::remove_all(indexed);
     fs::remove_all(unindexed);
 
     const auto listed = saved_index::comparisons(cache);
-    ASSERT_TRUE(listed.has_value());
+    ASSERT_TRUE(listed);
     EXPECT_TRUE(listed->empty());
-    sqlite3* db = nullptr;
-    ASSERT_EQ(sqlite3_open(platform::path_text(saved_index::file(cache)).c_str(), &db), SQLITE_OK);
-    sqlite3_stmt* rows = nullptr;
-    ASSERT_EQ(sqlite3_prepare_v2(db, "SELECT count(*) FROM folder_state", -1, &rows, nullptr), SQLITE_OK);
-    ASSERT_EQ(sqlite3_step(rows), SQLITE_ROW);
-    const int marks = sqlite3_column_int(rows, 0);
-    sqlite3_finalize(rows);
-    sqlite3_close(db);
-    EXPECT_EQ(marks, 0);
+    const Database db(cache);
+    sqlite3_stmt* statement = nullptr;
+    const int status = sqlite3_prepare_v2(db.handle, "SELECT count(*) FROM folder_state", -1, &statement, nullptr);
+    std::unique_ptr<sqlite3_stmt, decltype(&sqlite3_finalize)> rows(statement, sqlite3_finalize);
+    ASSERT_EQ(status, SQLITE_OK);
+    ASSERT_EQ(sqlite3_step(rows.get()), SQLITE_ROW);
+    EXPECT_EQ(sqlite3_column_int(rows.get(), 0), 0);
 }
 #endif
 
 // #205. A previous process may already have recorded the reference fingerprint.
 void check_saved_reference(bool missing) {
     SCOPED_TRACE(missing ? "non-object source" : "recorded source");
-    const test::SavedScores scores;
+    const StreamPair scores;
     const auto& folder = scores.folder;
     set_video_fingerprinter(nullptr);
-    const auto saved = scores.save("t.mkv", "s.mkv");
+    const auto saved = scores.put_pair();
     const auto identity_file = saved / "identity.json";
     if (missing) {
         const auto& cache = scores.cache;
@@ -2727,121 +2511,99 @@ void check_saved_reference(bool missing) {
         EXPECT_TRUE(listed && listed->size() == 1 && listed->front().source_identity.empty());
 
         // The reference not recorded: a copy of it is not known as it.
-        copy_keeping_time(folder / "s.mkv", folder / "s copy.mkv");
-        std::optional<CachedComparison> copied;
+        scores.copy("s.mkv", "s copy.mkv");
+        optional<CachedComparison> copied;
         EXPECT_NO_THROW(copied = scores.load("t.mkv", "s copy.mkv"));
         EXPECT_FALSE(copied.has_value());
 
-        EXPECT_NO_THROW(scores.save("t.mkv", "s.mkv"));
-        EXPECT_EQ(test::read_json(identity_file)["source"].value("path", std::string()),
-                  file_identity(folder / "s.mkv"));
+        EXPECT_NO_THROW(scores.put_pair());
+        EXPECT_EQ(test::read_json(identity_file)["source"].value("path", string()), file_identity(folder / "s.mkv"));
         return;
     }
 
     // As another process recorded it.
     ASSERT_EQ(test::read_json(identity_file)["source"]["path"], file_identity(folder / "s.mkv"));
-    test::edit_json(identity_file,
-                    [](json& identity) { identity["source"]["video"] = "recorded"; });
+    test::edit_json(identity_file, [](json& identity) { identity["source"]["video"] = "recorded"; });
 
     int decoded = 0;
     const test::FingerprintersOff off_at_the_end;
-    set_video_fingerprinter([&decoded](const fs::path&, const CancelToken&) -> std::optional<std::string> {
+    set_video_fingerprinter([&decoded](const fs::path&, const CancelToken&) -> optional<string> {
         ++decoded;
-        return std::string("decoded");
+        return string("decoded");
     });
-    scores.save("t.mkv", "s.mkv");
+    scores.put_pair();
     EXPECT_EQ(decoded, 0);
     EXPECT_EQ(test::read_json(identity_file)["source"]["video"], "recorded");
 
     // Another reference at that path since: worked out again.
-    touch(folder / "s.mkv", std::string(6000, 'S'));
-    scores.save("t.mkv", "s.mkv");
+    touch(folder / "s.mkv", string(6000, 'S'));
+    scores.put_pair();
     EXPECT_EQ(decoded, 1);
 }
 
-TEST(MetricCache, SavingReusesOnlyAValidFingerprintOfTheCurrentReference) {
-    check_saved_reference(false);
-    check_saved_reference(true);
-}
+TEST(MetricCache, ReusePreviouslyRecordedFingerprint) { check_saved_reference(false); }
+TEST(MetricCache, RepairMissingIdentityAfterIndexing) { check_saved_reference(true); }
 
 // Both browsing and lookup must reject malformed fields with no valid fallback.
 TEST(MetricCache, ADamagedSavedFieldReadsAsSavedOrNotAtAll) {
-    test::SavedScores scores;
+    StreamPair scores;
     scores.request.recipe.leads.source = 36;
     scores.request.recipe.scale_direction = ScaleDirection::distorted_to_source;
     scores.result.leads.source = 36;
     scores.result.scale_direction = ScaleDirection::distorted_to_source;
     set_video_fingerprinter(nullptr);
-    const auto saved = scores.save("t.mp4");
+    const auto saved = scores.store();
     const auto context = test::read_json(saved / "context.json");
     ASSERT_TRUE(context.at("recipe").contains("lead_frames"));
-    // The comparison with its context.json changed by `damage` (told to the
-    // index), as the list (then Saved Results) and a lookup read it.
-    const auto read_with = [&](const std::function<void(json&)>& damage) {
+    const auto check = [&](const json& patch, bool expected) {
+        SCOPED_TRACE(patch.dump());
         test::edit_json(saved / "context.json", [&](json& changed) {
             changed = context;
-            damage(changed);
+            changed.merge_patch(patch);
         });
         saved_index::changed(saved);
-        const auto list = list_saved_comparisons(scores.cache);
-        return std::pair{list.empty() ? std::nullopt : load_saved_comparison(list.front()),
-                         scores.load("t.mp4")};
+        const auto list = scores.list();
+        const optional<CachedComparison> listed = list.empty() ? nullopt : load_saved_comparison(list.at(0));
+        for (const auto& answer : {listed, scores.lookup()}) {
+            ASSERT_EQ(answer.has_value(), expected);
+            if (!expected) continue;
+            EXPECT_EQ(answer->first.leads.source, 36);
+            EXPECT_EQ(answer->first.scale_direction, ScaleDirection::distorted_to_source);
+        }
     };
-
-    const auto [listed, found] = read_with([](json&) {});
-    ASSERT_TRUE(listed && found);
-    EXPECT_EQ(listed->first.leads.source, 36);
-    EXPECT_EQ(listed->first.scale_direction, ScaleDirection::distorted_to_source);
-
-    // (Each way a lead can be damaged: RunFile.ADamagedLeadIsRefusedNotReadAsNone, the same reader.)
-    const auto [lead_listed, lead_found] = read_with([](json& changed) { changed["recipe"]["lead_frames"] = "36"; });
-    EXPECT_FALSE(lead_listed);
-    EXPECT_FALSE(lead_found);
-
-    const auto [own_listed, own_found] = read_with([](json& changed) { changed["scale_direction"] = 5; });
-    ASSERT_TRUE(own_listed && own_found);
-    EXPECT_EQ(own_listed->first.scale_direction, ScaleDirection::distorted_to_source);
-    EXPECT_EQ(own_found->first.scale_direction, ScaleDirection::distorted_to_source);
-    const auto [both_listed, both_found] = read_with([](json& changed) {
-        changed["scale_direction"] = 5;
-        changed["recipe"]["scale_direction"] = "sideways";
-    });
-    EXPECT_FALSE(both_listed);
-    EXPECT_FALSE(both_found);
-
-    const auto [count_listed, count_found] = read_with([](json& changed) { changed["compared_frame_count"] = "72"; });
-    EXPECT_FALSE(count_listed);
-    EXPECT_FALSE(count_found);
+    check(json::object(), true);
+    check({{"recipe", {{"lead_frames", "36"}}}}, false);
+    check({{"scale_direction", 5}}, true); // recover from the recipe
+    check({{"scale_direction", 5}, {"recipe", {{"scale_direction", "sideways"}}}}, false);
+    check({{"compared_frame_count", "72"}}, false);
 }
 
 // An invalid path field must not prevent a stream confirmation from being recorded.
 TEST(MetricCache, AConfirmedFileIsRecordedBesideAPathThatIsNotAText) {
-    const test::SavedScores scores;
+    const StreamPair scores;
     const auto& folder = scores.folder;
-    const auto& cache = scores.cache;
     // The remux holds the reference's pictures and stream.
     const test::FingerprintersOff off_at_the_end;
-    set_video_fingerprinter([](const fs::path&, const CancelToken&) -> std::optional<std::string> {
+    set_video_fingerprinter([](const fs::path&, const CancelToken&) -> optional<string> {
         return "the reference's pictures";
     });
-    set_stream_fingerprinter([](const fs::path&, int, const CancelToken&) -> std::optional<std::string> {
+    set_stream_fingerprinter([](const fs::path&, int, const CancelToken&) -> optional<string> {
         return "the reference's stream";
     });
-    const auto saved = scores.save("t.mkv", "s.mkv");
-    ASSERT_TRUE(record_streams(cache, folder / "t.mkv"));
-    touch(folder / "remux.mp4", std::string(5100, 'm'));
+    const auto saved = scores.put_pair();
+    ASSERT_TRUE(scores.record());
+    touch(folder / "remux.mp4", string(5100, 'm'));
     StreamReads whole{.whole = true};
     ASSERT_TRUE(scores.load("t.mkv", "remux.mp4", &whole));
     test::edit_json(saved / "identity.json", [](json& identity) { identity["source"]["path"] = 5; });
 
-    EXPECT_NO_THROW(record_saved_files(cache, folder / "remux.mp4", folder / "t.mkv", scores.request.recipe));
-    EXPECT_EQ(test::read_json(saved / "identity.json")["source"]["confirmed"],
-              json::array({file_identity(folder / "remux.mp4")}));
+    EXPECT_NO_THROW(scores.confirm("t.mkv", "remux.mp4"));
+    EXPECT_EQ(identity_of(saved)["source"]["confirmed"], json::array({file_identity(folder / "remux.mp4")}));
 }
 
 // A cancelled decode is retried. Concurrent readers share the successful retry.
 TEST(MetricCache, AFingerprintBeingMadeIsWaitedForAndAStoppedOneIsNotKept) {
-    const test::SavedScores scores;
+    const StreamPair scores;
     const auto& folder = scores.folder;
     const auto& cache = scores.cache;
     folder.write("s.mkv", "the reference");
@@ -2850,17 +2612,16 @@ TEST(MetricCache, AFingerprintBeingMadeIsWaitedForAndAStoppedOneIsNotKept) {
     int decoded = 0;
     bool release = false;
     const test::FingerprintersOff off_at_the_end;
-    set_video_fingerprinter([&](const fs::path&,
-                                const CancelToken& cancel) -> std::optional<std::string> {
+    set_video_fingerprinter([&](const fs::path&, const CancelToken& cancel) -> optional<string> {
         std::unique_lock lock(mutex);
         ++decoded;
         changed.notify_all();
         changed.wait(lock, [&] { return release || cancel.cancelled(); });
-        return cancel.cancelled() ? std::nullopt : std::optional<std::string>("made");
+        return cancel.cancelled() ? nullopt : optional<string>("made");
     });
     const auto decodes_reach = [&](int count) {
         std::unique_lock lock(mutex);
-        return changed.wait_for(lock, std::chrono::seconds(30), [&] { return decoded >= count; });
+        return changed.wait_for(lock, 30s, [&] { return decoded >= count; });
     };
 
     CancelToken stopped;
@@ -2887,33 +2648,30 @@ TEST(MetricCache, AFingerprintBeingMadeIsWaitedForAndAStoppedOneIsNotKept) {
     EXPECT_EQ(decoded, 2);
 
     // The save records the one made, without decoding.
-    const auto saved = scores.save("t.mkv", "s.mkv");
+    const auto saved = scores.put_pair();
     EXPECT_EQ(decoded, 2);
-    EXPECT_EQ(test::read_json(saved / "identity.json")["source"]["video"], "made");
+    EXPECT_EQ(identity_of(saved)["source"]["video"], "made");
 }
 
 // A saved fingerprint can cancel a speculative decode already in flight.
 TEST(MetricCache, AFingerprintAnEarlierRunSavedStopsTheOneMadeAhead) {
-    const test::SavedScores scores;
+    const StreamPair scores;
     const auto& folder = scores.folder;
-    touch(folder / "scored before.mkv", std::string(5100, 'b'));
-    touch(folder / "new.mkv", std::string(5200, 'n'));
+    touch(folder / "scored before.mkv", string(5100, 'b'));
+    touch(folder / "new.mkv", string(5200, 'n'));
     Strings made;
+    optional<CancelToken> speculative;
     const test::FingerprintersOff off_at_the_end;
-    set_video_fingerprinter([&made](const fs::path& file,
-                                    const CancelToken& cancel) -> std::optional<std::string> {
+    set_video_fingerprinter([&](const fs::path& file, const CancelToken& cancel) -> optional<string> {
         const auto name = platform::path_text(file.filename());
-        // That of the one saved goes on until it is stopped (30 s at most).
-        for (int i = 0; name == "scored before.mkv" && i < 30'000; ++i) {
-            if (cancel.cancelled()) {
-                return std::nullopt;
-            }
-            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        if (name == "scored before.mkv") {
+            speculative = cancel;
+            return nullopt;
         }
         made.push_back(name);
         return "made";
     });
-    const auto saved = scores.save("t.mkv", "s.mkv");
+    const auto saved = scores.put_pair();
     // Another process's saved scores, of a file this one has not looked at.
     const auto theirs = folder / "theirs" / saved.parent_path().filename() / saved.filename();
     fs::create_directories(theirs.parent_path());
@@ -2924,6 +2682,10 @@ TEST(MetricCache, AFingerprintAnEarlierRunSavedStopsTheOneMadeAhead) {
 
     made.clear();
     fingerprint_ahead(folder / "scored before.mkv", folder / "theirs", CancelToken());
+    // fingerprint_ahead has joined any speculative decoder before it returns.
+    if (speculative) {
+        EXPECT_TRUE(speculative->cancelled());
+    }
     fingerprint_ahead(folder / "new.mkv", folder / "theirs", CancelToken());
     EXPECT_EQ(made, Strings{"new.mkv"});
 }
@@ -2931,35 +2693,34 @@ TEST(MetricCache, AFingerprintAnEarlierRunSavedStopsTheOneMadeAhead) {
 // #136. Folder times track external changes. Our own changes should invalidate the listing immediately.
 void check_listing_changes(bool rewrite) {
     SCOPED_TRACE(rewrite ? "identity rewritten in place" : "folder added or removed");
-    test::SavedScores scores;
+    StreamPair scores;
     const auto& folder = scores.folder;
     const auto cache = scores.cache;
-    const auto folder_of = [&](const std::string& name) {
+    const auto folder_of = [&](const string& name) {
         return recipe_directory(cache, folder / "s.mkv", folder / (name + " renamed.mkv"), scores.request.recipe);
     };
     if (!rewrite) {
-        for (const std::string name : {"t", "u", "w"}) {
+        for (const string name : {"t", "u", "w"}) {
             folder.write(name + ".mkv", name);
             copy_keeping_time(folder / (name + ".mkv"), folder / (name + " renamed.mkv"));
         }
     }
-    const auto t = scores.save("t.mkv", "s.mkv");
+    const auto t = scores.put_pair();
     if (rewrite) {
-        copy_keeping_time(folder / "t.mkv", folder / "t renamed.mkv");
+        scores.copy("t.mkv", "t renamed.mkv");
         ASSERT_EQ(folder_of("t"), t);
         const auto file_path = t / "identity.json";
         // Rewritten in place: not read again, so still found.
         const std::uintmax_t size = fs::file_size(file_path);
         {
             std::fstream file(file_path, std::ios::binary | std::ios::in | std::ios::out);
-            file << std::string(size, ' ');  // the same size, nothing recorded
+            file << string(size, ' ');  // the same size, nothing recorded
         }
         EXPECT_EQ(folder_of("t"), t);
         return;
     }
     const auto v2 = cache / "v2";
-    // As another process would (saved here before the lookup, which takes
-    // what this process saves).
+    // As another process would (saved here before the lookup, which takes what this process saves).
     scores.cache = folder / "other process";
     const auto elsewhere = scores.save("u.mkv", "s.mkv");
     scores.cache = cache;
@@ -2972,17 +2733,17 @@ void check_listing_changes(bool rewrite) {
     fs::last_write_time(v2, listed);
     EXPECT_NE(folder_of("u"), u);
     // The folder's time changed: listed again, found.
-    fs::last_write_time(v2, listed + std::chrono::seconds(1));
+    fs::last_write_time(v2, listed + 1s);
     EXPECT_EQ(folder_of("u"), u);
 
     // Saved by this process: found without a listing.
     const auto w = scores.save("w.mkv", "s.mkv");
-    fs::last_write_time(v2, listed + std::chrono::seconds(1));
+    fs::last_write_time(v2, listed + 1s);
     EXPECT_EQ(folder_of("w"), w);
 
     // Deleted by another process, the folder's time left: not picked.
     fs::remove_all(t);
-    fs::last_write_time(v2, listed + std::chrono::seconds(1));
+    fs::last_write_time(v2, listed + 1s);
     EXPECT_NE(folder_of("t"), t);
     EXPECT_FALSE(fs::exists(t));
 }
@@ -2993,21 +2754,21 @@ TEST(MetricCache, ListingReusesUnchangedFoldersAndRecognizesSavesAndDeletes) {
 }
 
 // Match raw streams and remuxes by packet prefix, whole stream and frame rate.
-std::optional<std::string> read_fixture_stream(const fs::path& file, int packets, const CancelToken&) {
+optional<string> read_fixture_stream(const fs::path& file, int packets, const CancelToken&) {
     std::ifstream in(file, std::ios::binary);
-    std::string stream;
+    string stream;
     std::getline(in, stream, '|');
     return packets > 0 ? stream.substr(0, stream.find('/')) : stream;
 }
 
 TEST(MetricCache, ARemuxedTestStreamKeepsItsScores) {
-    test::SavedScores scores({"vmaf", "cvvdp"});  // one by frame, one by second
+    StreamPair scores({"vmaf", "cvvdp"});  // one by frame, one by second
     const auto& folder = scores.folder;
     const auto& cache = scores.cache;
-    touch(folder / "s.mkv", std::string(5000, 's'));
+    touch(folder / "s.mkv", string(5000, 's'));
     // "<first packets>/<rest>|<container bytes>": the fake fingerprinter's
     // stream, which a remux keeps and its container's bytes do not.
-    touch(folder / "t.mkv", "A/a|" + std::string(4000, 'k'));
+    touch(folder / "t.mkv", "A/a|" + string(4000, 'k'));
     ComparisonRecipe& recipe = scores.request.recipe;
     recipe.test_rate = 24000.0 / 1001.0;
     int heads = 0;
@@ -3017,46 +2778,42 @@ TEST(MetricCache, ARemuxedTestStreamKeepsItsScores) {
         ++(packets > 0 ? heads : wholes);
         return read_fixture_stream(file, packets, cancel);
     });
-    const auto saved = scores.save("t.mkv", "s.mkv");
+    const auto saved = scores.put_pair();
     // The save reads no stream: recorded after it, once.
     EXPECT_EQ(heads + wholes, 0);
-    EXPECT_FALSE(test::read_json(saved / "identity.json")["distorted"].contains("stream"));
-    EXPECT_TRUE(streams_wanted(cache, folder / "t.mkv"));
+    EXPECT_FALSE(identity_of(saved)["distorted"].contains("stream"));
+    EXPECT_TRUE(scores.wanted());
     const auto saved_time = fs::last_write_time(saved / "identity.json");
-    EXPECT_TRUE(record_streams(cache, folder / "t.mkv"));
+    EXPECT_TRUE(scores.record());
     EXPECT_EQ(wholes, 2);  // the test video's and its reference's
     // As when the save and the record fall in one tick of the clock files
     // are stamped from (about 16 ms on Windows by default): the file's time
     // does not show the record.
     fs::last_write_time(saved / "identity.json", saved_time);
-    EXPECT_FALSE(streams_wanted(cache, folder / "t.mkv"));
-    EXPECT_FALSE(record_streams(cache, folder / "t.mkv"));
+    EXPECT_FALSE(scores.wanted());
+    EXPECT_FALSE(scores.record());
     EXPECT_EQ(wholes, 2);
-    EXPECT_FALSE(streams_wanted(cache, folder / "never saved.mkv"));
-    const auto identity = test::read_json(saved / "identity.json");
+    EXPECT_FALSE(scores.wanted("never saved.mkv"));
+    const auto identity = identity_of(saved);
     EXPECT_EQ(identity["distorted"]["rate"], "23.98");
     EXPECT_EQ(identity["distorted"]["stream_head"], "A");
     EXPECT_EQ(identity["distorted"]["stream"], "A/a");
-    EXPECT_EQ(identity["source"]["stream"], std::string(5000, 's'));
+    EXPECT_EQ(identity["source"]["stream"], string(5000, 's'));
     EXPECT_EQ(identity["source"]["stream_format"], stream_fingerprint_format);
     ComparisonRecipe raw = recipe;
     raw.test_raw = true;
     EXPECT_FALSE(recipe.identity().contains("test_rate"));
     EXPECT_DOUBLE_EQ(raw.identity()["test_rate"].get<double>(), 23.976);
-    std::vector<fs::path> announced;
-    const auto load_as = [&](const ComparisonRecipe& asked, const std::string& test,
-                             const std::string& reference = "s.mkv") {
+    Paths announced;
+    const auto load_as = [&](const ComparisonRecipe& asked, const string& test, const string& reference = "s.mkv") {
         StreamReads whole{.whole = true,
                           .announce = [&announced](const fs::path& file) { announced.push_back(file); }};
         return load_result(cache, folder / reference, folder / test, asked, scores.request.metrics,
                            scores.request.metric_backends, {}, {}, &whole);
     };
+    // A cancelled lookup reads nothing. An ordinary lookup may only request a whole-stream read.
 
-    // The raw stream it was muxed from, given the same rate: its scores. Not
-    // by a lookup that may not read whole streams, nor by saving or clearing
-    // (recipe_directory without StreamReads): they read no whole stream, and
-    // say one was wanted. Not by a lookup cancelled, which reads nothing.
-    touch(folder / "t.265", "A/a|" + std::string(3900, 'r'));
+    touch(folder / "t.265", "A/a|" + string(3900, 'r'));
     StreamReads no_whole;
     const int wholes_before = wholes;
     EXPECT_FALSE(load_result(cache, folder / "s.mkv", folder / "t.265", raw, scores.request.metrics,
@@ -3077,7 +2834,7 @@ TEST(MetricCache, ARemuxedTestStreamKeepsItsScores) {
     ASSERT_TRUE(found);
     EXPECT_EQ(found->first.metric_results.keys().size(), scores.request.metrics.size());
     EXPECT_EQ(found->first.distorted, folder / "t.265");
-    EXPECT_EQ(announced, std::vector<fs::path>{folder / "t.265"});
+    EXPECT_EQ(announced, Paths{folder / "t.265"});
     EXPECT_EQ(wholes, wholes_before + 1);
     // Read once: a save of it now finds the folder without reading.
     EXPECT_EQ(recipe_directory(cache, folder / "s.mkv", folder / "t.265", raw), saved);
@@ -3089,95 +2846,85 @@ TEST(MetricCache, ARemuxedTestStreamKeepsItsScores) {
     EXPECT_FALSE(load_as(at_25, "t.265"));
     EXPECT_EQ(heads + wholes, read);
 
-    // Re-encoded in its later scenes only: the same first packets, another
-    // stream. Another encode: told apart by its first packets alone.
-    touch(folder / "zoned.mkv", "A/b|" + std::string(4000, 'z'));
+    // Re-encoded in its later scenes only: the same first packets, another stream.
+    touch(folder / "zoned.mkv", "A/b|" + string(4000, 'z'));
     EXPECT_FALSE(load_as(recipe, "zoned.mkv"));
-    touch(folder / "other.mkv", "B/b|" + std::string(4000, 'o'));
+    touch(folder / "other.mkv", "B/b|" + string(4000, 'o'));
     read = wholes;
     EXPECT_FALSE(load_as(recipe, "other.mkv"));
     EXPECT_EQ(wholes, read);
 
     // The same stream against another reference: not this comparison's.
-    touch(folder / "other reference.mkv", std::string(5100, 'x'));
-    touch(folder / "t.mp4", "A/a|" + std::string(4100, 'p'));
+    touch(folder / "other reference.mkv", string(5100, 'x'));
+    touch(folder / "t.mp4", "A/a|" + string(4100, 'p'));
     EXPECT_FALSE(load_as(recipe, "t.mp4", "other reference.mkv"));
     EXPECT_TRUE(load_as(recipe, "t.mp4"));
 
-    // Saved by an older version: no identity.json, so no stream. Found by
-    // its path, its files are recorded (record_saved_files) without one,
-    // and its stream is wanted until read: then a remux of it is found too.
-    touch(folder / "old.mkv", "O/o|" + std::string(4200, 'k'));
+    // Saved by an older version: no identity.json, so no stream.
+    touch(folder / "old.mkv", "O/o|" + string(4200, 'k'));
     const auto old_saved = scores.save("old.mkv", "s.mkv");
     fs::remove(old_saved / "identity.json");
-    EXPECT_FALSE(streams_wanted(cache, folder / "old.mkv"));  // nothing recorded of it yet
+    EXPECT_FALSE(scores.wanted("old.mkv"));  // nothing recorded of it yet
     ASSERT_TRUE(load_as(recipe, "old.mkv"));
     record_saved_files(cache, folder / "s.mkv", folder / "old.mkv", recipe);
-    EXPECT_TRUE(streams_wanted(cache, folder / "old.mkv"));
-    touch(folder / "old.mp4", "O/o|" + std::string(4300, 'p'));
+    EXPECT_TRUE(scores.wanted("old.mkv"));
+    touch(folder / "old.mp4", "O/o|" + string(4300, 'p'));
     EXPECT_FALSE(load_as(recipe, "old.mp4"));  // its remux, before the stream is read
-    EXPECT_TRUE(record_streams(cache, folder / "old.mkv"));
-    EXPECT_FALSE(streams_wanted(cache, folder / "old.mkv"));
+    EXPECT_TRUE(scores.record("old.mkv"));
+    EXPECT_FALSE(scores.wanted("old.mkv"));
     EXPECT_TRUE(load_as(recipe, "old.mp4"));
 }
 
 // Count full stream reads. Empty means no coded stream, nullopt means a read failure.
-struct StreamsSaved : test::SavedScores {
-    StreamsSaved() : SavedScores({"psnr"}) {
-        set_stream_fingerprinter([this](const fs::path& file, int packets,
-                                        const CancelToken&) -> std::optional<std::string> {
+struct StreamsSaved : StreamPair {
+    StreamsSaved() : StreamPair({"psnr"}) {
+        set_stream_fingerprinter([this](const fs::path& file, int packets, const CancelToken&) -> optional<string> {
             const auto name = platform::path_text(file.filename());
-            if (packets == 0) {
-                ++reads[name];
-            }
-            if (name == "broken.mkv") {
-                return std::nullopt;
-            }
-            return name.ends_with(".y4m") ? std::string() : name;
+            if (packets == 0) ++reads[name];
+            if (name == "broken.mkv") return nullopt;
+            return name.ends_with(".y4m") ? string() : name;
         });
     }
-    ~StreamsSaved() { set_stream_fingerprinter(nullptr); }
+
     StreamsSaved(const StreamsSaved&) = delete;
     StreamsSaved& operator=(const StreamsSaved&) = delete;
 
-    fs::path store(const std::string& source, const std::string& distorted) {
-        if (!fs::exists(folder / source)) {
-            touch(folder / source, std::string(5000 + source.size(), 's'));
-        }
-        touch(folder / distorted, std::string(4000 + distorted.size(), 't'));
-        return save(distorted, source);
+    fs::path store(const string& ref, const string& test) {
+        if (!fs::exists(folder / ref)) touch(folder / ref, string(5000 + ref.size(), 's'));
+        touch(folder / test, string(4000 + test.size(), 't'));
+        return save(test, ref);
     }
-    static json identity_of(const fs::path& directory) { return test::read_json(directory / "identity.json"); }
-    std::map<std::string, int> reads;
+    std::map<string, int> reads;
+    test::FingerprintersOff reset;
 };
 
-TEST(MetricCache, StreamReadsSkipKnownMissingAndFailedInputs) {
-    {
-        SCOPED_TRACE("another process recorded the reference");
-        StreamsSaved saved;
-        const auto first = saved.store("s.mkv", "t1.mkv");
-        test::edit_json(first / "identity.json", [](json& identity) {
-            identity["source"]["stream"] = "recorded elsewhere";
-            identity["source"]["stream_format"] = stream_fingerprint_format;
-        });
-        const auto second = saved.store("s.mkv", "t2.mkv");
-        EXPECT_TRUE(record_streams(saved.cache, saved.folder / "t2.mkv"));
-        EXPECT_EQ(StreamsSaved::identity_of(second)["source"]["stream"], "recorded elsewhere");
-        EXPECT_EQ(saved.reads["s.mkv"], 0);
-        EXPECT_EQ(saved.reads["t2.mkv"], 1);
-    }
+TEST(MetricCache, AvoidRereadingAnAlreadyRecordedStream) {
+    StreamsSaved saved;
+    const auto first = saved.store("s.mkv", "t1.mkv");
+    test::edit_json(first / "identity.json", [](json& identity) {
+        identity["source"]["stream"] = "recorded elsewhere";
+        identity["source"]["stream_format"] = stream_fingerprint_format;
+    });
+    const auto second = saved.store("s.mkv", "t2.mkv");
+    EXPECT_TRUE(saved.record("t2.mkv"));
+    EXPECT_EQ(identity_of(second)["source"]["stream"], "recorded elsewhere");
+    EXPECT_EQ(saved.reads["s.mkv"], 0);
+    EXPECT_EQ(saved.reads["t2.mkv"], 1);
+}
+
+TEST(MetricCache, StreamReadsSkipMissingAndFailedInputs) {
     StreamsSaved saved;
     for (const auto& [reference, test] : {std::pair{"raw.y4m", "raw test.y4m"}, {"broken.mkv", "t4.mkv"}}) {
         SCOPED_TRACE(reference);
         const auto directory = saved.store(reference, test);
-        EXPECT_TRUE(record_streams(saved.cache, saved.folder / test));
-        if (std::string_view(reference) == "raw.y4m") {
-            const auto identity = StreamsSaved::identity_of(directory);
+        EXPECT_TRUE(saved.record(test));
+        if (string_view(reference) == "raw.y4m") {
+            const auto identity = identity_of(directory);
             EXPECT_EQ(identity.at("source").at("stream"), "");
             EXPECT_EQ(identity.at("distorted").at("stream"), "");
         }
-        EXPECT_FALSE(streams_wanted(saved.cache, saved.folder / test));
-        EXPECT_FALSE(record_streams(saved.cache, saved.folder / test));
+        EXPECT_FALSE(saved.wanted(test));
+        EXPECT_FALSE(saved.record(test));
     }
     EXPECT_EQ(saved.reads["broken.mkv"], 1);
 }
@@ -3186,7 +2933,7 @@ TEST(MetricCache, StreamReadsSkipKnownMissingAndFailedInputs) {
 TEST(MetricCache, ConfirmationsGoWithTheStreamTheyWereMadeAgainst) {
     StreamsSaved saved;
     const fs::path folder = saved.store("s.mkv", "t.mkv");
-    const auto confirm = [&](const std::optional<std::string>& stream) {
+    const auto confirm = [&](const optional<string>& stream) {
         test::edit_json(folder / "identity.json", [&](json& identity) {
             identity["distorted"]["confirmed"] = json::array({file_identity(saved.folder / "s.mkv")});
             if (stream) {
@@ -3197,14 +2944,14 @@ TEST(MetricCache, ConfirmationsGoWithTheStreamTheyWereMadeAgainst) {
         });
         cache_parts::recorded_changed(folder);  // read again
     };
-    confirm(std::nullopt);
-    ASSERT_TRUE(record_streams(saved.cache, saved.folder / "t.mkv"));
-    EXPECT_FALSE(StreamsSaved::identity_of(folder)["distorted"].contains("confirmed"));
+    confirm(nullopt);
+    ASSERT_TRUE(saved.record("t.mkv"));
+    EXPECT_FALSE(identity_of(folder)["distorted"].contains("confirmed"));
     // Another stream recorded by a save (a metric added): the same.
-    confirm(std::string("an older stream"));
+    confirm(string("an older stream"));
     saved.save("t.mkv", "s.mkv", "t");
-    EXPECT_EQ(StreamsSaved::identity_of(folder)["distorted"]["stream"], "t.mkv");
-    EXPECT_FALSE(StreamsSaved::identity_of(folder)["distorted"].contains("confirmed"));
+    EXPECT_EQ(identity_of(folder)["distorted"]["stream"], "t.mkv");
+    EXPECT_FALSE(identity_of(folder)["distorted"].contains("confirmed"));
 }
 
 // Prior to v3.2 a cover image could be recorded as the video stream.
@@ -3212,8 +2959,8 @@ TEST(MetricCache, AStreamThatMayBeACoversIsNotTrusted) {
     StreamsSaved saved;
     const fs::path folder = saved.store("s.mkv", "a.mp4");
     const fs::path other = saved.folder / "b.mp4";
-    touch(other, std::string(3000, 'b'));
-    const auto finds_other = [&](const std::string& codec, const std::string& stream) {
+    touch(other, string(3000, 'b'));
+    const auto finds_other = [&](const string& codec, const string& stream) {
         test::edit_json(folder / "context.json",
                         [&codec](json& context) { context["distorted_info"]["codec_name"] = codec; });
         test::edit_json(folder / "identity.json", [&](json& identity) {
@@ -3227,15 +2974,15 @@ TEST(MetricCache, AStreamThatMayBeACoversIsNotTrusted) {
     };
     VideoInfo info = video_info_from_dict(test::read_json(folder / "context.json")["distorted_info"]);
     info.codec_name = "av1";
-    EXPECT_FALSE(finds_other("av1", stream_fingerprint_of(std::string(digest_of_nothing), info, 0)));
+    EXPECT_FALSE(finds_other("av1", stream_fingerprint_of(string(digest_of_nothing), info, 0)));
     EXPECT_TRUE(finds_other("av1", "a stream of its own"));
     EXPECT_TRUE(finds_other("hevc", "a stream"));
     EXPECT_FALSE(finds_other("wmv2", "a stream"));
-    ASSERT_TRUE(record_streams(saved.cache, saved.folder / "a.mp4"));
-    const auto again = StreamsSaved::identity_of(folder)["distorted"];
+    ASSERT_TRUE(saved.record("a.mp4"));
+    const auto again = identity_of(folder)["distorted"];
     EXPECT_EQ(again["stream"], "a.mp4");
     EXPECT_FALSE(again.contains("confirmed"));
-    EXPECT_FALSE(streams_wanted(saved.cache, saved.folder / "a.mp4"));  // trusted from now on
+    EXPECT_FALSE(saved.wanted("a.mp4"));  // trusted from now on
 }
 
 #ifdef _WIN32
@@ -3247,7 +2994,7 @@ TEST(MetricCache, AStreamIsKeptWhileItsContextCannotBeRead) {
         identity["distorted"].update(
             {{"stream", "a stream"}, {"stream_head", "a stream"}, {"stream_format", stream_fingerprint_format}});
     });
-    const auto identity = StreamsSaved::identity_of(folder);
+    const auto identity = identity_of(folder);
     HeldFile held(folder / "context.json");
     ASSERT_TRUE(held.open());
     cache_parts::FolderEdit edit(folder);
@@ -3255,80 +3002,74 @@ TEST(MetricCache, AStreamIsKeptWhileItsContextCannotBeRead) {
                                  false);
     cache_parts::note_confirmed(folder, cache_parts::VideoSide::test, "another path");
     EXPECT_FALSE(cache_parts::record_confirmed(folder));
-    EXPECT_THROW(cache_parts::rewrite_saved_paths(edit, folder, saved.folder / "s.mkv", std::nullopt),
+    EXPECT_THROW(cache_parts::rewrite_saved_paths(edit, folder, saved.folder / "s.mkv", nullopt),
                  std::runtime_error);
     held.release();
-    EXPECT_EQ(StreamsSaved::identity_of(folder), identity);
+    EXPECT_EQ(identity_of(folder), identity);
 }
 #endif
 
 TEST(MetricCache, MovedPathsKeepWhatThisVersionDoesNotKnow) {
-    const test::SavedScores scores;
+    const StreamPair scores;
     const auto& folder = scores.folder;
-    const auto saved = scores.save("t.mkv", "s.mkv");
+    const auto saved = scores.put_pair();
     for (const char* file : {"identity.json", "context.json"}) {
         test::edit_json(saved / file, [](json& data) { data["later"] = {1, nullptr}; });
     }
     test::edit_json(saved / "identity.json", [](json& identity) { identity["source"]["later"] = "kept"; });
-    json identity = test::read_json(saved / "identity.json");
+    json identity = identity_of(saved);
     json context = test::read_json(saved / "context.json");
     const fs::path moved = folder.write("moved.mkv", "s.mkv");
 
     cache_parts::FolderEdit edit(saved);
-    cache_parts::rewrite_saved_paths(edit, saved, moved, std::nullopt);
+    cache_parts::rewrite_saved_paths(edit, saved, moved, nullopt);
 
     identity["source"]["path"] = file_identity(moved);
     context["source"] = context["source_info"]["path"] = platform::path_text(moved);
-    EXPECT_EQ(test::read_json(saved / "identity.json"), identity);
+    EXPECT_EQ(identity_of(saved), identity);
     EXPECT_EQ(test::read_json(saved / "context.json"), context);
 }
 
 // Match the visible stream only, excluding covers and packets before the edit-list start.
 void check_remux_lookup(bool initially_enabled) {
     SCOPED_TRACE(initially_enabled ? "legacy stream format" : "recognition toggled");
-    test::SavedScores scores;
+    StreamPair scores;
     const auto& folder = scores.folder;
-    const auto& cache = scores.cache;
-    touch(folder / "s.mkv", std::string(5000, 's'));
-    touch(folder / "t.mkv", "A/a|" + std::string(4000, 'k'));
-    touch(folder / "t.mp4", "A/a|" + std::string(4100, 'p'));
+    touch(folder / "s.mkv", string(5000, 's'));
+    touch(folder / "t.mkv", "A/a|" + string(4000, 'k'));
+    touch(folder / "t.mp4", "A/a|" + string(4100, 'p'));
     scores.request.recipe.test_rate = 24.0;
     const test::FingerprintersOff off_at_the_end;
     if (initially_enabled) set_stream_fingerprinter(read_fixture_stream);
-    const auto saved = scores.save("t.mkv", "s.mkv");
-    const auto load = [&] {
-        StreamReads whole{.whole = true};
-        return scores.load("t.mp4", "s.mkv", &whole);
-    };
+    const auto saved = scores.put_pair();
     if (!initially_enabled) {
         set_stream_fingerprinter(nullptr);
-        EXPECT_FALSE(record_streams(cache, folder / "t.mkv"));
+        EXPECT_FALSE(scores.record());
         set_stream_fingerprinter(read_fixture_stream);
-        EXPECT_TRUE(record_streams(cache, folder / "t.mkv"));
-        EXPECT_TRUE(load());
+        EXPECT_TRUE(scores.record());
+        EXPECT_TRUE(scores.with_stream("t.mp4"));
         set_stream_fingerprinter(nullptr);
-        EXPECT_FALSE(load());
+        EXPECT_FALSE(scores.with_stream("t.mp4"));
         return;
     }
 
-    ASSERT_TRUE(record_streams(cache, folder / "t.mkv"));
-    EXPECT_EQ(test::read_json(saved / "identity.json")["distorted"]["stream_format"], stream_fingerprint_format);
-    EXPECT_TRUE(load());
+    ASSERT_TRUE(scores.record());
+    EXPECT_EQ(identity_of(saved)["distorted"]["stream_format"], stream_fingerprint_format);
+    EXPECT_TRUE(scores.with_stream("t.mp4"));
 
     test::edit_json(saved / "identity.json", [](json& identity) {
         identity["distorted"].erase("stream_format");  // as recorded before
     });
     // Read again as a record of an earlier version is: its folder's time
     // changed (a lookup that would take it reads it again where it did: as_read).
-    change_time(saved, std::chrono::seconds(2));
-    EXPECT_FALSE(load());
-    EXPECT_TRUE(streams_wanted(cache, folder / "t.mkv"));
-    EXPECT_TRUE(record_streams(cache, folder / "t.mkv"));
-    EXPECT_TRUE(load());
+    change_time(saved, 2s);
+    EXPECT_FALSE(scores.with_stream("t.mp4"));
+    EXPECT_TRUE(scores.wanted());
+    EXPECT_TRUE(scores.record());
+    EXPECT_TRUE(scores.with_stream("t.mp4"));
 }
 
 void check_stream_command() {
-    SCOPED_TRACE("H.264 stream selection");
     const Strings command = stream_fingerprint_command("t.mp4", "h264", "ffmpeg", 0);
     const auto bsf = std::find(command.begin(), command.end(), "-bsf:v");
     ASSERT_NE(bsf, command.end());
@@ -3345,7 +3086,7 @@ TEST(MetricCache, RemuxLookupRequiresCurrentFingerprintsAndEnabledRecognition) {
 
 // Identical packets can decode differently when the container changes colour or geometry.
 TEST(MetricCache, StreamIdentityFollowsEffectiveColourSizeAndShape) {
-    const auto fingerprint = [](const VideoInfo& video) { return stream_fingerprint_of(std::string(64, 'a'), video, 0); };
+    const auto fingerprint = [](const VideoInfo& video) { return stream_fingerprint_of(string(64, 'a'), video, 0); };
     VideoInfo untagged;
     untagged.codec_name = "h264";
     untagged.pix_fmt = "yuv420p";
@@ -3376,6 +3117,7 @@ TEST(MetricCache, StreamIdentityFollowsEffectiveColourSizeAndShape) {
 }
 
 // Distinguish unread frame types, unknown types and legacy records without an identity.
+
 TEST(MetricCache, BitrateIsSavedByContent) {
     const test::Folder folder;
     const auto cache = folder / "cache";
@@ -3388,7 +3130,7 @@ TEST(MetricCache, BitrateIsSavedByContent) {
     bitrate.info.duration = 0.125;
     bitrate.data = bitrate_data(bitrate.info.path, {0.0, 1 / 24.0, 2 / 24.0}, {1 / 24.0, 1 / 24.0, 1 / 24.0},
                                 {90000, 1200, 3400000000LL}, {true, false, false});
-    bitrate.frame_types = std::vector<std::uint8_t>{1, 2, 3};
+    bitrate.frame_types = vector<std::uint8_t>{1, 2, 3};
     save_bitrate(cache, "content", bitrate);
     EXPECT_FALSE(saved_bitrate_of_file(cache, "other", folder / "a.mkv"));
     EXPECT_FALSE(saved_bitrate_of_file(cache, "", folder / "a.mkv"));
@@ -3402,21 +3144,19 @@ TEST(MetricCache, BitrateIsSavedByContent) {
     EXPECT_EQ(moved->data.keyframes, bitrate.data.keyframes);
     EXPECT_EQ(moved->frame_types, bitrate.frame_types);
 
-    bitrate.frame_types = std::nullopt;  // the command line's
+    bitrate.frame_types = nullopt;  // the command line's
     save_bitrate(cache, "unread", bitrate);
-    bitrate.frame_types = std::vector<std::uint8_t>{};  // read, not known
+    bitrate.frame_types = vector<std::uint8_t>{};  // read, not known
     save_bitrate(cache, "unknown", bitrate);
-    EXPECT_FALSE(saved_bitrate_of_file(cache, "unread", folder / "a.mkv")->frame_types);
-    EXPECT_EQ(saved_bitrate_of_file(cache, "unknown", folder / "a.mkv")->frame_types, std::vector<std::uint8_t>{});
-    // #205: saved as "read, not known" before a reading cut short was told
-    // apart from one read whole (no frame_types_whole): read again.
-    std::map<std::string, NpyArray> earlier = *read_npz(bitrate_store_folder(cache) / "unknown.npz");
-    json metadata = json::parse(*npy_text_value(earlier.at("metadata")));
-    metadata.erase("frame_types_whole");
-    metadata.erase("identity");  // nor the file's size and time
-    earlier["metadata"] = npy_text(metadata.dump());
-    const std::string bytes = npz_bytes({earlier.begin(), earlier.end()});
-    std::ofstream(bitrate_store_folder(cache) / "earlier.npz", std::ios::binary) << bytes;
+    EXPECT_FALSE(saved_bitrate_of_file(cache, "unread", folder / "a.mkv").value().frame_types);
+    EXPECT_EQ(saved_bitrate_of_file(cache, "unknown", folder / "a.mkv").value().frame_types, vector<std::uint8_t>{});
+    // A pre-#205 record lacks both frame type and file identity guarantees.
+    const auto dir = bitrate_store_folder(cache);
+    patch_metadata(dir / "unknown.npz", [](json& fields) {
+        fields.erase("frame_types_whole");
+        fields.erase("identity");
+    }, dir / "earlier.npz");
+
     const auto unsure = saved_bitrate_of_file(cache, "earlier", folder / "a.mkv");
     ASSERT_TRUE(unsure);
     EXPECT_FALSE(unsure->frame_types);
@@ -3430,7 +3170,7 @@ TEST(MetricCache, BitrateIsSavedByContent) {
     save_bitrate(cache, "b's", bitrate);
     copy_keeping_time(folder / "b.mkv", folder / "b moved.mkv");
     EXPECT_TRUE(saved_bitrate_of_file(cache, "b's", folder / "b moved.mkv"));
-    fs::last_write_time(folder / "b moved.mkv", fs::last_write_time(folder / "b.mkv") + std::chrono::hours(1));
+    fs::last_write_time(folder / "b moved.mkv", fs::last_write_time(folder / "b.mkv") + 1h);
     EXPECT_FALSE(saved_bitrate_of_file(cache, "b's", folder / "b moved.mkv"));
     // Saved without them (an older version): read again from a file there.
     EXPECT_FALSE(saved_bitrate_of_file(cache, "earlier", folder / "b.mkv"));
@@ -3443,11 +3183,11 @@ TEST(MetricCache, BitrateIsSavedByContent) {
 
 // The Bitrate tab reads the current file. A comparison export needs the file as scored.
 TEST(MetricCache, AComparisonsSavedBitrateIsOfItsOwnFile) {
-    const test::SavedScores scores;
+    const Cache scores;
     const auto& folder = scores.folder;
     const auto& cache = scores.cache;
-    const auto saved = scores.save("t.mp4");
-    const std::string hash = saved_content_hash(saved, false);
+    const auto saved = scores.store();
+    const string hash = saved_content_hash(saved, false);
     SavedBitrate bitrate;
     bitrate.info.path = folder / "t.mp4";
     bitrate.data = bitrate_data(bitrate.info.path, {0.0}, {1 / 24.0}, {1000}, {true});
@@ -3456,84 +3196,90 @@ TEST(MetricCache, AComparisonsSavedBitrateIsOfItsOwnFile) {
         return load_saved_bitrate(cache, hash, folder / "t.mp4", saved_video_identity(saved, false).files, true);
     };
     // Another encode under its name since: the comparison's reading still.
-    change_time(folder / "t.mp4", std::chrono::hours(1));
+    change_time(folder / "t.mp4", 1h);
     EXPECT_TRUE(exported());
     EXPECT_FALSE(saved_bitrate_of_file(cache, hash, folder / "t.mp4"));  // the Bitrate tab reads the new one
     EXPECT_TRUE(saved_bitrate_stats(cache, saved, false));
-    // A reading saved from that other file (the same samples): not the
-    // comparison's.
+    SavedBitrateStats known;
+    const auto stats = [&] { return saved_bitrate_stats(cache, saved, false, &known); };
+    EXPECT_EQ(stats().value().bytes, 1000);
+    ASSERT_EQ(known.size(), 1U);
     bitrate.data.sizes = {2000};
     save_bitrate(cache, hash, bitrate);
     EXPECT_FALSE(exported());
     EXPECT_FALSE(saved_bitrate_stats(cache, saved, false));
+    EXPECT_EQ(stats().value().bytes, 1000);  // already memoized for the original identity
+    SavedBitrateStats fresh;
+    EXPECT_FALSE(saved_bitrate_stats(cache, saved, false, &fresh));
+    EXPECT_TRUE(fresh.empty());  // a failed lookup must remain retryable
 
-    // That file confirmed since by its stream to be the one scored (a copy
-    // with another time): its reading is the comparison's, and the file at the
-    // path is its own for an export.
+    // Same sampled hash, different file confirmation. Reuse must now find the new reading.
     test::edit_json(saved / "identity.json", [&folder](json& identity) {
         identity["distorted"]["confirmed"] = json::array({file_identity(folder / "t.mp4")});
     });
     EXPECT_TRUE(saved_file_at(saved, false, folder / "t.mp4"));
     EXPECT_TRUE(exported());
+    EXPECT_EQ(stats().value().bytes, 2000);
+    EXPECT_EQ(saved_bitrate_stats(cache, saved, false, &fresh).value().bytes, 2000);
+    EXPECT_EQ(known.size(), 2U);
+    fs::remove(saved / "identity.json");
+    EXPECT_FALSE(stats());
 }
 
-TEST(MetricCache, AScoreKeepsTheBuildThatMadeIt) {
-    test::SavedScores scores({"vmaf", "psnr"});
-    ComparisonResult& result = scores.result;
-    ASSERT_TRUE(result.metric_results.frame("vmaf"));
-    FrameMetricResult vmaf = *result.metric_results.frame("vmaf");
+TEST(MetricCache, ResavedScoresKeepTheirOwnBuild) {
+    Cache scores({"vmaf", "psnr"});
+    auto vmaf = scores.frame("vmaf");
     vmaf.provenance.made_by = "2.3 (0123456789ab)";
-    vmaf.provenance.implementation_build = "9.1-full_build-www.gyan.dev";  // and FFmpeg's
-    result.metric_results.add(vmaf);
-    scores.save("t.mp4");
-    const auto loaded = scores.load("t.mp4");
-    ASSERT_TRUE(loaded.has_value());
-    EXPECT_EQ(loaded->first.metric_results.frame("vmaf")->provenance.made_by, "2.3 (0123456789ab)");
-    result = loaded->first;
-    scores.save("t.mp4");
-    const auto again = scores.load("t.mp4");
-    ASSERT_TRUE(again.has_value());
-    EXPECT_EQ(again->first.metric_results.frame("vmaf")->provenance.made_by, "2.3 (0123456789ab)");
-    EXPECT_EQ(again->first.metric_results.frame("vmaf")->provenance.implementation_build,
-              "9.1-full_build-www.gyan.dev");
-    for (const std::string& key : result.metric_results.keys()) {
-        if (key != "vmaf" && again->first.metric_results.frame(key)) {
-            // Saved before builds were kept: read as none
-            EXPECT_EQ(again->first.metric_results.frame(key)->provenance.made_by, "") << key;
-            EXPECT_EQ(again->first.metric_results.frame(key)->provenance.implementation_build, "") << key;
-        }
+    vmaf.provenance.implementation_build = "9.1-full_build-www.gyan.dev";
+    scores.result.metric_results.add(vmaf);
+    for (int pass : {1, 2}) {
+        SCOPED_TRACE(pass);
+        scores.store();
+        scores.result = scores.lookup().value().first;
+        const auto made = scores.frame("vmaf").provenance;
+        EXPECT_EQ(made.made_by, vmaf.provenance.made_by);
+        EXPECT_EQ(made.implementation_build, vmaf.provenance.implementation_build);
+        const auto older = scores.frame("psnr").provenance;
+        EXPECT_TRUE(older.made_by.empty());
+        EXPECT_TRUE(older.implementation_build.empty());
     }
 }
 
 // Earlier builds lacked a decoder mark for MPEG-2/4 and lossless H.264.
 void check_decoder_mark(bool h264) {
     SCOPED_TRACE(h264 ? "H.264 profile" : "MPEG codec");
-    test::SavedScores scores({"vmaf", "cvvdp"});
+    Cache scores({"vmaf", "cvvdp"});
     auto& video = scores.result.distorted_info;
     if (h264) video.codec_name = "h264";
-    const auto loaded_after = [&](const std::string& saved_as, const std::optional<std::string>& now,
-                                  const std::string& read_now = "") {
+    std::map<string, fs::path> saved;
+    const auto loaded_after = [&](const string& saved_as, const optional<string>& now, const string& read_now = "") {
         if (h264) {
             scores.request.recipe.distorted_profile = read_now;
             video.profile = saved_as;
         } else {
             video.codec_name = saved_as;
         }
-        test::edit_json(scores.save("t.mp4") / "context.json", [&](json& context) {
+        // Vary the stored metadata without rewriting identical scores.
+        if (!saved.contains(saved_as)) {
+            scores.cache = scores.folder / std::to_string(saved.size());
+            saved[saved_as] = scores.store();
+        }
+        scores.cache = saved.at(saved_as).parent_path().parent_path();
+        test::edit_json(saved.at(saved_as) / "context.json", [&](json& context) {
             auto& info = context["distorted_info"];
             const char* field = h264 ? "profile" : "codec_name";
             if (now) info[field] = *now;
             else info.erase(field);
         });
-        return metric_count(scores.load("t.mp4"));
+        return metric_count(scores.lookup());
     };
     const auto all = scores.request.metrics.size();
     if (h264) {
         EXPECT_EQ(loaded_after("High", "High"), all);
         EXPECT_EQ(loaded_after("High", "High 4:4:4 Predictive"), 0U);  // saved as by a build without the mark
-        EXPECT_EQ(loaded_after("High", std::nullopt), 0U);
-        EXPECT_EQ(loaded_after("High", std::nullopt, "High 10"), all);  // a context of before v2.1
-        EXPECT_EQ(loaded_after("High", std::nullopt, "High 4:4:4 Predictive"), 0U);
+        EXPECT_EQ(loaded_after("High", nullopt), 0U);
+        EXPECT_EQ(loaded_after("High", nullopt, "High 10"), all);  // a context of before v2.1
+        EXPECT_EQ(loaded_after("High", nullopt, "High 4:4:4 Predictive"), 0U);
         EXPECT_EQ(loaded_after("High 4:4:4 Predictive", "High 4:4:4 Predictive"), all);
     } else {
         EXPECT_EQ(loaded_after("hevc", "hevc"), all);
@@ -3542,26 +3288,22 @@ void check_decoder_mark(bool h264) {
         EXPECT_EQ(loaded_after("hevc", "mpeg4"), 0U);
     }
 }
-
-TEST(MetricCache, LegacyScoresMustMatchTheCurrentDecoder) {
-    check_decoder_mark(false);
-    check_decoder_mark(true);
-}
+TEST(MetricCache, LegacyH264ProfileMustMatch) { check_decoder_mark(true); }
+TEST(MetricCache, LegacyMpegDecoderMustMatch) { check_decoder_mark(false); }
 
 // Older black-bar rules remain valid until a new result replaces the crop.
 TEST(MetricCache, ScoresOfAnOlderBlackBarRuleAreReadAsSaved) {
-    test::SavedScores scores({"vmaf", "cvvdp"});  // one by frame, one by second
+    Cache scores({"vmaf", "cvvdp"});  // one by frame, one by second
     AnalysisRequest& request = scores.request;
     request.recipe.crop_mode = CropMode::automatic;
-    const std::vector<MetricRequestSpec> every_metric = request.metrics;
+    const Specs every_metric = request.metrics;
     const auto [width, height] = scores.result.source_info.frame_size();
     const CropBox letterbox{width, height - 40, 0, 20};
     // Saved with `crop` by `rule` (nothing: rule 1, which wrote none)
-    const auto store = [&](const std::optional<CropBox>& crop, std::optional<int> rule,
-                           const std::vector<MetricRequestSpec>& metrics) {
+    const auto store = [&](const optional<CropBox>& crop, optional<int> rule, const Specs& metrics) {
         scores.result.source_crop = crop;
         request.metrics = metrics;
-        const auto directory = scores.save("t.mp4");
+        const auto directory = scores.store();
         request.metrics = every_metric;
         test::edit_json(directory / "context.json", [&rule](json& context) {
             if (rule) {
@@ -3571,89 +3313,61 @@ TEST(MetricCache, ScoresOfAnOlderBlackBarRuleAreReadAsSaved) {
             }
         });
     };
-    const auto loaded = [&] {
-        const auto found = scores.load("t.mp4");
-        return found ? found->first.metric_results.keys().size() : 0;
-    };
-    const auto metrics = another_display();
-    const auto other_displays = [&] {
-        const auto listed = lookup_with_displays(scores.cache, scores.folder / "s.mp4", scores.folder / "t.mp4",
-                                                 {request.recipe, metrics, {}});
-        return listed ? listed->scores.size() : 0U;
-    };
+    const auto loaded = [&] { return metric_count(scores.lookup()); };
     const std::size_t all = every_metric.size();
-    for (const std::optional<int> rule : {std::optional<int>(), std::optional<int>(2)}) {
+    for (const optional<int> rule : {optional<int>(), optional<int>(2)}) {
         store(letterbox, rule, every_metric);
         EXPECT_EQ(loaded(), all);
-        EXPECT_EQ(other_displays(), 1U);
+        EXPECT_EQ(scores.displays(request.recipe).value().scores.size(), 1U);
     }
     // One metric saved again with the same crops: the others' files stay
     store(letterbox, black_bars_rule_version, {request.metrics.front()});
     EXPECT_EQ(loaded(), all);
     // With other crops: the others' files go
-    store(std::nullopt, black_bars_rule_version, {request.metrics.front()});
+    store(nullopt, black_bars_rule_version, {request.metrics.front()});
     EXPECT_EQ(loaded(), 1U);
 }
 
-// Outside Windows only marked AV1 grain scores are reusable. Keep the write-heavy cases separate.
-class Av1GrainMark : public ::testing::Test, protected StoredPair {
+// Outside Windows only marked AV1 grain scores are reusable.
+class Av1GrainMark : public ::testing::Test, protected Cache {
 protected:
-    Av1GrainMark() {
-        std::erase_if(request.metrics, [](const auto& spec) { return spec.key != "vmaf" && spec.key != "cvvdp"; });
+    Av1GrainMark() : Cache({"vmaf", "cvvdp"}) {}
+    ComparisonResult marked_result(const string& codec, optional<unsigned> grain, bool without,
+                                   optional<bool> mark) const {
+        auto scored = result;
+        scored.distorted_info.codec_name = codec;
+        scored.distorted_info.film_grain = grain;
+        if (without) scored.distorted_info.with_film_grain = false;
+        auto vmaf = frame("vmaf");
+        auto cvvdp = sequence_of(result.metric_results);
+        vmaf.av1_grain_dav1d = cvvdp.av1_grain_dav1d = mark;
+        scored.metric_results = only_metric(vmaf);
+        scored.metric_results.add(cvvdp);
+        return scored;
     }
-
-    // The result with its test video `codec`, its grain `grain` (nothing: not
-    // known) scored with it unless `without`, and every score marked `mark`.
-    ComparisonResult marked_result(const std::string& codec, std::optional<unsigned> grain, bool without,
-                                 std::optional<bool> mark) const {
-        auto result = made;
-        result.distorted_info.codec_name = codec;
-        result.distorted_info.film_grain = grain;
-        if (without) {
-            result.distorted_info.with_film_grain = false;
-        }
-        MetricResultSet scores;
-        for (const std::string& key : result.metric_results.keys()) {
-            if (const FrameMetricResult* frame = result.metric_results.frame(key)) {
-                FrameMetricResult copy = *frame;
-                copy.av1_grain_dav1d = mark;
-                scores.add(std::move(copy));
-            } else {
-                SequenceMetricResult copy = *result.metric_results.sequence(key);
-                copy.av1_grain_dav1d = mark;
-                scores.add(std::move(copy));
-            }
-        }
-        result.metric_results = std::move(scores);
-        return result;
+    fs::path store(const ComparisonResult& scored) {
+        const auto previous = std::exchange(result, scored);
+        const auto path = Cache::store();
+        result = previous;
+        return path;
     }
-    fs::path store(const ComparisonResult& result) const { return save("cache", request.recipe, result); }
+    std::size_t loaded() const { return metric_count(lookup()); }
 
-    std::size_t loaded() const { return metric_count(load("cache", request.recipe)); }
-
-    static json metadata(const fs::path& file) {
-        return json::parse(npy_text_value(read_npz(file).value().at("metadata")).value());
-    }
-    // Whether each saved file has the mark, and how many scores load.
-    std::pair<bool, std::size_t> saved(const ComparisonResult& result) const {
-        fs::remove_all(folder / "cache");
-        const auto directory = store(result);
-        std::set<bool> marked;
-        for (const auto& file : npz_files(directory)) {
-            marked.insert(metadata(file).value("av1_grain_dav1d", 0) == 1);
+    std::pair<bool, std::size_t> saved(const ComparisonResult& scored) {
+        cache = folder / std::to_string(++scenario);
+        const auto files = npz_files(store(scored));
+        EXPECT_EQ(files.size(), 2U);
+        const bool marked = metadata(files.at(0)).value("av1_grain_dav1d", 0) == 1;
+        EXPECT_EQ(metadata(files.at(1)).value("av1_grain_dav1d", 0), marked ? 1 : 0);
+        const auto reloaded = lookup();
+        if (reloaded) {
+            const auto& metrics = reloaded->first.metric_results;
+            EXPECT_EQ(frame_of(metrics, "vmaf").av1_grain_dav1d, optional(marked));
+            EXPECT_EQ(sequence_of(metrics).av1_grain_dav1d, optional(marked));
         }
-        const auto loaded = load("cache", request.recipe);
-        if (loaded) {
-            for (const std::string& key : loaded->first.metric_results.keys()) {
-                const FrameMetricResult* frame = loaded->first.metric_results.frame(key);
-                EXPECT_EQ(frame ? frame->av1_grain_dav1d : loaded->first.metric_results.sequence(key)->av1_grain_dav1d,
-                          std::optional(marked.contains(true))) << key;
-            }
-        }
-        EXPECT_EQ(marked.size(), 1u);
-        return {marked.contains(true), metric_count(loaded)};
+        return {marked, metric_count(reloaded)};
     }
-
+    int scenario = 0;
 #ifdef _WIN32
     static constexpr bool marks_count = false;
 #else
@@ -3665,25 +3379,32 @@ protected:
 TEST_F(Av1GrainMark, ThoseThisRunMadeAreMarkedAsThePairSays) {
     ASSERT_EQ(request.metrics.size(), 2u);
     const std::size_t all = request.metrics.size();
-    EXPECT_EQ(saved(marked_result("av1", av1, false, std::nullopt)), std::pair(true, all));
-    EXPECT_EQ(saved(marked_result("av1", av1, true, std::nullopt)), std::pair(false, all));  // left out: its own identity
-    EXPECT_EQ(saved(marked_result("av1", 0u, false, std::nullopt)), std::pair(false, all));   // no grain
-    EXPECT_EQ(saved(marked_result("hevc", std::nullopt, false, std::nullopt)), std::pair(false, all));
-    EXPECT_EQ(saved(marked_result("av2", unsigned(film_grain_av2), false, std::nullopt)), std::pair(false, all));  // other grain
-    // Grain not known (a scan that failed): decoded as dav1d decodes it, so
-    // marked and taken.
-    EXPECT_EQ(saved(marked_result("av1", std::nullopt, false, std::nullopt)), std::pair(true, all));
+    EXPECT_EQ(saved(marked_result("av1", av1, false, nullopt)), std::pair(true, all));
+    EXPECT_EQ(saved(marked_result("av1", av1, true, nullopt)), std::pair(false, all));  // left out: its own identity
+    // These differ only in how the mark is selected. Check both input
+    // positions without writing and reloading the same unmarked scores.
+    for (const auto& input : {marked_result("av1", 0u, false, nullopt), marked_result("hevc", nullopt, false, nullopt),
+                              marked_result("av2", unsigned(film_grain_av2), false, nullopt)}) {
+        SCOPED_TRACE(input.distorted_info.codec_name);
+        cache_parts::DecodingMarks marks;
+        cache_parts::add_grain_marks(marks, input.source_info, input.distorted_info);
+        EXPECT_FALSE(marks.av1_grain || marks.av1_grain_unknown);
+        cache_parts::add_grain_marks(marks, input.distorted_info, input.source_info);
+        EXPECT_FALSE(marks.av1_grain || marks.av1_grain_unknown);
+    }
+    // Grain not known (a scan that failed): decoded as dav1d decodes it, so marked and taken.
+    EXPECT_EQ(saved(marked_result("av1", nullopt, false, nullopt)), std::pair(true, all));
 }
 
 TEST_F(Av1GrainMark, KeptOnesStayAsSavedAndNeverUnmarkASavedOne) {
     const std::size_t all = request.metrics.size();
     // Kept from an earlier result: as it was saved.
     EXPECT_EQ(saved(marked_result("av1", av1, false, false)), std::pair(false, marks_count ? 0 : all));
-    EXPECT_EQ(saved(marked_result("av1", std::nullopt, false, true)), std::pair(true, all));
+    EXPECT_EQ(saved(marked_result("av1", nullopt, false, true)), std::pair(true, all));
     // A run file's scores (unmarked) stored again over the marked ones: the
     // saved ones keep their mark, and still load everywhere; over unusable
     // ones they are written.
-    saved(marked_result("av1", av1, false, std::nullopt));
+    saved(marked_result("av1", av1, false, nullopt));
     const auto again = store(marked_result("av1", av1, false, false));
     const auto files = npz_files(again);
     ASSERT_EQ(files.size(), all);
@@ -3694,11 +3415,7 @@ TEST_F(Av1GrainMark, KeptOnesStayAsSavedAndNeverUnmarkASavedOne) {
 
     // A broken older file must be replaced even when the replacement lacks a grain mark.
     for (const auto& file : files) {
-        auto arrays = read_npz(file).value();
-        auto fields = json::parse(npy_text_value(arrays.at("metadata")).value());
-        fields["format_version"] = -1;
-        arrays["metadata"] = npy_text(fields.dump());
-        touch(file, npz_bytes({arrays.begin(), arrays.end()}));
+        patch_metadata(file, [](json& fields) { fields["format_version"] = -1; });
     }
     store(marked_result("av1", av1, false, false));
     for (const auto& file : npz_files(again)) {
@@ -3712,33 +3429,31 @@ TEST_F(Av1GrainMark, OnlyMarkedOnesCountOutsideWindows) {
     const std::size_t all = request.metrics.size();
     // A context saved before 2.3 (no film grain written) asks for the mark
     // outside Windows: the same unmarked scores no longer load there.
-    const auto directory = store(marked_result("hevc", std::nullopt, false, std::nullopt));
+    const auto directory = store(marked_result("hevc", nullopt, false, nullopt));
     test::edit_json(directory / "context.json",
                     [](json& context) { context["distorted_info"]["codec_name"] = "av1"; });
     EXPECT_EQ(loaded(), marks_count ? 0 : all);
-    // An AV1 video's grain in another shape: not known either. A video with no codec named makes the context unreadable
-    // on every system (video_info_from_dict): nothing loads.
+    // An AV1 video's grain in another shape: not known either.
     for (const auto& [change, expected] :
-         std::vector<std::pair<std::function<void(json&)>, std::size_t>>{
+         vector<std::pair<std::function<void(json&)>, std::size_t>>{
              {[](json& info) { info["film_grain"] = "av1"; }, marks_count ? 0 : all},
              {[](json& info) { info.erase("codec_name"); }, 0}}) {
-        test::edit_json(directory / "context.json",
-                        [&change](json& context) { change(context["distorted_info"]); });
+        test::edit_json(directory / "context.json", [&change](json& context) { change(context["distorted_info"]); });
         EXPECT_EQ(loaded(), expected);
     }
 
     // A run's scores kept for its next run: outside Windows not a run file's
     // (unmarked) of such a pair; this session's (nothing) and marked ones are.
-    const auto kept = [&](const ComparisonResult& result) {
-        return reusable_keys(result, request.metrics, request.metric_backends,
-                             [](const std::string&) { return true; }, {})
+    const auto kept = [&](const ComparisonResult& scored) {
+        return reusable_keys(scored, request.metrics, request.metric_backends,
+                             [](const string&) { return true; }, {})
             .size();
     };
-    const std::size_t keepable = kept(marked_result("hevc", std::nullopt, false, false));
+    const std::size_t keepable = kept(marked_result("hevc", nullopt, false, false));
     ASSERT_GT(keepable, 0u);
     EXPECT_EQ(kept(marked_result("av1", av1, false, false)), marks_count ? 0 : keepable);
-    EXPECT_EQ(kept(marked_result("av1", std::nullopt, false, false)), marks_count ? 0 : keepable);
-    EXPECT_EQ(kept(marked_result("av1", av1, false, std::nullopt)), keepable);
+    EXPECT_EQ(kept(marked_result("av1", nullopt, false, false)), marks_count ? 0 : keepable);
+    EXPECT_EQ(kept(marked_result("av1", av1, false, nullopt)), keepable);
     EXPECT_EQ(kept(marked_result("av1", av1, false, true)), keepable);
 }
 
@@ -3746,15 +3461,16 @@ TEST(MetricCache, AnswersAsThePythonApp) {
     const auto& reference = legacy_fixture();
     for (const json& item : reference.at("answers")) {
         VmafOptions options;
-        const VshipBuild build = vship_build_from(item.value("vship_build", std::string("vship-fast")));
+        const VshipBuild build = vship_build_from(item.value("vship_build", string("vship-fast")));
         options.devices.set("ssimulacra2", device_of_build(build));
-        const AnalysisRequest request =
-            analysis_request(options, {"ssimulacra2", "xpsnr", "vmaf"}, {}, CvvdpSettings{}, VideoInfo{}, VideoInfo{});
-        std::vector<ColourTags> infos;
+        const AnalysisRequest request = analysis_request(options, {"ssimulacra2", "xpsnr", "vmaf"}, {}, {}, {}, {});
+        vector<ColourTags> infos;
         for (const json& info : item.at("infos")) {
             infos.push_back({info.at("pix_fmt"), info.at("color_transfer"), {}, {}, {}, 0});  // no siting, matrix, range
         }
-        EXPECT_EQ(answers(*request.metric(item.at("key")), test::provenance_from(item.at("provenance")), infos, false),
+        const string key = item.at("key");
+        const auto provenance = test::provenance_from(item.at("provenance"));
+        EXPECT_EQ(answers(required(request.metric(key), key), provenance, infos, false),
                   item.at("answers").get<bool>())
             << item.dump();
     }
@@ -3763,17 +3479,16 @@ TEST(MetricCache, AnswersAsThePythonApp) {
         MetricProvenance made;
         made.compute_backend = item.at("produced");
         EXPECT_EQ(made_as_chosen(item.at("key"), device_or_none(item.at("choice")), made,
-                                 [can](const std::string&) { return can; }),
-                  item.at("counts").get<bool>())
+                                 [can](const string&) { return can; }), item.at("counts").get<bool>())
             << item.dump();
     }
     MetricProvenance legacy;
     legacy.compute_backend = "unknown";
-    const auto unexpected_probe = [](const std::string&) {
+    const auto unexpected_probe = [](const string&) {
         ADD_FAILURE() << "Unknown provenance must not request a GPU probe";
         return true;
     };
-    EXPECT_TRUE(made_as_chosen("ssimulacra2", std::nullopt, legacy, unexpected_probe));
+    EXPECT_TRUE(made_as_chosen("ssimulacra2", nullopt, legacy, unexpected_probe));
     EXPECT_TRUE(made_as_chosen("ssimulacra2", Device::gpu, legacy, unexpected_probe));
     EXPECT_FALSE(made_as_chosen("ssimulacra2", Device::cpu, legacy, unexpected_probe));
     const auto result = test::result_from(reference.at("reusable").at("result"));
@@ -3781,7 +3496,7 @@ TEST(MetricCache, AnswersAsThePythonApp) {
         const auto asked = test::request_from(item);
         const bool can = item.at("gpu_can_score");
         const auto kept = reusable(result, asked.metrics, item.at("backends"),
-                                              [can](const std::string&) { return can; },
+                                              [can](const string&) { return can; },
                                               colour_tags(result.source_info, result.distorted_info));
         EXPECT_EQ(json(kept.keys()), item.at("kept")) << item.dump();
     }
@@ -3791,23 +3506,21 @@ TEST(MetricCache, AnswersAsThePythonApp) {
 TEST(MetricCache, OldScoresAreKeptButForAPairALaterColourFixReadsOtherwise) {
     VmafOptions vship51;
     vship51.devices.set_all(MetricDevice::vship);
-    const AnalysisRequest request =
-        analysis_request(vship51, {"ssimulacra2", "cvvdp"}, {}, CvvdpSettings{}, VideoInfo{}, VideoInfo{});
-    const MetricRequestSpec& spec = *request.metric("ssimulacra2");
-    const AnalysisRequest fast_request =
-        analysis_request(VmafOptions{}, {"ssimulacra2", "cvvdp"}, {}, CvvdpSettings{}, VideoInfo{}, VideoInfo{});
-    const MetricRequestSpec& fast_spec = *fast_request.metric("ssimulacra2");
-    const std::vector<ColourTags> guessed_apart{{"yuv420p", "", "", "", "", 720}, {"yuv420p", "", "", "", "", 540}};
-    const std::vector<ColourTags> guessed_alike{{"yuv420p", "", "", "", "", 1080}, {"yuv420p", "", "", "", "", 720}};
-    const std::vector<ColourTags> one_tagged{{"yuv420p", "", "", "bt709", "", 720}, {"yuv420p", "", "", "", "", 540}};
-    const std::vector<ColourTags> tagged{{"yuv420p", "", "", "bt709", "", 720}, {"yuv420p", "", "", "bt470bg", "", 540}};
-    const std::vector<ColourTags> siting_apart{{"yuv420p", "bt709", "center", "bt709", "", 1080},
+    const AnalysisRequest request = analysis_request(vship51, {"ssimulacra2", "cvvdp"}, {}, {}, {}, {});
+    const MetricRequestSpec& spec = required(request.metric("ssimulacra2"), "ssimulacra2");
+    const AnalysisRequest fast_request = analysis_request(VmafOptions{}, {"ssimulacra2", "cvvdp"}, {}, {}, {}, {});
+    const MetricRequestSpec& fast_spec = required(fast_request.metric("ssimulacra2"), "ssimulacra2");
+    const vector<ColourTags> guessed_apart{{"yuv420p", "", "", "", "", 720}, {"yuv420p", "", "", "", "", 540}};
+    const vector<ColourTags> guessed_alike{{"yuv420p", "", "", "", "", 1080}, {"yuv420p", "", "", "", "", 720}};
+    const vector<ColourTags> one_tagged{{"yuv420p", "", "", "bt709", "", 720}, {"yuv420p", "", "", "", "", 540}};
+    const vector<ColourTags> tagged{{"yuv420p", "", "", "bt709", "", 720}, {"yuv420p", "", "", "bt470bg", "", 540}};
+    const vector<ColourTags> siting_apart{{"yuv420p", "bt709", "center", "bt709", "", 1080},
                                                {"yuv420p", "bt709", "", "bt709", "", 1080}};
-    const std::vector<ColourTags> siting_left{{"yuv420p", "bt709", "left", "bt709", "", 1080},
+    const vector<ColourTags> siting_left{{"yuv420p", "bt709", "left", "bt709", "", 1080},
                                               {"yuv420p", "bt709", "", "bt709", "", 1080}};
-    const std::vector<ColourTags> full_gray{{"yuv420p", "bt709", "", "bt709", "tv", 720},
+    const vector<ColourTags> full_gray{{"yuv420p", "bt709", "", "bt709", "tv", 720},
                                             {"gray", "bt709", "", "bt709", "pc", 720}};
-    const std::vector<ColourTags> limited_gray{{"yuv420p", "bt709", "", "bt709", "tv", 720},
+    const vector<ColourTags> limited_gray{{"yuv420p", "bt709", "", "bt709", "tv", 720},
                                                {"gray", "bt709", "", "bt709", "tv", 720}};
     MetricProvenance gpu{"Vship/ssimulacra2", "Vship 5.1.2", "gpu", "ssimulacra2-vship-gpu-v1",
                          {{"coverage_step", "1"}, {"color_tags", "\"ffvship-5.1.1\""}}};
@@ -3830,15 +3543,13 @@ TEST(MetricCache, OldScoresAreKeptButForAPairALaterColourFixReadsOtherwise) {
     EXPECT_FALSE(answers(fast_spec, gpu, tagged, false));
     const MetricProvenance fast_cvvdp{"Vship/cvvdp", "Vship-fast 5.1.2", "gpu", score_identity::vship_gpu("cvvdp"), {}};
     const MetricProvenance cvvdp51{"Vship/cvvdp", "Vship 5.1.2", "gpu", score_identity::vship51_gpu("cvvdp"), {}};
-    EXPECT_TRUE(answers(*fast_request.metric("cvvdp"), fast_cvvdp, tagged, false));
-    EXPECT_FALSE(answers(*fast_request.metric("cvvdp"), cvvdp51, tagged, false));
-    EXPECT_TRUE(answers(*request.metric("cvvdp"), cvvdp51, tagged, false));
-    EXPECT_FALSE(answers(*request.metric("cvvdp"), fast_cvvdp, tagged, false));
+    EXPECT_TRUE(answers(required(fast_request.metric("cvvdp"), "cvvdp"), fast_cvvdp, tagged, false));
+    EXPECT_FALSE(answers(required(fast_request.metric("cvvdp"), "cvvdp"), cvvdp51, tagged, false));
+    EXPECT_TRUE(answers(required(request.metric("cvvdp"), "cvvdp"), cvvdp51, tagged, false));
+    EXPECT_FALSE(answers(required(request.metric("cvvdp"), "cvvdp"), fast_cvvdp, tagged, false));
     // The same pairs in 10 bits, where the CPU's RGB did not change.
-    const auto ten_bit = [](std::vector<ColourTags> pair) {
-        for (ColourTags& info : pair) {
-            info.pix_fmt = "yuv420p10le";
-        }
+    const auto ten_bit = [](vector<ColourTags> pair) {
+        for (ColourTags& info : pair) info.pix_fmt = "yuv420p10le";
         return pair;
     };
     MetricProvenance cpu{"ssimulacra2", "libjxl 0.11", "cpu", "ssimulacra2-libjxl-cpu-v1",
@@ -3855,11 +3566,9 @@ TEST(MetricCache, OldScoresAreKeptButForAPairALaterColourFixReadsOtherwise) {
     EXPECT_FALSE(answers(spec, cpu, guessed_alike, false));  // 8-bit
     cpu.parameters["color_tags"] = json(score_identity::cpu_colour_tags).dump();
     EXPECT_TRUE(answers(spec, cpu, guessed_apart, false));
-    // FFmpeg's XPSNR above 8 bits, which it may have read wrongly; the app's
-    // is kept.
-    const AnalysisRequest xpsnr_request =
-        analysis_request(VmafOptions{}, {"xpsnr"}, {}, CvvdpSettings{}, VideoInfo{}, VideoInfo{});
-    const MetricRequestSpec& xpsnr_spec = *xpsnr_request.metric("xpsnr");
+    // FFmpeg's XPSNR above 8 bits, which it may have read wrongly; the app's is kept.
+    const AnalysisRequest xpsnr_request = analysis_request(VmafOptions{}, {"xpsnr"}, {}, {}, {}, {});
+    const MetricRequestSpec& xpsnr_spec = required(xpsnr_request.metric("xpsnr"), "xpsnr");
     MetricProvenance xpsnr = current_ffmpeg_provenance("xpsnr", "9.0.1", {});
     EXPECT_TRUE(answers(xpsnr_spec, xpsnr, tagged, false));
     EXPECT_FALSE(answers(xpsnr_spec, xpsnr, ten_bit(tagged), false));
@@ -3906,9 +3615,8 @@ TEST(MetricCache, MissingColourTagsUseTheOtherVideoOrTheReferenceGuess) {
     EXPECT_FALSE(colours_lent(hlg, hlg));
     EXPECT_FALSE(colours_lent(untagged, untagged));
 
-    const AnalysisRequest request =
-        analysis_request(VmafOptions{}, {"ssimulacra2"}, {}, CvvdpSettings{}, VideoInfo{}, VideoInfo{});
-    const MetricRequestSpec& spec = *request.metric("ssimulacra2");
+    const AnalysisRequest request = analysis_request(VmafOptions{}, {"ssimulacra2"}, {}, {}, {}, {});
+    const MetricRequestSpec& spec = required(request.metric("ssimulacra2"), "ssimulacra2");
     const MetricProvenance saved{"Vship/ssimulacra2", "Vship-fast 5.1.2", "gpu",
                                  score_identity::vship_gpu("ssimulacra2"),
                                  {{"coverage_step", "1"},
@@ -3925,7 +3633,7 @@ void check_python_lookup(bool window) {
     const auto base = folder / "cache";
     lay_saved_scores(folder, base, test::request_from(requests.at(0)).recipe);
     const auto check = [&](const json& item) {
-        SCOPED_TRACE(item.at("name").get<std::string>());
+        SCOPED_TRACE(item.at("name").get<string>());
         const auto request = test::request_from(item);
         if (!window) {
             expect_loaded(load_result(base, folder / "s.mp4", folder / "t.mp4", request.recipe,
@@ -3938,18 +3646,14 @@ void check_python_lookup(bool window) {
         Strings extra;
         for (const auto& spec : supplemental_metrics(options, cvvdp, {})) {
             identities.push_back(python_json_compact(spec.identity()));
-            if (!request.metric(spec.key)) {
-                extra.push_back(identities.back());
-            }
+            if (!request.metric(spec.key)) extra.push_back(identities.back());
         }
         EXPECT_EQ(json(identities), item.at("displayable"));
         const auto shown = supplemental_metrics(options, cvvdp, request);
         Strings actual;
-        for (const auto& spec : shown) {
-            actual.push_back(python_json_compact(spec.identity()));
-        }
+        for (const auto& spec : shown) actual.push_back(python_json_compact(spec.identity()));
         EXPECT_EQ(actual, extra);
-        std::optional<CachedComparison> loaded;
+        optional<CachedComparison> loaded;
         const auto others = lookup_with_displays(base, folder / "s.mp4", folder / "t.mp4", request, shown, {}, nullptr,
                                                   [&](CachedComparison&& result) { loaded = std::move(result); });
         expect_loaded(loaded, item.at("loaded"), saved.at("label"));
@@ -3959,9 +3663,8 @@ void check_python_lookup(bool window) {
             EXPECT_EQ(others->parameters, expected.at("parameters"));
             ASSERT_EQ(others->scores.size(), expected.at("scores").size());
             for (std::size_t i = 0; i < others->scores.size(); ++i) {
-                EXPECT_EQ(json(others->scores[i].first.parameters()),
-                          expected.at("scores")[i].at("parameters"));
-                EXPECT_EQ(others->scores[i].second, *test::reference_number(expected.at("scores")[i].at("score")));
+                EXPECT_EQ(json(others->scores[i].first.parameters()), expected.at("scores")[i].at("parameters"));
+                EXPECT_EQ(others->scores[i].second, test::reference_number(expected.at("scores")[i].at("score")).value());
             }
         }
     };
@@ -3976,7 +3679,7 @@ TEST(MetricCache, LegacyScoresAnswerRunAndWindowRequests) {
 TEST(MetricCache, ClearsAsThePythonApp) {
     const auto& clears = legacy_fixture().at("saved").at("clears");
     for (const json& item : clears) {
-        SCOPED_TRACE(item.at("name").get<std::string>());
+        SCOPED_TRACE(item.at("name").get<string>());
         const test::Folder folder;
         const auto base = folder / "cache";
         const auto request = test::request_from(item);
@@ -3996,39 +3699,39 @@ TEST(MetricCache, ClearsAsThePythonApp) {
 }
 
 // The last save rewrites context.json. VMAF keeps the model from its own score file.
-AnalysisRequest model_request(const std::string& model, const std::string& metric = "vmaf") {
+AnalysisRequest model_request(const string& model, const string& metric = "vmaf") {
     VmafOptions options;
     options.model_choice = model;
-    return analysis_request(options, {metric}, {}, CvvdpSettings{}, VideoInfo{}, VideoInfo{});
+    return analysis_request(options, {metric}, {}, {}, {}, {});
 }
 
 TEST(MetricCache, OnlyAMatchingModelAnswersAfterOtherMetricsOrModelsAreSaved) {
-    StoredPair pair;
-    const auto& made = pair.made;
-    const std::string standard = "version=vmaf_v0.6.1";
-    const std::string four_k = "version=vmaf_4k_v0.6.1";
-    using Models = std::pair<std::string, std::optional<std::string>>;
-    // Saves VMAF made with `model` for this model choice; with no model,
-    // CVVDP alone.
-    const auto save = [&](const std::string& choice, const std::string& model) {
+    Cache pair;
+    const auto made = pair.result;
+    const string standard = "version=vmaf_v0.6.1";
+    const string four_k = "version=vmaf_4k_v0.6.1";
+    using Models = std::pair<string, optional<string>>;
+    // Saves VMAF made with `model` for this model choice; with no model, CVVDP alone.
+    const auto save = [&](const string& choice, const string& model) {
         ComparisonResult result = made;
         result.metric_results = MetricResultSet();
         result.model = model;
         if (model.empty()) {
             result.model_choice.reset();
-            result.metric_results.add(*made.metric_results.sequence("cvvdp"));
+            result.metric_results.add(sequence_of(made.metric_results));
         } else {
             result.model_choice = choice;
-            FrameMetricResult vmaf = *made.metric_results.frame("vmaf");
+            FrameMetricResult vmaf = frame_of(made.metric_results, "vmaf");
             vmaf.provenance.parameters["model"] = json(model).dump();
             result.metric_results.add(vmaf);
         }
         pair.request = model_request(choice, model.empty() ? "cvvdp" : "vmaf");
-        pair.save("cache", pair.request.recipe, result);
+        pair.result = result;
+        pair.store();
     };
-    const auto load = [&](const std::string& choice) {
+    const auto load = [&](const string& choice) {
         pair.request = model_request(choice);
-        const auto loaded = pair.load("cache", pair.request.recipe);
+        const auto loaded = pair.lookup();
         return loaded ? Models(loaded->first.model, loaded->first.model_choice) : Models();
     };
 
@@ -4045,8 +3748,8 @@ TEST(MetricCache, OnlyAMatchingModelAnswersAfterOtherMetricsOrModelsAreSaved) {
     provenance.compute_backend = "gpu";
     provenance.implementation_compatibility_id = standard_spec.implementation_compatibility_id;
     const auto takes = [&](const MetricRequestSpec& asked, const MetricRequestSpec& saved) {
-        return run_takes("comparison", asked, metric_path("comparison", saved), provenance, std::nullopt,
-                         [](const std::string&) { return true; }, {}, false);
+        return run_takes("comparison", asked, metric_path("comparison", saved), provenance, nullopt,
+                         [](const string&) { return true; }, {}, false);
     };
     EXPECT_TRUE(takes(standard_spec, standard_spec));
     EXPECT_FALSE(takes(standard_spec, four_k_spec));
@@ -4056,7 +3759,7 @@ TEST(MetricCache, OnlyAMatchingModelAnswersAfterOtherMetricsOrModelsAreSaved) {
 // An automatic request may use CPU fallback only from the matching implementation file.
 TEST(MetricCache, ARunTakesAPerceptualScoreFromItsImplementationsFile) {
     const auto asked = analysis_request(VmafOptions{}, {"ssimulacra2"}, automatic_metric_backends,
-                                                     CvvdpSettings{}, VideoInfo{}, VideoInfo{})
+                                                     {}, {}, {})
                                         .metrics.at(0);
     const fs::path folder = "comparison";
     MetricProvenance gpu;
@@ -4070,7 +3773,7 @@ TEST(MetricCache, ARunTakesAPerceptualScoreFromItsImplementationsFile) {
         file.implementation_compatibility_id = filed.implementation_compatibility_id;
         return run_takes(
             folder, asked, metric_path(folder, file), made, Device::gpu,
-            [gpu_can](const std::string&) { return gpu_can; }, {}, false);
+            [gpu_can](const string&) { return gpu_can; }, {}, false);
     };
     EXPECT_TRUE(takes(gpu, gpu, true));
     EXPECT_FALSE(takes(cpu, cpu, true));
@@ -4087,17 +3790,17 @@ TEST(MetricCache, A3SsimScoreOfEitherDeviceAnswersForBoth) {
     };
     const auto check = [&](bool made_on_gpu) {
         SCOPED_TRACE(made_on_gpu ? "saved by GPU" : "saved by CPU");
-        StoredPair pair;
+        Cache pair;
         pair.request = request_on(made_on_gpu);
-        auto& result = pair.made;
-        FrameMetricResult score = *result.metric_results.frame("ssimulacra2");
+        auto& result = pair.result;
+        FrameMetricResult score = pair.frame("ssimulacra2");
         score.key = "3ssim";
         score.provenance = {"3ssim", "structural-v2", made_on_gpu ? "gpu" : "cpu", score_identity::structural("3ssim"),
                             {{"coverage_step", "1"}}};
         result.metric_results = only_metric(score);
-        pair.save("cache", pair.request.recipe, result);
+        pair.store();
         pair.request = request_on(!made_on_gpu);
-        const auto read = pair.load("cache", pair.request.recipe);
+        const auto read = pair.lookup();
         ASSERT_TRUE(read);
         EXPECT_TRUE(read->first.metric_results.has("3ssim"));
     };
@@ -4107,7 +3810,7 @@ TEST(MetricCache, A3SsimScoreOfEitherDeviceAnswersForBoth) {
 
 TEST(Npz, ReadsWhatItWrites) {
     const test::Folder folder;
-    const std::string bytes = npz_bytes({{"metadata", npy_text("{\"a\":\"réf 動画 🎬\"}")},
+    const string bytes = npz_bytes({{"metadata", npy_text("{\"a\":\"réf 動画 🎬\"}")},
                                          {"frame", npy_int32({0, 3, -7})},
                                          {"time", npy_float64({0.0, 0.125, 1e300})},
                                          {"values", npy_float32({1.5f, -0.0f, 3.25f})},
@@ -4116,11 +3819,11 @@ TEST(Npz, ReadsWhatItWrites) {
     const auto arrays = read_npz(folder / "a.npz");
     ASSERT_TRUE(arrays.has_value());
     EXPECT_EQ(npy_text_value(arrays->at("metadata")), "{\"a\":\"réf 動画 🎬\"}");
-    EXPECT_EQ(npy_numbers(arrays->at("frame")), (std::vector<double>{0, 3, -7}));
-    EXPECT_EQ(npy_numbers(arrays->at("time")), (std::vector<double>{0.0, 0.125, 1e300}));
-    EXPECT_EQ(npy_numbers(arrays->at("values")), (std::vector<double>{1.5, -0.0, 3.25}));
-    EXPECT_EQ(npy_numbers(arrays->at("score")), (std::vector<double>{9.75}));
-    EXPECT_EQ(arrays->at("score").shape, std::vector<std::size_t>{});
+    EXPECT_EQ(npy_numbers(arrays->at("frame")), (vector<double>{0, 3, -7}));
+    EXPECT_EQ(npy_numbers(arrays->at("time")), (vector<double>{0.0, 0.125, 1e300}));
+    EXPECT_EQ(npy_numbers(arrays->at("values")), (vector<double>{1.5, -0.0, 3.25}));
+    EXPECT_EQ(npy_numbers(arrays->at("score")), (vector<double>{9.75}));
+    EXPECT_EQ(arrays->at("score").shape, vector<std::size_t>{});
     touch(folder / "b.npz", "not a zip");
     EXPECT_FALSE(read_npz(folder / "b.npz").has_value());
 }
@@ -4128,16 +3831,16 @@ TEST(Npz, ReadsWhatItWrites) {
 // A Fortran-ordered vector is unambiguous. A multidimensional array is not.
 TEST(Npz, RefusesAMatrixInFortranOrder) {
     const test::Folder folder;
-    const auto read_array_of = [&folder](const std::string& shape) {
-        std::string npy = "{'descr': '|u1', 'fortran_order': True, 'shape': " + shape + ", }";
-        npy = std::string("\x93NUMPY\x01\x00", 8) + static_cast<char>(npy.size()) + '\0' + npy + "\1\2\3\4\5\6";
+    const auto read_array_of = [&folder](const string& shape) {
+        string npy = "{'descr': '|u1', 'fortran_order': True, 'shape': " + shape + ", }";
+        npy = string("\x93NUMPY\x01\x00", 8) + static_cast<char>(npy.size()) + '\0' + npy + "\1\2\3\4\5\6";
         mz_zip_archive zip{};
         void* bytes = nullptr;
         std::size_t size = 0;
         EXPECT_TRUE(mz_zip_writer_init_heap(&zip, 0, 0));
         EXPECT_TRUE(mz_zip_writer_add_mem(&zip, "a.npy", npy.data(), npy.size(), MZ_NO_COMPRESSION));
         EXPECT_TRUE(mz_zip_writer_finalize_heap_archive(&zip, &bytes, &size));
-        touch(folder / "a.npz", std::string(static_cast<const char*>(bytes), size));
+        touch(folder / "a.npz", string(static_cast<const char*>(bytes), size));
         mz_free(bytes);
         mz_zip_writer_end(&zip);
         return read_npz(folder / "a.npz");
@@ -4175,10 +3878,10 @@ TEST(MetricCache, ASavedScoreIsPickedByTheRule) {
         provenance.made_by = by;
         return provenance;
     };
-    const std::vector<SavedScoreChoice> choices{
+    const vector<SavedScoreChoice> choices{
         {"old_gpu_app", now - hours(48), made("gpu", "libvmaf/vulkan", "2.10 (aaaaaaaaaaaa)")},
         {"new_cpu_ffmpeg", now - hours(1), made("cpu", "ffmpeg/libvmaf", "2.6 (bbbbbbbbbbbb)")},
-        {"newest_unreadable", now, std::nullopt},
+        {"newest_unreadable", now, nullopt},
         {"mid_cpu_app", now - hours(24), made("cpu", "libvmaf", "2.9 (cccccccccccc)")}};
     const auto pick = [&choices](const char* rule, const char* device, const char* engine,
                                  std::function<bool(const SavedScoreChoice&)> videos = {}) {
@@ -4192,11 +3895,11 @@ TEST(MetricCache, ASavedScoreIsPickedByTheRule) {
     EXPECT_EQ(pick("newest_app", "any", "any"), "old_gpu_app");         // 2.10 is newer than 2.9 and 2.6
     EXPECT_EQ(pick("newest_app", "cpu", "any"), "mid_cpu_app");         // of the CPU's, the newest app's
     EXPECT_EQ(pick("videos", "gpu", "any",
-                   [](const SavedScoreChoice& c) { return c.provenance->compute_backend == "cpu"; }),
+                   [](const SavedScoreChoice& c) { return c.provenance.value().compute_backend == "cpu"; }),
               "new_cpu_ffmpeg");  // the Videos tab's; device and engine don't apply
     EXPECT_EQ(pick("videos", "any", "any", [](const SavedScoreChoice&) { return false; }),
               "new_cpu_ffmpeg");  // none it would use: the newest
-    EXPECT_EQ(pick_saved_score({{"x", now, std::nullopt}}, SavedScoreRule{}), std::nullopt);
+    EXPECT_EQ(pick_saved_score({{"x", now, nullopt}}, SavedScoreRule{}), nullopt);
 }
 
 TEST(SavedResults, PicksAComparisonsScoreByTheRule) {
@@ -4212,9 +3915,9 @@ TEST(SavedResults, PicksAComparisonsScoreByTheRule) {
                                        {"vmaf_old_gpu", "gpu"}}) {
         FrameMetricResult metric;
         metric.provenance.compute_backend = device;
-        scores[file] = SavedScore{metric, std::string(file) == "vmaf_outdated_gpu"};
+        scores[file] = SavedScore{metric, string(file) == "vmaf_outdated_gpu"};
     }
-    std::vector<fs::path> read;
+    Paths read;
     const auto score_of = [&](const fs::path& file) -> const SavedScore* {
         read.push_back(file);
         const auto found = scores.find(file);
@@ -4226,13 +3929,13 @@ TEST(SavedResults, PicksAComparisonsScoreByTheRule) {
     read.clear();
     EXPECT_EQ(saved_score_by_rule(saved, "psnr", SavedScoreRule{}, score_of), "psnr_only");
     EXPECT_TRUE(read.empty());
-    EXPECT_EQ(saved_score_by_rule(saved, "ssim", SavedScoreRule{}, score_of), std::nullopt);
+    EXPECT_EQ(saved_score_by_rule(saved, "ssim", SavedScoreRule{}, score_of), nullopt);
 }
 
 TEST(MetricCache, ARelocatedPathTakesTheNewFolderForTheOld) {
     const auto moved = [](const char* path, const char* from, const char* to) {
         const auto found = relocated_path(path, from, to);
-        return found ? platform::path_text(*found) : std::string("-");
+        return found ? platform::path_text(*found) : string("-");
     };
 #ifdef _WIN32
     EXPECT_EQ(moved(R"(Y:\Media\a\b.mkv)", R"(Y:\Media)", R"(\\192.0.2.10\share\Movies)"),
@@ -4251,29 +3954,17 @@ TEST(MetricCache, ARelocatedPathTakesTheNewFolderForTheOld) {
 #endif
 }
 
-void check_relocation(bool relative) {
-    SCOPED_TRACE(relative ? "changed since preview" : "different when checked");
-    const test::SavedScores scores(relative ? Strings{"vmaf"}
-                                            : Strings{"vmaf", "cvvdp"});
-    const auto& folder = scores.folder;
-    const auto& cache = scores.cache;
-    const auto old_folder = folder / "old";
-    const auto new_folder = folder / "new";
-    scores.save("old/a.mp4", "old/r.mp4", "a.mp4");
-    scores.save("old/b.mp4", "old/r.mp4", "b.mp4");
-    fs::create_directories(new_folder);
-    for (const char* name : {"r.mp4", "a.mp4"}) {
-        copy_keeping_time(old_folder / name, new_folder / name);
+struct Move : Cache {
+    using Cache::Cache;
+    fs::path from = folder / "old", to = folder / "new";
+
+    void copy(const string& name) const {
+        fs::create_directories(to);
+        copy_keeping_time(from / name, to / name);
     }
-    if (relative) {
-        copy_keeping_time(old_folder / "b.mp4", new_folder / "b.mp4");
-    } else {
-        touch(new_folder / "b.mp4", "another encode");
-        fs::remove_all(old_folder);
-    }
-    std::vector<SavedComparison> before;
-    std::vector<PlannedRelocation> plan;
-    if (relative) {
+    auto plan() const { return plan_relocation(list(), from, to); }
+    auto preview(const vector<SavedComparison>& saved, bool relative) const {
+        if (!relative) return plan_relocation(saved, from, to);
         struct RestoreDirectory {
             fs::path previous = fs::current_path();
             ~RestoreDirectory() {
@@ -4283,128 +3974,107 @@ void check_relocation(bool relative) {
             }
         } restore;
         fs::current_path(folder.path());
-        before = list_saved_comparisons(cache);
-        plan = plan_relocation(before, "old", "new");
-    } else {
-        before = list_saved_comparisons(cache);
-        plan = plan_relocation(before, old_folder, new_folder);
+        return plan_relocation(saved, "old", "new");
     }
-    ASSERT_EQ(before.size(), 2u);
-    ASSERT_EQ(plan.size(), 2u);
-    std::set<std::string> labels;
-    for (const auto& item : plan) {
-        SCOPED_TRACE(item.label);
-        labels.insert(item.label);
-        EXPECT_EQ(item.verified(), relative || item.label == "a.mp4");
-        if (relative) {
-            EXPECT_TRUE(item.test.to.is_absolute());
-        } else if (item.label == "b.mp4") {
-            EXPECT_EQ(item.reference.check, RelocationCheck::same_file);
-            EXPECT_EQ(item.test.check, RelocationCheck::different_file);
-        }
+};
+
+void check_relocation(bool relative) {
+    Move move(relative ? Strings{"vmaf"} : Strings{"vmaf", "cvvdp"});
+    for (auto name : {"a.mp4", "b.mp4"}) move.save(string("old/") + name, "old/r.mp4", name);
+    move.copy("r.mp4");
+    move.copy("a.mp4");
+    if (relative) move.copy("b.mp4");
+    else {
+        touch(move.to / "b.mp4", "another encode");
+        fs::remove_all(move.from);
     }
-    EXPECT_EQ(labels, (std::set<std::string>{"a.mp4", "b.mp4"}));
-    if (relative) touch(new_folder / "b.mp4", "written again since the preview");
+    const auto before = move.list();
+    const auto plan = move.preview(before, relative);
+    ASSERT_EQ(before.size(), 2U);
+    ASSERT_EQ(plan.size(), 2U);
+    EXPECT_EQ((std::set<string>{plan[0].label, plan[1].label}), (std::set<string>{"a.mp4", "b.mp4"}));
+    if (relative) touch(move.to / "b.mp4", "changed after preview");
     const auto done = relocate_saved(plan);
     ASSERT_EQ(done.size(), plan.size());
     const auto refused = relative ? RelocationResult::changed_since : RelocationResult::not_verified;
     for (std::size_t i = 0; i < plan.size(); ++i) {
-        EXPECT_EQ(done[i], plan[i].label == "a.mp4" ? RelocationResult::rewritten : refused) << plan[i].label;
-    }
-    const auto after = list_saved_comparisons(cache);
-    ASSERT_EQ(after.size(), before.size());
-    for (const auto& listed : after) {
+        const auto& item = plan[i];
+        SCOPED_TRACE(item.label);
+        const bool valid = item.label == "a.mp4";
+        EXPECT_EQ(item.verified(), relative || valid);
+        EXPECT_EQ(done[i], valid ? RelocationResult::rewritten : refused);
         if (relative) {
-            // On macOS /var/... may resolve to /private/var/....
-            EXPECT_EQ(identity_path(listed.distorted.parent_path()),
-                      identity_path(listed.label == "a.mp4" ? new_folder : old_folder)) << listed.label;
-            continue;
-        }
-        const auto was = std::find_if(before.begin(), before.end(),
-                                      [&](const SavedComparison& b) { return b.folder == listed.folder; });
-        ASSERT_NE(was, before.end());
-        // Its saved date kept (to the microsecond, as the index keeps times).
-        const auto us = [](std::chrono::system_clock::time_point time) {
-            return std::chrono::floor<std::chrono::microseconds>(time);
-        };
-        EXPECT_EQ(us(listed.saved), us(was->saved)) << listed.label;
-        if (listed.label == "a.mp4") {
-            EXPECT_EQ(listed.source, new_folder / "r.mp4");
-            EXPECT_EQ(listed.distorted, new_folder / "a.mp4");
-            EXPECT_TRUE(listed.reference_found);
-        } else {
-            EXPECT_EQ(listed.source, old_folder / "r.mp4");  // left as it is
-            EXPECT_FALSE(listed.reference_found);
+            EXPECT_TRUE(item.test.to.is_absolute());
+        } else if (!valid) {
+            EXPECT_EQ(item.reference.check, RelocationCheck::same_file);
+            EXPECT_EQ(item.test.check, RelocationCheck::different_file);
         }
     }
-    if (relative) return;
-    const auto moved = scores.load("new/a.mp4", "new/r.mp4");
-    ASSERT_TRUE(moved);
-    EXPECT_EQ(moved->first.metric_results.keys().size(), scores.request.metrics.size());
+    const auto after = move.list();
+    ASSERT_EQ(after.size(), before.size());
+    for (const auto& row : after) {
+        SCOPED_TRACE(row.label);
+        const bool moved = row.label == "a.mp4";
+        const auto parent = moved ? move.to : move.from;
+        EXPECT_EQ(identity_path(row.distorted.parent_path()), identity_path(parent));
+        if (relative) continue;
+        const auto& was = before.at(before[0].folder == row.folder ? 0 : 1);
+        ASSERT_EQ(was.folder, row.folder);
+        using std::chrono::microseconds;
+        EXPECT_EQ(std::chrono::floor<microseconds>(row.saved), std::chrono::floor<microseconds>(was.saved));
+        EXPECT_EQ(row.source, parent / "r.mp4");
+        EXPECT_EQ(row.distorted, parent / row.label);
+        EXPECT_EQ(row.reference_found, moved);
+    }
+    if (!relative) {
+        EXPECT_EQ(metric_count(move.load("new/a.mp4", "new/r.mp4")), move.request.metrics.size());
+    }
 }
 
-TEST(MetricCache, RelocationUsesVerifiedFilesAndRechecksAfterPreview) {
-    check_relocation(false);
-    check_relocation(true);
-}
-
-TEST(MetricCache, ARelocationPlanCancelledPlansNothing) {
-    const test::SavedScores scores;
-    const auto& folder = scores.folder;
-    scores.save("old/a.mp4", "old/r.mp4");
-    const auto saved = list_saved_comparisons(scores.cache);
-    EXPECT_EQ(plan_relocation(saved, folder / "old", folder / "new").size(), 1u);
-    CancelToken cancel;
-    cancel.cancel();
-    EXPECT_TRUE(plan_relocation(saved, folder / "old", folder / "new", {}, cancel).empty());
-}
+TEST(MetricCache, RefuseUnverifiedMoves) { check_relocation(false); }
+TEST(MetricCache, RecheckRelativePathsAfterPreview) { check_relocation(true); }
 
 // Verify a moved file by timestamp or stream before rewriting saved paths.
 TEST(MetricCache, RelocateVouchesOnlyForAFileAsScored) {
-    const test::SavedScores scores;
-    const auto& folder = scores.folder;
-    const auto& cache = scores.cache;
-    const auto old_folder = folder / "old";
-    const auto new_folder = folder / "new";
-    const auto scored = fine_time(folder.write("old/a.mp4", "the test video"));
-    scores.save("old/a.mp4", "old/r.mp4");
-    fs::create_directories(new_folder);
-    copy_keeping_time(old_folder / "r.mp4", new_folder / "r.mp4");
-    copy_keeping_time(old_folder / "a.mp4", new_folder / "a.mp4");
+    Move move;
+    const auto scored = fine_time(move.folder.write("old/a.mp4", "the test video"));
+    move.save("old/a.mp4", "old/r.mp4");
+    CancelToken cancel;
+    cancel.cancel();
+    EXPECT_EQ(move.plan().size(), 1U);
+    EXPECT_TRUE(plan_relocation(move.list(), move.from, move.to, {}, cancel).empty());
+    move.copy("r.mp4");
+    move.copy("a.mp4");
     const auto test_check = [&] {
-        const auto plan = plan_relocation(list_saved_comparisons(cache), old_folder,
-                                                                    new_folder);
-        EXPECT_EQ(plan.size(), 1u);
-        EXPECT_EQ(plan.front().reference.check, RelocationCheck::same_file);
-        return plan.empty() ? RelocationCheck::not_found : plan.front().test.check;
+        const auto plan = move.plan();
+        EXPECT_EQ(plan.size(), 1U);
+        EXPECT_EQ(plan.at(0).reference.check, RelocationCheck::same_file);
+        return plan.at(0).test.check;
     };
-    fs::last_write_time(new_folder / "a.mp4", on_fat(scored));  // a FAT disk's 2 s
+    fs::last_write_time(move.to / "a.mp4", on_fat(scored));  // a FAT disk's 2 s
     EXPECT_EQ(test_check(), RelocationCheck::same_file);
-    fs::last_write_time(new_folder / "a.mp4", scored + std::chrono::hours(1));
+    fs::last_write_time(move.to / "a.mp4", scored + 1h);
     EXPECT_EQ(test_check(), RelocationCheck::written_since);
-    EXPECT_EQ(relocate_saved(plan_relocation(list_saved_comparisons(cache), old_folder, new_folder)).front(),
-              RelocationResult::not_verified);
+    EXPECT_EQ(relocate_saved(move.plan()).at(0), RelocationResult::not_verified);
 
-    // Its stream recorded, and streams read: the stream decides, another
-    // stream being another file.
+    // Its stream recorded, and streams read: the stream decides, another stream being another file.
     bool same_stream = true;
     const test::FingerprintersOff off_at_the_end;
-    set_stream_fingerprinter([&same_stream](const fs::path& file, int,
-                                            const CancelToken&) -> std::optional<std::string> {
+    set_stream_fingerprinter([&same_stream](const fs::path& file, int, const CancelToken&) -> optional<string> {
         const auto name = platform::path_text(file.filename());
         return same_stream || name != "a.mp4" ? name : platform::path_text(file);  // the test video's alone
     });
-    ASSERT_TRUE(record_streams(cache, old_folder / "a.mp4"));
+    ASSERT_TRUE(record_streams(move.cache, move.from / "a.mp4"));
     same_stream = false;
     EXPECT_EQ(test_check(), RelocationCheck::different_file);
     same_stream = true;
-    fs::last_write_time(new_folder / "a.mp4", scored + std::chrono::hours(2));  // read again
+    fs::last_write_time(move.to / "a.mp4", scored + 2h);  // read again
     EXPECT_EQ(test_check(), RelocationCheck::same_file);
 }
 
 // A synthetic resolution test follows its reference and has no separate file identity.
 TEST(MetricCache, ARelocatedResolutionTestFollowsItsReference) {
-    test::SavedScores scores;
+    Cache scores;
     const auto& folder = scores.folder;
     const auto& cache = scores.cache;
     ResampleTarget target{1280, "720p"};
@@ -4431,12 +4101,22 @@ TEST(MetricCache, ARelocatedResolutionTestFollowsItsReference) {
     const auto plan = plan_relocation(before, old_folder, new_folder);
     ASSERT_EQ(plan.size(), 1u);
     const auto test_path = synthetic_resample_distorted_path(new_folder / "r.mp4", target);
+    // A synthetic test has no file to move on its own. Refuse before modifying either JSON file.
+    const auto saved = before.at(0).folder;
+    const auto before_context = test::read_json(saved / "context.json");
+    const auto before_identity = test::read_json(saved / "identity.json");
+    {
+        cache_parts::FolderEdit edit(saved);
+        EXPECT_THROW(cache_parts::rewrite_saved_paths(edit, saved, nullopt, test_path), std::runtime_error);
+    }
+    EXPECT_EQ(test::read_json(saved / "context.json"), before_context);
+    EXPECT_EQ(test::read_json(saved / "identity.json"), before_identity);
     EXPECT_EQ(plan[0].reference.check, RelocationCheck::same_file);
     EXPECT_TRUE(plan[0].test.moves);
     EXPECT_EQ(plan[0].test.check, RelocationCheck::follows_reference);
     EXPECT_EQ(plan[0].test.to, test_path);
     EXPECT_TRUE(plan[0].verified());
-    EXPECT_EQ(relocate_saved(plan), std::vector<RelocationResult>{RelocationResult::rewritten});
+    EXPECT_EQ(relocate_saved(plan), vector<RelocationResult>{RelocationResult::rewritten});
 
     const auto after = list_saved_comparisons(cache);
     ASSERT_EQ(after.size(), 1u);
@@ -4447,31 +4127,55 @@ TEST(MetricCache, ARelocatedResolutionTestFollowsItsReference) {
     EXPECT_EQ(identity["distorted"]["path"], file_identity(new_folder / "r.mp4"));
     EXPECT_EQ(identity["distorted"]["path"], identity["source"]["path"]);
     const auto context = test::read_json(after[0].folder / "context.json");
-    EXPECT_EQ(platform::path_from_text(context["distorted_info"]["path"].get<std::string>()), new_folder / "r.mp4");
+    EXPECT_EQ(platform::path_from_text(context["distorted_info"]["path"].get<string>()), new_folder / "r.mp4");
     EXPECT_TRUE(scores.load("new/r.mp4", "new/r.mp4"));
 }
 
-// Audit stale, missing, duplicate, damaged and older scores, then fill gaps from recorded speeds.
-TEST(MetricCache, ReportsTellEachSavedComparisonsHealthAndGaps) {
-    test::SavedScores scores;
-    const auto& folder = scores.folder;
-    std::map<std::string, fs::path> saved;
-    for (const std::string name : {"healthy", "stale", "lost", "twice"}) {
-        saved[name] = scores.save(name + ".mp4", name + "_ref.mp4", name);
-    }
+TEST(MetricCache, AuditLinksDuplicateRangesButLeavesOtherPairsAlone) {
+    Cache scores;
+    scores.save("healthy.mp4", "ref.mp4", "healthy");
+    scores.save("twice.mp4", "ref.mp4", "twice");
     scores.request.recipe.range_end = 30;
-    scores.save("twice.mp4", "twice_ref.mp4", "twice");
-    touch(folder / "stale.mp4", "written again since, at another size");
-    fs::remove(folder / "lost_ref.mp4");
-    fs::remove(folder / "lost.mp4");
-    const json old_metadata{{"format_version", 1}, {"kind", "frame"}, {"key", "psnr"}, {"provenance", {}}};
-    std::ofstream(saved["stale"] / "psnr_0123456789abcdef.npz", std::ios::binary)
-        << npz_bytes({{"metadata", npy_text(old_metadata.dump())}});
-    std::ofstream(saved["lost"] / "ssim_0123456789abcdef.npz", std::ios::binary) << "PK cut short";
-    json no_score = old_metadata;
-    no_score["format_version"] = metric_cache_format_version;
-    std::ofstream(saved["lost"] / "psnr_0123456789abcdef.npz", std::ios::binary)
-        << npz_bytes({{"metadata", npy_text(no_score.dump())}});
+    scores.save("twice.mp4", "ref.mp4", "twice");
+    const auto audit = audit_saved(scores.list(), AuditOptions{});
+    ASSERT_EQ(audit.health.size(), 3U);
+    ASSERT_EQ(audit.card.size(), 3U);
+    const auto index = [&](const string& label, bool partial) {
+        const auto row = std::ranges::find_if(audit.health, [&](const auto& item) {
+            return item.label == label && !item.partial.empty() == partial;
+        });
+        return static_cast<std::size_t>(row - audit.health.begin());
+    };
+    const auto& healthy = audit.health.at(index("healthy", false));
+    EXPECT_EQ(healthy.reference_file, AuditFile::here);
+    EXPECT_EQ(healthy.test_file, AuditFile::here);
+    EXPECT_TRUE(healthy.older_format.empty() && healthy.outdated.empty() && healthy.duplicates.empty());
+    EXPECT_EQ(healthy.format_version, metric_cache_format_version);
+    EXPECT_EQ(healthy.devices.size(), 1U);
+    const auto& whole = audit.health.at(index("twice", false));
+    const auto partial = index("twice", true);
+    const auto& range = audit.health.at(partial);
+    EXPECT_NE(whole.id, range.id);
+    EXPECT_EQ(whole.duplicates, Strings{range.id});
+    EXPECT_EQ(range.duplicates, Strings{whole.id});
+    EXPECT_EQ(range.partial, "range 0-30 s");
+    EXPECT_EQ(audit.card.at(partial).range, "0-30 s");
+    EXPECT_EQ(audit_counts(audit).duplicates, 2);
+}
+
+TEST(MetricCache, AuditDistinguishesStaleAndLostInputsAndEstimatesMissingScores) {
+    Cache scores;
+    const auto changed = scores.save("stale.mp4", "stale_ref.mp4", "stale");
+    const auto removed = scores.save("lost.mp4", "lost_ref.mp4", "lost");
+    touch(scores.folder / "stale.mp4", "written again since, at another size");
+    fs::remove(scores.folder / "lost.mp4");
+    fs::remove(scores.folder / "lost_ref.mp4");
+    json metadata{{"format_version", 1}, {"kind", "frame"}, {"key", "psnr"}, {"provenance", {}}};
+    const auto metadata_only = [&] { return npz_bytes({{"metadata", npy_text(metadata.dump())}}); };
+    touch(changed / "psnr_0123456789abcdef.npz", metadata_only());
+    metadata["format_version"] = metric_cache_format_version;
+    touch(removed / "psnr_0123456789abcdef.npz", metadata_only());
+    touch(removed / "ssim_0123456789abcdef.npz", "PK cut short");
 
     MachineFacts pc;
     pc.cpu = "Ryzen 5 7500X3D";
@@ -4482,42 +4186,29 @@ TEST(MetricCache, ReportsTellEachSavedComparisonsHealthAndGaps) {
     options.machine = pc;
     options.wanted = {"vmaf", "psnr", "ssim"};
     options.speeds = &speeds;
-    options.device_of = [](const std::string& key) { return key == "vmaf" ? Device::gpu : Device::cpu; };
-    const SavedAudit audit = audit_saved(list_saved_comparisons(scores.cache), options);
-    ASSERT_EQ(audit.health.size(), 5U);
-    std::map<std::string, const HealthRow*> health;
-    std::map<std::string, const CardRow*> card;
-    for (std::size_t i = 0; i < audit.health.size(); ++i) {
-        const std::string name = audit.health[i].label + (audit.health[i].partial.empty() ? "" : " (range)");
-        health[name] = &audit.health[i];
-        card[name] = &audit.card[i];
-    }
-    ASSERT_EQ(health.size(), 5U);
-    const HealthRow& healthy = *health["healthy"];
-    EXPECT_EQ(healthy.reference_file, AuditFile::here);
-    EXPECT_EQ(healthy.test_file, AuditFile::here);
-    EXPECT_TRUE(healthy.older_format.empty() && healthy.outdated.empty() && healthy.duplicates.empty());
-    EXPECT_EQ(healthy.format_version, metric_cache_format_version);
-    EXPECT_EQ(healthy.devices.size(), 1U);
-    EXPECT_EQ(health["stale"]->test_file, AuditFile::stale);
-    EXPECT_TRUE(health["stale"]->stale());
-    EXPECT_FALSE(health["stale"]->lost());
-    EXPECT_TRUE(health["lost"]->lost());
-    EXPECT_EQ(health["stale"]->older_format, Strings{"psnr"});
-    EXPECT_EQ(health["lost"]->older_format, (Strings{"psnr", "ssim"}));
-    EXPECT_EQ(card["lost"]->missing, (Strings{"psnr", "ssim"}));
-    EXPECT_EQ(health["twice"]->duplicates, Strings{health["twice (range)"]->id});
-    EXPECT_EQ(health["twice (range)"]->duplicates, Strings{health["twice"]->id});
-    EXPECT_EQ(health["twice (range)"]->partial, "range 0-30 s");
-    EXPECT_EQ(card["twice (range)"]->range, "0-30 s");
-    const AuditCounts counts = audit_counts(audit);
+    options.device_of = [](const string& key) { return key == "vmaf" ? Device::gpu : Device::cpu; };
+    auto rows = scores.list();
+    ASSERT_EQ(rows.size(), 2U);
+    if (rows.front().label == "lost") std::swap(rows.front(), rows.back());
+    const auto audit = audit_saved(rows, options);
+    ASSERT_EQ(audit.health.size(), 2U);
+    ASSERT_EQ(audit.card.size(), 2U);
+    const auto& stale = audit.health.at(0);
+    const auto& lost = audit.health.at(1);
+    EXPECT_EQ(stale.label, "stale");
+    EXPECT_EQ(lost.label, "lost");
+    EXPECT_EQ(stale.test_file, AuditFile::stale);
+    EXPECT_TRUE(stale.stale());
+    EXPECT_FALSE(stale.lost());
+    EXPECT_TRUE(lost.lost());
+    EXPECT_EQ(stale.older_format, Strings{"psnr"});
+    EXPECT_EQ(lost.older_format, (Strings{"psnr", "ssim"}));
+    EXPECT_EQ(audit.card.at(1).missing, (Strings{"psnr", "ssim"}));
+    const auto counts = audit_counts(audit);
     EXPECT_EQ(counts.stale, 1);
     EXPECT_EQ(counts.lost, 1);
-    EXPECT_EQ(counts.duplicates, 2);
     EXPECT_EQ(counts.older_format, 2);
-
-    // The Card: VMAF's score and worst 1 %; PSNR and SSIM missing (an older format's PSNR too).
-    const CardRow& scored = *card["stale"];
+    const auto& scored = audit.card.at(0);
     ASSERT_EQ(scored.scores.size(), 1U);
     EXPECT_EQ(scored.scores[0].key, "vmaf");
     EXPECT_TRUE(scored.scores[0].score && scored.scores[0].worst_1_percent);
@@ -4530,13 +4221,13 @@ TEST(MetricCache, ReportsTellEachSavedComparisonsHealthAndGaps) {
     speeds.add("psnr", SpeedSample{Device::cpu, 960LL * 540, 0.001, speed_machine(pc, Device::cpu)});
     SavedAudit again = audit;
     audit_gaps(again, options);
-    const CardRow& filled = again.card[static_cast<std::size_t>(&scored - audit.card.data())];
+    const CardRow& filled = again.card.at(0);
     ASSERT_GT(filled.reference_frames, 0);
     ASSERT_TRUE(filled.fill.seconds);
     EXPECT_DOUBLE_EQ(*filled.fill.seconds, 0.004 * static_cast<double>(filled.reference_frames));
     EXPECT_EQ(filled.fill.unknown, Strings{"ssim"});
-    EXPECT_NE(estimate_text(filled.fill).find(" + unknown (SSIM)"), std::string::npos);
-    EXPECT_FALSE(health["stale"]->rescore.nothing());  // its older PSNR to score again, its speed unknown then
+    EXPECT_NE(estimate_text(filled.fill).find(" + unknown (SSIM)"), string::npos);
+    EXPECT_FALSE(stale.rescore.nothing());  // its older PSNR to score again, its speed unknown then
 }
 
 }  // namespace

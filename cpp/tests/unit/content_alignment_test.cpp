@@ -5,17 +5,18 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cmath>
-#include <condition_variable>
+#include <future>
+#include <iterator>
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <functional>
-#include <mutex>
 #include <stdexcept>
-#include <thread>
+#include <numeric>
 #include <vector>
 
 #include <gtest/gtest.h>
@@ -34,10 +35,6 @@ namespace {
 
 constexpr double fps = 10.0;
 
-// A frame of the made-up film: noise of its scene (a cut every 10 frames),
-// moving a sample to the right each frame; black, or a still, where asked.
-enum class Kind { film, black, still };
-
 std::uint8_t sample(long long scene, int x, int y) {
     std::uint64_t h = static_cast<std::uint64_t>(scene) * 0x9E3779B97F4A7C15ULL ^
                       (static_cast<std::uint64_t>(x) * 0xC2B2AE3D27D4EB4FULL) ^
@@ -48,31 +45,27 @@ std::uint8_t sample(long long scene, int x, int y) {
     return static_cast<std::uint8_t>(h & 0xFF);
 }
 
-void add_frame(std::vector<std::uint8_t>& luma, Kind kind, long long picture, int width, int height) {
+// A cut every ten frames, moving a cell to the right per frame. All resolutions
+// sample the same 16 by 9 cells. Negative IDs stand for black (-1) or a still (-2).
+void add_frame(std::vector<std::uint8_t>& luma, long long picture, int width, int height) {
+    if (picture == -1) {
+        luma.insert(luma.end(), static_cast<std::size_t>(width * height), 16);
+        return;
+    }
+    const auto scene = picture == -2 ? -1 : picture / 10;
+    const int shift = picture == -2 ? 0 : static_cast<int>(picture % 10);
     for (int y = 0; y < height; ++y) {
         for (int x = 0; x < width; ++x) {
-            if (kind == Kind::black) {
-                luma.push_back(16);
-            } else if (kind == Kind::still) {
-                luma.push_back(sample(-1, x * 16 / width, y * 9 / height));
-            } else {
-                // The noise in 16x9 cells of the picture, so that a picture of another size shows the same.
-                const long long scene = picture / 10;
-                const int shift = static_cast<int>(picture % 10);
-                luma.push_back(sample(scene, (x * 16 / width + shift) % 64, y * 9 / height));
-            }
+            luma.push_back(sample(scene, (x * 16 / width + shift) % 64, y * 9 / height));
         }
     }
 }
 
-// A video: for each of its frames, which picture of the film it shows (-1 black, -2 a still).
 using Video = std::vector<long long>;
 
 Video film(long long first, long long count) {
-    Video video;
-    for (long long i = 0; i < count; ++i) {
-        video.push_back(first + i);
-    }
+    Video video(static_cast<std::size_t>(count));
+    std::iota(video.begin(), video.end(), first);
     return video;
 }
 
@@ -91,9 +84,7 @@ Fingerprints read(const Video& video, long long first, long long max_frames, int
     prints.first = first;
     long long n = first;
     for (; n < static_cast<long long>(video.size()) && prints.count() < max_frames; ++n) {
-        const long long picture = video[static_cast<std::size_t>(n)];
-        add_frame(prints.luma, picture == -1 ? Kind::black : picture == -2 ? Kind::still : Kind::film, picture, width,
-                  height);
+        add_frame(prints.luma, video[static_cast<std::size_t>(n)], width, height);
         if (enough && enough(prints)) {
             return prints;
         }
@@ -626,43 +617,32 @@ TEST(ContentAlignment, TheSavedResultIsReadBackAsItWasAndFiledByEverythingThatCh
               "db8b0bddae8046e2fb4c94fac0554746a0b33777c2cefb2fca02671ce8d82f79");
 }
 
-// Found by an independent review (2026-12-01): each failed at 5ac29381.
-
-// Finding: a read that starts past the reference's end hands back no frames with reached_end set, and
-// align_with takes the read's first frame as the reference's length ("counted").
-// #363's review: where the start's chain fails, the end's reads (FFmpeg
-// reading the test's end and the middles, a long film's minutes) are ended,
-// not waited for to their end. The end's read here holds until it is
-// cancelled; the 10 s is only there so that a failure doesn't hang.
-TEST(ContentAlignment, AStartThatFailsEndsTheEndsReadsRatherThanWaitingForThem) {
-    std::mutex mutex;
-    std::condition_variable changed;
-    bool end_reading = false;
-    bool end_cancelled = false;
-    const FingerprintSpansReader reader = [&](AlignSide side, const std::vector<FrameSpan>& spans, int, int,
-                                              const std::function<bool(const Fingerprints&)>&,
-                                              const std::function<void(double)>&, const CancelToken& cancel) {
-        std::unique_lock lock(mutex);
-        if (side == AlignSide::test && spans.front().first == 0) {  // the start's: fails once the end reads
-            EXPECT_TRUE(changed.wait_for(lock, std::chrono::seconds(30), [&] { return end_reading; }));
-            throw std::runtime_error("the start can't be read");
+// A failed start must cancel the end reader without cancelling the entire run.
+TEST(ContentAlignment, StartFailureCancelsOnlyTheEndRead) {
+    std::promise<CancelToken> reading;
+    auto end = reading.get_future();
+    const FingerprintSpansReader reader = [&](AlignSide side, const auto& spans, int, int, const auto&, const auto&,
+                                              const CancelToken& cancel) -> std::vector<Fingerprints> {
+        if (side == AlignSide::test && spans.front().first == 0) {
+            // The timeout protects against a missing reader, never measures speed.
+            EXPECT_EQ(end.wait_for(std::chrono::seconds(30)), std::future_status::ready);
+            throw std::runtime_error("start failed");
         }
-        end_reading = true;
-        changed.notify_all();
-        lock.unlock();
-        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(10);
-        while (!cancel.cancelled() && std::chrono::steady_clock::now() < until) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(1));
-        }
-        lock.lock();
-        end_cancelled = cancel.cancelled();
-        cancel.throw_if_cancelled();
-        return std::vector<Fingerprints>(spans.size());
+        reading.set_value(cancel);
+        throw std::logic_error("end failed");
     };
     AlignmentOptions options = small_options();
-    options.whole_read_seconds = 0;  // the windows' own reads, which this is about
-    EXPECT_THROW(align_with(reader, fps, 400, 390, 32, 18, options, CancelToken()), std::runtime_error);
-    EXPECT_TRUE(end_cancelled);
+    options.whole_read_seconds = 0;
+    const CancelToken run;
+    try {
+        align_with(reader, fps, 400, 390, 32, 18, options, run);
+        FAIL() << "start failure was ignored";
+    } catch (const std::runtime_error& error) {
+        EXPECT_STREQ(error.what(), "start failed");
+    }
+    ASSERT_EQ(end.wait_for(std::chrono::seconds(0)), std::future_status::ready);
+    EXPECT_TRUE(end.get().cancelled_itself());
+    EXPECT_FALSE(run.cancelled());
 }
 
 // A short video, or the short stretch of a film that a clip is looked for in, is read once, and the windows are cut
@@ -679,7 +659,7 @@ TEST(ContentAlignment, WholeReadsGiveTheSameAlignmentAsTheWindowsOwnReads) {
         {film(0, 1000), film(600, 300), -593},               // a clip of a film, its place known roughly
     };
     for (const auto& [reference, test, center] : pairs) {
-        std::array<int, 2> fingerprint_reads{};  // the reference's, the test's
+        std::array<std::atomic<int>, 2> fingerprint_reads{};  // the reference's, the test's
         const auto count = [&](AlignSide side, const Video&, long long, const Fingerprints& prints) {
             if (prints.width == small_options().fingerprint_width) {
                 ++fingerprint_reads[side == AlignSide::reference ? 0 : 1];
@@ -694,10 +674,10 @@ TEST(ContentAlignment, WholeReadsGiveTheSameAlignmentAsTheWindowsOwnReads) {
             return alignment_json(alignment).dump();
         };
         const std::string own_reads = aligned(0);
-        fingerprint_reads = {};
+        for (auto& reads : fingerprint_reads) reads = 0;
         EXPECT_EQ(aligned(1000), own_reads);
         // Each video read once at the fingerprints' size.
-        EXPECT_EQ(fingerprint_reads, (std::array<int, 2>{1, 1})) << own_reads;
+        for (const auto& reads : fingerprint_reads) EXPECT_EQ(reads.load(), 1) << own_reads;
     }
 }
 
@@ -863,64 +843,39 @@ TEST(ContentAlignment, ACardAfterALogoMatchingByChanceIsStillLeftOut) {
         << alignment_message(alignment);
 }
 
-// ---------------------------------------------------------------------------
-// Found by an independent review of step 3 (2026-12-01).
-
-// The pairs a run would score for `alignment` (aligned_range and the leads): how many of them show
-// different pictures, or -1 where it gives no range. Says what it found.
-long long review3_wrong_pairs(const Video& reference, const Video& test, const Alignment& alignment,
-                              std::string* said = nullptr) {
-    const std::optional<Leads> leads = alignment_leads(alignment);
-    const std::optional<ComparedRange> range =
-        aligned_range(alignment, video_of(static_cast<double>(reference.size()) / fps),
-                      video_of(static_cast<double>(test.size()) / fps));
-    std::string text = std::string(outcome_word(alignment.outcome)) + " offset " + std::to_string(alignment.offset) +
-                       " head " + std::to_string(alignment.head_frames) + " tail " +
-                       std::to_string(alignment.tail_frames) + " common " + std::to_string(alignment.common_frames) +
-                       ": " + alignment_message(alignment);
-    long long wrong = -1;
-    if (leads && range) {
-        wrong = 0;
-        long long first_wrong = -1;
-        for (long long r = range->start; r < range->end; ++r) {
-            const long long t = r - leads->source + leads->test;
-            const bool same = r >= 0 && t >= 0 && r < static_cast<long long>(reference.size()) &&
-                              t < static_cast<long long>(test.size()) &&
-                              reference[static_cast<std::size_t>(r)] == test[static_cast<std::size_t>(t)];
-            if (!same) {
-                ++wrong;
-                first_wrong = first_wrong < 0 ? r : first_wrong;
-            }
-        }
-        text += " | range " + std::to_string(range->start) + "-" + std::to_string(range->end) + " leads " +
-                std::to_string(leads->source) + "/" + std::to_string(leads->test) + " wrong " +
-                std::to_string(wrong) + " first at reference frame " + std::to_string(first_wrong);
+// Compare actual picture identities, including the leads used for a trimmed run.
+// A refused comparison is acceptable only for the deliberately ambiguous pairs.
+void expect_matching_pictures(const Video& reference, const Video& test, const Alignment& alignment,
+                              bool required = true) {
+    SCOPED_TRACE(alignment_message(alignment));
+    const auto leads = alignment_leads(alignment);
+    const auto range = aligned_range(alignment, video_of(static_cast<double>(reference.size()) / fps),
+                                    video_of(static_cast<double>(test.size()) / fps));
+    if (!leads || !range) {
+        EXPECT_FALSE(required);
+        return;
     }
-    if (said) {
-        *said = text;
+    ASSERT_GE(range->start, 0);
+    ASSERT_LE(range->end, std::ssize(reference));
+    ASSERT_LT(range->start, range->end);
+    for (long long r = range->start; r < range->end; ++r) {
+        const auto t = r - leads->source + leads->test;
+        ASSERT_GE(t, 0);
+        ASSERT_LT(t, std::ssize(test));
+        ASSERT_EQ(reference[static_cast<std::size_t>(r)], test[static_cast<std::size_t>(t)]) << r << " vs " << t;
     }
-    return wrong;
 }
 
-// Major 1. Another opening longer than the start's read (the start window and what is looked past
-// before it): the opening is said to end where the read ended, and the rest of it is scored against
-// the reference's other pictures. Here 10 s of other pictures, then the same film; the read is 4 s.
-TEST(ContentAlignment, Review3AnOpeningLongerThanTheStartsReadIsLeftOutToItsEnd) {
-    const Video reference = with(with(film(9000, 100), film(0, 3000)), film(8000, 20));
-    const Video test = with(film(7000, 100), film(0, 3000));
-    const Alignment alignment = align(reference, test);
-    std::string said;
-    EXPECT_EQ(review3_wrong_pairs(reference, test, alignment, &said), 0) << said;
-    EXPECT_GE(alignment.head_frames, 100) << said;
-}
-
-// The same with the two openings of different lengths (11.5 s and 10 s): an offset of +15.
-TEST(ContentAlignment, Review3AnOpeningLongerThanTheStartsReadIsLeftOutToItsEndAtAnOffset) {
-    const Video reference = with(film(9000, 100), film(0, 3000));
-    const Video test = with(film(7000, 115), film(0, 3000));
-    const Alignment alignment = align(reference, test);
-    std::string said;
-    EXPECT_EQ(review3_wrong_pairs(reference, test, alignment, &said), 0) << said;
+TEST(ContentAlignment, ExcludesOpeningsLongerThanTheInitialRead) {
+    const auto reference = with(film(9000, 100), film(0, 3000));
+    for (const int opening : {100, 115}) {
+        SCOPED_TRACE(opening);
+        const auto source = opening == 100 ? with(reference, film(8000, 20)) : reference;
+        const auto test = with(film(7000, opening), film(0, 3000));
+        const auto alignment = align(source, test);
+        expect_matching_pictures(source, test, alignment);
+        if (opening == 100) EXPECT_GE(alignment.head_frames, 100);
+    }
 }
 
 // Major 2. An encode's own frames are taken for another opening: any run of frames in the start's
@@ -959,9 +914,8 @@ TEST(ContentAlignment, Review3TheOpeningIsLookedAtWhereAnEndingIsLeftOut) {
     const Video reference = film(0, 3000);
     const Video test = with(with(film(5000, 6), film(18, 2832)), film(2851, 149));
     const Alignment alignment = align(reference, test);
-    std::string said;
-    EXPECT_EQ(review3_wrong_pairs(reference, test, alignment, &said), 0) << said;
-    EXPECT_EQ(alignment.head_frames, 6) << said;
+    expect_matching_pictures(reference, test, alignment);
+    EXPECT_EQ(alignment.head_frames, 6) << alignment_message(alignment);
 }
 
 // The same, larger: frames added in the first 16 s (3 of black at 2.5 s, a picture held 8 frames at
@@ -974,29 +928,18 @@ TEST(ContentAlignment, Review3AnOpeningOutOfStepIsNotScoredWhereAnEndingIsLeftOu
     AlignmentOptions options = small_options();
     options.max_offset_seconds = 6;
     const Alignment alignment = align(reference, test, options);
-    std::string said;
-    EXPECT_LE(review3_wrong_pairs(reference, test, alignment, &said), 0) << said;
+    expect_matching_pictures(reference, test, alignment, false);
 }
 
-// Major 4. An ending of other pictures (other logos after the film) is never left out: the end
-// window finds nothing, the window at 90 % is in step, and the pair "lines up from the start".
-TEST(ContentAlignment, Review3AnEndingOfOtherPicturesIsLeftOut) {
-    const Video reference = with(film(0, 3000), film(9000, 100));
-    const Video test = with(film(0, 3000), film(7000, 80));
-    const Alignment alignment = align(reference, test);
-    std::string said;
-    EXPECT_LE(review3_wrong_pairs(reference, test, alignment, &said), 0) << said;
-}
-
-// With another opening too (the usual pressing): step 2's rules said a drift and scored nothing;
-// now the opening is left out and "after it, it lines up", the 8 s of other pictures scored.
-TEST(ContentAlignment, Review3AnotherOpeningDoesNotScoreAnEndingOfOtherPictures) {
-    const Video logos = film(9000, 100);
-    const Video reference = with(with(logos, film(0, 3000)), film(9500, 100));
-    const Video test = with(with(with(logos, film(7000, 15)), film(0, 3000)), film(7500, 80));
-    const Alignment alignment = align(reference, test);
-    std::string said;
-    EXPECT_LE(review3_wrong_pairs(reference, test, alignment, &said), 0) << said;
+TEST(ContentAlignment, ExcludesDifferentCreditsWithOrWithoutDifferentOpenings) {
+    for (const bool opening : {false, true}) {
+        SCOPED_TRACE(opening);
+        const auto logos = opening ? film(9000, 100) : Video{};
+        const auto start = opening ? with(logos, film(7000, 15)) : Video{};
+        const auto reference = with(with(logos, film(0, 3000)), film(opening ? 9500 : 9000, 100));
+        const auto test = with(with(start, film(0, 3000)), film(opening ? 7500 : 7000, 80));
+        expect_matching_pictures(reference, test, align(reference, test), false);
+    }
 }
 
 // Minor. Agreement counts a window twice: the 25 % and 75 % windows are tried as an end's further
@@ -1039,10 +982,8 @@ TEST(ContentAlignment, Review3ACheckFarBelowTheOthersIsNotPassedByAgreement) {
     AlignmentOptions options = small_options();
     options.max_offset_seconds = 6;
     const Alignment alignment = align(reference, test, options);
-    std::string said;
-    const long long wrong = review3_wrong_pairs(reference, test, alignment, &said);
-    EXPECT_FALSE(compares_masters(alignment)) << said;
-    EXPECT_LE(wrong, 0) << said;  // the 9 black frames in place of the film's, at most
+    EXPECT_FALSE(compares_masters(alignment)) << alignment_message(alignment);
+    expect_matching_pictures(reference, test, alignment, false);
 }
 
 // Minor. A still card (or a held picture) before the film is not left out: stills "say nothing".
@@ -1051,9 +992,8 @@ TEST(ContentAlignment, Review3AStillCardBeforeTheFilmIsLeftOut) {
     const Video reference = film(0, 400);
     const Video test = with(repeat(-2, 6), film(18, 382));
     const Alignment alignment = align(reference, test);
-    std::string said;
-    EXPECT_EQ(review3_wrong_pairs(reference, test, alignment, &said), 0) << said;
-    EXPECT_EQ(alignment.head_frames, 6) << said;
+    expect_matching_pictures(reference, test, alignment);
+    EXPECT_EQ(alignment.head_frames, 6) << alignment_message(alignment);
 }
 
 // Minor. Another opening and another ending (both at offsets of their own) is a drift over the whole
@@ -1105,13 +1045,6 @@ TEST(ContentAlignment, Review3AnotherReleaseWithAnotherOpeningStillSaysItCompare
     ASSERT_TRUE(std::ranges::any_of(alignment.checks, [](const AlignmentCheck& check) { return check.by_agreement; }));
     EXPECT_NE(alignment_message(alignment).find("another release"), std::string::npos)
         << alignment_message(alignment);
-}
-
-// Held: a part left out, and checks by agreement or flat, read back from JSON as written.
-TEST(ContentAlignment, Review3HeldAPartLeftOutReadsBackFromJson) {
-    const Video logos = film(9000, 100);
-    const Alignment alignment =
-        align_other_master(with(logos, film(0, 3000)), with(with(logos, film(7000, 15)), film(0, 3000)), 70);
     const std::optional<Alignment> back = alignment_from_json(nlohmann::json::parse(alignment_json(alignment).dump()));
     ASSERT_TRUE(back);
     EXPECT_EQ(back->head_frames, alignment.head_frames);

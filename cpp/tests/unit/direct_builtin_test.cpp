@@ -1,13 +1,10 @@
-// SSIMULACRA2 and Butteraugli on the CPU (perceptual_cpu.h), held to perceptual_cpu.json: the filter graphs that make
-// the pictures, and Butteraugli's 3-norm. Where FFmpeg runs: the pictures are each video's frame N. And where each metric
-// goes (run_direct_metric_task).
+// Direct scoring plans, result metadata and retries. All scoring routes are fakes.
 #include "vml/direct_builtin.h"
 
 #include <gtest/gtest.h>
 
 #include <algorithm>
 #include <cstdint>
-#include <cstring>
 #include <functional>
 #include <optional>
 #include <sstream>
@@ -21,6 +18,8 @@
 #include "vml/film_grain_scoring.h"
 #include "vml/gpu_decoders.h"
 #include "vml/gpu_frames.h"
+#include "vml/gpu_share.h"
+#include "vml/python_text.h"
 #include "vml/jxl_linear.h"
 #include "vml/range_seek.h"
 #include "vml/score_identity.h"
@@ -32,201 +31,84 @@ namespace vml {
 namespace {
 
 using Json = nlohmann::json;
+using Strings = std::vector<std::string>;
+const Strings both{"ssimulacra2", "butteraugli"};
+const Strings with_video_score{"ssimulacra2", "cvvdp"};
 
-const Json& reference() {
-    static const Json loaded = test::load_reference("perceptual_cpu.json");
-    return loaded;
+VideoInfo video(const char* path, long long seconds = 10) {
+    VideoInfo info;
+    info.path = path;
+    info.width = 1920;
+    info.height = 1080;
+    info.fps = 24;
+    info.duration = static_cast<double>(seconds);
+    info.nb_frames = seconds * 24;
+    info.codec_name = "hevc";
+    info.pix_fmt = "yuv420p";
+    return info;
 }
 
-VideoInfo video_from(const Json& info) {
-    VideoInfo video;
-    video.path = "video.mkv";
-    video.width = info["width"].get<int>();
-    video.height = info["height"].get<int>();
-    video.fps = *test::reference_number(info["fps"]);
-    video.duration = 10.0;
-    video.nb_frames = 240;
-    video.codec_name = "hevc";
-    video.pix_fmt = info["pix_fmt"].get<std::string>();
-    video.color_range = info["color_range"].get<std::string>();
-    video.color_space = info["color_space"].get<std::string>();
-    video.color_transfer = info["color_transfer"].get<std::string>();
-    video.color_primaries = info["color_primaries"].get<std::string>();
-    video.chroma_location = info["chroma_location"].get<std::string>();
-    return video;
-}
-
-std::string bytes_from_hex(const std::string& hex) {
-    std::string bytes;
-    for (std::size_t at = 0; at + 1 < hex.size(); at += 2) {
-        bytes.push_back(static_cast<char>(std::stoi(hex.substr(at, 2), nullptr, 16)));
-    }
-    return bytes;
-}
-
-// A video as the reference's cases have one by default.
-VideoInfo plain_video(const std::filesystem::path& path) {
-    VideoInfo video;
-    video.path = path;
-    video.width = 1920;
-    video.height = 1080;
-    video.fps = 24.0;
-    video.duration = 10.0;
-    video.nb_frames = 240;
-    video.codec_name = "hevc";
-    video.pix_fmt = "yuv420p";
-    return video;
-}
-
-// The filter graph FFmpeg is given.
-TEST(PerceptualCpu, MakesThePicturesAsThePythonApp) {
-    for (const Json& expected : reference()["graphs"]) {
-        SCOPED_TRACE(expected["name"].get<std::string>());
-        VmafOptions options;
-        options.scale_direction = expected["to_source"].get<bool>() ? ScaleDirection::distorted_to_source
-                                                                     : ScaleDirection::source_to_distorted;
-        options.scale_algorithm = expected["algorithm"].get<std::string>();
-        EXPECT_EQ(image_filtergraph(video_from(expected["source"]), video_from(expected["test"]), options,
-                                    test::crop_from(expected["source_crop"]), test::crop_from(expected["test_crop"]),
-                                    expected["step"].get<int>()),
-                  expected["graph"].get<std::string>());
-    }
-}
-
-// The app writes each video's chain of image_filtergraph into a pipe of its
-// own, as raw 16-bit RGB: the same pictures.
-TEST(PerceptualCpu, WritesEachVideosPicturesIntoItsPipe) {
-    VmafOptions options;
-    options.range_end = 48;
-    const VideoInfo source = plain_video("source.mkv");
-    VideoInfo test = plain_video("test.mkv");
-    test.width = 1280;
-    test.height = 720;
-    const CropBox crop{1920, 800, 0, 140};
-    const std::string graph = image_filtergraph(source, test, options, crop, std::nullopt, 2);
-    const std::size_t split = graph.find(";[1:");
-    ASSERT_NE(split, std::string::npos);
-    std::string test_chain = graph.substr(0, split);
-    std::string source_chain = graph.substr(split + 1);
-    test_chain.replace(test_chain.rfind("[distorted]"), 11, "[frames]");
-    source_chain.replace(0, 3, "[0:");  // each command's only input
-    source_chain.replace(source_chain.rfind("[reference]"), 11, "[frames]");
-
-    const std::vector<std::vector<std::string>> commands =
-        rgb_stream_commands("ffmpeg", source, test, options, crop, std::nullopt, 2, "test-pipe", "source-pipe");
-    ASSERT_EQ(commands.size(), 2u);
-    // FFmpeg's usual start, the video's file as the one input (decoded on 8
-    // threads), then its chain into its pipe, with one packet queued for it.
-    const auto check = [](const std::vector<std::string>& command, const std::string& path, const std::string& chain,
-                          const std::string& pipe) {
-        const std::vector<std::string> start{"ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "level+info",
-                                             "-nostats", "-y"};
-        const std::vector<std::string> input{"-threads", "8", "-noautorotate", "-i", input_path(path)};
-        const std::vector<std::string> end{"-filter_complex",
-                                           chain,
-                                           "-map",
-                                           "[frames]",
-                                           "-fps_mode",
-                                           "passthrough",
-                                           "-flush_packets",
-                                           "1",
-                                           "-thread_queue_size",
-                                           "1",
-                                           "-f",
-                                           "rawvideo",
-                                           "-pix_fmt",
-                                           "rgb48le",
-                                           pipe};
-        std::vector<std::string> expected = start;
-        expected.insert(expected.end(), input.begin(), input.end());
-        expected.insert(expected.end(), end.begin(), end.end());
-        EXPECT_EQ(command, expected);
-    };
-    check(commands[0], "test.mkv", test_chain, "test-pipe");
-    check(commands[1], "source.mkv", source_chain, "source-pipe");
-
-    // A fed video's feed in its file's place.
-    const std::vector<std::string> fed{"-f", "rawvideo", "-i", "feed-pipe"};
-    const std::vector<std::vector<std::string>> with_feed = rgb_stream_commands(
-        "ffmpeg", source, test, options, crop, std::nullopt, 2, "test-pipe", "source-pipe", fed, std::nullopt);
-    EXPECT_EQ(std::vector<std::string>(with_feed[0].begin() + 7, with_feed[0].begin() + 11), fed);
-}
-
-// A resolution test's test picture is scaled down and back in its own chain,
-// with the test's scaler, and its scores record the size it was scaled down
-// to: a saved one without it is the source scored against itself, calculated
-// again (stale_score in score_validity.cpp).
-TEST(PerceptualCpu, AResolutionTestsPictureIsScaledAndItsScoresSaySo) {
+DirectMetricRequest request_for(long long seconds = 60) {
     DirectMetricRequest request;
-    request.source = plain_video("source.mkv");
-    request.distorted = request.source;
-    request.options.resample_test = ResampleTarget{960, "960w"};
-    request.options.scale_algorithm = request.options.resample_test->scaler;  // as run_direct_metric_task sets it
-    const VideoInfo test = with_resample_test_video(request, std::nullopt).distorted;
-    const std::string graph = image_filtergraph(request.source, test, request.options, std::nullopt, std::nullopt, 1);
-    const std::string test_chain = graph.substr(0, graph.find(";[1:"));
-    const std::size_t down = test_chain.find("scale=960:540:flags=bicubic");
-    EXPECT_NE(down, std::string::npos) << graph;
-    EXPECT_GT(test_chain.find("scale=1920:1080:flags=bicubic"), down) << graph;
-    EXPECT_EQ(graph.substr(graph.find(";[1:")).find("scale=960:540"), std::string::npos) << graph;
-
-    const std::string via(score_identity::cpu_resample_via);
-    const FrameRange range = cpu_range(request.options, request.source, 1);
-    const std::vector<std::string> keys{"ssimulacra2", "butteraugli"};
-    const MetricResultSet scaled = cpu_results(keys, {{80.0, 1.5}}, 1, 24.0, false, range, test.resample_via);
-    const MetricResultSet plain = cpu_results(keys, {{80.0, 1.5}}, 1, 24.0, false, range, std::nullopt);
-    for (const std::string& key : keys) {
-        SCOPED_TRACE(key);
-        ASSERT_NE(scaled.frame(key), nullptr);
-        EXPECT_EQ(scaled.frame(key)->provenance.parameters.at(via), "[960,540]");
-        EXPECT_FALSE(plain.frame(key)->provenance.parameters.contains(via));
-    }
+    request.source = video("source.mkv", seconds);
+    request.distorted = video("test.mkv", seconds);
+    request.options.crop_mode = CropMode::none;
+    return request;
 }
 
-// The values of a little-endian greyscale PFM file of the reference's cases, top row first, and its width; nothing for
-// a file of another kind (the app reads no such file now).
-std::optional<std::pair<std::vector<float>, std::size_t>> top_row_first_map(const std::string& pfm) {
-    std::istringstream header(pfm);
-    std::string kind;
-    std::size_t width = 0;
-    std::size_t height = 0;
-    double scale = 0;
-    if (!(header >> kind >> width >> height >> scale) || kind != "Pf" || scale >= 0) {
-        return std::nullopt;
+TEST(PerceptualCpu, ReferenceGraphsAndButteraugliNorms) {
+    const auto reference = test::load_reference("perceptual_cpu.json");
+    const auto input = [](const Json& row) {
+        auto info = video("video.mkv");
+        info.width = row.at("width");
+        info.height = row.at("height");
+        info.fps = test::reference_number(row.at("fps")).value();
+        row.at("pix_fmt").get_to(info.pix_fmt);
+        row.at("color_range").get_to(info.color_range);
+        row.at("color_space").get_to(info.color_space);
+        row.at("color_transfer").get_to(info.color_transfer);
+        row.at("color_primaries").get_to(info.color_primaries);
+        row.at("chroma_location").get_to(info.chroma_location);
+        return info;
+    };
+    for (const auto& row : reference.at("graphs")) {
+        SCOPED_TRACE(row.at("name").get<std::string>());
+        VmafOptions options;
+        options.scale_direction = row.at("to_source").get<bool>() ? ScaleDirection::distorted_to_source
+                                                                   : ScaleDirection::source_to_distorted;
+        row.at("algorithm").get_to(options.scale_algorithm);
+        EXPECT_EQ(image_filtergraph(input(row.at("source")), input(row.at("test")), options,
+                                    test::crop_from(row.at("source_crop")), test::crop_from(row.at("test_crop")),
+                                    row.at("step").get<int>()), row.at("graph").get<std::string>());
     }
-    // The header ends with one line end, "\n" or Windows' "\r\n".
-    const auto end = static_cast<std::size_t>(header.tellg());
-    const std::size_t data = end + (pfm.compare(end, 2, "\r\n") == 0 ? 2 : 1);
-    if (pfm.size() < data + width * height * sizeof(float)) {
-        return std::nullopt;
+
+    // The reference stores little-endian PFM rows in reverse display order.
+    int checked = 0;
+    for (const auto& row : reference.at("norms")) {
+        if (!row.contains("norm")) continue;
+        SCOPED_TRACE(row.at("name").get<std::string>());
+        const auto hex = row.at("bytes").get<std::string>();
+        std::string bytes;
+        for (std::size_t i = 0; i < hex.size(); i += 2)
+            bytes.push_back(static_cast<char>(std::stoi(hex.substr(i, 2), nullptr, 16)));
+        std::istringstream stream(bytes);
+        std::string kind;
+        std::size_t width, height;
+        double scale;
+        ASSERT_TRUE(stream >> kind >> width >> height >> scale);
+        if (kind != "Pf" || scale >= 0) continue;
+        stream.ignore(2, '\n');
+        std::vector<float> values(width * height);
+        for (auto y = height; y > 0; --y)
+            ASSERT_TRUE(stream.read(reinterpret_cast<char*>(values.data() + (y - 1) * width),
+                                    static_cast<std::streamsize>(width * sizeof(float))));
+        EXPECT_TRUE(test::same_number(test::reference_number(row.at("norm")).value(),
+                                      butteraugli_norm3_top_row_first(values, width)));
+        ++checked;
     }
-    std::vector<float> values(width * height);
-    for (std::size_t row = 0; row < height; ++row) {  // the file's bottom row first
-        std::memcpy(values.data() + (height - 1 - row) * width, pfm.data() + data + row * width * sizeof(float),
-                    width * sizeof(float));
-    }
-    return std::pair(std::move(values), width);
+    EXPECT_EQ(checked, 7);
 }
 
-// Butteraugli's 3-norm of a distortion map is numpy's, to the last digit on
-// Windows.
-TEST(PerceptualCpu, TakesButteraugli3NormAsNumpy) {
-    int maps = 0;
-    for (const Json& expected : reference()["norms"]) {
-        SCOPED_TRACE(expected["name"].get<std::string>());
-        const auto map = top_row_first_map(bytes_from_hex(expected["bytes"].get<std::string>()));
-        if (!map || !expected.contains("norm")) {
-            continue;
-        }
-        ++maps;
-        EXPECT_TRUE(test::same_number(*test::reference_number(expected["norm"]),
-                                      butteraugli_norm3_top_row_first(map->first, map->second)));
-    }
-    EXPECT_EQ(maps, 7);
-}
-
-// The 3-norm is the same when an engine's threads share its sum: for maps of
-// one part, and of several of uneven sizes.
 TEST(PerceptualCpu, TakesButteraugli3NormTheSameOnAnEnginesThreads) {
     const auto reading = JxlLinearRgb::make(1, 1, Ssimulacra2::fused_multiply_add());
     ASSERT_TRUE(reading.has_value());
@@ -244,746 +126,585 @@ TEST(PerceptualCpu, TakesButteraugli3NormTheSameOnAnEnginesThreads) {
     }
 }
 
-#if !defined(__APPLE__)
-// A twelfth of the cores pairs at a time, whatever the metrics, and no more than 60% of the free memory holds with
-// each metric's engine at the threads it gets.
-TEST(PerceptualCpu, CapsWorkersByTheirEnginesRealMemory) {
-    const std::vector<std::string> both{"ssimulacra2", "butteraugli"};
-    const InAppSchedule uncapped = in_app_schedule(3840, 2160, both, 24, std::nullopt);
-    EXPECT_EQ(uncapped.workers, 2u);
-    EXPECT_EQ(uncapped.threads, 12u);
-    const std::size_t worker = 3840ULL * 2160 * 12 + Butteraugli::memory_bytes(3840, 2160, 12) +
-                               Ssimulacra2::memory_bytes(3840, 2160, 12);
-    const auto free_for = [](std::size_t bytes) { return static_cast<unsigned long long>(bytes / 0.6) + 2; };
-    EXPECT_EQ(in_app_schedule(3840, 2160, both, 24, free_for(2 * worker)).workers, 2u);
-    const InAppSchedule capped = in_app_schedule(3840, 2160, both, 24, free_for(2 * worker - 600));
-    EXPECT_EQ(capped.workers, 1u);
-    EXPECT_EQ(capped.threads, 24u);
-    EXPECT_EQ(in_app_schedule(3840, 2160, {"butteraugli"}, 24, free_for(2 * worker - 600)).workers, 2u);  // one engine
+TEST(PerceptualCpu, PipesKeepEachInputsFiltersAndRange) {
+    const auto source = video("source.mkv");
+    auto distorted = video("test.mkv");
+    distorted.width = 1280;
+    distorted.height = 720;
+    VmafOptions options;
+    options.range_end = 48;
+    const CropBox crop{1920, 800, 0, 140};
+    const auto graph = image_filtergraph(source, distorted, options, crop, {}, 2);
+    const auto split = graph.find(";[1:");
+    ASSERT_NE(split, std::string::npos);
+    const auto commands = [&](std::optional<Strings> feed = {}, bool gray = false) {
+        return rgb_stream_commands("ffmpeg", source, distorted, options, crop, {}, 2, "out", "ref", feed, {}, gray);
+    };
+    const auto expected = [](const char* path, std::string chain, const char* pipe) {
+        chain.replace(0, 3, "[0:").replace(chain.rfind('['), std::string::npos, "[frames]");
+        return Strings{"ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "level+info", "-nostats", "-y",
+                       "-threads", "8", "-noautorotate", "-i", input_path(path), "-filter_complex", chain,
+                       "-map", "[frames]", "-fps_mode", "passthrough", "-flush_packets", "1", "-thread_queue_size",
+                       "1", "-f", "rawvideo", "-pix_fmt", "rgb48le", pipe};
+    };
+    const auto left = expected("test.mkv", graph.substr(0, split), "out");
+    const auto right = expected("source.mkv", graph.substr(split + 1), "ref");
+    EXPECT_EQ(commands(), (std::vector<Strings>{left, right}));
+    distorted.color_range = "pc";
+    const Strings feed{"-f", "rawvideo", "-i", "feed-pipe"};
+    const auto gray = commands(feed, true);
+    ASSERT_EQ(gray.size(), 2u);
+    ASSERT_GE(gray[0].size(), 11u);
+    EXPECT_EQ(Strings(gray[0].begin() + 7, gray[0].begin() + 11), feed);
+    for (const auto& [side, range] : {std::pair{0, "pc"}, std::pair{1, "tv"}}) {
+        const auto& args = gray[side];
+        const auto filter = std::ranges::find(args, "-filter_complex");
+        ASSERT_GE(args.end() - filter, 2);
+        EXPECT_TRUE(filter[1].ends_with(std::string("scale=flags=bicubic+accurate_rnd:in_range=") +
+                                        range + ":out_range=pc,format=gray16le[frames]"));
+        EXPECT_EQ(args[args.size() - 2], "gray16le");
+    }
 }
+
+TEST(PerceptualCpu, RejectsUnsupportedInputsBeforeScoring) {
+    auto request = request_for();
+    auto& other = request.distorted;
+    const auto crops = [&] {
+        return resolve_crops("ffmpeg", request.source, other, CropChoice(CropMode::none), "bicubic", {}, nullptr);
+    };
+    other.width = 1440;
+    EXPECT_THROW(crops(), DirectRunError);
+    other.width = 1918;
+    EXPECT_NO_THROW(crops());
+    other.width = 1920;
+    const auto run = [&](const Strings& keys) { return run_direct_builtin_task(request, keys, CropPair{}, {}, {}, {}); };
+    EXPECT_THROW(run({"cvvdp"}), std::invalid_argument);
+    const auto refused = [&](const Strings& keys, const std::string& reason) {
+        try {
+            run(keys);
+            FAIL() << "expected " << reason;
+        } catch (const DirectRunError& error) {
+            EXPECT_NE(std::string(error.what()).find(reason), std::string::npos) << error.what();
+        }
+    };
+    refused({"hdr_ssim"}, "PU21 requires two PQ videos");
+    other.color_range = "invalid";
+    refused(both, "test.mkv (matrix bt709, transfer untagged, primaries untagged, range invalid)");
+    request.source.color_range = "invalid";
+    refused(both, "source.mkv (matrix bt709, transfer untagged, primaries untagged, range invalid) and test.mkv");
+}
+
+TEST(PerceptualCpu, ResolutionAndSampleRangeFollowTheScoredPictures) {
+    auto request = request_for();
+    request.distorted = request.source;
+    request.options.resample_test = ResampleTarget{960, "960w"};
+    request.options.scale_algorithm = request.options.resample_test->scaler;
+    const auto resized = with_resample_test_video(request, {}).distorted;
+    const auto graph = image_filtergraph(request.source, resized, request.options, {}, {}, 1);
+    const auto down = graph.find("scale=960:540:flags=bicubic");
+    const auto up = graph.find("scale=1920:1080:flags=bicubic");
+    ASSERT_LT(down, up);
+    ASSERT_LT(up, graph.find(";[1:"));
+    EXPECT_EQ(graph.find("scale=960:540", up), std::string::npos);
+    const auto range = cpu_range(request.options, request.source, 1);
+    const auto scaled = cpu_results(both, {{80, 1.5}}, 1, 24, false, range, resized.resample_via);
+    const auto plain = cpu_results(both, {{80, 1.5}}, 1, 24, true, range, {});
+    const std::string via(score_identity::cpu_resample_via);
+    for (const auto& key : both) {
+        ASSERT_TRUE(scaled.frame(key) && plain.frame(key));
+        EXPECT_EQ(scaled.frame(key)->provenance.parameters.at(via), "[960,540]");
+        EXPECT_FALSE(plain.frame(key)->provenance.parameters.contains(via));
+    }
+    EXPECT_EQ(plain.frame("butteraugli")->provenance.parameters.at("intensity_target"), R"("picture's own")");
+}
+
+TEST(StructuralScheduling, KeepsAbsoluteTimestampsAndRecordsInputLayout) {
+    const FrameRange range{5, 11, 3, 11};
+    auto request = request_for();
+    EXPECT_EQ(expected_frames(request.source, request.distorted, range), 8);
+    for (bool native : {false, true}) {
+        const auto result = cpu_results({"3ssim", "hdr_psnr"}, {{0, 0}, {.5, 40}, {.75, 41}},
+                                        3, 24, true, range, {}, native, native);
+        for (const auto& [key, format] : {std::pair{"3ssim", native ? "Y" : "gray16le"},
+                                          std::pair{"hdr_psnr", native ? "YUV420" : "rgb48le"}}) {
+            const auto* metric = result.frame(key);
+            ASSERT_NE(metric, nullptr);
+            EXPECT_EQ(metric->frame, (std::vector<int>{6, 9}));
+            EXPECT_EQ(metric->time, (std::vector<double>{.25, .375}));
+            EXPECT_EQ(metric->provenance.compute_backend, native ? "gpu" : "cpu");
+            const auto& parameters = metric->provenance.parameters;
+            EXPECT_EQ(parameters.at("intermediate"), Json(format).dump());
+            EXPECT_EQ(parameters.at("range_frames"), "[5,11]");
+            EXPECT_EQ(parameters.at("coverage_step"), "3");
+        }
+        EXPECT_EQ(result.frame("3ssim")->values, (std::vector<float>{.5f, .75f}));
+        EXPECT_EQ(result.frame("hdr_psnr")->values, (std::vector<float>{40, 41}));
+    }
+}
+
+TEST(PerceptualCpu, CapsWorkersByScratchMemoryAndPairs) {
+    const Strings butter{"butteraugli"};
+    const auto schedule = [](const Strings& keys, unsigned cores, std::optional<unsigned long long> memory = {}) {
+        return in_app_schedule(3840, 2160, keys, cores, memory);
+    };
+#if defined(__APPLE__)
+    constexpr unsigned cores = 10;
+    const auto& engines = butter;
+    EXPECT_EQ(schedule(both, cores).workers, 2u);
+    EXPECT_EQ(schedule({"ssimulacra2"}, cores).workers, 1u);
+    EXPECT_EQ(schedule({"ssimulacra2"}, cores).threads, 10u);
+    EXPECT_EQ(schedule(butter, 8).workers, 1u);
+    EXPECT_EQ(schedule(butter, 8).threads, 8u);
 #else
-// On Apple a fifth of the cores pairs at a time when Butteraugli is scored, else a twelfth, and no more than 60% of
-// the free memory holds.
-TEST(PerceptualCpu, GivesButteraugliAPairForEveryFiveCoresOnApple) {
-    const std::vector<std::string> butteraugli{"butteraugli"};
-    const std::vector<std::string> both{"ssimulacra2", "butteraugli"};
-    const InAppSchedule ten = in_app_schedule(3840, 2160, butteraugli, 10, std::nullopt);
-    EXPECT_EQ(ten.workers, 2u);
-    EXPECT_EQ(ten.threads, 5u);
-    EXPECT_EQ(in_app_schedule(3840, 2160, both, 10, std::nullopt).workers, 2u);
-    const InAppSchedule ssimulacra2 = in_app_schedule(3840, 2160, {"ssimulacra2"}, 10, std::nullopt);
-    EXPECT_EQ(ssimulacra2.workers, 1u);
-    EXPECT_EQ(ssimulacra2.threads, 10u);
-    const InAppSchedule eight = in_app_schedule(3840, 2160, butteraugli, 8, std::nullopt);
-    EXPECT_EQ(eight.workers, 1u);
-    EXPECT_EQ(eight.threads, 8u);
-    const std::size_t worker = 3840ULL * 2160 * 12 + Butteraugli::memory_bytes(3840, 2160, 5);
-    const auto free_for = [](std::size_t bytes) { return static_cast<unsigned long long>(bytes / 0.6) + 2; };
-    EXPECT_EQ(in_app_schedule(3840, 2160, butteraugli, 10, free_for(2 * worker)).workers, 2u);
-    const InAppSchedule capped = in_app_schedule(3840, 2160, butteraugli, 10, free_for(2 * worker - 600));
-    EXPECT_EQ(capped.workers, 1u);
-    EXPECT_EQ(capped.threads, 10u);
-}
+    constexpr unsigned cores = 24;
+    const auto& engines = both;
 #endif
-
-// No more pairs at a time than there are frame pairs to score, each with all the threads.
-TEST(PerceptualCpu, StartsNoMoreWorkersThanFramePairs) {
-    const InAppSchedule one = in_app_schedule(3840, 2160, {"butteraugli"}, 24, std::nullopt, 1);
-    EXPECT_EQ(one.workers, 1u);
-    EXPECT_EQ(one.threads, 24u);
-    EXPECT_EQ(in_app_schedule(3840, 2160, {"butteraugli"}, 24, std::nullopt, 0).workers, 1u);
-    EXPECT_EQ(in_app_schedule(3840, 2160, {"3ssim"}, 24, std::nullopt, 3).workers, 3u);
+    const auto full = schedule(engines, cores);
+    EXPECT_EQ(full.workers, 2u);
+    EXPECT_EQ(full.threads, cores / 2);
+    auto worker = 3840ULL * 2160 * 12 + Butteraugli::memory_bytes(3840, 2160, cores / 2);
+    if (engines.size() == 2) worker += Ssimulacra2::memory_bytes(3840, 2160, cores / 2);
+    const auto available = static_cast<unsigned long long>(static_cast<double>(2 * worker) / .6) + 2;
+    EXPECT_EQ(schedule(engines, cores, available).workers, 2u);
+    const auto capped = schedule(engines, cores, available - 1000);
+    EXPECT_EQ(capped.workers, 1u);
+    EXPECT_EQ(capped.threads, cores);
+    if (engines.size() == 2) {
+        EXPECT_EQ(schedule(butter, cores, available - 1000).workers, 2u);
+    }
+    for (auto pairs : {0u, 1u}) {
+        const auto one = in_app_schedule(3840, 2160, butter, 24, {}, pairs);
+        EXPECT_EQ(one.workers, 1u);
+        EXPECT_EQ(one.threads, 24u);
+    }
+    const Strings hdr{"hdr_psnr", "hdr_ssim", "hdr_ms_ssim"};
+    EXPECT_EQ(schedule(hdr, 8).workers, 8u);
+    EXPECT_EQ(schedule(hdr, 8).threads, 1u);
+    EXPECT_EQ(schedule(hdr, 16).workers, 12u);
+    EXPECT_EQ(schedule(hdr, 24).workers, 18u);
+    EXPECT_EQ(schedule(hdr, 8, 1).workers, 1u);
+    EXPECT_EQ(in_app_schedule(3840, 2160, {"3ssim"}, 24, {}, 3).workers, 3u);
 }
 
-// ---------------------------------------------------------------- with FFmpeg
-
-// ------------------------------------------------------------ where they run
-
-// A task's output with `key`'s score, as one place or the other gives it.
-DirectTaskOutput scored(const std::string& key, float value, const std::string& backend) {
+DirectTaskOutput scores(const Strings& keys, const std::string& backend = "gpu") {
     DirectTaskOutput output;
-    const MetricProvenance provenance{key, "1", backend, key, {}};
-    if (key == "cvvdp") {
-        output.metrics.add(SequenceMetricResult{key, value, provenance, {}, {}, {}});
-    } else {
-        output.metrics.add(FrameMetricResult{key, {0}, {0.0}, {value}, provenance});
+    for (const auto& key : keys) {
+        const MetricProvenance made{key, "1", backend, key, {}};
+        if (key == "cvvdp") {
+            output.metrics.add(SequenceMetricResult{key, 9.4, made, {}, {}, {}});
+        } else {
+            output.metrics.add(FrameMetricResult{key, {0}, {0.0}, {backend == "gpu" ? 91.f : 80.f}, made});
+        }
     }
     output.compared_frame_count = 1;
     return output;
 }
 
-// What the stand-in routes were asked to do, in order.
-struct Routed {
-    bool probed = false;
-    std::optional<VshipBuild> build;  // the build whose GPU was asked for
-    std::optional<CancelToken> probe_cancel;  // what the GPU was asked for under
-    std::vector<std::string> gpu;
-    std::vector<std::string> vship51;  // what stock Vship 5.1.2 was asked for
-    std::vector<std::string> cpu;
+DirectTaskOutput partial(const Strings& failed) {
+    auto output = scores({"cvvdp"});
+    for (const auto& key : failed) output.failures.emplace_back(key, "out of memory");
+    return output;
+}
+
+// Routes report every call, including failed attempts, in execution order.
+struct Routing {
+    DirectMetricRequest request = request_for();
+    DirectTaskRoutes routes;
+    DirectTaskHooks hooks;
+    CancelToken cancel;
+    std::optional<VshipDevice> device = VshipDevice{"cuda", "test GPU", 0, "5.1.2", GpuVendor::nvidia};
+    std::optional<CancelToken> probe;
     std::optional<CropPair> cpu_crops;
-    std::vector<std::string> events;  // progress reports and the CPU's announcements
-    std::vector<std::string> statuses;
-    std::vector<StatusKind> kinds;  // the statuses' kinds
-    std::vector<Restart> restarts;
+    Strings calls, events, passes;
+    std::vector<RunStatus> statuses;
+    std::vector<Strings> shown;
+    std::function<DirectTaskOutput(const Strings&)> gpu = [](const auto& keys) { return scores(keys); };
+    std::function<DirectTaskOutput(const Strings&)> cpu = [](const auto& keys) { return scores(keys, "cpu"); };
+
+    Routing() {
+        routes.find_gpu = [&](VshipBuild build, const CancelToken& token) {
+            EXPECT_EQ(build, request.options.devices.vship_build("ssimulacra2"));
+            probe = token;
+            return std::pair(device, std::string(device ? "" : "no supported GPU"));
+        };
+        routes.find_crops = [](const auto&...) { return CropPair{}; };
+        routes.run_gpu = [&](const auto&, const Strings& keys, const auto&, const auto&, bool,
+                             const DirectTaskHooks& report, const auto&) {
+            calls.push_back("gpu " + join(keys, " "));
+            report.on_pass(1, 1, keys);
+            auto result = gpu(keys);
+            report.on_progress(1, 1);
+            return result;
+        };
+        routes.run_cpu = [&](const auto&, const Strings& keys, const auto& crops, const auto& progress, const auto&...) {
+            calls.push_back("cpu " + join(keys, " "));
+            cpu_crops = crops;
+            auto result = cpu(keys);
+            progress(1, 1);
+            return result;
+        };
+        hooks.on_pass = [&](int number, int count, const Strings& keys) {
+            passes.push_back(std::to_string(number) + "/" + std::to_string(count) + " " + join(keys, " "));
+        };
+        hooks.on_status = [&](const RunStatus& status) { statuses.push_back(status); };
+        hooks.on_cpu = [&](const Strings& keys) { events.push_back("cpu " + join(keys, " ")); };
+        hooks.on_progress = [&](long long at, long long total) {
+            events.push_back(std::to_string(at) + "/" + std::to_string(total));
+        };
+        hooks.on_pass_done = [&](const auto& output) { shown.push_back(output.metrics.keys()); };
+    }
+
+    void stock(std::function<DirectTaskOutput(const Strings&)> score) {
+        routes.run_vship51 = [this, score](const auto&, const Strings& keys, const auto&...) {
+            calls.push_back("stock " + join(keys, " "));
+            return score(keys);
+        };
+    }
+
+    DirectTaskOutput run(const Strings& keys = {"ssimulacra2"}) {
+        return run_direct_metric_task(request, keys, false, hooks, cancel, routes);
+    }
 };
 
-// Routes whose GPU is `device` (none: "no supported GPU"), and whose GPU and
-// CPU work is `on_gpu` and `on_cpu`, and stock Vship 5.1.2's `on_vship51`
-// (none: not bundled).
-DirectTaskRoutes stand_in_routes(
-    Routed& routed, std::optional<VshipDevice> device,
-    std::function<DirectTaskOutput(const std::vector<std::string>&, const DirectTaskHooks&)> on_gpu,
-    std::function<DirectTaskOutput(const std::vector<std::string>&, const ProgressCallback&)> on_cpu,
-    std::function<DirectTaskOutput(const std::vector<std::string>&)> on_vship51 = {}) {
-    DirectTaskRoutes routes;
-    routes.find_gpu = [&routed, device](VshipBuild build, const CancelToken& cancel) {
-        routed.probed = true;
-        routed.build = build;
-        routed.probe_cancel = cancel;
-        return std::pair(device, std::string(device ? "" : "no supported GPU"));
-    };
-    routes.find_crops = [](const DirectMetricRequest&, const StatusCallback&, const CancelToken&) { return CropPair{}; };
-    routes.run_gpu = [&routed, on_gpu](const DirectMetricRequest&, const std::vector<std::string>& keys,
-                                       const VshipDevice&, const CropPair&, bool, const DirectTaskHooks& hooks,
-                                       const CancelToken&) {
-        routed.gpu = keys;
-        return on_gpu(keys, hooks);
-    };
-    if (on_vship51) {
-        routes.run_vship51 = [&routed, on_vship51](const DirectMetricRequest&, const std::vector<std::string>& keys,
-                                                   const VshipDevice&, const CropPair&, bool, const DirectTaskHooks&,
-                                                   const CancelToken&) {
-            routed.vship51 = keys;
-            return on_vship51(keys);
-        };
-    }
-    routes.run_cpu = [&routed, on_cpu](const DirectMetricRequest&, const std::vector<std::string>& keys,
-                                       const std::optional<CropPair>& crops, const ProgressCallback& on_progress,
-                                       const StatusCallback&, const CancelToken&) {
-        routed.cpu = keys;
-        routed.cpu_crops = crops;
-        return on_cpu(keys, on_progress);
-    };
-    return routes;
-}
-
-DirectTaskHooks recording_hooks(Routed& routed) {
-    DirectTaskHooks hooks;
-    hooks.on_progress = [&routed](long long current, long long total) {
-        routed.events.push_back(std::to_string(current) + "/" + std::to_string(total));
-    };
-    hooks.on_status = [&routed](const RunStatus& status) {
-        routed.statuses.push_back(status.text);
-        routed.kinds.push_back(status.kind);
-        routed.restarts.push_back(status.restart);
-    };
-    hooks.on_cpu = [&routed](const std::vector<std::string>& keys) {
-        std::string joined;
-        for (const std::string& key : keys) {
-            joined += (joined.empty() ? "" : ", ") + key;
-        }
-        routed.events.push_back("cpu: " + joined);
-    };
-    return hooks;
-}
-
-DirectMetricRequest routed_request(double seconds = 60.0) {
-    DirectMetricRequest request;
-    request.source = plain_video("source.mkv");
-    request.distorted = plain_video("test.mkv");
-    for (VideoInfo* video : {&request.source, &request.distorted}) {
-        video->duration = seconds;
-        video->nb_frames = static_cast<long long>(seconds * 24);
-    }
-    request.options.crop_mode = CropMode::none;
-    return request;
-}
-
-const VshipDevice test_gpu{"cuda", "test GPU", 0, "5.1.2", GpuVendor::nvidia};
-
-// Without a GPU Vship can use, SSIMULACRA2 goes to the CPU, and CVVDP,
-// which runs on the GPU only, fails with the reason; alone, CVVDP fails the
-// task. Said as a GPU fallback only where the GPU's check failed.
-TEST(PerceptualRouting, WithoutAGpuCvvdpFailsAndTheOthersRunOnTheCpu) {
-    Routed routed;
-    DirectTaskRoutes routes = stand_in_routes(
-        routed, std::nullopt, [](const auto&, const auto&) -> DirectTaskOutput { throw std::logic_error("GPU"); },
-        [](const auto&, const auto&) { return scored("ssimulacra2", 80.0f, "cpu"); });
-    const DirectMetricRequest request = routed_request();
-    const DirectTaskOutput output =
-        run_direct_metric_task(request, {"ssimulacra2", "cvvdp"}, false, recording_hooks(routed), CancelToken(), routes);
-    EXPECT_EQ(routed.cpu, (std::vector<std::string>{"ssimulacra2"}));
+TEST(PerceptualRouting, MissingGpuLeavesCvvdpUnscoredAndSharesTheCpuPass) {
+    Routing r;
+    r.device.reset();
+    const auto output = r.run(with_video_score);
+    const std::string reason = "CVVDP needs a GPU that Vship can use, and could not use one: no supported GPU";
+    EXPECT_EQ(output.failures, (MetricFailures{{"cvvdp", reason}}));
     EXPECT_TRUE(output.metrics.has("ssimulacra2"));
-    ASSERT_NE(failure_of(output.failures, "cvvdp"), nullptr);
-    EXPECT_EQ(*failure_of(output.failures, "cvvdp"),
-              "CVVDP needs a GPU that Vship can use, and could not use one: no supported GPU");
-    EXPECT_EQ(routed.statuses,
-              (std::vector<std::string>{"Vship GPU unavailable (no supported GPU); using CPU reference metrics\xE2\x80\xA6"}));
-    EXPECT_EQ(routed.kinds, (std::vector<StatusKind>{StatusKind::step}));
-    EXPECT_EQ(routed.restarts, (std::vector<Restart>{Restart::no_gpu}));
-    EXPECT_EQ(routed.events, (std::vector<std::string>{"cpu: ssimulacra2"}));
-
-    routes.gpu_check_failed = [](VshipBuild) { return true; };
-    Routed failed_check;
-    run_direct_metric_task(request, {"ssimulacra2"}, false, recording_hooks(failed_check), CancelToken(), routes);
-    EXPECT_EQ(failed_check.kinds, (std::vector<StatusKind>{StatusKind::gpu_vship_failed}));
-
+    EXPECT_EQ(r.calls, Strings{"cpu ssimulacra2"});
+    EXPECT_EQ(r.events, (Strings{"cpu ssimulacra2", "1/1"}));
+    ASSERT_EQ(r.statuses.size(), 1u);
+    EXPECT_EQ(r.statuses[0].text, "Vship GPU unavailable (no supported GPU); using CPU reference metrics\xE2\x80\xA6");
+    EXPECT_EQ(r.statuses[0].kind, StatusKind::step);
+    EXPECT_EQ(r.statuses[0].restart, Restart::no_gpu);
     try {
-        run_direct_metric_task(request, {"cvvdp"}, false, recording_hooks(routed), CancelToken(), routes);
-        ADD_FAILURE() << "CVVDP alone did not fail";
+        r.run({"cvvdp"});
+        FAIL();
     } catch (const DirectRunError& error) {
-        EXPECT_EQ(std::string(error.what()),
-                  "CVVDP needs a GPU that Vship can use, and could not use one: no supported GPU");
+        EXPECT_EQ(error.what(), reason);
     }
+
+    Routing shared;
+    shared.device.reset();
+    shared.routes.gpu_check_failed = [](VshipBuild) { return true; };
+    const auto pair = shared.run(both);
+    EXPECT_EQ(pair.metrics.keys(), both);
+    EXPECT_EQ(pair.compared_frame_count, 1);
+    EXPECT_EQ(shared.calls, Strings{"cpu ssimulacra2 butteraugli"});
+    EXPECT_EQ(shared.events, (Strings{"cpu ssimulacra2 butteraugli", "1/1"}));
+    EXPECT_EQ(shared.passes, Strings{"1/1 ssimulacra2 butteraugli"});
+    EXPECT_EQ(shared.shown, std::vector<Strings>{both});
+    ASSERT_EQ(shared.statuses.size(), 1u);
+    EXPECT_EQ(shared.statuses[0].kind, StatusKind::gpu_vship_failed);
 }
 
-TEST(PerceptualRouting, CpuMetricsShareOnePassAndReportBothScoresTogether) {
-    Routed routed;
-    std::vector<std::vector<std::string>> calls;
-    DirectTaskRoutes routes = stand_in_routes(
-        routed, std::nullopt, [](const auto&, const auto&) -> DirectTaskOutput { throw std::logic_error("GPU"); },
-        [&calls](const std::vector<std::string>& keys, const ProgressCallback& on_progress) {
-            calls.push_back(keys);
-            on_progress(10, 10);
-            auto result = scored(keys.front(), 80.0f, "cpu");
-            result.metrics.add_all(scored(keys.back(), 1.0f, "cpu").metrics);
-            return result;
-        });
-    DirectTaskHooks hooks = recording_hooks(routed);
-    std::vector<std::string> passes;
-    hooks.on_pass = [&passes](int number, int count, const std::vector<std::string>& keys) {
-        passes.push_back(std::to_string(number) + "/" + std::to_string(count) + " " + keys.front());
-    };
-    std::vector<std::vector<std::string>> shown;
-    hooks.on_pass_done = [&shown](const DirectTaskOutput& output) { shown.push_back(output.metrics.keys()); };
-    const DirectTaskOutput output =
-        run_direct_metric_task(routed_request(), {"ssimulacra2", "butteraugli"}, false, hooks, CancelToken(), routes);
-    EXPECT_EQ(calls, (std::vector<std::vector<std::string>>{{"ssimulacra2", "butteraugli"}}));
-    EXPECT_EQ(output.metrics.keys(), (std::vector<std::string>{"ssimulacra2", "butteraugli"}));
-    EXPECT_EQ(output.compared_frame_count, 1);
-    EXPECT_EQ(passes, (std::vector<std::string>{"1/1 ssimulacra2"}));
-    EXPECT_EQ(shown, calls);
-    EXPECT_EQ(routed.events, (std::vector<std::string>{"cpu: ssimulacra2, butteraugli", "10/10"}));
-}
-
-// The GPU failed two metrics, and then the CPU one of them, the first or the second: the other's scores stay, and the
-// GPU's.
-TEST(PerceptualRouting, AMetricThatFailsOnTheCpuLeavesTheOthersTheirScores) {
-    for (const std::string fails : {"ssimulacra2", "butteraugli"}) {
-        const std::string other = fails == "ssimulacra2" ? "butteraugli" : "ssimulacra2";
-        Routed routed;
-        const DirectTaskRoutes routes = stand_in_routes(
-            routed, test_gpu,
-            [](const auto&, const auto&) {
-                DirectTaskOutput output = scored("cvvdp", 9.4f, "gpu");
-                output.failures = {{"ssimulacra2", "out of memory"}, {"butteraugli", "out of memory"}};
-                return output;
-            },
-            [&fails](const std::vector<std::string>& keys, const ProgressCallback&) {
-                if (keys.size() == 2 || keys.front() == fails) {
-                    throw DirectRunError("its scorer ended");
-                }
-                return scored(keys.front(), 80.0f, "cpu");
-            });
-        const DirectTaskOutput output =
-            run_direct_metric_task(routed_request(), {"ssimulacra2", "butteraugli", "cvvdp"}, false,
-                                recording_hooks(routed), CancelToken(), routes);
-        EXPECT_TRUE(output.metrics.has("cvvdp") && output.metrics.has(other)) << fails;
-        EXPECT_EQ(output.failures, (MetricFailures{{fails,
-                                                        "GPU scoring failed (out of memory); the CPU retry "
-                                                        "failed too: its scorer ended"}}));
-    }
-}
-
-// The GPU is asked for under the run's own token, so that the run's Cancel
-// ends a check of the GPU asked for again inside the run (a copy of a token
-// shares its Cancel).
-TEST(PerceptualRouting, TheGpuIsAskedForUnderTheRunsToken) {
-    Routed routed;
-    const DirectTaskRoutes routes = stand_in_routes(
-        routed, test_gpu, [](const auto&, const auto&) { return scored("ssimulacra2", 91.0f, "gpu"); },
-        [](const auto&, const auto&) -> DirectTaskOutput { throw std::logic_error("CPU"); });
-    const CancelToken run;
-    run_direct_metric_task(routed_request(), {"ssimulacra2"}, false, recording_hooks(routed), run, routes);
-    ASSERT_TRUE(routed.probe_cancel.has_value());
-    routed.probe_cancel->cancel();
-    EXPECT_TRUE(run.cancelled());
-}
-
-// Each metric runs where it is set to, the CPU's with the black bars the GPU
-// task found; each stage's progress is its own, the CPU's from 0 once it is
-// told which metrics it takes; and a choice of the CPU alone does not probe
-// the GPU.
-TEST(PerceptualRouting, EachMetricRunsWhereItIsSet) {
-    Routed routed;
-    const DirectTaskRoutes routes = stand_in_routes(
-        routed, test_gpu,
-        [](const auto&, const DirectTaskHooks& hooks) {
-            hooks.on_progress(1, 1);
-            return scored("ssimulacra2", 91.0f, "gpu");
-        },
-        [](const auto&, const ProgressCallback& on_progress) {
-            on_progress(1, 1);
-            return scored("butteraugli", 0.2f, "cpu");
-        });
-    DirectMetricRequest request = routed_request();
-    request.backends = {{"ssimulacra2", Device::gpu}, {"butteraugli", Device::cpu}};
-    const DirectTaskOutput output = run_direct_metric_task(request, {"ssimulacra2", "butteraugli"}, false,
-                                                            recording_hooks(routed), CancelToken(), routes);
-    EXPECT_EQ(routed.gpu, (std::vector<std::string>{"ssimulacra2"}));
-    EXPECT_EQ(routed.cpu, (std::vector<std::string>{"butteraugli"}));
-    EXPECT_TRUE(routed.cpu_crops.has_value());
-    EXPECT_EQ(output.metrics.keys(), (std::vector<std::string>{"ssimulacra2", "butteraugli"}));
+TEST(PerceptualRouting, MixedBackendsShareCropsAndProbeWithTheRunsToken) {
+    Routing r;
+    r.request.backends = {{"ssimulacra2", Device::gpu}, {"butteraugli", Device::cpu}};
+    const auto output = r.run(both);
+    ASSERT_EQ(output.metrics.keys(), both);
     EXPECT_EQ(output.metrics.frame("ssimulacra2")->provenance.compute_backend, "gpu");
     EXPECT_EQ(output.metrics.frame("butteraugli")->provenance.compute_backend, "cpu");
-    EXPECT_EQ(routed.events, (std::vector<std::string>{"1/1", "cpu: butteraugli", "1/1"}));
+    EXPECT_EQ(r.calls, (Strings{"gpu ssimulacra2", "cpu butteraugli"}));
+    EXPECT_EQ(r.events, (Strings{"1/1", "cpu butteraugli", "1/1"}));
+    EXPECT_TRUE(r.cpu_crops);
+    ASSERT_TRUE(r.probe);
+    r.probe->cancel();
+    EXPECT_TRUE(r.cancel.cancelled());
 
-    Routed cpu_only;
-    const DirectTaskRoutes cpu_routes = stand_in_routes(
-        cpu_only, test_gpu, [](const auto&, const auto&) -> DirectTaskOutput { throw std::logic_error("GPU"); },
-        [](const auto&, const auto&) { return scored("butteraugli", 0.2f, "cpu"); });
-    run_direct_metric_task(request, {"butteraugli"}, false, recording_hooks(cpu_only), CancelToken(), cpu_routes);
-    EXPECT_FALSE(cpu_only.probed);
-    EXPECT_FALSE(cpu_only.cpu_crops.has_value());  // the CPU task finds the black bars itself
+    Routing single;
+    single.request = r.request;
+    single.run({"butteraugli"});
+    EXPECT_FALSE(single.probe || single.cpu_crops);
 }
 
-// A metric that failed on Vship-fast while CVVDP finished is calculated
-// again with stock Vship 5.1.2 where it is bundled, and on the CPU where it
-// is not or fails too, however long the video (two hours here).
-TEST(PerceptualRouting, AMetricThatFailedOnTheGpuMovesToVship51ThenToTheCpuAtAnyLength) {
-    const auto failed_ssimulacra2 = [](const auto&, const auto&) {
-        DirectTaskOutput output = scored("cvvdp", 9.4f, "gpu");
-        output.failures = {{"ssimulacra2", "Vship SSIMULACRA2 failed: out of memory"}};
-        return output;
-    };
-    const auto on_cpu = [](const auto&, const auto&) { return scored("ssimulacra2", 80.0f, "cpu"); };
-    const std::string on_vship51 = "SSIMULACRA2 failed on the GPU; calculating it with stock Vship\xE2\x80\xA6";
-    const std::string to_cpu = "SSIMULACRA2 failed on the GPU; calculating it on the CPU\xE2\x80\xA6";
-    for (const std::string vship51 : {"not bundled", "scores", "fails"}) {
-        SCOPED_TRACE(vship51);
-        Routed routed;
-        std::function<DirectTaskOutput(const std::vector<std::string>&)> stock;
-        if (vship51 == "scores") {
-            stock = [](const auto&) { return scored("ssimulacra2", 81.0f, "gpu"); };
-        } else if (vship51 == "fails") {
-            stock = [](const auto&) -> DirectTaskOutput { throw VshipUnavailableError("device lost"); };
-        }
-        const DirectTaskRoutes routes = stand_in_routes(routed, test_gpu, failed_ssimulacra2, on_cpu, stock);
-        const DirectTaskOutput output = run_direct_metric_task(
-            routed_request(7200.0), {"ssimulacra2", "cvvdp"}, false, recording_hooks(routed), CancelToken(), routes);
-        EXPECT_TRUE(output.metrics.has("cvvdp"));
-        EXPECT_TRUE(output.failures.empty());
-        const std::string backend = output.metrics.frame("ssimulacra2")->provenance.compute_backend;
-        if (vship51 == "scores") {
-            EXPECT_EQ(routed.vship51, (std::vector<std::string>{"ssimulacra2"}));
-            EXPECT_TRUE(routed.cpu.empty());
-            EXPECT_EQ(backend, "gpu");
-            EXPECT_EQ(routed.statuses, (std::vector<std::string>{on_vship51}));
-        } else {
-            EXPECT_EQ(routed.cpu, (std::vector<std::string>{"ssimulacra2"}));
-            EXPECT_EQ(backend, "cpu");
-            EXPECT_EQ(routed.statuses.back(), to_cpu);
-        }
-        EXPECT_EQ(std::count(routed.restarts.begin(), routed.restarts.end(), Restart::gpu_error),
-                  std::ssize(routed.restarts));  // the line says so for each
+TEST(PerceptualRouting, OnlyFailedMetricsRetryAloneBeforeAnyFallback) {
+    for (bool whole : {true, false}) {
+        Routing r;
+        GpuLedger ledger(+[]() -> std::optional<GpuFreeMemory> { return GpuFreeMemory{8ULL << 30, true}; });
+        auto peer = ledger.try_take({1, 1}, &r, gpu_pass_capacity);
+        auto task = ledger.try_take({1, 1}, &r, gpu_pass_capacity);
+        ASSERT_TRUE(peer && task);
+        peer.reset();  // Mark this task as shared without waiting for a live peer.
+        const GpuShare::Bound bound(*task);
+        r.gpu = [&](const Strings& keys) {
+            if (r.calls.size() == 1) {
+                if (whole) throw DirectRunError("shared pass failed");
+                return partial({"ssimulacra2"});
+            }
+            EXPECT_EQ(r.statuses.size(), 1u);
+            return scores(keys);
+        };
+        const auto result = r.run(with_video_score);
+        const std::string retry = whole ? "ssimulacra2 cvvdp" : "ssimulacra2";
+        EXPECT_EQ(r.calls, (Strings{"gpu ssimulacra2 cvvdp", "gpu " + retry}));
+        EXPECT_EQ(r.passes, (Strings{"1/1 ssimulacra2 cvvdp", (whole ? "1/1 " : "2/2 ") + retry}));
+        ASSERT_EQ(r.statuses.size(), 1u);
+        const auto& status = r.statuses.front();
+        EXPECT_EQ(status.kind, StatusKind::gpu_retry_alone);
+        EXPECT_EQ(status.activity, Activity::none);
+        EXPECT_EQ(status.restart, Restart::gpu_error);
+        EXPECT_EQ(join(status.restarting, " "), retry);
+        EXPECT_TRUE(status.to_cpu.empty());
+        EXPECT_TRUE(result.failures.empty());
+        ASSERT_TRUE(result.metrics.sequence("cvvdp") && result.metrics.frame("ssimulacra2"));
+        EXPECT_EQ(result.metrics.sequence("cvvdp")->score, 9.4);
+        EXPECT_EQ(result.metrics.frame("ssimulacra2")->values, std::vector<float>{91.f});
     }
 }
 
-// When Vship-fast's task fails, stock Vship 5.1.2 calculates its metrics
-// again where it is bundled; where it is not, fails too, or is what failed
-// (on a GPU only 5.1.2 found, which is said, or with 5.1.2 chosen for the
-// video, which is not), the CPU calculates what it can, however long the
-// video, and CVVDP fails with the GPU's reason, which does not blame the GPU.
-TEST(PerceptualRouting, AFailedGpuTaskMovesToVship51ThenToTheCpuAtAnyLength) {
-    const auto frame_rates = [](const auto&, const auto&) -> DirectTaskOutput {
-        throw DirectRunError("the frame rates differ");
-    };
-    const auto on_cpu = [](const auto&, const auto&) { return scored("ssimulacra2", 80.0f, "cpu"); };
-    for (const std::string vship51 : {"not bundled", "scores", "fails", "found the GPU", "chosen"}) {
-        SCOPED_TRACE(vship51);
-        Routed routed;
-        std::function<DirectTaskOutput(const std::vector<std::string>&)> stock;
-        if (vship51 == "scores" || vship51 == "found the GPU" || vship51 == "chosen") {
-            stock = [](const auto&) {
-                DirectTaskOutput output = scored("ssimulacra2", 81.0f, "gpu");
-                output.metrics.add_all(scored("cvvdp", 9.4f, "gpu").metrics);
-                return output;
+TEST(PerceptualRouting, LongVideosRetryFailedMetricsOnStockThenCpu) {
+    for (bool whole : {false, true}) {
+        for (const std::string mode : {"missing", "scores", "fails", "found", "chosen"}) {
+            SCOPED_TRACE(mode);
+            Routing r;
+            r.request = request_for(7200);
+            const bool already_stock = mode == "found" || mode == "chosen";
+            if (!whole && already_stock) continue;
+            if (already_stock) r.device->build = VshipBuild::stock;
+            if (mode == "found") r.device->fast_failure = "a shader failed";
+            if (mode == "chosen") r.request.options.devices.set_all(MetricDevice::vship);
+            r.gpu = [whole](const Strings&) {
+                if (whole) throw DirectRunError("the frame rates differ");
+                return partial({"ssimulacra2"});
             };
-        } else if (vship51 == "fails") {
-            stock = [](const auto&) -> DirectTaskOutput { throw DirectRunError("the frame rates differ"); };
+            if (mode != "missing") {
+                r.stock([&](const Strings& keys) {
+                    if (mode == "fails") {
+                        if (whole) throw DirectRunError("the frame rates differ");
+                        throw VshipUnavailableError("device lost");
+                    }
+                    return scores(keys);
+                });
+            }
+            const auto output = r.run(with_video_score);
+            Strings calls{"gpu ssimulacra2 cvvdp"}, messages;
+            if (mode == "found")
+                messages.emplace_back("VideoMetricsLab's own Vship could not use the GPU (a shader failed); "
+                                      "calculating SSIMULACRA2 and CVVDP with stock Vship\xE2\x80\xA6");
+            if (mode == "scores" || mode == "fails") {
+                calls.push_back(whole ? "stock ssimulacra2 cvvdp" : "stock ssimulacra2");
+                messages.push_back(whole ? "VideoMetricsLab's own Vship failed (the frame rates differ); "
+                                           "calculating SSIMULACRA2 and CVVDP with stock Vship\xE2\x80\xA6"
+                                         : "SSIMULACRA2 failed on the GPU; calculating it with stock Vship\xE2\x80\xA6");
+            }
+            if (mode != "scores") {
+                calls.emplace_back("cpu ssimulacra2");
+                messages.push_back(whole ? "Vship GPU compute failed (the frame rates differ); "
+                                           "using CPU reference metrics\xE2\x80\xA6"
+                                         : "SSIMULACRA2 failed on the GPU; calculating it on the CPU\xE2\x80\xA6");
+            }
+            EXPECT_EQ(r.calls, calls);
+            ASSERT_EQ(r.statuses.size(), messages.size());
+            for (std::size_t i = 0; i < messages.size(); ++i) {
+                EXPECT_EQ(r.statuses[i].text, messages[i]);
+                EXPECT_EQ(r.statuses[i].kind, StatusKind::gpu_vship_failed);
+                EXPECT_EQ(r.statuses[i].restart, i == 0 && mode == "found" ? Restart::none : Restart::gpu_error);
+            }
+            ASSERT_TRUE(output.metrics.frame("ssimulacra2"));
+            EXPECT_EQ(output.metrics.frame("ssimulacra2")->provenance.compute_backend, mode == "scores" ? "gpu" : "cpu");
+            if (whole && mode != "scores") {
+                EXPECT_EQ(output.failures, (MetricFailures{{"cvvdp", "CVVDP could not be calculated: the frame rates differ"}}));
+            } else {
+                EXPECT_TRUE(output.failures.empty());
+                EXPECT_TRUE(output.metrics.has("cvvdp"));
+            }
         }
-        DirectMetricRequest request = routed_request(7200.0);
-        VshipDevice gpu = test_gpu;
-        gpu.build = vship51 == "found the GPU" || vship51 == "chosen" ? VshipBuild::stock : VshipBuild::fast;
-        if (vship51 == "found the GPU") {
-            gpu.fast_failure = "a shader failed";
-        } else if (vship51 == "chosen") {
-            request.options.devices.set_all(MetricDevice::vship);  // 5.1.2's own probe found the GPU
-        }
-        const DirectTaskRoutes routes = stand_in_routes(routed, gpu, frame_rates, on_cpu, stock);
-        const DirectTaskOutput output = run_direct_metric_task(request, {"ssimulacra2", "cvvdp"}, false,
-                                                                recording_hooks(routed), CancelToken(), routes);
-        EXPECT_EQ(routed.build, request.options.devices.vship_build("ssimulacra2"));
-        // Each says that it starts over but the check's failure, said before anything has begun
-        EXPECT_EQ(std::count(routed.restarts.begin(), routed.restarts.end(), Restart::gpu_error),
-                  std::ssize(routed.restarts) - (vship51 == "found the GPU" ? 1 : 0));
-        EXPECT_EQ(routed.vship51.empty(), vship51 == "not bundled" || gpu.build != VshipBuild::fast);
-        if (vship51 == "found the GPU") {
-            // Vship-fast's failed check is said first, as a GPU fallback.
-            EXPECT_EQ(routed.statuses.front(), "VideoMetricsLab's own Vship could not use the GPU (a shader failed); "
-                                               "calculating SSIMULACRA2 and CVVDP with stock Vship\xE2\x80\xA6");
-            EXPECT_EQ(routed.kinds.front(), StatusKind::gpu_vship_failed);
-        }
-        if (!routed.vship51.empty()) {
-            EXPECT_EQ(routed.vship51, (std::vector<std::string>{"ssimulacra2", "cvvdp"}));
-            EXPECT_EQ(routed.statuses.front(), "VideoMetricsLab's own Vship failed (the frame rates differ); "
-                                               "calculating SSIMULACRA2 and CVVDP with stock Vship\xE2\x80\xA6");
-        }
-        if (vship51 == "scores") {
-            EXPECT_TRUE(routed.cpu.empty());
-            EXPECT_TRUE(output.failures.empty());
-            EXPECT_TRUE(output.metrics.has("cvvdp"));
-            continue;
-        }
-        EXPECT_EQ(routed.cpu, (std::vector<std::string>{"ssimulacra2"}));
-        EXPECT_TRUE(output.metrics.has("ssimulacra2"));
-        ASSERT_NE(failure_of(output.failures, "cvvdp"), nullptr);
-        EXPECT_EQ(*failure_of(output.failures, "cvvdp"), "CVVDP could not be calculated: the frame rates differ");
-        EXPECT_EQ(routed.statuses.back(),
-                  "Vship GPU compute failed (the frame rates differ); using CPU reference metrics\xE2\x80\xA6");
     }
 }
 
-// A film grain refusal is final: a GPU task refused is not made again with
-// stock Vship 5.1.2 or on the CPU, a metric refused by 5.1.2 is not taken to
-// the CPU, and what the GPU scored stays when the CPU refuses its metrics.
-TEST(PerceptualRouting, AFilmGrainRefusalIsFinal) {
-    const auto refused = [](const auto&...) -> DirectTaskOutput { throw FilmGrainRefusal("refused"); };
-    const auto on_cpu = [](const auto&, const auto&) { return scored("ssimulacra2", 80.0f, "cpu"); };
-    const auto stock = [](const auto&) { return scored("ssimulacra2", 81.0f, "gpu"); };
-    Routed routed;
-    EXPECT_THROW(run_direct_metric_task(routed_request(), {"ssimulacra2", "cvvdp"}, false, recording_hooks(routed),
-                                     CancelToken(), stand_in_routes(routed, test_gpu, refused, on_cpu, stock)),
-                 FilmGrainRefusal);
-    EXPECT_TRUE(routed.vship51.empty());
-    EXPECT_TRUE(routed.cpu.empty());
-
-    const auto failed_ssimulacra2 = [](const auto&, const auto&) {
-        DirectTaskOutput output = scored("cvvdp", 9.4f, "gpu");
-        output.failures = {{"ssimulacra2", "Vship SSIMULACRA2 failed: out of memory"}};
-        return output;
-    };
-    Routed by_vship51;
-    DirectTaskOutput output =
-        run_direct_metric_task(routed_request(), {"ssimulacra2", "cvvdp"}, false, recording_hooks(by_vship51),
-                            CancelToken(), stand_in_routes(by_vship51, test_gpu, failed_ssimulacra2, on_cpu, refused));
-    EXPECT_EQ(by_vship51.vship51, (std::vector<std::string>{"ssimulacra2"}));
-    EXPECT_TRUE(by_vship51.cpu.empty());
-    EXPECT_TRUE(output.metrics.has("cvvdp"));
-    ASSERT_NE(failure_of(output.failures, "ssimulacra2"), nullptr);
-    EXPECT_EQ(*failure_of(output.failures, "ssimulacra2"), "refused");
-
-    Routed by_cpu;
-    DirectMetricRequest request = routed_request();
-    request.backends = {{"ssimulacra2", Device::cpu}};
-    output = run_direct_metric_task(
-        request, {"ssimulacra2", "cvvdp"}, false, recording_hooks(by_cpu), CancelToken(),
-        stand_in_routes(by_cpu, test_gpu, [](const auto&, const auto&) { return scored("cvvdp", 9.4f, "gpu"); },
-                        refused));
-    EXPECT_TRUE(output.metrics.has("cvvdp"));
-    ASSERT_NE(failure_of(output.failures, "ssimulacra2"), nullptr);
-    EXPECT_EQ(*failure_of(output.failures, "ssimulacra2"), "refused");
-}
-
-// A cancelled GPU task does not start the CPU's.
-TEST(PerceptualRouting, CancellingDoesNotStartTheCpu) {
-    Routed routed;
-    const DirectTaskRoutes routes = stand_in_routes(
-        routed, test_gpu, [](const auto&, const auto&) -> DirectTaskOutput { throw Cancelled(); },
-        [](const auto&, const auto&) { return scored("ssimulacra2", 80.0f, "cpu"); });
-    EXPECT_THROW(run_direct_metric_task(routed_request(), {"ssimulacra2"}, false, recording_hooks(routed), CancelToken(),
-                                     routes),
-                 Cancelled);
-    EXPECT_TRUE(routed.cpu.empty());
-}
-
-// A Vship pass whose FFmpeg failed to give it the frames is made once more
-// the same way, saying so; a second such failure, or another kind of
-// failure, is the pass's own, for the next Vship or the CPU.
-TEST(PerceptualRouting, APassWhoseInputFailedIsMadeOnceMore) {
-    std::vector<std::string> statuses;
-    const StatusCallback on_status = [&statuses](const RunStatus& status) {
-        statuses.push_back(status.text);
-        EXPECT_EQ(status.restart, Restart::read_problem);
-    };
-    int attempts = 0;
-    // A pass that fails `failures` times with `error`, then gives its score.
-    const auto pass = [&attempts](int failures, const std::exception_ptr& error) {
-        return [&attempts, failures, error](bool) {
-            if (++attempts <= failures) {
-                std::rethrow_exception(error);
-            }
-            return scored("cvvdp", 9.5f, "gpu");
+TEST(PerceptualRouting, CompletedScoresSurviveCpuErrorsAndFilmGrainRefusals) {
+    for (const auto& fails : both) {
+        Routing r;
+        r.gpu = [](const auto&) { return partial(both); };
+        r.cpu = [&](const Strings& keys) {
+            if (keys.size() == 2 || keys.front() == fails) throw DirectRunError("its scorer ended");
+            return scores(keys, "cpu");
         };
-    };
-    const auto input_error = std::make_exception_ptr(VshipInputError("FFmpeg ended partway through a frame."));
-    const DirectTaskOutput output = remade_vship_pass(pass(1, input_error), on_status, CancelToken());
-    EXPECT_EQ(attempts, 2);
-    EXPECT_TRUE(output.metrics.has("cvvdp"));
-    EXPECT_EQ(statuses, (std::vector<std::string>{
-                            "Reading the videos failed (FFmpeg ended partway through a frame); trying again\xE2\x80\xA6"}));
-    attempts = 0;
-    EXPECT_THROW(remade_vship_pass(pass(2, input_error), on_status, CancelToken()), VshipInputError);
-    EXPECT_EQ(attempts, 2);
-    attempts = 0;
-    const auto gpu_error = std::make_exception_ptr(VshipUnavailableError("Vship CVVDP failed"));
-    EXPECT_THROW(remade_vship_pass(pass(1, gpu_error), on_status, CancelToken()), VshipUnavailableError);
-    EXPECT_EQ(attempts, 1);
-    attempts = 0;
-    const auto refusal = std::make_exception_ptr(FilmGrainRefusal("VideoMetricsLab could not decode its pictures"));
-    EXPECT_THROW(remade_vship_pass(pass(1, refusal), on_status, CancelToken()), FilmGrainRefusal);
-    EXPECT_EQ(attempts, 1);
+        const auto output = r.run({"ssimulacra2", "butteraugli", "cvvdp"});
+        EXPECT_TRUE(output.metrics.has("cvvdp"));
+        EXPECT_TRUE(output.metrics.has(fails == both.front() ? both.back() : both.front()));
+        EXPECT_EQ(output.failures, (MetricFailures{{fails, "GPU scoring failed (out of memory); "
+                                                         "the CPU retry failed too: its scorer ended"}}));
+    }
+    const auto refused = [](const auto&) -> DirectTaskOutput { throw FilmGrainRefusal("refused"); };
+    Routing r;
+    r.stock(refused);
+    r.gpu = refused;
+    EXPECT_THROW(r.run(with_video_score), FilmGrainRefusal);
+    EXPECT_EQ(r.calls, Strings{"gpu ssimulacra2 cvvdp"});
+    for (bool stock : {true, false}) {
+        Routing retry;
+        if (stock) {
+            retry.gpu = [](const auto&) { return partial({"ssimulacra2"}); };
+            retry.stock(refused);
+        } else {
+            retry.request.backends = {{"ssimulacra2", Device::cpu}};
+            retry.cpu = refused;
+        }
+        const auto output = retry.run(with_video_score);
+        EXPECT_TRUE(output.metrics.has("cvvdp"));
+        EXPECT_EQ(output.failures, (MetricFailures{{"ssimulacra2", "refused"}}));
+        EXPECT_EQ(retry.calls, stock ? (Strings{"gpu ssimulacra2 cvvdp", "stock ssimulacra2"})
+                                     : (Strings{"gpu cvvdp", "cpu ssimulacra2"}));
+    }
+    Routing cancelled;
+    cancelled.gpu = [](const auto&) -> DirectTaskOutput { throw Cancelled(); };
+    EXPECT_THROW(cancelled.run(), Cancelled);
+    EXPECT_EQ(cancelled.calls, Strings{"gpu ssimulacra2"});
 }
 
-// Each decoding failure of a Vship pass, faked: its log-free side effects (each status's text and kind, the
-// run's switches) and how the pass is made again. A seek refused: range seeks off, the same decoders from the
-// start. vvdec-vulkan failed: VVdeC on the CPU, vvdec-vulkan off; failing again, it ends the pass. A GPU decoder
-// failed: FFmpeg decodes, the GPU's decoding distrusted; the app's own decoder failed: FFmpeg decodes, the GPU
-// still trusted. A decoder that says its packets repeat timestamps does not refuse the pair here, unlike in the
-// other passes. A failure where FFmpeg decoded already is the pass's own.
-TEST(PerceptualRouting, EachDecodingFailureOfAVshipPassHasItsStatusesAndSwitches) {
+TEST(PerceptualRouting, DecoderAndInputRetriesUseTheCorrectRouteAndReportWhy) {
     const test::DecodingTrusted trusted;
-    std::vector<std::pair<std::string, StatusKind>> statuses;
-    const StatusCallback on_status = [&statuses](const RunStatus& status) {
-        statuses.emplace_back(status.text, status.kind);
-        if (status.kind == StatusKind::decoder_fallback) {
-            EXPECT_EQ(status.restart, Restart::other_decoder);
+    std::vector<bool> attempts;
+    using Messages = std::vector<std::pair<std::string, StatusKind>>;
+    Messages messages;
+    const auto status = [&](const RunStatus& note) {
+        messages.emplace_back(note.text, note.kind);
+        if (note.kind == StatusKind::decoder_fallback) {
+            EXPECT_EQ(note.restart, Restart::other_decoder);
+        }
+        if (note.kind == StatusKind::step) {
+            EXPECT_EQ(note.restart, Restart::read_problem);
         }
     };
-    std::vector<bool> natives;
-    // A pass that fails once with `error`, then gives its score.
-    const auto failing_once = [&natives](const std::exception_ptr& error) {
-        return [&natives, error](bool native) {
-            natives.push_back(native);
-            if (natives.size() == 1) {
-                std::rethrow_exception(error);
-            }
-            return scored("cvvdp", 9.5f, "gpu");
-        };
-    };
-    const auto run = [&](const std::exception_ptr& error, bool native_first = true) {
-        statuses.clear();
-        natives.clear();
+    const auto run = [&](const auto& error, int failures = 1, bool native_first = true) {
+        attempts.clear();
+        messages.clear();
         trust_gpu_decoding();
-        return remade_vship_pass(failing_once(error), on_status, CancelToken(), native_first);
+        const auto attempt = [&](bool native) {
+            attempts.push_back(native);
+            if (static_cast<int>(attempts.size()) <= failures) throw error;
+            return scores({"cvvdp"});
+        };
+        return remade_vship_pass(attempt, status, {}, native_first);
     };
+    const std::vector<bool> native{true, true}, ffmpeg{true, false};
+    const VshipInputError read("FFmpeg ended partway through a frame.");
+    EXPECT_TRUE(run(read).metrics.has("cvvdp"));
+    EXPECT_EQ(attempts, native);
+    EXPECT_EQ(messages, (Messages{{"Reading the videos failed (FFmpeg ended partway through a frame); "
+                                   "trying again\xE2\x80\xA6", StatusKind::step}}));
+    EXPECT_THROW(run(read, 2), VshipInputError);
+    EXPECT_EQ(attempts, native);
+    EXPECT_THROW(run(VshipUnavailableError("Vship CVVDP failed")), VshipUnavailableError);
+    EXPECT_EQ(attempts, std::vector<bool>{true});
+    EXPECT_THROW(run(FilmGrainRefusal("refused")), FilmGrainRefusal);
+    EXPECT_EQ(attempts, std::vector<bool>{true});
 
-    EXPECT_TRUE(run(std::make_exception_ptr(SeekRefused("the seek landed late"))).metrics.has("cvvdp"));
-    EXPECT_EQ(natives, (std::vector<bool>{true, true}));
-    EXPECT_TRUE(statuses.empty());
-    EXPECT_TRUE(range_seek_turned_off());
+    EXPECT_TRUE(run(SeekRefused("late")).metrics.has("cvvdp"));
+    EXPECT_EQ(attempts, native);
+    EXPECT_TRUE(messages.empty() && range_seek_turned_off() && !gpu_decoding_distrusted());
+    const GpuDecodeFailedError vvdec("vvdec-vulkan lost its device.", std::string(vvdec_decoder), true);
+    run(vvdec);
+    EXPECT_EQ(attempts, native);
+    EXPECT_EQ(messages, (Messages{{"GPU decoding failed (vvdec-vulkan lost its device); decoding with VVdeC "
+                                   "on the CPU instead\xE2\x80\xA6", StatusKind::decoder_fallback},
+                                  {"vvdec-vulkan lost its device.", StatusKind::vvdec_off}}));
+    EXPECT_TRUE(vvdec_turned_off() && !range_seek_turned_off() && !gpu_decoding_distrusted());
+    EXPECT_THROW(run(vvdec, 2), VshipUnavailableError);
+    EXPECT_EQ(attempts, native);
+    run(GpuDecodeFailedError("frame 12 did not decode", std::string(nvidia_decoder), true));
+    EXPECT_EQ(attempts, ffmpeg);
+    EXPECT_EQ(messages, (Messages{{"GPU decoding failed (frame 12 did not decode); decoding through FFmpeg "
+                                   "instead\xE2\x80\xA6", StatusKind::decoder_fallback},
+                                  {"frame 12 did not decode", StatusKind::gpu_decoder_failed}}));
+    EXPECT_TRUE(gpu_decoding_distrusted() && !vvdec_turned_off());
+    run(GpuDecodeFailedError("the video's packets repeat timestamps", std::string(software_decoder), false,
+                             DecodeFailure::timestamps_repeat));
+    EXPECT_EQ(attempts, ffmpeg);
+    EXPECT_EQ(messages, (Messages{{"Decoding in VideoMetricsLab failed (the video's packets repeat timestamps); "
+                                   "decoding through FFmpeg instead\xE2\x80\xA6", StatusKind::decoder_fallback}}));
     EXPECT_FALSE(gpu_decoding_distrusted());
-
-    static_cast<void>(run(std::make_exception_ptr(
-        GpuDecodeFailedError("vvdec-vulkan lost its device.", std::string(vvdec_decoder), true))));
-    EXPECT_EQ(natives, (std::vector<bool>{true, true}));
-    EXPECT_EQ(statuses,
-              (std::vector<std::pair<std::string, StatusKind>>{
-                  {"GPU decoding failed (vvdec-vulkan lost its device); decoding with VVdeC on the CPU instead\xE2\x80\xA6",
-                   StatusKind::decoder_fallback},
-                  {"vvdec-vulkan lost its device.", StatusKind::vvdec_off}}));
-    EXPECT_TRUE(vvdec_turned_off());
-    EXPECT_FALSE(range_seek_turned_off());
-    EXPECT_FALSE(gpu_decoding_distrusted());
-
-    static_cast<void>(run(std::make_exception_ptr(
-        GpuDecodeFailedError("frame 12 did not decode", std::string(nvidia_decoder), true))));
-    EXPECT_EQ(natives, (std::vector<bool>{true, false}));
-    EXPECT_EQ(statuses, (std::vector<std::pair<std::string, StatusKind>>{
-                            {"GPU decoding failed (frame 12 did not decode); decoding through FFmpeg instead\xE2\x80\xA6",
-                             StatusKind::decoder_fallback},
-                            {"frame 12 did not decode", StatusKind::gpu_decoder_failed}}));
-    EXPECT_TRUE(gpu_decoding_distrusted());
-    EXPECT_FALSE(vvdec_turned_off());
-
-    static_cast<void>(run(std::make_exception_ptr(GpuDecodeFailedError(
-        "the video's packets repeat timestamps", std::string(software_decoder), false,
-        DecodeFailure::timestamps_repeat))));
-    EXPECT_EQ(natives, (std::vector<bool>{true, false}));
-    EXPECT_EQ(statuses,
-              (std::vector<std::pair<std::string, StatusKind>>{
-                  {"Decoding in VideoMetricsLab failed (the video's packets repeat timestamps); decoding through FFmpeg "
-                   "instead\xE2\x80\xA6",
-                   StatusKind::decoder_fallback}}));
-    EXPECT_FALSE(gpu_decoding_distrusted());
-
-    EXPECT_THROW(run(std::make_exception_ptr(GpuDecodeFailedError("frame 3 did not decode")), false),
-                 VshipUnavailableError);
-    EXPECT_EQ(natives, (std::vector<bool>{false}));
-    EXPECT_TRUE(statuses.empty());
-
-    natives.clear();
-    const auto vvdec_failing_twice = [&natives](bool native) {
-        natives.push_back(native);
-        if (natives.size() <= 2) {
-            throw GpuDecodeFailedError("vvdec-vulkan lost its device.", std::string(vvdec_decoder), true);
-        }
-        return scored("cvvdp", 9.5f, "gpu");
-    };
-    EXPECT_THROW(remade_vship_pass(vvdec_failing_twice, on_status, CancelToken()), VshipUnavailableError);
-    EXPECT_EQ(natives, (std::vector<bool>{true, true}));
+    EXPECT_THROW(run(GpuDecodeFailedError("frame 3 did not decode"), 1, false), VshipUnavailableError);
+    EXPECT_EQ(attempts, std::vector<bool>{false});
+    EXPECT_TRUE(messages.empty());
 }
 
-// A task whose GPU video decoding is found wrong while it runs (maybe by another video) is scored again with its
-// videos decoded on the CPU, said once, where FFmpeg decoded them on the GPU, which checks no picture, or where its
-// black bars are others found from the CPU's pictures; one that starts after it was found wrong decodes on the CPU at
-// once. What the app's decoders gave it to the end stands.
-TEST(PerceptualRouting, ATaskWhoseGpuDecodingIsFoundWrongIsScoredAgainOnTheCpu) {
+TEST(PerceptualRouting, RescoresOnlyIfDistrustAffectsPicturesOrCrops) {
     const test::DecodingTrusted trusted;
-    Routed routed;
-    DirectTaskRoutes routes = stand_in_routes(
-        routed, test_gpu, [](const auto&, const auto&) { return scored("ssimulacra2", 80.0f, "gpu"); },
-        [](const auto&, const auto&) { return scored("ssimulacra2", 80.0f, "cpu"); });
-    std::vector<bool> gpu_decoded;  // whether each run's request decoded on the GPU
-    bool by_ffmpeg = true;
-    routes.run_gpu = [&](const DirectMetricRequest& request, const std::vector<std::string>&, const VshipDevice&,
-                         const CropPair&, bool, const DirectTaskHooks& hooks, const CancelToken&) {
-        gpu_decoded.push_back(request.options.gpu_decode);
-        if (by_ffmpeg && request.options.gpu_decode) {
-            note_ffmpeg_gpu_decoding({"cuda", std::nullopt}, hooks.on_status);
-        }
+    Routing r;
+    r.request.options.gpu_decode = true;
+    r.request.options.crop_mode = CropMode::automatic;
+    std::vector<bool> decoded;
+    int dropped = 0;
+    bool ffmpeg = true;
+    r.routes.run_gpu = [&](const auto& request, const Strings& keys, const auto&, const auto&, bool,
+                           const DirectTaskHooks& report, const auto&) {
+        decoded.push_back(request.options.gpu_decode);
+        if (ffmpeg && request.options.gpu_decode) note_ffmpeg_gpu_decoding({"cuda", {}}, report.on_status);
         distrust_gpu_decoding("NVIDIA's decoder gave a wrong picture.");
-        return scored("ssimulacra2", 80.0f, "gpu");
+        return scores(keys);
     };
-    DirectMetricRequest request = routed_request();
-    request.options.gpu_decode = true;
-    request.options.crop_mode = CropMode::automatic;  // its black bars may be found from the GPU's pictures
-    const std::string off =
-        "The GPU's video decoding failed (NVIDIA's decoder gave a wrong picture); the videos were decoded on the "
-        "CPU\xE2\x80\xA6";
-    const auto said_off = [&routed] {
-        return std::count(routed.kinds.begin(), routed.kinds.end(), StatusKind::gpu_decoding_off);
+    r.hooks.on_scores_dropped = [&] {
+        EXPECT_EQ(decoded.size(), 1u);
+        ++dropped;
     };
-    DirectTaskHooks hooks = recording_hooks(routed);
-    int dropped = 0;  // its passes' scores so far, before it is made again
-    hooks.on_scores_dropped = [&] { dropped += gpu_decoded.size() == 1 ? 1 : 0; };
-    const auto run = [&] { return run_direct_metric_task(request, {"ssimulacra2"}, false, hooks, CancelToken(), routes); };
-    EXPECT_TRUE(run().metrics.has("ssimulacra2"));
-    EXPECT_EQ(dropped, 1);
-    EXPECT_EQ(gpu_decoded, (std::vector<bool>{true, false}));
-    EXPECT_EQ(said_off(), 1);
-    EXPECT_NE(std::find(routed.statuses.begin(), routed.statuses.end(), off), routed.statuses.end());
-
-    gpu_decoded.clear();
-    routed = Routed{};
-    static_cast<void>(
-        run_direct_metric_task(request, {"ssimulacra2"}, false, recording_hooks(routed), CancelToken(), routes));
-    EXPECT_EQ(gpu_decoded, (std::vector<bool>{false}));
-    EXPECT_EQ(said_off(), 1);
-
-    by_ffmpeg = false;
-    for (const std::optional<CropBox>& found_again :
-         {std::optional<CropBox>(), std::optional(CropBox{1920, 800, 0, 140})}) {
-        trust_gpu_decoding();
-        gpu_decoded.clear();
+    const auto run = [&](std::vector<bool> expected, int drops) {
+        decoded.clear();
         dropped = 0;
-        routes.find_crops = [&gpu_decoded, &found_again](const auto&, const auto&, const auto&) {
-            return gpu_decoded.empty() ? CropPair{} : CropPair{found_again, std::nullopt};
-        };
-        static_cast<void>(run());
-        EXPECT_EQ(dropped, found_again ? 1 : 0);
-        EXPECT_EQ(gpu_decoded.size(), found_again ? 2u : 1u);
-    }
+        r.statuses.clear();
+        EXPECT_TRUE(r.run().metrics.has("ssimulacra2"));
+        EXPECT_EQ(decoded, expected);
+        EXPECT_EQ(dropped, drops);
+        EXPECT_EQ(std::ranges::count(r.statuses, StatusKind::gpu_decoding_off, &RunStatus::kind), ffmpeg ? 1 : drops);
+    };
+    run({true, false}, 1);
+    EXPECT_EQ(std::ranges::count(r.statuses, "The GPU's video decoding failed (NVIDIA's decoder gave a wrong picture); "
+                                             "the videos were decoded on the CPU\xE2\x80\xA6", &RunStatus::text), 1);
+    run({false}, 0);
+    ffmpeg = false;
+    trust_gpu_decoding();
+    run({true}, 0);
+    trust_gpu_decoding();
+    r.routes.find_crops = [&](const auto&...) {
+        return decoded.empty() ? CropPair{} : CropPair{CropBox{1920, 800, 0, 140}, {}};
+    };
+    run({true, false}, 1);
 }
 
-// A task that FFmpeg's rebuilt filters stop (a video's picture size changes
-// partway through) is made again with the video the stop names scaled, the
-// test video to the source's width at its own shape, the source to its own
-// size. Where none is named, the test video is tried, then the source alone,
-// then both, and a fourth stop fails the task, without another route scoring
-// it. A video found to change in a task that finished is scaled from the
-// start of its later tasks.
-TEST(PerceptualRouting, AVideoWhoseSizeChangesIsScoredAtOneSize) {
-    using Scaled = std::optional<std::pair<int, int>>;
-    std::vector<std::pair<Scaled, Scaled>> asked;  // each GPU run's source and test video, as marked
-    int stops = 0;
-    std::optional<std::filesystem::path> named;  // the video each stop names
-    Routed routed;
-    DirectTaskRoutes routes = stand_in_routes(
-        routed, test_gpu, nullptr, [](const auto&, const auto&) { return scored("ssimulacra2", 80.0f, "cpu"); });
-    routes.run_gpu = [&asked, &stops, &named](const DirectMetricRequest& request, const std::vector<std::string>&,
-                                              const VshipDevice&, const CropPair&, bool, const DirectTaskHooks&,
-                                              const CancelToken&) {
-        asked.emplace_back(request.source.scaled_to, request.distorted.scaled_to);
-        if (static_cast<int>(asked.size()) <= stops) {
-            throw VideoSizeChanged(named);
-        }
-        return scored("ssimulacra2", 70.0f, "gpu");
-    };
-    // Each case with videos of its own: the videos found to change are this
-    // process's.
-    const auto task = [&](const std::string& name, int stopped, bool source_named = false) {
-        DirectMetricRequest request = routed_request();
-        request.source.path = name + "-source.mkv";
-        request.distorted.path = name + "-test.mkv";
-        request.distorted.width = 1280;
-        request.distorted.height = 534;
+TEST(PerceptualRouting, RemembersOnlyTheScalingThatFinished) {
+    Routing r;
+    r.request.distorted.width = 1280;
+    r.request.distorted.height = 534;
+    using SizeMark = std::optional<std::pair<int, int>>;
+    using Marks = std::pair<SizeMark, SizeMark>;
+    const SizeMark src = std::pair(1920, 1080), dst = std::pair(1920, 802);
+    const Marks neither{}, test_only{{}, dst}, source_only{src, {}}, scaled{src, dst};
+    std::vector<Marks> asked;
+    const auto task = [&](const std::string& name, int stops, bool named = false) {
+        r.request.source.path = name + "-source.mkv";
+        r.request.distorted.path = name + "-test.mkv";
         asked.clear();
-        stops = stopped;
-        named = source_named ? std::optional(request.source.path) : std::nullopt;
-        return run_direct_metric_task(request, {"ssimulacra2"}, false, recording_hooks(routed), CancelToken(), routes);
+        r.routes.run_gpu = [&, stops, named](const auto& request, const Strings& keys, const auto&...) {
+            asked.emplace_back(request.source.scaled_to, request.distorted.scaled_to);
+            if (static_cast<int>(asked.size()) <= stops)
+                throw VideoSizeChanged(named ? std::optional(request.source.path) : std::nullopt);
+            return scores(keys);
+        };
+        return r.run();
     };
-    const Scaled test_size = std::pair(1920, 802);  // 534 * 1920 / 1280 = 801, made even
-    const Scaled source_size = std::pair(1920, 1080);
-    EXPECT_TRUE(task("once", 1).metrics.has("ssimulacra2"));
-    EXPECT_EQ(asked, (std::vector<std::pair<Scaled, Scaled>>{{std::nullopt, std::nullopt}, {std::nullopt, test_size}}));
-    task("once", 0);
-    EXPECT_EQ(asked, (std::vector<std::pair<Scaled, Scaled>>{{std::nullopt, test_size}}));
-    task("twice", 2);
-    EXPECT_EQ(asked, (std::vector<std::pair<Scaled, Scaled>>{
-                         {std::nullopt, std::nullopt}, {std::nullopt, test_size}, {source_size, std::nullopt}}));
-    task("twice", 0);  // the source, which changes, alone
-    EXPECT_EQ(asked, (std::vector<std::pair<Scaled, Scaled>>{{source_size, std::nullopt}}));
-    task("named", 1, true);
-    EXPECT_EQ(asked,
-              (std::vector<std::pair<Scaled, Scaled>>{{std::nullopt, std::nullopt}, {source_size, std::nullopt}}));
+    const auto check = [&](const char* name, std::vector<Marks> expected, bool named = false) {
+        EXPECT_TRUE(task(name, static_cast<int>(expected.size()) - 1, named).metrics.has("ssimulacra2"));
+        EXPECT_EQ(asked, expected);
+        task(name, 0);
+        EXPECT_EQ(asked, std::vector<Marks>{expected.back()});
+    };
+    check("once", {neither, test_only});
+    check("twice", {neither, test_only, source_only});
+    check("named", {neither, source_only}, true);
     try {
         task("always", 4);
-        ADD_FAILURE() << "a task stopped with both videos scaled did not fail";
+        FAIL();
     } catch (const DirectRunError& error) {
         EXPECT_EQ(std::string(error.what()), size_change_unfixed);
     }
-    EXPECT_EQ(asked, (std::vector<std::pair<Scaled, Scaled>>{{std::nullopt, std::nullopt},
-                                                            {std::nullopt, test_size},
-                                                            {source_size, std::nullopt},
-                                                            {source_size, test_size}}));
-    task("always", 0);  // nothing noted by a task that failed
-    EXPECT_EQ(asked, (std::vector<std::pair<Scaled, Scaled>>{{std::nullopt, std::nullopt}}));
-    EXPECT_TRUE(routed.cpu.empty());
-}
-
-// Two pictures of different shapes are refused, as FFmpeg's metrics refuse
-// them (they were scored stretched), black bars kept or not; one rounded to
-// an even size still compares.
-TEST(PerceptualRouting, PicturesOfDifferentShapesAreRefused) {
-    const VideoInfo source = plain_video("source.mkv");
-    VideoInfo squeezed = plain_video("test.mkv");
-    squeezed.width = 1440;
-    EXPECT_THROW(resolve_crops("ffmpeg", source, squeezed, CropChoice(CropMode::none), "bicubic", CancelToken(), nullptr),
-                 DirectRunError);
-    VideoInfo rounded = plain_video("test.mkv");
-    rounded.width = 1918;
-    EXPECT_NO_THROW(resolve_crops("ffmpeg", source, rounded, CropChoice(CropMode::none), "bicubic", CancelToken(), nullptr));
-}
-
-TEST(StructuralScheduling, SharedHdrPassFitsEightFrameWorkersAndShrinksUnderPressure) {
-    const std::vector<std::string> keys{"hdr_psnr", "hdr_ssim", "hdr_ms_ssim"};
-    const auto schedule = in_app_schedule(3840, 2160, keys, 8, std::nullopt);
-    EXPECT_EQ(schedule.workers, 8u);
-    EXPECT_EQ(schedule.threads, 1u);
-    EXPECT_EQ(in_app_schedule(3840, 2160, keys, 16, std::nullopt).workers, 12u);
-    EXPECT_EQ(in_app_schedule(3840, 2160, keys, 24, std::nullopt).workers, 18u);
-    EXPECT_EQ(in_app_schedule(3840, 2160, keys, 8, 1).workers, 1u);
+    EXPECT_EQ(asked, (std::vector<Marks>{neither, test_only, source_only, scaled}));
+    task("always", 0);
+    EXPECT_EQ(asked, std::vector<Marks>{neither});
+    EXPECT_TRUE(r.calls.empty());
 }
 
 }  // namespace
