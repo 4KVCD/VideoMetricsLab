@@ -503,7 +503,7 @@ std::optional<SaveTarget> MainWindow::save_target_of(const RowData& row_data) co
         // Raw streams lack container identity (FPS/dimensions/format), so skip caching.
         return std::nullopt;
     }
-    AnalysisRequest request = analysis_request_of(row_data, true);
+    AnalysisRequest request = analysis_request_of(row_data, with_planes(metrics_.requested_metrics(row_data)));
     return SaveTarget{cache_folder(), row_data.identity_path(), std::move(request.recipe),
                       platform::path_text(row_data.path.stem()), std::move(request.metrics)};
 }

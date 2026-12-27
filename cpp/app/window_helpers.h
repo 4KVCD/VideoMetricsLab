@@ -117,7 +117,7 @@ inline QString same_path_key(const std::filesystem::path& path) {
 #ifdef _WIN32
     return text_of(std::filesystem::path(path).make_preferred()).toCaseFolded();
 #else
-    return text_of(path);
+    return qt_text(path.generic_string());
 #endif
 }
 

@@ -9,7 +9,6 @@
 #include "resolved_paths.h"
 #include "vml/metric_cache.h"
 #include "vml/platform/system.h"
-#include "window_helpers.h"
 
 namespace vml::app {
 
@@ -140,9 +139,9 @@ namespace {
 
 // One row's lookup (look_up_saved_scores). Each call posted holds a copy of
 // its answer: it runs once the task may have gone.
-void look_up_row(const SavedScoresLookup& lookup, const QString& path, const LookupAnswers& answers,
+void look_up_row(const SavedScoresLookup& lookup, const SavedScoresQuery& query, const LookupAnswers& answers,
                  const BackgroundTasks::Post& post, const CancelToken& cancel) {
-    const SavedScoresQuery& query = lookup.queries.at(path);
+    const auto& path = query.path;
     const AnalysisRequest& request = query.request;
     // The token first: a file replaced during a long read gives another,
     // and the window refuses the scores found under the old one.
@@ -152,7 +151,7 @@ void look_up_row(const SavedScoresLookup& lookup, const QString& path, const Loo
     // video, or its reference.
     StreamReads stream_reads{cancel, lookup.whole_streams, [&](const std::filesystem::path& file) {
         if (answers.stream_check_started) {
-            post([call = answers.stream_check_started, read = text_of(file)] { call(read); });
+            post([call = answers.stream_check_started, read = file] { call(read); });
         }
     }};
     if (auto found = load_result(lookup.base, lookup.source, query.identity, request.recipe, request.metrics,
@@ -180,12 +179,12 @@ void look_up_row(const SavedScoresLookup& lookup, const QString& path, const Loo
 
 void look_up_saved_scores(const SavedScoresLookup& lookup, const LookupAnswers& answers,
                           const BackgroundTasks::Post& post, const CancelToken& cancel) {
-    for (const QString& path : lookup.paths) {
+    for (const auto& query : lookup.rows) {
         if (cancel.cancelled()) {
             return;
         }
         try {
-            look_up_row(lookup, path, answers, post, cancel);
+            look_up_row(lookup, query, answers, post, cancel);
         } catch (const std::exception&) {
             // A damaged saved file must not end the lookup, leaving the videos
             // after this one without their saved scores.

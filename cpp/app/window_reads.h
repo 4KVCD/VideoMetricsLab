@@ -91,6 +91,7 @@ private:
 // Saved-score lookup parameters for one table row: comparison identity path, primary request,
 // supplemental displayable metrics, and metrics excluded from cross-recipe reuse.
 struct SavedScoresQuery {
+    std::filesystem::path path;  // Table row, including any synthetic variant suffix.
     std::filesystem::path identity;
     AnalysisRequest request;
     std::vector<MetricRequestSpec> supplemental;
@@ -99,27 +100,24 @@ struct SavedScoresQuery {
 
 // Saved scores found for a row, paired with the request's lookup token (metric_cache.h).
 struct SavedScoresFound {
-    QString path;
+    std::filesystem::path path;
     ComparisonResult result;
     std::string token;
 };
 
 // Saved CVVDP scores for other display presets on the same comparison, plus the queried parameters.
 struct OtherDisplaysFound {
-    QString path;
+    std::filesystem::path path;
     std::vector<std::pair<CvvdpSettings, double>> scores;
     nlohmann::json parameters;
 };
 
-// Batch saved-score lookup parameters for `paths` against reference `source` in cache folder `base`.
-// When `whole_streams` is false, potential remux matches report `stream_check_wanted` instead of
-// hashing full streams; when true, full streams are hashed (`stream_check_started` fires first).
+// Keep table order for primary lookups and discovery order for remux checks.
 struct SavedScoresLookup {
-    QStringList paths;
     std::filesystem::path base;
     std::filesystem::path source;
-    std::map<QString, SavedScoresQuery> queries;
     bool whole_streams = false;
+    std::vector<SavedScoresQuery> rows;
 };
 
 // GUI-thread callbacks invoked during a background saved-score lookup.
@@ -129,9 +127,9 @@ struct LookupAnswers {
     // Called for every row whose lookup includes CVVDP so an empty result clears stale entries.
     std::function<void(const OtherDisplaysFound& found)> other_displays_found = {};
     // Called when a row's test video or reference might match a saved remux and needs full-stream hashing.
-    std::function<void(const QString& path)> stream_check_wanted = {};
+    std::function<void(const std::filesystem::path& path)> stream_check_wanted = {};
     // Called just before full-stream hashing begins for `path` (when `whole_streams` is true).
-    std::function<void(const QString& path)> stream_check_started = {};
+    std::function<void(const std::filesystem::path& path)> stream_check_started = {};
 };
 
 // Runs `lookup` on a worker thread (via BackgroundTasks::run), posting `answers` via `post`.

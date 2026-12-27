@@ -1,10 +1,11 @@
 // Saved-score lookups, remux stream checks, cache invalidation (Recalculate),
 // and the Videos table context menu.
+#include <QHash>
 #include <QMenu>
+#include <QSet>
 
 #include <algorithm>
 #include <filesystem>
-#include <map>
 #include <optional>
 #include <set>
 #include <utility>
@@ -21,7 +22,6 @@
 #include "window_exports.h"
 #include "stream_records.h"
 #include "window_helpers.h"
-#include "vml/append.h"
 #include "vml/metric_cache.h"
 
 // Use app::tr() explicitly because inside a Q_OBJECT class, bare tr() resolves to Qt's QObject::tr().
@@ -34,15 +34,19 @@ void MainWindow::use_saved_scores_settings() {
     session_.recognise_test_remuxes(settings_.recognise_test_remuxes);
 }
 
-AnalysisRequest MainWindow::analysis_request_of(const RowData& row_data, bool with_their_planes) const {
+AnalysisRequest MainWindow::analysis_request_of(const RowData& row_data) const {
+    return analysis_request_of(row_data, metrics_.requested_metrics(row_data));
+}
+
+AnalysisRequest MainWindow::analysis_request_of(const RowData& row_data,
+                                                 const std::vector<std::string>& keys) const {
     // Single source of truth for building a row's AnalysisRequest so cache
     // lookups and run saves always use identical recipes.
     const VideoInfo unknown;
     const auto& source = rows_.reference() ? *rows_.reference() : unknown;
     const auto& test = row_data.options.resample_test ? rows_.reference() : row_data.video_info;
-    const std::vector<std::string> keys = metrics_.requested_metrics(row_data);
-    return analysis_request(row_data.options, with_their_planes ? with_planes(keys) : keys,
-                            metric_backends_of(row_data.options.devices), row_data.cvvdp, source, test ? *test : unknown);
+    return analysis_request(row_data.options, keys, metric_backends_of(row_data.options.devices), row_data.cvvdp,
+                            source, test ? *test : unknown);
 }
 
 std::shared_ptr<const RunFacts> MainWindow::saved_facts(const RowData& row_data, const ComparisonResult& shown) const {
@@ -63,7 +67,7 @@ std::shared_ptr<const RunFacts> MainWindow::saved_facts(const RowData& row_data,
 }
 
 SavedScoresQuery MainWindow::saved_scores_query(const RowData& row_data) const {
-    SavedScoresQuery query{row_data.identity_path(), analysis_request_of(row_data), {}, {}};
+    SavedScoresQuery query{row_data.path, row_data.identity_path(), analysis_request_of(row_data), {}, {}};
     query.supplemental = supplemental_metrics(row_data.options, row_data.cvvdp, query.request);
     if (!row_data.forgotten_metrics.empty()) {
         const auto forgotten = row_data.forgotten_metrics.find(query.request.recipe.identity().dump());
@@ -74,90 +78,66 @@ SavedScoresQuery MainWindow::saved_scores_query(const RowData& row_data) const {
     return query;
 }
 
-CancelToken MainWindow::start_lookup(SavedScoresLookup lookup, LookupAnswers answers, std::function<void()> finished) {
+CancelToken MainWindow::start_lookup(SavedLookups::Request lookup, LookupAnswers answers,
+                                     std::function<void()> finished) {
     return tasks_.run(
         session_.work(), TaskPool::When::later,
         [lookup = std::move(lookup), answers = std::move(answers)](const BackgroundTasks::Post& post,
                                                                    const CancelToken& cancel) {
-            look_up_saved_scores(lookup, answers, post, cancel);
+            look_up_saved_scores(*lookup, answers, post, cancel);
         },
         std::move(finished));
 }
 
-bool MainWindow::start_cache_lookup(const std::vector<std::filesystem::path>& paths) {
-    // Looks up saved scores for `paths` (and any rows still pending from an
-    // interrupted lookup or deferred remux check). Supersedes any in-flight lookup.
+void MainWindow::start_cache_lookup(const std::vector<std::filesystem::path>& paths) {
     if (paths.empty() || !rows_.reference() || !settings_.use_cache || closing_ || rows_.reference()->is_raw_stream()) {
-        return false;  // Raw streams are never cached.
+        return;
     }
-    std::vector<std::filesystem::path> asked = interrupt_lookups();
-    append(asked, paths);
-    append(asked, lookups_.take_stream_check_due());
-    QStringList texts;
-    std::map<QString, SavedScoresQuery> queries;
-    std::vector<std::filesystem::path> looked_up;
-    for (const std::shared_ptr<RowData>& row_data : rows_) {
-        const QString text = text_of(row_data->path);
-        const bool wanted = std::any_of(asked.begin(), asked.end(), [&](const std::filesystem::path& path) {
-            return same_path(path, row_data->path);
-        });
-        if (!wanted || queries.contains(text)) {
-            continue;  // Skip rows removed since the request was queued.
-        }
-        texts.append(text);
-        queries.emplace(text, saved_scores_query(*row_data));
-        looked_up.push_back(row_data->path);
+    // Include pending rows, but keep table order and ignore rows removed in the meantime.
+    QSet<QString> wanted;
+    for (const auto& path : interrupt_lookups()) wanted.insert(same_path_key(path));
+    for (const auto& path : paths) wanted.insert(same_path_key(path));
+    SavedScoresLookup lookup{cache_folder(), rows_.reference()->path, false, {}};
+    for (const auto& row : rows_) {
+        if (wanted.remove(same_path_key(row->path))) lookup.rows.push_back(saved_scores_query(*row));
+        if (wanted.empty()) break;
     }
-    if (texts.isEmpty()) {
-        return false;
-    }
-    lookups_.look_up(
-        {texts, cache_folder(), rows_.reference()->path, std::move(queries)}, std::move(looked_up),
-        {.saved_found = [this](SavedScoresFound&& found) { on_saved_found(std::move(found)); },
-         .other_displays_found = [this](const OtherDisplaysFound& found) { on_other_displays_found(found); }},
-        [this](bool was_current) { on_cache_lookup_finished(was_current); });
-    return true;
+    submit_lookup(std::move(lookup));
 }
 
 void MainWindow::start_stream_check() {
-    // Runs full-stream remux-recognition lookups in the background after normal
-    // cache lookups finish (cancelled automatically if a scoring run starts).
     if (!lookups_.stream_check_due() || lookups_.stream_checking() || !rows_.reference() || run_active_ || closing_ ||
         !settings_.use_cache || !session_.recognises_test_remuxes()) {
         return;  // Leave due rows queued for later.
     }
-    QStringList texts;
-    std::map<QString, SavedScoresQuery> queries;
-    std::vector<std::filesystem::path> checked;
-    for (const std::filesystem::path& path : lookups_.take_stream_check_due()) {
-        const std::optional<int> row = row_index_of_path(path);
-        if (!row) {
-            continue;
-        }
-        const RowData& row_data = *rows_[static_cast<std::size_t>(*row)];
-        const QString text = text_of(row_data.path);
-        if (queries.contains(text)) {
-            continue;
-        }
-        queries.emplace(text, saved_scores_query(row_data));
-        texts.append(text);
-        checked.push_back(row_data.path);
+    // Check remuxes in discovery order, at most once per row.
+    QHash<QString, const RowData*> listed;
+    for (const auto& row : rows_) listed.tryEmplace(same_path_key(row->path), row.get());
+    SavedScoresLookup lookup{cache_folder(), rows_.reference()->path, true, {}};
+    for (const auto& path : lookups_.take_stream_check_due()) {
+        if (const auto* row = listed.take(same_path_key(path))) lookup.rows.push_back(saved_scores_query(*row));
     }
-    if (texts.isEmpty()) {
-        return;
-    }
-    lookups_.check_streams(
-        {texts, cache_folder(), rows_.reference()->path, std::move(queries), true}, std::move(checked),
+    submit_lookup(std::move(lookup));
+}
+
+void MainWindow::submit_lookup(SavedScoresLookup lookup) {
+    if (lookup.rows.empty()) return;
+    const bool streams = lookup.whole_streams;
+    lookups_.look_up(
+        std::move(lookup),
         {.saved_found = [this](SavedScoresFound&& found) { on_saved_found(std::move(found)); },
          .other_displays_found = [this](const OtherDisplaysFound& found) { on_other_displays_found(found); },
          .stream_check_started =
-             [this](const QString& path) {
+             [this](const std::filesystem::path& path) {
                  show_stream_status(
                      app::tr("Checking whether {name} is a remux of a video already scored: "
                              "reading its stream\xE2\x80\xA6",
-                             {{"name", name_of(path_of(path))}}));
+                             {{"name", name_of(path)}}));
              }},
-        [this](bool was_current) { on_stream_check_finished(was_current); });
+        [this, streams](bool current) {
+            if (streams) on_stream_check_finished(current);
+            else on_cache_lookup_finished(current);
+        });
 }
 
 void MainWindow::cancel_stream_check() {
@@ -223,7 +203,7 @@ void MainWindow::on_saved_found(SavedScoresFound&& found) {
     if (!rows_.reference()) {
         return;
     }
-    const std::optional<int> row = row_index_of_path(path_of(found.path));
+    const std::optional<int> row = row_index_of_path(found.path);
     if (!row) {
         return;
     }
@@ -318,7 +298,7 @@ void MainWindow::on_saved_found(SavedScoresFound&& found) {
 }
 
 void MainWindow::on_other_displays_found(const OtherDisplaysFound& found) {
-    const std::optional<int> row = row_index_of_path(path_of(found.path));
+    const std::optional<int> row = row_index_of_path(found.path);
     if (!row) {
         return;
     }
@@ -388,22 +368,25 @@ void MainWindow::recompute_rows(const std::vector<int>& rows, bool forget_saved)
     // `forget_saved` is true), leaving unticked metrics intact.
     const std::filesystem::path base = cache_folder();
     // Cancel active lookups so cleared scores are not repopulated; re-query unaffected rows below.
-    const std::vector<std::filesystem::path> interrupted = interrupt_lookups();
+    auto interrupted = interrupt_lookups();
+    QSet<QString> cleared;
     for (const int row : rows) {
         RowData& row_data = *rows_[static_cast<std::size_t>(row)];
         row_data.analysis_status.reset();
-        drop_metric_results(row, metrics_.requested_metrics(row_data));
+        const auto keys = metrics_.requested_metrics(row_data);
+        drop_metric_results(row, keys);
+        if (!interrupted.empty()) cleared.insert(same_path_key(row_data.path));
         row_data.status_detail.clear();
         if (forget_saved && rows_.reference()) {
+            auto request = analysis_request_of(row_data, with_planes(keys));
+            // Remember the primary keys so fallback recipes cannot restore the cleared scores.
+            auto& forgotten = row_data.forgotten_metrics[request.recipe.identity().dump()];
+            forgotten.insert(keys.begin(), keys.end());
             file_writes_->submit(QStringLiteral("clear cached result for %1").arg(name_of(row_data.path)),
                                  [base, source = rows_.reference()->path, identity = row_data.identity_path(),
-                                  request = analysis_request_of(row_data, true)] {
+                                  request = std::move(request)] {
                                      clear_metrics(base, source, identity, request.recipe, request.metrics);
                                  });
-            // Record as forgotten so fallback recipes (e.g. Auto crop or whole-video) do not re-match them.
-            const std::vector<std::string> keys = metrics_.requested_metrics(row_data);
-            row_data.forgotten_metrics[analysis_request_of(row_data).recipe.identity().dump()].insert(keys.begin(),
-                                                                                                      keys.end());
         }
         if (row_data.video_info && !row_data.options.resample_test) {
             set_row_info(row, *row_data.video_info);
@@ -413,17 +396,12 @@ void MainWindow::recompute_rows(const std::vector<int>& rows, bool forget_saved)
                     "Cleared {count} results -- make sure they're checked, then click Calculate metrics to recompute.",
                     static_cast<long long>(rows.size())));
     result_tabs_->sync_frame_compare();
-    std::vector<std::filesystem::path> others;
-    for (const std::filesystem::path& path : interrupted) {
-        if (std::none_of(rows.begin(), rows.end(),
-                         [&](int row) { return same_path(rows_[static_cast<std::size_t>(row)]->path, path); })) {
-            others.push_back(path);
-        }
-    }
-    start_cache_lookup(others);
+    std::erase_if(interrupted, [&](const auto& path) { return cleared.contains(same_path_key(path)); });
+    start_cache_lookup(interrupted);
 }
 
 void MainWindow::on_saved_results_cleared() {
+    interrupt_lookups();  // A posted hit may still be waiting even when no row shows scores yet.
     // After cache deletion in Settings, clear on-screen cached scores so the next run recomputes them.
     for (std::size_t row = 0; row < rows_.size(); ++row) {
         if (!rows_[row]->cvvdp_elsewhere.empty()) {

@@ -3,6 +3,7 @@
 #include <gtest/gtest.h>
 
 #include <filesystem>
+#include <utility>
 #include <vector>
 
 #include "saved_lookups.h"
@@ -11,6 +12,13 @@ namespace vml::app {
 namespace {
 
 using Paths = std::vector<std::filesystem::path>;
+
+SavedScoresLookup request(const Paths& paths, bool streams = false) {
+    SavedScoresLookup lookup;
+    lookup.whole_streams = streams;
+    for (const auto& path : paths) lookup.rows.emplace_back().path = path;
+    return lookup;
+}
 
 // Lookups started, kept instead of run, so a test gives their answers and
 // ends them.
@@ -25,12 +33,12 @@ protected:
     // A lookup of `paths` whose saved scores found are counted in `found`,
     // and whose ends go to `ends`.
     void look_up(const Paths& paths) {
-        lookups.look_up({}, paths, {.saved_found = [this](const SavedScoresFound&) { ++found; }},
+        lookups.look_up(request(paths), {.saved_found = [this](const SavedScoresFound&) { ++found; }},
                         [this](bool was_current) { ends.push_back(was_current); });
     }
 
     std::vector<Started> started;
-    SavedLookups lookups{[this](SavedScoresLookup, LookupAnswers answers, std::function<void()> finished) {
+    SavedLookups lookups{[this](SavedLookups::Request, LookupAnswers answers, std::function<void()> finished) {
         started.push_back({std::move(answers), std::move(finished), CancelToken()});
         return started.back().cancel;
     }};
@@ -66,8 +74,8 @@ TEST_F(SavedLookupsTest, AStreamCheckTakesTheCurrentLookupsDueRowsAndIsRefusedOn
     EXPECT_FALSE(lookups.stream_check_due());
 
     int shown = 0;
-    lookups.check_streams({}, {"c.mkv"}, {.stream_check_started = [&](const QString&) { ++shown; }},
-                          [this](bool was_current) { ends.push_back(was_current); });
+    lookups.look_up(request({"c.mkv"}, true), {.stream_check_started = [&](const auto&) { ++shown; }},
+                    [this](bool was_current) { ends.push_back(was_current); });
     EXPECT_TRUE(lookups.stream_checking());
     // With nothing else under way, an interrupt still refuses its answers,
     // and asks its rows again.
@@ -85,10 +93,48 @@ TEST_F(SavedLookupsTest, CancellingTheStreamCheckForgetsTheDueRows) {
     EXPECT_TRUE(lookups.looking_up());  // the rows' lookup goes on
 }
 
+TEST_F(SavedLookupsTest, ARunRejectsAlreadyPostedRemuxScoresAndStatus) {
+    int shown = 0;
+    lookups.look_up(request({"a.mkv"}, true),
+                    {.saved_found = [this](const auto&) { ++found; },
+                     .stream_check_started = [&](const auto&) { ++shown; }},
+                    [this](bool current) { ends.push_back(current); });
+    lookups.cancel_stream_check();
+    EXPECT_TRUE(started[0].cancel.cancelled());
+    look_up({"a.mkv"});
+    started[0].answers.saved_found({});
+    started[0].answers.stream_check_started("a.mkv");
+    started[0].finished();
+    started[0].finished();
+    EXPECT_EQ(found, 0);
+    EXPECT_EQ(shown, 0);
+    EXPECT_EQ(ends, (std::vector<bool>{false}));
+    started[1].answers.stream_check_wanted("b.mkv");
+    started[1].finished();
+    EXPECT_EQ(lookups.interrupt(), Paths{"b.mkv"});
+    EXPECT_FALSE(lookups.stream_check_due());
+}
+
+TEST_F(SavedLookupsTest, CompletionBeforeLaunchReturnsCannotReplaceTheNextCancelHandle) {
+    CancelToken next;
+    bool first = true;
+    SavedLookups pending([&](SavedLookups::Request, LookupAnswers, std::function<void()> finished) {
+        if (!std::exchange(first, false)) return next;
+        finished();
+        return CancelToken{};
+    });
+    pending.look_up(request({"a.mkv"}), {}, [&](bool current) {
+        EXPECT_TRUE(current);
+        pending.look_up(request({"b.mkv"}), {}, [](bool) {});
+    });
+    EXPECT_EQ(pending.interrupt(), Paths{"b.mkv"});
+    EXPECT_TRUE(next.cancelled());
+}
+
 TEST_F(SavedLookupsTest, ALookupStartedFromAnEndIsTheCurrentOne) {
     // The window's end handlers start the next lookup (a run's, the rows read
     // meanwhile): the end is taken in first.
-    lookups.look_up({}, {"a.mkv"}, {}, [this](bool was_current) {
+    lookups.look_up(request({"a.mkv"}), {}, [this](bool was_current) {
         ends.push_back(was_current);
         look_up({"b.mkv"});
     });

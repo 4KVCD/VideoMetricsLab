@@ -409,8 +409,10 @@ private:
 
     // ------------------------------------------------------------------ Saved scores
     std::filesystem::path cache_folder() const;
-    AnalysisRequest analysis_request_of(const RowData& row_data, bool with_their_planes = false) const;
-    bool start_cache_lookup(const std::vector<std::filesystem::path>& paths);
+    AnalysisRequest analysis_request_of(const RowData& row_data) const;
+    AnalysisRequest analysis_request_of(const RowData& row_data, const std::vector<std::string>& keys) const;
+    void submit_lookup(SavedScoresLookup lookup);
+    void start_cache_lookup(const std::vector<std::filesystem::path>& paths);
     void start_stream_check();
     void cancel_stream_check();
     void on_stream_check_finished(bool was_current);
@@ -420,7 +422,7 @@ private:
     std::vector<std::filesystem::path> interrupt_lookups();
     void on_cache_lookup_finished(bool was_current);
     SavedScoresQuery saved_scores_query(const RowData& row_data) const;
-    CancelToken start_lookup(SavedScoresLookup lookup, LookupAnswers answers, std::function<void()> finished);
+    CancelToken start_lookup(SavedLookups::Request lookup, LookupAnswers answers, std::function<void()> finished);
     void on_saved_found(SavedScoresFound&& found);
     void on_other_displays_found(const OtherDisplaysFound& found);
     void show_table_menu(const QPoint& position);
@@ -621,7 +623,7 @@ private:
     Dialogs dialogs_;
     std::unique_ptr<FfmpegPresence> ffmpeg_;
 
-    SavedLookups lookups_{[this](SavedScoresLookup lookup, LookupAnswers answers, std::function<void()> finished) {
+    SavedLookups lookups_{[this](SavedLookups::Request lookup, LookupAnswers answers, std::function<void()> finished) {
         return start_lookup(std::move(lookup), std::move(answers), std::move(finished));
     }};
     QString stream_status_;
