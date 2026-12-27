@@ -650,8 +650,7 @@ void MainWindow::settings_changed(SettingsEditedIn where, const std::set<std::st
     });
     // Propagate setting changes to every view that displays them.
     if (changed_any(changed, weak_segment_keys)) {
-        worst_tab_->set_segment_profiles(segment_profiles(settings_), segment_profile_in_use(settings_).name);
-        frame_compare_panel_->set_segment_rules(segment_profile_in_use(settings_).rules);
+        sync_segment_profiles();
     }
     if (changed_any(changed, video_name_keys)) {
         graph_panel_->set_video_name_rule(video_name_rule(settings_));
@@ -960,6 +959,13 @@ void MainWindow::build_graph_tab() {
     tabs_->addTab(new ScrollingPage(graph_panel_), app::tr("Metric Graphs"));
 }
 
+void MainWindow::sync_segment_profiles() {
+    auto [profiles, active] = selected_segment_profiles(settings_);
+    const auto name = profiles[active].name;
+    frame_compare_panel_->set_segment_rules(profiles[active].rules);
+    worst_tab_->set_segment_profiles(std::move(profiles), name);
+}
+
 void MainWindow::build_worst_frames_tab() {
     // Worst Frames tab: worst individual frames and weak segments (#24).
     worst_tab_ = new WorstFramesTab(dialogs_, hosts_->chart_exports);
@@ -967,7 +973,6 @@ void MainWindow::build_worst_frames_tab() {
     if (settings_.sync_metric_across_tabs) {
         worst_tab_->prefer_metric(settings_.graph_metric);
     }
-    worst_tab_->set_segment_profiles(segment_profiles(settings_), segment_profile_in_use(settings_).name);
     connect(worst_tab_, &WorstFramesTab::rules_saved, this, [this](const std::string& profile, const SegmentRules& rules) {
         store_segment_profile(settings_, profile, rules);
         settings_changed();
@@ -993,7 +998,7 @@ void MainWindow::build_video_compare_tab() {
     connect(frame_compare_panel_, &FrameComparePanel::worst_stop_shown, worst_tab_, &WorstFramesTab::keep_worst_frame);
     // Sync worst-frame count, weak-segment rules, and active metric with other tabs.
     frame_compare_panel_->set_worst_count(settings_.graph_worst_frames);
-    frame_compare_panel_->set_segment_rules(segment_profile_in_use(settings_).rules);
+    sync_segment_profiles();
     if (settings_.sync_metric_across_tabs) {
         frame_compare_panel_->prefer_metric(settings_.graph_metric);
     }

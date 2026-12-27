@@ -215,6 +215,7 @@ private:
     void build_videos_tab();
     void build_graph_tab();
     void build_worst_frames_tab();
+    void sync_segment_profiles();
     void build_video_compare_tab();
     void build_bitrate_tab();
     void build_bd_rate_tab();

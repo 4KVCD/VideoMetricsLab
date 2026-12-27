@@ -122,6 +122,7 @@ public:
     // Blocks until the background saved-results count finishes and updates the UI (for tests).
     void wait_for_count();
     // Weak-segment profile management actions (also called directly by tests).
+    std::string selected_weak_profile() const;
     void new_weak_profile();
     // Applies preset `key` (segment_presets.h) to the active weak-segment profile.
     void load_weak_preset(std::string_view key);

@@ -853,13 +853,13 @@ QGroupBox* SettingsPanel::build_weak_segments_box() {
             return;
         }
         // Switch active profile and refresh the rules editor.
-        settings_.weak_segment_profile = weak_profile->currentData().toString().toStdString();
+        settings_.weak_segment_profile = selected_weak_profile();
         fill_weak_profiles();
         on_edited();
     });
     connect(weak_segments, &SegmentRulesEditor::changed, this, [this] {
         on_edited([this] {
-            store_segment_profile(settings_, segment_profile_in_use(settings_).name, weak_segments->rules());
+            store_segment_profile(settings_, selected_weak_profile(), weak_segments->rules());
         });
     });
     layout->addWidget(weak_segments);
@@ -903,13 +903,14 @@ void SettingsPanel::show_settings(const std::set<std::string>& changed) {
 
 void SettingsPanel::fill_weak_profiles() {
     const QScopedValueRollback filling(filling_profiles_, true);
-    const SegmentProfile in_use = segment_profile_in_use(settings_);
+    const auto [profiles, active] = selected_segment_profiles(settings_);
+    const auto& in_use = profiles[active];
     weak_profile->clear();
-    for (const SegmentProfile& profile : segment_profiles(settings_)) {
+    for (const auto& profile : profiles) {
         weak_profile->addItem(profile.name.empty() ? app::tr("Default") : text_of(profile.name),
                               text_of(profile.name));
     }
-    weak_profile->setCurrentIndex(std::max(weak_profile->findData(text_of(in_use.name)), 0));
+    weak_profile->setCurrentIndex(static_cast<int>(active));
     weak_profile_rename->setEnabled(!in_use.name.empty());  // Default profile cannot be renamed
     weak_profile_delete->setEnabled(!in_use.name.empty());  // Default profile cannot be deleted
     weak_profile_guard_->disarm();  // Disarm Delete after switching profiles
@@ -931,6 +932,10 @@ std::optional<QString> profile_name_problem(const std::vector<SegmentProfile>& o
 
 }  // namespace
 
+std::string SettingsPanel::selected_weak_profile() const {
+    return weak_profile->currentData().toString().toStdString();
+}
+
 void SettingsPanel::new_weak_profile() {
     // Prompt inline for a new profile name and clone the current rules into it.
     weak_profile_name->ask(
@@ -951,13 +956,13 @@ void SettingsPanel::load_weak_preset(std::string_view key) {
         return;
     }
     // Overwrite the active profile's rules in place (including Default) without creating a new profile.
-    store_segment_profile(settings_, segment_profile_in_use(settings_).name, preset->rules);
+    store_segment_profile(settings_, selected_weak_profile(), preset->rules);
     fill_weak_profiles();
     on_edited();
 }
 
 void SettingsPanel::rename_weak_profile() {
-    const std::string current = segment_profile_in_use(settings_).name;
+    const std::string current = selected_weak_profile();
     if (current.empty()) {
         return;
     }
@@ -976,7 +981,7 @@ void SettingsPanel::rename_weak_profile() {
 }
 
 void SettingsPanel::on_weak_profile_delete_clicked() {
-    const std::string current = segment_profile_in_use(settings_).name;
+    const std::string current = selected_weak_profile();
     if (current.empty() ||
         !weak_profile_guard_->click(weak_profile_delete,
                                     app::tr("Click Delete again to delete the profile {name}. Default is used in "
@@ -988,7 +993,7 @@ void SettingsPanel::on_weak_profile_delete_clicked() {
 }
 
 void SettingsPanel::delete_weak_profile() {
-    const std::string current = segment_profile_in_use(settings_).name;
+    const std::string current = selected_weak_profile();
     if (current.empty()) {
         return;
     }

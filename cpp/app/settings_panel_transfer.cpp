@@ -121,8 +121,8 @@ void SettingsPanel::export_settings_file(SettingsExport kind) {
 
 void SettingsPanel::export_profiles_file(bool all) {
     read_typed_text();
-    const SegmentProfile in_use = segment_profile_in_use(settings_);
-    const QString name = in_use.name.empty() ? app::tr("Default") : text_of(in_use.name);
+    const auto profile = selected_weak_profile();
+    const QString name = profile.empty() ? app::tr("Default") : text_of(profile);
     const QString file = dialogs_.save_file(
         all ? app::tr("Export every profile") : app::tr("Export this profile"),
         all ? app::tr("Weak segment profiles") + QStringLiteral(".json") : name + QStringLiteral(".json"),
@@ -131,7 +131,7 @@ void SettingsPanel::export_profiles_file(bool all) {
         return;
     }
     const std::vector<std::string> names =
-        all ? std::vector<std::string>{} : std::vector<std::string>{in_use.name.empty() ? "Default" : in_use.name};
+        all ? std::vector<std::string>{} : std::vector<std::string>{profile};
     if (write_transfer_file(file, export_segment_profiles(settings_, names))) {
         say(app::tr("Profiles exported to {file}.", {{"file", QDir::toNativeSeparators(file)}}));
     }

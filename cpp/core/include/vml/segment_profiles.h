@@ -4,9 +4,11 @@
 // post-run exports, and CLI `--segments saved`).
 #pragma once
 
+#include <cstddef>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "vml/settings.h"
@@ -22,6 +24,12 @@ struct SegmentProfile {
 // Returns all profiles (Default first, then saved custom profiles). Drops
 // unnamed or duplicate-named entries (case-insensitive, including "Default").
 std::vector<SegmentProfile> segment_profiles(const Settings& settings);
+
+// The selected index falls back to Default if the named profile no longer exists.
+std::pair<std::vector<SegmentProfile>, std::size_t> selected_segment_profiles(const Settings& settings);
+
+// Search a parsed list without a fallback. Standalone imports may omit Default.
+std::optional<std::size_t> segment_profile_index(const std::vector<SegmentProfile>& profiles, std::string_view name);
 
 // Looks up a profile by name (case-insensitive; "" or "Default" returns Default), or nullopt.
 std::optional<SegmentProfile> segment_profile_named(const Settings& settings, std::string_view name);

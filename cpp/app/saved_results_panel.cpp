@@ -1072,11 +1072,12 @@ std::vector<QString> SavedResultsPanel::selected_labels() const {
 
 std::vector<std::pair<QString, QString>> SavedResultsPanel::segment_rule_choices() const {
     std::vector<std::pair<QString, QString>> choices;
-    const SegmentProfile in_use = segment_profile_in_use(settings_);
+    const auto [profiles, active] = selected_segment_profiles(settings_);
+    const auto& in_use = profiles[active];
     choices.emplace_back(QStringLiteral("in-use"),
                          app::tr("Profile in use ({name})",
                                  {{"name", in_use.name.empty() ? app::tr("Default") : qt_text(in_use.name)}}));
-    for (const SegmentProfile& profile : segment_profiles(settings_)) {
+    for (const auto& profile : profiles) {
         choices.emplace_back(QStringLiteral("profile:") + qt_text(profile.name),
                              app::tr("Profile: {name}",
                                      {{"name", profile.name.empty() ? app::tr("Default") : qt_text(profile.name)}}));
@@ -1100,9 +1101,10 @@ SegmentRules SavedResultsPanel::segment_rules() const {
             return preset->rules;
         }
     } else if (choice.starts_with("profile:")) {
-        if (const std::optional<SegmentProfile> profile = segment_profile_named(settings_, choice.substr(8))) {
-            return profile->rules;
-        }
+        auto profiles = segment_profiles(settings_);
+        auto index = segment_profile_index(profiles, choice.substr(8));
+        if (!index) index = segment_profile_index(profiles, settings_.weak_segment_profile);
+        return std::move(profiles[index.value_or(0)].rules);
     }
     return segment_profile_in_use(settings_).rules;
 }

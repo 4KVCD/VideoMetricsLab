@@ -2,6 +2,8 @@
 #include "settings_parts.h"
 
 #include <algorithm>
+#include <unordered_set>
+#include <utility>
 
 #include <nlohmann/json.hpp>
 
@@ -12,8 +14,6 @@ namespace vml {
 namespace {
 
 using Json = nlohmann::ordered_json;
-
-constexpr std::string_view default_name = "Default";
 
 bool same_name(std::string_view a, std::string_view b) {
     return ascii_lower(python_strip(a)) == ascii_lower(python_strip(b));
@@ -39,44 +39,74 @@ SegmentRules rules_of(const Json& profile) {
     return saved_segment_rules(conditions, boolean("all"), number("min_frames", 1), number("merge_frames", 0));
 }
 
+SegmentProfile default_profile(const Settings& settings) {
+    return {"", saved_segment_rules(settings.weak_segment_conditions, settings.weak_segments_all,
+                                    settings.weak_segment_min_frames, settings.weak_segment_merge_frames)};
+}
+
+bool is_default(std::string_view name) {
+    return python_strip(name).empty() || same_name(name, default_segment_name);
+}
+
 }  // namespace
 
 std::vector<SegmentProfile> segment_profiles(const Settings& settings) {
-    std::vector<SegmentProfile> profiles{
-        {"", saved_segment_rules(settings.weak_segment_conditions, settings.weak_segments_all,
-                                 settings.weak_segment_min_frames, settings.weak_segment_merge_frames)}};
-    const Json saved = Json::parse(settings.weak_segment_profiles_json, nullptr, false);
-    if (!saved.is_array()) {
-        return profiles;
-    }
-    for (const Json& profile : saved) {
-        const auto name = profile.find("name");
-        if (!profile.is_object() || name == profile.end() || !name->is_string()) {
-            continue;
-        }
-        const std::string text = std::string(python_strip(name->get<std::string>()));
-        if (text.empty() || same_name(text, default_name) ||
-            std::any_of(profiles.begin(), profiles.end(),
-                        [&text](const SegmentProfile& other) { return same_name(other.name, text); })) {
-            continue;
-        }
-        profiles.push_back({text, rules_of(profile)});
-    }
+    std::vector<SegmentProfile> profiles;
+    profiles.push_back(default_profile(settings));
+    read_segment_profiles(Json::parse(settings.weak_segment_profiles_json, nullptr, false), profiles);
     return profiles;
 }
 
-std::optional<SegmentProfile> segment_profile_named(const Settings& settings, std::string_view name) {
-    const std::vector<SegmentProfile> profiles = segment_profiles(settings);
-    if (python_strip(name).empty() || same_name(name, default_name)) {
-        return profiles.front();
+void read_segment_profiles(const Json& list, std::vector<SegmentProfile>& profiles) {
+    if (!list.is_array()) return;
+    std::unordered_set<std::string> named;
+    for (const auto& item : list) {
+        const auto field = item.find("name");
+        if (field == item.end() || !field->is_string()) continue;
+        const auto name = python_strip(field->get_ref<const std::string&>());
+        if (is_default(name)) {
+            if (profiles.empty() || !profiles.front().name.empty()) {
+                profiles.insert(profiles.begin(), SegmentProfile{"", rules_of(item)});
+            }
+        } else if (named.insert(ascii_lower(name)).second) {
+            profiles.push_back({std::string(name), rules_of(item)});
+        }
     }
-    const auto found = std::find_if(profiles.begin() + 1, profiles.end(),
-                                    [name](const SegmentProfile& profile) { return same_name(profile.name, name); });
-    return found != profiles.end() ? std::optional(*found) : std::nullopt;
+}
+
+Json segment_profile_json(const SegmentProfile& profile) {
+    return Json{{"name", profile.name.empty() ? std::string(default_segment_name) : profile.name},
+                {"conditions", condition_texts(profile.rules.conditions)},
+                {"all", profile.rules.all},
+                {"min_frames", profile.rules.min_frames},
+                {"merge_frames", profile.rules.merge_frames}};
+}
+
+std::optional<std::size_t> segment_profile_index(const std::vector<SegmentProfile>& profiles, std::string_view name) {
+    if (is_default(name)) name = {};
+    for (std::size_t i = 0; i < profiles.size(); ++i) {
+        if (same_name(profiles[i].name, name)) return i;
+    }
+    return std::nullopt;
+}
+
+std::pair<std::vector<SegmentProfile>, std::size_t> selected_segment_profiles(const Settings& settings) {
+    auto profiles = segment_profiles(settings);
+    const auto active = segment_profile_index(profiles, settings.weak_segment_profile).value_or(0);
+    return {std::move(profiles), active};
+}
+
+std::optional<SegmentProfile> segment_profile_named(const Settings& settings, std::string_view name) {
+    if (is_default(name)) return default_profile(settings);
+    auto profiles = segment_profiles(settings);
+    if (auto index = segment_profile_index(profiles, name)) return std::move(profiles[*index]);
+    return std::nullopt;
 }
 
 SegmentProfile segment_profile_in_use(const Settings& settings) {
-    return segment_profile_named(settings, settings.weak_segment_profile).value_or(segment_profiles(settings).front());
+    if (is_default(settings.weak_segment_profile)) return default_profile(settings);
+    auto [profiles, active] = selected_segment_profiles(settings);
+    return std::move(profiles[active]);
 }
 
 void store_segment_profiles(Settings& settings, const std::vector<SegmentProfile>& profiles) {
@@ -89,33 +119,27 @@ void store_segment_profiles(Settings& settings, const std::vector<SegmentProfile
             settings.weak_segment_merge_frames = profile.rules.merge_frames;
             continue;
         }
-        list.push_back(Json{{"name", profile.name},
-                            {"conditions", condition_texts(profile.rules.conditions)},
-                            {"all", profile.rules.all},
-                            {"min_frames", profile.rules.min_frames},
-                            {"merge_frames", profile.rules.merge_frames}});
+        list.push_back(segment_profile_json(profile));
     }
     settings.weak_segment_profiles_json = list.dump();
 }
 
 void store_segment_profile(Settings& settings, const std::string& name, const SegmentRules& rules) {
     std::vector<SegmentProfile> profiles = segment_profiles(settings);
-    const auto found = std::find_if(profiles.begin(), profiles.end(), [&name](const SegmentProfile& profile) {
-        return name.empty() ? profile.name.empty() : !profile.name.empty() && same_name(profile.name, name);
-    });
+    const auto found = segment_profile_index(profiles, name);
     SegmentRules kept = rules;
     kept.ranges.clear();
-    if (found != profiles.end()) {
-        found->rules = kept;
+    if (found) {
+        profiles[*found].rules = std::move(kept);
     } else {
-        profiles.push_back({name, kept});
+        profiles.push_back({name, std::move(kept)});
     }
     store_segment_profiles(settings, profiles);
 }
 
 void rename_segment_profile(Settings& settings, const std::string& from, const std::string& to) {
-    const bool in_use = segment_profile_in_use(settings).name == from;
-    std::vector<SegmentProfile> profiles = segment_profiles(settings);
+    auto [profiles, active] = selected_segment_profiles(settings);
+    const bool in_use = profiles[active].name == from;
     const auto renamed = std::ranges::find(profiles, from, &SegmentProfile::name);
     if (from.empty() || renamed == profiles.end()) {
         return;
@@ -131,8 +155,8 @@ void delete_segment_profile(Settings& settings, const std::string& name) {
     if (name.empty()) {
         return;
     }
-    const bool in_use = segment_profile_in_use(settings).name == name;
-    std::vector<SegmentProfile> profiles = segment_profiles(settings);
+    auto [profiles, active] = selected_segment_profiles(settings);
+    const bool in_use = profiles[active].name == name;
     std::erase_if(profiles, [&name](const SegmentProfile& profile) { return profile.name == name; });
     store_segment_profiles(settings, profiles);
     if (in_use) {
@@ -142,7 +166,7 @@ void delete_segment_profile(Settings& settings, const std::string& name) {
 
 bool segment_profile_name_free(const std::vector<SegmentProfile>& profiles, std::string_view name) {
     return !python_strip(name).empty() && name.find(',') == std::string_view::npos &&
-           !same_name(name, default_name) &&
+           !same_name(name, default_segment_name) &&
            std::none_of(profiles.begin(), profiles.end(),
                         [name](const SegmentProfile& profile) { return same_name(profile.name, name); });
 }

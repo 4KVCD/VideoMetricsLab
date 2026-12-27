@@ -8,7 +8,6 @@
 
 #include "vml/platform/system.h"
 #include "vml/python_json.h"
-#include "vml/python_text.h"
 #include "vml/results_summary.h"
 #include "vml/weak_frames.h"
 
@@ -18,65 +17,18 @@ namespace {
 
 using Json = nlohmann::ordered_json;
 
-constexpr std::string_view default_name = "Default";
-
 // Folder-path settings checked for existence on the target machine after complete imports.
 constexpr std::array<std::string_view, 3> folder_keys{"ffmpeg_dir", "cache_dir", "export_dir"};
-
-bool same_name(std::string_view a, std::string_view b) {
-    return ascii_lower(python_strip(a)) == ascii_lower(python_strip(b));
-}
-
-bool is_default(std::string_view name) { return python_strip(name).empty() || same_name(name, default_name); }
 
 bool same_rules(const SegmentRules& a, const SegmentRules& b) {
     return condition_texts(a.conditions) == condition_texts(b.conditions) && a.all == b.all &&
            a.min_frames == b.min_frames && a.merge_frames == b.merge_frames;
 }
 
-Json profile_json(const SegmentProfile& profile) {
-    return Json{{"name", profile.name.empty() ? std::string(default_name) : profile.name},
-                {"conditions", condition_texts(profile.rules.conditions)},
-                {"all", profile.rules.all},
-                {"min_frames", profile.rules.min_frames},
-                {"merge_frames", profile.rules.merge_frames}};
-}
-
-// Parses an exported JSON array of weak-segment profiles (including "Default") via Settings.
-std::vector<SegmentProfile> profiles_of(const Json& list) {
-    // Delegate validation/deduplication to segment_profiles(); handle "Default" separately.
-    Settings reader;
-    Json named = Json::array();
-    std::vector<SegmentProfile> profiles;
-    for (const Json& item : list) {
-        if (!item.is_object()) {
-            continue;
-        }
-        const auto name = item.find("name");
-        if (name != item.end() && name->is_string() && is_default(name->get<std::string>())) {
-            Json fields = item;
-            fields["name"] = "x";  // temporarily name so segment_profiles() parses it, then restore as Default
-            Settings one;
-            one.weak_segment_profiles_json = Json::array({fields}).dump();
-            const std::vector<SegmentProfile> read = segment_profiles(one);
-            if (read.size() > 1 && std::none_of(profiles.begin(), profiles.end(),
-                                                [](const SegmentProfile& p) { return p.name.empty(); })) {
-                profiles.insert(profiles.begin(), SegmentProfile{"", read[1].rules});
-            }
-            continue;
-        }
-        named.push_back(item);
-    }
-    reader.weak_segment_profiles_json = named.dump();
-    const std::vector<SegmentProfile> read = segment_profiles(reader);
-    profiles.insert(profiles.end(), read.begin() + 1, read.end());  // skip reader's synthetic Default
-    return profiles;
-}
-
 // Generates a unique profile name ("Name (2)", "Name (3)", ...), replacing commas
 // with spaces first since profile names disallow commas.
 std::string free_name(const std::vector<SegmentProfile>& profiles, const std::string& name) {
-    std::string base = is_default(name) ? std::string(default_name) : name;
+    std::string base = name.empty() ? std::string(default_segment_name) : name;
     std::replace(base.begin(), base.end(), ',', ' ');
     for (int n = 2;; ++n) {
         std::string candidate = base + " (" + std::to_string(n) + ")";
@@ -116,15 +68,15 @@ nlohmann::ordered_json export_segment_profiles(const Settings& settings, const s
     Json list = Json::array();
     if (names.empty()) {
         for (const SegmentProfile& profile : profiles) {
-            list.push_back(profile_json(profile));
+            list.push_back(segment_profile_json(profile));
         }
     }
     for (const std::string& name : names) {
-        const std::optional<SegmentProfile> found = segment_profile_named(settings, name);
+        const auto found = segment_profile_index(profiles, name);
         if (!found) {
             throw std::invalid_argument("No weak segment profile is named " + name + ".");
         }
-        list.push_back(profile_json(*found));
+        list.push_back(segment_profile_json(profiles[*found]));
     }
     Json document = document_head(segment_profiles_format);
     document["profiles"] = std::move(list);
@@ -183,7 +135,7 @@ SettingsImport read_settings_import_text(const std::string& text, const std::str
         if (profiles == data.end() || !profiles->is_array()) {
             throw std::runtime_error(name + ": it holds no profiles");
         }
-        imported.profiles = profiles_of(*profiles);
+        read_segment_profiles(*profiles, imported.profiles);
         return imported;
     }
     if (newer(settings_export_format) || newer(segment_profiles_format)) {
@@ -194,10 +146,12 @@ SettingsImport read_settings_import_text(const std::string& text, const std::str
 
 std::vector<std::string> profile_conflicts(const Settings& current, const SettingsImport& incoming) {
     std::vector<std::string> names;
-    for (const SegmentProfile& profile : incoming.profiles) {
-        const std::optional<SegmentProfile> there = segment_profile_named(current, profile.name);
-        if (there && !same_rules(there->rules, profile.rules)) {
-            names.push_back(profile.name.empty() ? std::string(default_name) : profile.name);
+    if (incoming.profiles.empty()) return names;
+    const auto profiles = segment_profiles(current);
+    for (const auto& profile : incoming.profiles) {
+        const auto there = segment_profile_index(profiles, profile.name);
+        if (there && !same_rules(profiles[*there].rules, profile.rules)) {
+            names.push_back(profile.name.empty() ? std::string(default_segment_name) : profile.name);
         }
     }
     return names;
@@ -225,52 +179,33 @@ SettingsImported apply_settings_import(const Settings& current, const SettingsIm
     done.settings = Settings::from_object_text(merged.dump());
     // Merge weak-segment profiles, consulting `conflict` on name collisions with different rules.
     std::vector<SegmentProfile> profiles = segment_profiles(current);
-    // Final local name of the imported active profile (nullopt if skipped).
-    std::optional<std::string> in_use_here;
-    const auto in_use = [&incoming](const SegmentProfile& profile) {
-        return incoming.kind && (profile.name.empty() ? is_default(incoming.profile_in_use)
-                                                      : same_name(profile.name, incoming.profile_in_use));
-    };
-    for (const SegmentProfile& profile : incoming.profiles) {
-        const auto there = std::find_if(profiles.begin(), profiles.end(), [&profile](const SegmentProfile& p) {
-            return profile.name.empty() ? p.name.empty() : !p.name.empty() && same_name(p.name, profile.name);
-        });
-        if (there == profiles.end()) {
+    const auto active = incoming.kind ? segment_profile_index(incoming.profiles, incoming.profile_in_use) : std::nullopt;
+    done.settings.weak_segment_profile = current.weak_segment_profile;
+    for (std::size_t i = 0; i < incoming.profiles.size(); ++i) {
+        const auto& profile = incoming.profiles[i];
+        auto local = segment_profile_index(profiles, profile.name);
+        if (!local) {
+            local = profiles.size();
             profiles.push_back(profile);
             ++done.profiles_added;
-            if (in_use(profile)) {
-                in_use_here = profile.name;
+        } else if (!same_rules(profiles[*local].rules, profile.rules)) {
+            switch (conflict(profile.name.empty() ? std::string(default_segment_name) : profile.name)) {
+                case ProfileConflict::replace:
+                    profiles[*local].rules = profile.rules;
+                    ++done.profiles_replaced;
+                    break;
+                case ProfileConflict::keep_both:
+                    done.renamed.push_back(free_name(profiles, profile.name));
+                    local = profiles.size();
+                    profiles.push_back({done.renamed.back(), profile.rules});
+                    ++done.profiles_added;
+                    break;
+                case ProfileConflict::skip:
+                    ++done.profiles_skipped;
+                    continue;
             }
-            continue;
         }
-        if (same_rules(there->rules, profile.rules)) {
-            if (in_use(profile)) {
-                in_use_here = there->name;
-            }
-            continue;  // identical profile already exists locally
-        }
-        switch (conflict(profile.name.empty() ? std::string(default_name) : profile.name)) {
-            case ProfileConflict::replace:
-                there->rules = profile.rules;
-                ++done.profiles_replaced;
-                if (in_use(profile)) {
-                    in_use_here = there->name;
-                }
-                break;
-            case ProfileConflict::keep_both: {
-                SegmentProfile copy{free_name(profiles, profile.name), profile.rules};
-                done.renamed.push_back(copy.name);
-                if (in_use(profile)) {
-                    in_use_here = copy.name;
-                }
-                profiles.push_back(std::move(copy));
-                ++done.profiles_added;
-                break;
-            }
-            case ProfileConflict::skip:
-                ++done.profiles_skipped;
-                break;
-        }
+        if (active == i) done.settings.weak_segment_profile = profiles[*local].name;
     }
     if (incoming.profiles.size() > static_cast<std::size_t>(done.profiles_skipped)) {
         for (const auto& [key, value] : merged.items()) {
@@ -280,7 +215,6 @@ SettingsImported apply_settings_import(const Settings& current, const SettingsIm
         }
     }
     store_segment_profiles(done.settings, profiles);
-    done.settings.weak_segment_profile = in_use_here.value_or(current.weak_segment_profile);
     // Report any imported folder paths that do not exist on this machine.
     for (const std::string_view key : folder_keys) {
         const auto found = incoming.settings.find(std::string(key));

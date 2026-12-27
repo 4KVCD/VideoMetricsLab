@@ -6,10 +6,17 @@
 
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace vml {
 
 struct Settings;
+struct SegmentProfile;
+
+// Local settings already supply Default. Standalone exports include it only if requested.
+inline constexpr std::string_view default_segment_name = "Default";
+void read_segment_profiles(const nlohmann::ordered_json& list, std::vector<SegmentProfile>& profiles);
+nlohmann::ordered_json segment_profile_json(const SegmentProfile& profile);
 
 // Export/privacy classification for each setting in settings.cpp's table (settings_transfer.h).
 enum class SettingScope {

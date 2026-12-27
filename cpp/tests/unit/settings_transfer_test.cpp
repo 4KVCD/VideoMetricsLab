@@ -16,6 +16,28 @@ SegmentRules rules(const std::string& condition, int min_frames = 1) {
     return saved_segment_rules({condition}, false, min_frames, 0);
 }
 
+TEST(SettingsTransfer, OnlyAnExplicitDefaultIsTakenFromAProfilesFile) {
+    const auto read = read_settings_import_text(R"({"format":"segment-profiles-1","profiles":[
+        {"min_frames":10}, {"name":null}, {"name":" Film, HD ","min_frames":3},
+        {"name":" dEfAuLt ","min_frames":5}, {"name":" ","min_frames":9},
+        {"name":"film, hd","min_frames":7}, {"name":"x","min_frames":2}]})", "profiles.json");
+    ASSERT_EQ(read.profiles.size(), 3U);
+    EXPECT_TRUE(read.profiles[0].name.empty());
+    EXPECT_EQ(read.profiles[0].rules.min_frames, 5);
+    EXPECT_EQ(read.profiles[1].name, "Film, HD");
+    EXPECT_EQ(read.profiles[1].rules.min_frames, 3);
+    EXPECT_EQ(read.profiles[2].name, "x");
+
+    Settings settings;
+    store_segment_profiles(settings, read.profiles);
+    const auto selected = export_segment_profiles(settings, {"x", "film, HD", "x"});
+    ASSERT_EQ(selected["profiles"].size(), 3U);
+    const auto again = read_settings_import_text(selected.dump(), "named.json");
+    ASSERT_EQ(again.profiles.size(), 2U);
+    EXPECT_EQ(again.profiles[0].name, "x");
+    EXPECT_EQ(again.profiles[1].name, "Film, HD");
+}
+
 // PF-18: a scrubbed export leaves out this PC's folders, GPU and window; a
 // complete one keeps them; neither ever holds a notification key, webhook or
 // token, nor how this PC stores them.
