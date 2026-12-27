@@ -599,7 +599,7 @@ TEST_F(BitratePanelTest, AnExportWantsAFileReplacedSinceItWasReadReadAgain) {
     EXPECT_TRUE(panel->wants_reading(path));
     VideoInfo info;
     info.path = path;
-    panel->add_and_analyze({info});
+    panel->add_and_analyze(path, {info});
     EXPECT_FALSE(entry(*panel, 0).data);  // the old encode's reading gone
 }
 
@@ -799,14 +799,14 @@ TEST_F(BitratePanelTest, FollowsTheVideosList) {
     }
     VideoInfo latest = info_of(reference);
     latest.width = 1920;
-    panel->add_and_analyze({info_of(reference), info_of(first), latest});
+    panel->add_and_analyze(reference, {info_of(reference), info_of(first), latest});
     ASSERT_EQ(panel->table->rowCount(), 2);
     EXPECT_EQ(entry(*panel, 0).path, reference);
     EXPECT_TRUE(entry(*panel, 0).reference);
     ASSERT_TRUE(entry(*panel, 0).info);
     EXPECT_EQ(entry(*panel, 0).info->width, 1920);
     EXPECT_EQ(entry(*panel, 1).path, first);
-    panel->add_and_analyze({info_of(reference), info_of(second)});
+    panel->add_and_analyze(reference, {info_of(reference), info_of(second)});
     panel->add_files({by_hand});
     for (const std::filesystem::path& path : {reference, first, second, by_hand}) {
         analyzed(*panel, path, two_seconds(path));
@@ -821,7 +821,9 @@ TEST_F(BitratePanelTest, FollowsTheVideosList) {
     EXPECT_EQ(entry(*panel, 1).path, first);
     EXPECT_EQ(entry(*panel, 2).path, by_hand);
 
-    panel->add_and_analyze({info_of(reference), info_of(second)});  // scored again
+    // Export only needs the test video read when the reference has saved bitrate data.
+    panel->add_and_analyze(reference, {info_of(second)});
+    EXPECT_TRUE(entry(*panel, 0).reference);
     ASSERT_EQ(panel->table->rowCount(), 4);
     EXPECT_EQ(entry(*panel, 3).path, second);
     EXPECT_TRUE(entry(*panel, 3).data);  // what was read, not read again
@@ -831,7 +833,7 @@ TEST_F(BitratePanelTest, FollowsTheVideosList) {
 
     panel->follow_videos({reference});
     std::ofstream(second) << "encoded again, of another size";
-    panel->add_and_analyze({info_of(reference), info_of(second)});
+    panel->add_and_analyze(reference, {info_of(reference), info_of(second)});
     ASSERT_EQ(panel->table->rowCount(), 3);  // the reference, the file added here, crf22.mkv
     EXPECT_FALSE(entry(*panel, 2).data);  // another video: read again
 
@@ -868,7 +870,7 @@ TEST_F(BitratePanelTest, AFileReadBeforeIsShownAsSavedNotReadAgain) {
     ASSERT_TRUE(content);
     save_bitrate(panel.host.store, *content, {info, *two_seconds(path), std::vector<std::uint8_t>(4, 1)});
 
-    panel->add_and_analyze({info});
+    panel->add_and_analyze(path, {info});
     const QDeadlineTimer deadline(10'000);  // a safeguard: the scan takes milliseconds
     while (!idle(*panel) && !deadline.hasExpired()) {
         QApplication::processEvents(QEventLoop::AllEvents, 20);
@@ -903,13 +905,13 @@ TEST_F(BitratePanelTest, ALookupOverFilesListedDrawsNoLineAgain) {
     const std::weak_ptr<const void> line = drawn_line(*panel, 0);
     ASSERT_FALSE(line.expired());
 
-    panel->add_and_analyze({infos[0], infos[1]});  // a row read
-    panel->add_and_analyze({infos[0]});            // a row not read yet: its file without details
+    panel->add_and_analyze(infos[0].path, {infos[0], infos[1]});  // a row read
+    panel->add_and_analyze(infos[0].path, {infos[0]});            // a row not read yet: its file without details
     panel->add_files({infos[2].path}, {}, true);
     EXPECT_FALSE(line.expired());
     EXPECT_TRUE(idle(*panel));  // nothing read again
 
-    panel->add_and_analyze({infos[0]});
+    panel->add_and_analyze(infos[0].path, {infos[0]});
     panel->add_files({folder / "crf24.mkv"}, {}, true);
     EXPECT_EQ(panel->table->rowCount(), 4);
     EXPECT_FALSE(line.expired());

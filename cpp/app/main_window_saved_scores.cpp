@@ -286,7 +286,7 @@ void MainWindow::on_saved_found(SavedScoresFound&& found) {
         unread = files.back().path;
         files.pop_back();
     }
-    bitrate_panel_->add_and_analyze(std::move(files));
+    bitrate_panel_->add_and_analyze(rows_.reference()->path, std::move(files));
     if (unread) {
         bitrate_panel_->add_files({*unread}, {}, true);
     }

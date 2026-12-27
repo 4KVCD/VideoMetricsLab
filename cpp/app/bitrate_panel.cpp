@@ -597,7 +597,7 @@ void BitratePanel::add_files(const std::vector<std::filesystem::path>& paths,
     }
 }
 
-void BitratePanel::add_and_analyze(std::vector<VideoInfo> infos) {
+void BitratePanel::add_and_analyze(const std::filesystem::path& reference, std::vector<VideoInfo> infos) {
     // Each path once, in the order first given, with its latest details.
     std::vector<std::filesystem::path> paths;
     std::map<std::filesystem::path, VideoInfo> by_path;
@@ -606,9 +606,10 @@ void BitratePanel::add_and_analyze(std::vector<VideoInfo> infos) {
         if (added) paths.push_back(at->first);
         at->second = std::move(info);
     }
+    const auto source = by_path.contains(reference) ? path_key(reference) : QString{};
     add_files(paths, std::move(by_path), true);
-    if (!paths.empty()) {
-        if (BitrateEntry* reference = listed(path_key(paths.front()))) reference->reference = true;
+    if (!source.isEmpty()) {
+        if (auto* entry = listed(source)) entry->reference = true;
     }
 }
 

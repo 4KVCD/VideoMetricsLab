@@ -934,7 +934,7 @@ std::optional<int> MainWindow::on_job_finished(int index, const ComparisonResult
         for (VideoInfo& info : bitrate_infos) {
             rows_.take_current_rate(info);
         }
-        bitrate_panel_->add_and_analyze(std::move(bitrate_infos));
+        bitrate_panel_->add_and_analyze(result.source_info.path, std::move(bitrate_infos));
     }
     if (!rows_.reference() || !same_path(rows_.reference()->path, result.source)) {
         if (final) {

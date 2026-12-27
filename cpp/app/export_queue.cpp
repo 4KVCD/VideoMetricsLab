@@ -127,7 +127,7 @@ void ExportQueue::queue(PendingBundle bundle) {
             if (seen.insert(file.path).second) paths.push_back(file.path);
         }
         if (std::ranges::any_of(paths, [this](const auto& path) { return window_.bitrate.wants_reading(path); })) {
-            window_.bitrate.add_and_analyze(std::move(files));
+            window_.bitrate.add_and_analyze(bundle.reference, std::move(files));
         }
         if (!bundle.automatic && reading(paths)) {
             window_.show_saving(app::tr("The bitrate graphs are still being built; the graphs will be exported to "
