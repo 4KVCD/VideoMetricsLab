@@ -112,12 +112,12 @@ inline bool same_path(const std::filesystem::path& a, const std::filesystem::pat
 #endif
 }
 
-// Canonical lookup key matching same_path() equivalence (for sets/maps).
-inline QString same_path_key(const std::filesystem::path& path) {
+// Lexical key for repeated lookups. Keep native bytes on POSIX, including non-UTF-8 names.
+inline std::filesystem::path::string_type same_path_key(const std::filesystem::path& path) {
 #ifdef _WIN32
-    return text_of(std::filesystem::path(path).make_preferred()).toCaseFolded();
+    return QString::fromStdWString(std::filesystem::path(path).make_preferred().native()).toCaseFolded().toStdWString();
 #else
-    return qt_text(path.generic_string());
+    return path.generic_string();
 #endif
 }
 

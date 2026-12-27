@@ -381,7 +381,6 @@ private:
     void on_list_changed(VideosTable::ListChange change);
     void on_rows_dragged(const QList<int>& rows, int target);
     void on_header_clicked(int column);
-    std::optional<int> row_index_of_path(const std::filesystem::path& path) const;
     void on_remove_distorted();
     void remove_distorted_rows(std::set<int, std::greater<>> rows);
     void on_remove_all_distorted();
@@ -551,7 +550,6 @@ private:
     void on_job_started(int index);
     void mark_job_over(int index, bool cut = false);
     void on_video_changed(int index, VideoState state);
-    std::optional<int> row_index_of(const RowData* row_data) const;
     void on_result_updated(int index, const ComparisonResult& result);
     std::optional<int> on_job_finished(int index, const ComparisonResult& result, bool final = true,
                                        const MetricFailures& failures = {});

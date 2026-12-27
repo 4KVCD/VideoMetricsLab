@@ -1,8 +1,6 @@
 // Saved-score lookups, remux stream checks, cache invalidation (Recalculate),
 // and the Videos table context menu.
-#include <QHash>
 #include <QMenu>
-#include <QSet>
 
 #include <algorithm>
 #include <filesystem>
@@ -94,14 +92,15 @@ void MainWindow::start_cache_lookup(const std::vector<std::filesystem::path>& pa
         return;
     }
     // Include pending rows, but keep table order and ignore rows removed in the meantime.
-    QSet<QString> wanted;
-    for (const auto& path : interrupt_lookups()) wanted.insert(same_path_key(path));
-    for (const auto& path : paths) wanted.insert(same_path_key(path));
+    std::set<int> wanted;
+    const auto include = [&](const auto& path) {
+        if (auto row = rows_.index_of(path)) wanted.insert(*row);
+    };
+    for (const auto& path : interrupt_lookups()) include(path);
+    for (const auto& path : paths) include(path);
     SavedScoresLookup lookup{cache_folder(), rows_.reference()->path, false, {}};
-    for (const auto& row : rows_) {
-        if (wanted.remove(same_path_key(row->path))) lookup.rows.push_back(saved_scores_query(*row));
-        if (wanted.empty()) break;
-    }
+    lookup.rows.reserve(wanted.size());
+    for (int row : wanted) lookup.rows.push_back(saved_scores_query(*rows_[static_cast<std::size_t>(row)]));
     submit_lookup(std::move(lookup));
 }
 
@@ -111,11 +110,12 @@ void MainWindow::start_stream_check() {
         return;  // Leave due rows queued for later.
     }
     // Check remuxes in discovery order, at most once per row.
-    QHash<QString, const RowData*> listed;
-    for (const auto& row : rows_) listed.tryEmplace(same_path_key(row->path), row.get());
+    std::set<int> seen;
     SavedScoresLookup lookup{cache_folder(), rows_.reference()->path, true, {}};
     for (const auto& path : lookups_.take_stream_check_due()) {
-        if (const auto* row = listed.take(same_path_key(path))) lookup.rows.push_back(saved_scores_query(*row));
+        if (auto row = rows_.index_of(path); row && seen.insert(*row).second) {
+            lookup.rows.push_back(saved_scores_query(*rows_[static_cast<std::size_t>(*row)]));
+        }
     }
     submit_lookup(std::move(lookup));
 }
@@ -203,7 +203,7 @@ void MainWindow::on_saved_found(SavedScoresFound&& found) {
     if (!rows_.reference()) {
         return;
     }
-    const std::optional<int> row = row_index_of_path(found.path);
+    const std::optional<int> row = rows_.index_of(found.path);
     if (!row) {
         return;
     }
@@ -298,7 +298,7 @@ void MainWindow::on_saved_found(SavedScoresFound&& found) {
 }
 
 void MainWindow::on_other_displays_found(const OtherDisplaysFound& found) {
-    const std::optional<int> row = row_index_of_path(found.path);
+    const std::optional<int> row = rows_.index_of(found.path);
     if (!row) {
         return;
     }
@@ -355,7 +355,7 @@ void MainWindow::show_table_menu(const QPoint& position) {
             recompute_rows(rows);
         }
     } else if (chosen != nullptr && chosen == this_video) {
-        if (const std::optional<int> row = row_index_of(clicked_row.get())) {
+        if (const std::optional<int> row = rows_.index_of(clicked_row.get())) {
             window_exports_->export_this_video(*row);
         }
     } else if (chosen != nullptr && chosen == selected_videos) {
@@ -369,7 +369,7 @@ void MainWindow::recompute_rows(const std::vector<int>& rows, bool forget_saved)
     const std::filesystem::path base = cache_folder();
     // Cancel active lookups so cleared scores are not repopulated; re-query unaffected rows below.
     auto interrupted = interrupt_lookups();
-    QSet<QString> cleared;
+    std::set<std::filesystem::path::string_type> cleared;
     for (const int row : rows) {
         RowData& row_data = *rows_[static_cast<std::size_t>(row)];
         row_data.analysis_status.reset();

@@ -24,11 +24,42 @@ TEST(RowsModel, AReorderMovesEveryRowOnceOrNothing) {
     const RowData* c = rows[2].get();
     EXPECT_FALSE(rows.reorder({0, 1, 2}));  // moves none
     EXPECT_FALSE(rows.reorder({2, 2, 0}));  // not every row once
+    EXPECT_EQ(rows.index_of("c.mkv"), 2);
+    EXPECT_FALSE(rows.reorder({-1, 2, 0}));
+    EXPECT_FALSE(rows.reorder({1, 3, 0}));
     EXPECT_FALSE(rows.reorder({1, 0}));     // not every row
     EXPECT_EQ(rows[0].get(), a);
     EXPECT_TRUE(rows.reorder({2, 0, 1}));  // row i takes order[i]'s place
     EXPECT_EQ(rows[0].get(), c);
     EXPECT_EQ(rows[1].get(), a);
+    EXPECT_EQ(rows.index_of("c.mkv"), 0);
+    EXPECT_EQ(rows.index_of(a), 1);
+}
+
+TEST(RowsModel, AReusedPathDoesNotMakeAnOldJobCurrent) {
+    RowsModel rows;
+    auto first = row_of("dir/a.mkv");
+    rows.append(first);
+    auto held = rows.hold({0});
+    EXPECT_EQ(rows.index_of(first.get()), 0);
+    rows.append(row_of("other.mkv"));
+    rows.append(row_of("dir/a.mkv"));
+    EXPECT_EQ(rows.index_of("dir/a.mkv"), 0);
+    EXPECT_EQ(rows.index_of(rows[2].get()), 2);
+    rows.remove(0);
+    EXPECT_EQ(rows.index_of("dir/a.mkv"), 1);
+    EXPECT_FALSE(rows.index_of(first.get()));
+    EXPECT_TRUE(rows.still_listed(held).empty());
+#ifdef _WIN32
+    EXPECT_EQ(rows.index_of("DIR\\A.MKV"), 1);
+#else
+    EXPECT_EQ(rows.index_of("dir//a.mkv"), 1);
+    EXPECT_FALSE(rows.index_of("dir/A.mkv"));
+#endif
+    rows.clear();
+    EXPECT_FALSE(rows.index_of("dir/a.mkv"));
+    rows.append(first);
+    EXPECT_EQ(rows.still_listed(held), std::vector<int>{0});
 }
 
 // Rows held while an action waits for its answer: found where they are by

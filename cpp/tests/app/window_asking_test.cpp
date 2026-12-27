@@ -123,9 +123,9 @@ protected:
         row->completed_run = std::make_shared<CompletedRun>();
         row->completed_run->result = result_of(window_->rows_.reference()->path, row->path);
         row->completed_run->label = QString::fromStdString(row->path.stem().string());
-        window_->set_row_metrics(*window_->row_index_of(row.get()));
+        window_->set_row_metrics(*window_->rows_.index_of(row.get()));
     }
-    static int place(const std::shared_ptr<RowData>& row) { return window_->row_index_of(row.get()).value_or(-1); }
+    static int place(const std::shared_ptr<RowData>& row) { return window_->rows_.index_of(row.get()).value_or(-1); }
     static std::vector<std::string> listed() {
         std::vector<std::string> names;
         for (const std::shared_ptr<RowData>& row : window_->rows_) {
@@ -134,7 +134,7 @@ protected:
         return names;
     }
     static std::shared_ptr<RowData> row_of(const std::filesystem::path& path) {
-        const std::optional<int> row = window_->row_index_of_path(path);
+        const std::optional<int> row = window_->rows_.index_of(path);
         return row ? window_->rows_[static_cast<std::size_t>(*row)] : nullptr;
     }
     static bool listed_with_scores(const std::string& name) {

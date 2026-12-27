@@ -1,8 +1,6 @@
 #include "rows_model.h"
 
-#include <algorithm>
 #include <atomic>
-#include <numeric>
 #include <string>
 
 #include "vml/hardware_decoding.h"
@@ -20,25 +18,72 @@ std::string new_frame_identity() {
     return "row:" + std::to_string(++next);
 }
 
-bool RowsModel::reorder(const std::vector<int>& order) {
-    std::vector<int> sorted_order = order;
-    std::sort(sorted_order.begin(), sorted_order.end());
-    std::vector<int> identity(order.size());
-    std::iota(identity.begin(), identity.end(), 0);
-    if (order.size() != rows_.size() || sorted_order != identity || order == identity) {
-        return false;
+void RowsModel::Positions::add(const RowData* row, int index) {
+    objects.try_emplace(row, index);
+    paths.try_emplace(same_path_key(row->path), index);
+}
+
+const RowsModel::Positions& RowsModel::positions() const {
+    // Removing many rows in a row costs just one rebuild at the next lookup.
+    if (!positions_) {
+        Positions index;
+        index.objects.reserve(rows_.size());
+        index.paths.reserve(rows_.size());
+        for (std::size_t i = 0; i < rows_.size(); ++i) index.add(rows_[i].get(), static_cast<int>(i));
+        positions_ = std::move(index);
     }
+    return *positions_;
+}
+
+std::optional<int> RowsModel::index_of(const RowData* row) const {
+    const auto& objects = positions().objects;
+    if (auto found = objects.find(row); found != objects.end()) return found->second;
+    return std::nullopt;
+}
+
+std::optional<int> RowsModel::index_of(const std::filesystem::path& path) const {
+    const auto& paths = positions().paths;
+    if (auto found = paths.find(same_path_key(path)); found != paths.end()) return found->second;
+    return std::nullopt;
+}
+
+void RowsModel::append(std::shared_ptr<RowData> row) {
+    rows_.push_back(std::move(row));
+    if (positions_) positions_->add(rows_.back().get(), static_cast<int>(rows_.size() - 1));
+}
+
+void RowsModel::remove(std::size_t row) {
+    positions_.reset();
+    rows_.erase(rows_.begin() + static_cast<std::ptrdiff_t>(row));
+}
+
+void RowsModel::clear() {
+    positions_.reset();
+    rows_.clear();
+}
+
+bool RowsModel::reorder(const std::vector<int>& order) {
+    if (order.size() != rows_.size()) return false;
+    std::vector<bool> seen(order.size());
+    bool changed = false;
+    for (std::size_t i = 0; i < order.size(); ++i) {
+        const auto old = static_cast<std::size_t>(order[i]);
+        if (old >= order.size() || seen[old]) return false;
+        seen[old] = true;
+        if (old != i) changed = true;
+    }
+    if (!changed) return false;
     Rows reordered;
     reordered.reserve(rows_.size());
-    for (const int old : order) {
-        reordered.push_back(rows_[static_cast<std::size_t>(old)]);
-    }
+    for (const int old : order) reordered.push_back(std::move(rows_[static_cast<std::size_t>(old)]));
     rows_ = std::move(reordered);
+    positions_.reset();
     return true;
 }
 
 RowsModel::Held RowsModel::hold(const std::vector<int>& rows) const {
     Held held;
+    held.reserve(rows.size());
     for (const int row : rows) {
         held.push_back(rows_[static_cast<std::size_t>(row)]);
     }
@@ -47,10 +92,10 @@ RowsModel::Held RowsModel::hold(const std::vector<int>& rows) const {
 
 std::vector<int> RowsModel::still_listed(const Held& held) const {
     std::vector<int> listed;
-    for (const std::weak_ptr<RowData>& each : held) {
-        const std::shared_ptr<RowData> row = each.lock();
-        if (const auto found = std::find(rows_.begin(), rows_.end(), row); row && found != rows_.end()) {
-            listed.push_back(static_cast<int>(found - rows_.begin()));
+    listed.reserve(held.size());
+    for (const auto& each : held) {
+        if (const auto row = each.lock()) {
+            if (const auto at = index_of(row.get())) listed.push_back(*at);
         }
     }
     return listed;

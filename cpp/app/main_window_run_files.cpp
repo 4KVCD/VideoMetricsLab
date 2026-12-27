@@ -129,7 +129,7 @@ void take_run_kind(RowData& row_data, const ComparisonResult& result) {
 }  // namespace
 
 void MainWindow::remove_replaced_row(const std::filesystem::path& path) {
-    if (const std::optional<int> existing = row_index_of_path(path)) {
+    if (const std::optional<int> existing = rows_.index_of(path)) {
         const RowData& replaced = *rows_[static_cast<std::size_t>(*existing)];
         if (replaced.completed_run) {
             graph_panel_->remove_by_identities({replaced.completed_run->graph_identity}, {replaced.path});
@@ -159,7 +159,7 @@ void MainWindow::load_saved_run(const std::filesystem::path& path) {
     run->result = std::move(loaded.first);
     const ComparisonResult& result = run->result;
     // Enforce one row per distorted path so path-based lookups stay unambiguous.
-    if (row_index_of_path(result.distorted) &&
+    if (rows_.index_of(result.distorted) &&
         !ask_to_change(app::tr("Already added"),
                        app::tr("{name} is already in the list. Show the saved run's scores in its place?",
                                {{"name", name_of(result.distorted)}}))) {

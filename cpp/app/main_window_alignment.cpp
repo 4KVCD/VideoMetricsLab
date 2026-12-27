@@ -225,7 +225,7 @@ void MainWindow::start_alignment_checks() {
     for (const std::shared_ptr<RowData>& row_data : rows_) {
         AlignmentStep step = settle_alignment(*row_data, rows_.reference(), settings, run_active_);
         if (step.cleared) {
-            if (const std::optional<int> at = row_index_of(row_data.get())) {
+            if (const std::optional<int> at = rows_.index_of(row_data.get())) {
                 cleared.push_back(*at);
             }
         }
@@ -238,7 +238,7 @@ void MainWindow::start_alignment_checks() {
             step = settle_alignment(*row_data, rows_.reference(), settings, run_active_);
         }
         if (step.apply) {
-            if (const std::optional<int> at = row_index_of(row_data.get())) {
+            if (const std::optional<int> at = rows_.index_of(row_data.get())) {
                 RowAlignment& alignment = *row_data->alignment;
                 alignment.applied = alignment.found->common;
                 alignment.applied_leads = alignment.found->leads;
@@ -568,7 +568,7 @@ void MainWindow::score_common_length_anyway(const RowData& asked, const Compared
     for (const std::shared_ptr<RowData>& row_data : pair) {
         row_data->alignment->applied = range;
         row_data->alignment->applied_leads = {};
-        if (const std::optional<int> at = row_index_of(row_data.get())) {
+        if (const std::optional<int> at = rows_.index_of(row_data.get())) {
             apply_common_length(*at, range, {});
         }
     }
@@ -593,7 +593,7 @@ bool MainWindow::call_for_alignment(const std::vector<int>& checked) {
                                      [this, video = std::weak_ptr<RowData>(row_data), range = *anyway,
                                       id = alignment->id] {
                                          const std::shared_ptr<RowData> held = video.lock();
-                                         const std::optional<int> at = held ? row_index_of(held.get()) : std::nullopt;
+                                         const std::optional<int> at = held ? rows_.index_of(held.get()) : std::nullopt;
                                          // Verify the alignment result is still current and no manual range was set.
                                          if (at && !run_active_ && held->alignment && held->alignment->id == id &&
                                              held->options.compared_range().whole()) {

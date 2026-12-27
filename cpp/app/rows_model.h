@@ -12,6 +12,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -86,7 +87,7 @@ struct RowAlignment {
 };
 
 struct RowData {
-    std::filesystem::path path;
+    std::filesystem::path path;  // Fixed while listed, including a synthetic variant suffix.
     // Underlying file to decode and key saved scores by when `path` is a synthetic
     // companion path (e.g. "Test both", resolution test, film-grain twin, CVVDP display).
     std::optional<std::filesystem::path> media_path;
@@ -158,9 +159,12 @@ public:
     Rows::const_iterator begin() const { return rows_.begin(); }
     Rows::const_iterator end() const { return rows_.end(); }
 
-    void append(std::shared_ptr<RowData> row) { rows_.push_back(std::move(row)); }
-    void remove(std::size_t row) { rows_.erase(rows_.begin() + static_cast<std::ptrdiff_t>(row)); }
-    void clear() { rows_.clear(); }
+    void append(std::shared_ptr<RowData> row);
+    void remove(std::size_t row);
+    void clear();
+    // First listed match. A held row and a new row at the same path are different objects.
+    std::optional<int> index_of(const RowData* row) const;
+    std::optional<int> index_of(const std::filesystem::path& path) const;
     // Reorders rows so new index `i` receives old row `order[i]`. Returns false if invalid or no-op.
     bool reorder(const std::vector<int>& order);
 
@@ -199,6 +203,13 @@ public:
     std::vector<VideoInfo> scored_files(const RowData& row) const;
 
 private:
+    struct Positions {
+        std::unordered_map<const RowData*, int> objects;
+        std::unordered_map<std::filesystem::path::string_type, int> paths;
+        void add(const RowData* row, int index);
+    };
+    const Positions& positions() const;
+    mutable std::optional<Positions> positions_;
     Rows rows_;
     std::optional<VideoInfo> reference_;
 };

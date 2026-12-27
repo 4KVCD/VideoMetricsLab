@@ -266,7 +266,7 @@ void MainWindow::on_add_resample_test() {
 
 bool MainWindow::resample_test_added(const ResampleTarget& target) const {
     return rows_.reference() &&
-           row_index_of_path(
+           rows_.index_of(
                resolution_test_entry(ComparisonEntry{}, *rows_.reference(), target.width, target.scaler).entry.path);
 }
 
@@ -373,7 +373,7 @@ void MainWindow::start_media_probe(const std::vector<std::filesystem::path>& pat
 }
 
 void MainWindow::on_probed(const Probed& probed) {
-    const std::optional<int> row = row_index_of_path(path_of(probed.path));
+    const std::optional<int> row = rows_.index_of(path_of(probed.path));
     if (!row) {
         return;  // Row was removed while the probe was in flight.
     }
@@ -712,7 +712,7 @@ bool MainWindow::ask_frame_rates(bool reference, const std::vector<std::filesyst
 void MainWindow::enter_frame_rate(const std::filesystem::path& path, double fps) {
     // Apply the entered frame rate to every row decoding the same file
     // (including scale-direction companions and film-grain twins).
-    const std::optional<int> asked = row_index_of_path(path);
+    const std::optional<int> asked = rows_.index_of(path);
     if (!asked) {
         return;  // Row was removed while the dialog was open.
     }
@@ -770,15 +770,6 @@ void MainWindow::on_header_clicked(int column) {
         return;
     }
     videos_->sort_by(column);
-}
-
-std::optional<int> MainWindow::row_index_of_path(const std::filesystem::path& path) const {
-    for (int row = 0; row < static_cast<int>(rows_.size()); ++row) {
-        if (same_path(rows_[static_cast<std::size_t>(row)]->path, path)) {
-            return row;
-        }
-    }
-    return std::nullopt;
 }
 
 void MainWindow::on_remove_distorted() {

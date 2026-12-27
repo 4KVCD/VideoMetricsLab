@@ -57,7 +57,6 @@ public:
         // Reconstructs RunFacts for a row populated from cached saved scores.
         std::function<std::shared_ptr<const RunFacts>(const RowData&, const ComparisonResult&)> saved_facts;
         std::function<MachineFacts()> machine;
-        std::function<std::optional<int>(const RowData*)> row_index_of;
         std::function<void()> settings_changed;
     };
 

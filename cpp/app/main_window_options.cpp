@@ -3,7 +3,6 @@
 #include <QLabel>
 #include <QMenu>
 #include <QPushButton>
-#include <QSet>
 #include <QTimer>
 #include <QtConcurrent/QtConcurrentRun>
 
@@ -421,7 +420,7 @@ void MainWindow::add_opposite_scale_direction_rows(const std::vector<int>& rows)
         QTimer::singleShot(0, this, [this] { call_for_reference(options_panel_->scale_direction_combo); });
         return;
     }
-    const InList in_list = [this](const std::filesystem::path& path) { return row_index_of_path(path).has_value(); };
+    const InList in_list = rows_in_list();
     int added = 0;
     // Iterate a copy because adding rows can change the selection.
     for (const int row : std::vector<int>(rows)) {
@@ -447,11 +446,7 @@ void MainWindow::add_opposite_scale_direction_rows(const std::vector<int>& rows)
 }
 
 InList MainWindow::rows_in_list() const {
-    auto paths = std::make_shared<QSet<QString>>();
-    for (const std::shared_ptr<RowData>& row_data : rows_) {
-        paths->insert(same_path_key(row_data->path));
-    }
-    return [paths](const std::filesystem::path& path) { return paths->contains(same_path_key(path)); };
+    return [this](const std::filesystem::path& path) { return rows_.index_of(path).has_value(); };
 }
 
 QString MainWindow::test_both_refusal() const {
@@ -756,7 +751,7 @@ void MainWindow::on_cvvdp_other_display_requested() {
 void MainWindow::add_cvvdp_display_rows(const std::vector<int>& rows, const CvvdpPreset& preset) {
     // Add a companion row scoring only CVVDP on `preset`'s display for each
     // eligible row in `rows`.
-    const InList in_list = [this](const std::filesystem::path& path) { return row_index_of_path(path).has_value(); };
+    const InList in_list = rows_in_list();
     int added = 0;
     // Iterate a copy because adding rows can change the selection.
     for (const int row : std::vector<int>(rows)) {
@@ -871,7 +866,7 @@ void MainWindow::offer_film_grain_twins(const std::vector<std::filesystem::path>
         return can ? &row_data : nullptr;
     };
     for (const std::filesystem::path& path : paths) {
-        const RowData* row_data = twinnable(row_index_of_path(path));
+        const RowData* row_data = twinnable(rows_.index_of(path));
         if (row_data == nullptr) {
             continue;  // Ignore already-listed videos that cannot be twinned.
         }
@@ -889,7 +884,7 @@ void MainWindow::offer_film_grain_twins(const std::vector<std::filesystem::path>
             }
             continue;
         }
-        if (const std::optional<int> row = row_index_of_path(path); twinnable(row)) {
+        if (const std::optional<int> row = rows_.index_of(path); twinnable(row)) {
             add_film_grain_twin(*row);
         }
     }

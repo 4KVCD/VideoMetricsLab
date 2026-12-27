@@ -221,7 +221,7 @@ void MainWindow::open_comparison(const std::filesystem::path& file) {
         if (entry.media_path) {
             continue;
         }
-        const std::optional<int> row = row_index_of_path(entry.path);
+        const std::optional<int> row = rows_.index_of(entry.path);
         if (!row || !taken.insert(entry.path).second) {
             opening_list_->not_added.push_back(entry.path);  // Deduplicate: one primary row per video.
             continue;
@@ -274,7 +274,7 @@ void MainWindow::add_listed_variants() {
         if (!entry.media_path) {
             continue;
         }
-        if (row_index_of_path(entry.path)) {
+        if (rows_.index_of(entry.path)) {
             opening.not_added.push_back(entry.path);
             continue;
         }
@@ -286,7 +286,7 @@ void MainWindow::add_listed_variants() {
         const std::filesystem::path& of = entry.cvvdp_display_of     ? *entry.cvvdp_display_of
                                           : entry.film_grain_twin_of ? *entry.film_grain_twin_of
                                                                      : *entry.media_path;
-        const std::optional<int> row = row_index_of_path(of);
+        const std::optional<int> row = rows_.index_of(of);
         if (!row || !rows_[static_cast<std::size_t>(*row)]->video_info) {
             opening.not_added.push_back(entry.path);  // Parent video failed to probe or was removed.
             continue;
@@ -297,7 +297,7 @@ void MainWindow::add_listed_variants() {
         }
     }
     videos_->reorder(listed_order(
-        opening.list, [this](const std::filesystem::path& path) { return row_index_of_path(path); },
+        opening.list, [this](const std::filesystem::path& path) { return rows_.index_of(path); },
         static_cast<int>(rows_.size())));
     if (opening.not_added.empty()) {
         return;

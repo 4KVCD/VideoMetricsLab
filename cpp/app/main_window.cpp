@@ -137,7 +137,7 @@ MainWindow::MainWindow(Settings settings, Session& session, std::future<ToolsSta
         .show_status = [this](const QString& text) { show_status(text); },
         .badge = [this] { return title_buttons_; },
         .run_active = [this] { return run_active_; },
-        .row_index_of = [this](const RowData* row_data) { return row_index_of(row_data); },
+        .row_index_of = [this](const RowData* row_data) { return rows_.index_of(row_data); },
         .ticks = [this] { return run_ticks(); },
     });
     // Background file writer for saved scores; failures report on the status
@@ -798,7 +798,6 @@ void MainWindow::build_ui() {
         .saved_facts = [this](const RowData& row_data,
                               const ComparisonResult& shown) { return saved_facts(row_data, shown); },
         .machine = [this] { return current_machine(); },
-        .row_index_of = [this](const RowData* row_data) { return row_index_of(row_data); },
         .settings_changed = [this] { settings_changed(); },
     });
     make_title_buttons();

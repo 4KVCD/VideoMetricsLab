@@ -324,7 +324,7 @@ void WindowExports::export_automatically(const RowData& row_data) {
     if (!window_.settings.after_run_export) {
         return;
     }
-    const std::optional<int> row = window_.row_index_of(&row_data);
+    const std::optional<int> row = window_.rows.index_of(&row_data);
     const std::optional<BundleVideo> video = scored_video(row_data);
     const std::vector<ExportedRun> runs = row ? runs_of({*row}) : std::vector<ExportedRun>{};
     if (!video || runs.empty()) {
