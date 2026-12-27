@@ -45,14 +45,24 @@ namespace cache_parts {
 
 namespace {
 
-// Returns a copy of `object` with `names` removed.
-nlohmann::json without(nlohmann::json object, std::initializer_list<const char*> names) {
-    if (object.is_object()) {
-        for (const char* name : names) {
-            object.erase(name);
+// Parameters are checked separately. Legacy v1 also used a different key.
+// Reject unknown fields and distinguish an absent field from an explicit null.
+bool same_request(const nlohmann::json& stored, const nlohmann::json& wanted, bool legacy_v1 = false) {
+    std::size_t expected = wanted.size();
+    for (const auto& [name, value] : wanted.items()) {
+        const auto found = stored.find(name);
+        if (name == "parameters" || (legacy_v1 && name == "key")) {
+            if (found == stored.end()) --expected;
+        } else if (found == stored.end() || *found != value) {
+            return false;
         }
     }
-    return object;
+    return stored.size() == expected;
+}
+
+MetricRequestSpec stored_request(const MetricRequestSpec& spec, const std::string& key,
+                                 const nlohmann::json& parameters) {
+    return {key, spec.backend_id, parameters, spec.coverage, spec.implementation_compatibility_id};
 }
 
 // Returns cached perceptual scores matching an auto-device request, ranked with Vship before CPU.
@@ -77,14 +87,15 @@ std::vector<FoundScore> auto_direct_candidates(const std::filesystem::path& dire
 }
 
 // Returns `object[name]` if it is a JSON object, otherwise an empty JSON object.
-nlohmann::json member_object(const nlohmann::json& object, const char* name) {
-    const nlohmann::json value = object.is_object() ? object.value(name, nlohmann::json()) : nlohmann::json();
-    return value.is_object() ? value : nlohmann::json::object();
+const nlohmann::json& member_object(const nlohmann::json& object, const char* name) {
+    static const auto empty = nlohmann::json::object();
+    const auto& value = field_of(object, name);
+    return value.is_object() ? value : empty;
 }
 
 // Resolves the concrete VMAF model version used by a cached score (explicit choice, provenance, or legacy v1 cache).
 std::optional<std::string> vmaf_model_ran(const nlohmann::json& request, const nlohmann::json& provenance) {
-    const nlohmann::json parameters = member_object(request, "parameters");
+    const auto& parameters = member_object(request, "parameters");
     const nlohmann::json choice = parameters.value("model_choice", nlohmann::json());
     if (choice.is_string() && choice != "" && choice != std::string(auto_model_choice) &&
         choice != std::string(custom_model_choice)) {
@@ -132,19 +143,17 @@ std::vector<FoundScore> vmaf_equivalents(const std::filesystem::path& directory,
     const nlohmann::json wanted = spec.identity();
     const nlohmann::json& parameters = wanted["parameters"];
     const nlohmann::json choice = parameters.value("model_choice", nlohmann::json());
-    const nlohmann::json rest = without(wanted, {"parameters"});
     AutoModel auto_model(compared, model_for_resolution);
     const auto match = [&](const SavedScoreRecord& record) -> ScoreMatch {
-        const nlohmann::json request = member_object(record.metadata, "request");
-        const nlohmann::json stored = member_object(request, "parameters");
-        if (without(request, {"parameters"}) != rest ||
+        const auto& request = member_object(record.metadata, "request");
+        const auto& stored = member_object(request, "parameters");
+        if (!same_request(request, wanted) ||
             stored.value("custom_model", nlohmann::json("")) != parameters.value("custom_model", nlohmann::json(""))) {
             return std::nullopt;
         }
-        MetricRequestSpec concrete = spec;
-        concrete.parameters = stored;
-        if (stored.value("model_choice", nlohmann::json()) == choice) {
-            return std::pair{1, std::move(concrete)};
+        const auto& stored_choice = field_of(stored, "model_choice");
+        if (stored_choice == choice) {
+            return std::pair{1, stored_request(spec, spec.key, stored)};
         }
         const std::optional<std::string> ran = vmaf_model_ran(request, member_object(record.metadata, "provenance"));
         if (!ran) {
@@ -154,9 +163,10 @@ std::vector<FoundScore> vmaf_equivalents(const std::filesystem::path& directory,
             choice == std::string(auto_model_choice)
                 ? auto_model() == ran
                 : choice.is_string() && choice.get<std::string>().starts_with("version=") &&
-                      stored.value("model_choice", nlohmann::json()) == std::string(auto_model_choice) &&
+                      stored_choice == std::string(auto_model_choice) &&
                       *ran == choice.get<std::string>();
-        return same_model ? ScoreMatch(std::pair{2, std::move(concrete)}) : std::nullopt;
+        if (!same_model) return std::nullopt;
+        return std::pair{2, stored_request(spec, spec.key, stored)};
     };
     return matching_scores(directory, "vmaf", match, metric_path(directory, spec));
 }
@@ -170,13 +180,12 @@ std::vector<FoundScore> old_v1_scores(const std::filesystem::path& directory, co
                                       const ComparedSize& compared) {
     const nlohmann::json wanted = spec.identity();
     const nlohmann::json choice = wanted["parameters"].value("model_choice", nlohmann::json());
-    const nlohmann::json rest = without(wanted, {"key", "parameters"});
     AutoModel auto_model(compared, v1_model_for_resolution);
     return matching_scores(directory, "vmaf", [&](const SavedScoreRecord& record) -> ScoreMatch {
-        const nlohmann::json request = member_object(record.metadata, "request");
-        const nlohmann::json stored = member_object(request, "parameters");
-        const nlohmann::json stored_choice = stored.value("model_choice", nlohmann::json());
-        if (!is_v1_choice(stored_choice) || without(request, {"key", "parameters"}) != rest) {
+        const auto& request = member_object(record.metadata, "request");
+        const auto& stored = member_object(request, "parameters");
+        const auto& stored_choice = field_of(stored, "model_choice");
+        if (!is_v1_choice(stored_choice) || !same_request(request, wanted, true)) {
             return std::nullopt;
         }
         const bool same_model = choice == std::string(auto_model_choice)
@@ -185,10 +194,7 @@ std::vector<FoundScore> old_v1_scores(const std::filesystem::path& directory, co
         if (!same_model) {
             return std::nullopt;
         }
-        MetricRequestSpec concrete = spec;
-        concrete.key = "vmaf";
-        concrete.parameters = stored;
-        return std::pair{0, std::move(concrete)};
+        return std::pair{0, stored_request(spec, "vmaf", stored)};
     });
 }
 
@@ -214,20 +220,19 @@ nlohmann::json older_identity(const ComparisonRecipe& recipe) {
 std::vector<std::pair<nlohmann::json, double>> other_parameters(const SavedFolder& folder,
                                                                 const MetricRequestSpec& spec,
                                                                 const ComparisonRecipe& recipe) {
-    const nlohmann::json wanted = spec.identity();
-    const nlohmann::json rest = without(wanted, {"parameters"});
     if (made_with_another_scaler(folder.context, recipe)) return {};
+    const nlohmann::json wanted = spec.identity();
     const auto& pair = folder.pair;
     const bool ranged = recipe.range_end > 0;
     const auto match = [&](const SavedScoreRecord& record) -> ScoreMatch {
         const nlohmann::json& metadata = record.metadata;
-        const nlohmann::json request = metadata.value("request", nlohmann::json::object());
-        if (!decoded_as_now(metadata, pair.marks) || metadata.value("kind", nlohmann::json()) != "sequence" ||
-            without(request, {"parameters"}) != rest ||
-            request.value("parameters", nlohmann::json()) == wanted.at("parameters")) {
+        const auto& request = field_of(metadata, "request");
+        const auto& parameters = field_of(request, "parameters");
+        if (!decoded_as_now(metadata, pair.marks) || field_of(metadata, "kind") != "sequence" ||
+            !parameters.is_object() || parameters == spec.parameters || !same_request(request, wanted)) {
             return std::nullopt;
         }
-        const nlohmann::json made = metadata.value("provenance", nlohmann::json());
+        const auto& made = field_of(metadata, "provenance");
         if (made.is_object()) {
             const std::optional<MetricProvenance> provenance = provenance_from(made);
             if (!provenance || stale_score(*provenance, pair) ||
@@ -237,15 +242,13 @@ std::vector<std::pair<nlohmann::json, double>> other_parameters(const SavedFolde
         } else if (ranged) {
             return std::nullopt;
         }
-        MetricRequestSpec other = spec;
-        other.parameters = request.at("parameters");
-        return other.parameters.is_object() ? ScoreMatch(std::pair{0, std::move(other)}) : std::nullopt;
+        return std::pair{0, stored_request(spec, spec.key, parameters)};
     };
     std::vector<std::pair<nlohmann::json, double>> found;
-    for (const FoundScore& score : matching_scores(folder.directory, spec.key, match)) {
+    for (FoundScore& score : matching_scores(folder.directory, spec.key, match)) {
         // Read only the scalar score (per-second timelines may be truncated).
         if (const std::optional<double> value = single_score(score.record); value && std::isfinite(*value)) {
-            found.emplace_back(score.request.parameters, *value);
+            found.emplace_back(std::move(score.request.parameters), *value);
         }
     }
     return found;

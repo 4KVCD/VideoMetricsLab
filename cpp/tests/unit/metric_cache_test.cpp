@@ -1259,6 +1259,26 @@ TEST(MetricCache, CleanupBySaveDateIncludesMissingAndUnreadableComparisons) {
     EXPECT_EQ(scores.single().folder, fresh);
 }
 
+TEST(MetricCache, OtherDisplaysRequireCoverageEvenWhenNull) {
+    Cache scores({"cvvdp"});
+    auto& spec = scores.request.metrics.at(0);
+    spec.coverage.reset();
+    const auto files = npz_files(scores.store());
+    ASSERT_EQ(files.size(), 1U);
+    spec.parameters = another_display().at(0).parameters;
+    const auto displays = [&] {
+        return lookup_with_displays(scores.cache, scores.source, scores.distorted, scores.request).value();
+    };
+    ASSERT_EQ(displays().size(), 1U);
+    patch_metadata(files.front(), [](json& saved) {
+        auto& request = saved.at("request");
+        ASSERT_TRUE(request.at("coverage").is_null());
+        request.erase("coverage");
+        request["unknown"] = nullptr;
+    });
+    EXPECT_TRUE(displays().empty());
+}
+
 TEST(MetricCache, ListsFrameAndSequenceScoresAndSkipsUnreadableChoice) {
     Cache scores({"vmaf", "cvvdp"});
     const auto saved = scores.store();
@@ -2611,24 +2631,28 @@ TEST(MetricCache, StreamIdentityFollowsEffectiveColourSizeAndShape) {
         return video;
     };
     const auto bt709 = tagged("bt709");
-    auto limited = bt709;
-    limited.color_range = "tv";
-    EXPECT_NE(fingerprint(tagged("smpte170m")), fingerprint(bt709));
-    EXPECT_NE(fingerprint(untagged), fingerprint(bt709));
-    EXPECT_EQ(fingerprint(limited), fingerprint(bt709));
+    const auto changed = [&](VideoInfo video, auto field, auto value) {
+        video.*field = value;
+        return fingerprint(video);
+    };
+    const auto colour = fingerprint(bt709);
+    EXPECT_NE(fingerprint(tagged("smpte170m")), colour);
+    EXPECT_NE(fingerprint(untagged), colour);
+    EXPECT_NE(changed(bt709, &VideoInfo::color_space, "smpte170m"), colour);
+    EXPECT_NE(changed(bt709, &VideoInfo::color_primaries, "smpte170m"), colour);
+    EXPECT_NE(changed(bt709, &VideoInfo::color_transfer, "smpte170m"), colour);
+    EXPECT_NE(changed(bt709, &VideoInfo::chroma_location, "center"), colour);
+    EXPECT_NE(changed(bt709, &VideoInfo::color_range, "pc"), colour);
+    EXPECT_EQ(changed(bt709, &VideoInfo::color_range, "tv"), colour);
 
     auto full = untagged;
     full.width = 1920;
     full.height = 1080;
-    auto cropped = full;
-    cropped.width = 1904;
-    auto anamorphic = full;
-    anamorphic.sar = "4:3";
-    auto unstated = full;
-    unstated.sar = "0:1";
-    EXPECT_NE(fingerprint(cropped), fingerprint(full));
-    EXPECT_NE(fingerprint(anamorphic), fingerprint(full));
-    EXPECT_EQ(fingerprint(unstated), fingerprint(full));
+    const auto shape = fingerprint(full);
+    EXPECT_NE(changed(full, &VideoInfo::width, 1904), shape);
+    EXPECT_NE(changed(full, &VideoInfo::height, 1072), shape);
+    EXPECT_NE(changed(full, &VideoInfo::sar, "4:3"), shape);
+    EXPECT_EQ(changed(full, &VideoInfo::sar, "0:1"), shape);
 }
 
 TEST(MetricCache, BitrateByContentDistinguishesUnknownUnreadAndLegacyFrameTypes) {
@@ -3218,46 +3242,50 @@ TEST(MetricCache, VmafLookupAndRunReuseRequireTheSavedModel) {
         options.model_choice = model;
         return analysis_request(options, {key}, {}, {}, {}, {});
     };
-    const auto save = [&](const string& model) {
-        pair.request = request(model);
+    const std::map<string, AnalysisRequest> requests{{standard, request(standard)}, {four_k, request(four_k)}};
+    const auto save = [&](const string& model, float first) {
+        pair.request = requests.at(model);
         auto score = vmaf;
+        score.values.at(0) = first;
         score.provenance.parameters["model"] = json(model).dump();
         pair.result.model = model;
         pair.result.model_choice = model;
         pair.result.metric_results = only_metric(score);
         pair.store();
     };
-    const auto check = [&](const string& model) {
-        pair.request = request(model);
+    const auto check = [&](const string& model, float first) {
+        SCOPED_TRACE(model);
+        pair.request = requests.at(model);
         const auto found = pair.lookup();
         ASSERT_TRUE(found);
         EXPECT_EQ(found->first.model, model);
         EXPECT_EQ(found->first.model_choice, model);
+        EXPECT_EQ(frame_of(found->first.metric_results, "vmaf").values.at(0), first);
     };
-    save(four_k);
+    save(four_k, 84);
     pair.request = request(four_k, "cvvdp");
     pair.result.metric_results = MetricResultSet();
     pair.result.metric_results.add(cvvdp);
     pair.result.model.clear();
     pair.result.model_choice.reset();
     pair.store();
-    check(four_k);
-    save(standard);
-    check(four_k);
-    check(standard);
+    check(four_k, 84);
+    save(standard, 92);
+    check(four_k, 84);
+    check(standard, 92);
 
-    const auto takes = [&](const string& asked, const string& saved) {
-        const auto spec = request(asked).metrics.at(0);
+    for (const auto& [asked, wanted] : requests) {
+        const auto& spec = wanted.metrics.at(0);
         MetricProvenance made;
         made.compute_backend = "gpu";
         made.implementation_compatibility_id = spec.implementation_compatibility_id;
-        return run_takes("comparison", spec, metric_path("comparison", request(saved).metrics.at(0)),
-                         made, nullopt, [](const string&) { return true; }, {}, false);
-    };
-    EXPECT_TRUE(takes(standard, standard));
-    EXPECT_TRUE(takes(four_k, four_k));
-    EXPECT_FALSE(takes(standard, four_k));
-    EXPECT_FALSE(takes(four_k, standard));
+        for (const auto& [saved, stored] : requests) {
+            SCOPED_TRACE("asked " + asked + ", saved " + saved);
+            const auto file = metric_path("comparison", stored.metrics.at(0));
+            EXPECT_EQ(run_takes("comparison", spec, file, made, nullopt, [](const string&) { return true; }, {}, false),
+                      asked == saved);
+        }
+    }
 }
 
 // An automatic request may use CPU fallback only from the matching implementation file.
@@ -3529,16 +3557,19 @@ TEST(MetricCache, RelocationRequiresAnUnchangedFileOrMatchingStream) {
     move.copy("r.mp4");
     move.copy("a.mp4");
     const auto check = [&](fs::file_time_type stamp, RelocationCheck expected) {
+        SCOPED_TRACE(testing::PrintToString(expected));
         fs::last_write_time(move.to / "a.mp4", stamp);
         const auto plan = preview();
         ASSERT_EQ(plan.size(), 1U);
         EXPECT_EQ(plan.front().reference.check, RelocationCheck::same_file);
         EXPECT_EQ(plan.front().test.check, expected);
         EXPECT_EQ(plan.front().verified(), expected == RelocationCheck::same_file);
+        if (expected == RelocationCheck::written_since) {
+            EXPECT_EQ(relocate_saved(plan), vector<RelocationResult>{RelocationResult::not_verified});
+        }
     };
     check(on_fat(time), RelocationCheck::same_file);
     check(time + 1h, RelocationCheck::written_since);
-    EXPECT_EQ(relocate_saved(preview()).at(0), RelocationResult::not_verified);
 
     bool edited = false;
     const test::FingerprintersOff reset;

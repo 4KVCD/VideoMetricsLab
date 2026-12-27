@@ -108,11 +108,15 @@ void store_metric(const std::filesystem::path& directory, const FrameMetricResul
     const MetricRequestSpec stored = stored_spec(spec, result.provenance);
     const std::string described =
         metadata(stored.key, "frame", stored, result.provenance, marks, result.av1_grain_dav1d);
-    std::vector<std::pair<std::string, NpyArray>> arrays{{"metadata", npy_text(described)},
-                                                         {"frame", npy_int32(result.frame)},
-                                                         {"time", npy_float64(result.time)},
-                                                         {"values", npy_float32(result.values)}};
-    if (saves_exact(stored.key) && !result.exact.empty() && result.exact.size() == result.values.size()) {
+    const bool with_exact =
+        saves_exact(stored.key) && !result.exact.empty() && result.exact.size() == result.values.size();
+    std::vector<std::pair<std::string, NpyArray>> arrays;
+    arrays.reserve(with_exact ? 5 : 4);
+    arrays.emplace_back("metadata", npy_text(described));
+    arrays.emplace_back("frame", npy_int32(result.frame));
+    arrays.emplace_back("time", npy_float64(result.time));
+    arrays.emplace_back("values", npy_float32(result.values));
+    if (with_exact) {
         arrays.emplace_back("exact", npy_float64(result.exact));
     }
     write_atomically(metric_path(directory, stored), npz_bytes(arrays));
@@ -121,11 +125,14 @@ void store_metric(const std::filesystem::path& directory, const FrameMetricResul
 void store_metric(const std::filesystem::path& directory, const SequenceMetricResult& result,
                   const MetricRequestSpec& spec, const DecodingMarks& marks) {
     const MetricRequestSpec stored = stored_spec(spec, result.provenance);
-    std::vector<std::pair<std::string, NpyArray>> arrays{
-        {"metadata",
-         npy_text(metadata(stored.key, "sequence", stored, result.provenance, marks, result.av1_grain_dav1d))},
-        {"score", npy_float64_scalar(result.score)}};
-    if (result.has_timeline()) {
+    const std::string described =
+        metadata(stored.key, "sequence", stored, result.provenance, marks, result.av1_grain_dav1d);
+    const bool with_timeline = result.has_timeline();
+    std::vector<std::pair<std::string, NpyArray>> arrays;
+    arrays.reserve(with_timeline ? 5 : 2);
+    arrays.emplace_back("metadata", npy_text(described));
+    arrays.emplace_back("score", npy_float64_scalar(result.score));
+    if (with_timeline) {
         arrays.emplace_back("frame", npy_int32(result.frame));
         arrays.emplace_back("time", npy_float64(result.time));
         arrays.emplace_back("values", npy_float32(result.values));
@@ -158,18 +165,21 @@ std::optional<std::tuple<std::vector<int>, std::vector<double>, std::vector<floa
         return std::nullopt;
     }
     const auto frames = npy_numbers(arrays.at("frame"));
-    const auto times = npy_numbers(arrays.at("time"));
+    auto times = npy_numbers(arrays.at("time"));
     const auto values = npy_numbers(arrays.at("values"));
     if (!frames || !times || !values || frames->size() != times->size() || frames->size() != values->size()) {
         return std::nullopt;
     }
     std::tuple<std::vector<int>, std::vector<double>, std::vector<float>> converted;
+    auto& [indices, timestamps, scores] = converted;
+    indices.reserve(frames->size());
     for (const double frame : *frames) {
-        std::get<0>(converted).push_back(static_cast<int>(frame));
+        indices.push_back(static_cast<int>(frame));
     }
-    std::get<1>(converted) = *times;
+    timestamps = std::move(*times);
+    scores.reserve(values->size());
     for (const double value : *values) {
-        std::get<2>(converted).push_back(static_cast<float>(value));
+        scores.push_back(static_cast<float>(value));
     }
     return converted;
 }
