@@ -669,8 +669,7 @@ void BitratePanel::cancel() {
 
 void BitratePanel::dragEnterEvent(QDragEnterEvent* event) {
     const QMimeData* mime = event->mimeData();
-    if (mime->hasUrls() &&
-        std::any_of(mime->urls().begin(), mime->urls().end(), [](const QUrl& url) { return url.isLocalFile(); })) {
+    if (mime->hasUrls() && std::ranges::any_of(mime->urls(), &QUrl::isLocalFile)) {
         event->acceptProposedAction();
     }
 }

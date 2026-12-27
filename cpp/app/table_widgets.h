@@ -167,9 +167,11 @@ protected:
 
 private:
     friend class FrozenColumnsView;  // paints the drop line
-    enum class DropKind { none, rows, files };
-
-    DropKind drop_kind(QDropEvent* event) const;
+    struct Drop {
+        QModelIndexList rows;
+        QStringList files;
+    };
+    Drop drop_contents(const QDropEvent* event) const;
     int insertion_row(QDropEvent* event) const;
     void set_drop_line(std::optional<int> row);
     // Draws the row-reorder insertion line across `port` (main or frozen viewport).
@@ -197,9 +199,8 @@ private:
     bool keeps_a_row_ = false;       // enabled by keep_a_row_selected()
     int last_selected_row_ = 0;      // fallback row for keep_a_row_selected()
     bool reselect_pending_ = false;  // coalesces queued re-selection
-    // Cached drop kind computed on dragEnterEvent so dragMoveEvent does not
-    // re-stat every dragged file path on disk on every mouse move.
-    DropKind drag_kind_ = DropKind::none;
+    // Validate again at drop, but never stat files on each mouse move.
+    Qt::DropAction drag_action_ = Qt::IgnoreAction;
     int fill_column_;
     std::vector<int> other_columns_;
     bool recalculating_ = false;

@@ -353,14 +353,10 @@ QStringList FillColumnTable::dropped_files(const QMimeData* mime) {
     return files;
 }
 
-FillColumnTable::DropKind FillColumnTable::drop_kind(QDropEvent* event) const {
-    if (!drops_allowed) {
-        return DropKind::none;
-    }
-    if (event->source() == this) {
-        return selectionModel()->selectedRows().isEmpty() ? DropKind::none : DropKind::rows;
-    }
-    return dropped_files(event->mimeData()).isEmpty() ? DropKind::none : DropKind::files;
+FillColumnTable::Drop FillColumnTable::drop_contents(const QDropEvent* event) const {
+    if (!drops_allowed) return {};
+    if (event->source() == this) return {selectionModel()->selectedRows(), {}};
+    return {{}, dropped_files(event->mimeData())};
 }
 
 int FillColumnTable::insertion_row(QDropEvent* event) const {
@@ -384,66 +380,63 @@ void FillColumnTable::set_drop_line(std::optional<int> row) {
 }
 
 void FillColumnTable::dragEnterEvent(QDragEnterEvent* event) {
-    drag_kind_ = drop_kind(event);
-    if (drag_kind_ == DropKind::none) {
+    const auto drop = drop_contents(event);
+    drag_action_ = Qt::IgnoreAction;
+    if (!drop.rows.isEmpty()) drag_action_ = Qt::MoveAction;
+    if (!drop.files.isEmpty()) drag_action_ = Qt::CopyAction;
+    if (drag_action_ == Qt::IgnoreAction) {
         event->ignore();
         return;
     }
-    event->setDropAction(drag_kind_ == DropKind::rows ? Qt::MoveAction : Qt::CopyAction);
+    event->setDropAction(drag_action_);
     event->accept();
 }
 
 void FillColumnTable::dragMoveEvent(QDragMoveEvent* event) {
-    const DropKind kind = drops_allowed ? drag_kind_ : DropKind::none;
-    if (kind == DropKind::none) {
+    if (!drops_allowed || drag_action_ == Qt::IgnoreAction) {
         set_drop_line(std::nullopt);
         event->ignore();
         return;
     }
-    set_drop_line(kind == DropKind::rows ? std::optional(insertion_row(event)) : std::nullopt);
-    event->setDropAction(kind == DropKind::rows ? Qt::MoveAction : Qt::CopyAction);
+    set_drop_line(drag_action_ == Qt::MoveAction ? std::optional(insertion_row(event)) : std::nullopt);
+    event->setDropAction(drag_action_);
     event->accept();
 }
 
 void FillColumnTable::dragLeaveEvent(QDragLeaveEvent* event) {
-    drag_kind_ = DropKind::none;
+    drag_action_ = Qt::IgnoreAction;
     set_drop_line(std::nullopt);
     QTableWidget::dragLeaveEvent(event);
 }
 
 void FillColumnTable::dropEvent(QDropEvent* event) {
     set_drop_line(std::nullopt);
-    drag_kind_ = DropKind::none;
-    const DropKind kind = drop_kind(event);
-    if (kind == DropKind::none) {
+    drag_action_ = Qt::IgnoreAction;
+    auto drop = drop_contents(event);
+    if (drop.rows.isEmpty() && drop.files.isEmpty()) {
         event->ignore();
         return;
     }
-    if (kind == DropKind::rows) {
-        QList<int> rows;
-        for (const QModelIndex& index : selectionModel()->selectedRows()) {
-            rows.append(index.row());
-        }
-        std::sort(rows.begin(), rows.end());
-        const int target = insertion_row(event);
-        // Report CopyAction rather than MoveAction so Qt's internal drag handler
-        // does not delete the dragged rows itself; reject move-only drags.
-        event->setDropAction(Qt::CopyAction);
+    // Report CopyAction even for a reorder so Qt does not delete the moved rows itself.
+    event->setDropAction(Qt::CopyAction);
+    if (!drop.rows.isEmpty()) {
         if (event->dropAction() != Qt::CopyAction) {
             event->ignore();
             return;
         }
+        QList<int> rows;
+        for (const auto& index : std::as_const(drop.rows)) rows.append(index.row());
+        std::sort(rows.begin(), rows.end());
         event->accept();
-        emit rowsMoved(rows, target);
+        emit rowsMoved(rows, insertion_row(event));
         return;
     }
-    const QStringList files = dropped_files(event->mimeData());
-    event->setDropAction(Qt::CopyAction);
     event->accept();
     // Emit queued after dropEvent returns: handlers may show a dialog (e.g.
     // "Already added"), which mispositions at the window corner if opened while
     // the OS drag-and-drop loop is still active (issue #202).
-    QMetaObject::invokeMethod(this, [this, files] { emit filesDropped(files); }, Qt::QueuedConnection);
+    QMetaObject::invokeMethod(this, [this, files = std::move(drop.files)] { emit filesDropped(files); },
+                              Qt::QueuedConnection);
 }
 
 void FillColumnTable::paintEvent(QPaintEvent* event) {
