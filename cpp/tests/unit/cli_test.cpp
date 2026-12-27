@@ -590,6 +590,11 @@ void refused(const Words& argv, const std::string& reason) {
     EXPECT_EQ(error_of(argv), "error: " + reason) << Json(argv).dump();
 }
 
+void error_starts(const Words& argv, bool jsonl, const std::string& prefix) {
+    const auto error = error_of(argv, jsonl);
+    EXPECT_TRUE(error.starts_with("error: " + prefix)) << Json(argv).dump() << error;
+}
+
 TEST(CommandLine, ArgumentRulesNameConflictingOptionsAndUseTheLastValue) {
     const auto exclusive = [](const Words& argv, const std::string& later, const std::string& earlier) {
         refused(argv, "argument " + later + ": not allowed with argument " + earlier);
@@ -686,36 +691,41 @@ TEST(CommandLine, UsageErrorsExplainTheCorrection) {
             "{tset} is not a field: use {test}, {reference}, {version}, {date}, {time} or {sequence}");
     invalid({"--name", "{test"}, "a { with no } after it (write {{ for a brace)");
     invalid({"--name", "{sequence}"}, "{sequence} is a --batch row's sequence: only with --batch");
-    const auto error_starts = [](const Words& flags, const std::string& prefix) {
-        const auto error = error_of(compare_command(flags));
-        EXPECT_TRUE(error.starts_with("error: argument " + prefix)) << Json(flags).dump() << error;
+    const auto invalid_prefix = [](const Words& flags, const std::string& prefix) {
+        error_starts(compare_command(flags), false, "argument " + prefix);
     };
-    error_starts({"--segments", "vmav<90"}, "--segments: unknown metric vmav; choose from: ");
-    error_starts({"--segments", "saved,vmaf=80"}, "--segments: invalid condition 'vmaf=80'");
-    error_starts({"--name", "runs/{test}"}, "--name: it names files, not folders");
-    error_starts({"--model-hdr", "vmaf_v1_3d0h"}, "--model-hdr: invalid choice:");
-    error_starts({"--source-crop", "16385:0:0:0"}, "--source-crop: invalid crop:");
-    error_starts({"--source-lead", "0:00"}, "--source-offset/--source-lead: invalid start offset:");
+    invalid_prefix({"--segments", "vmav<90"}, "--segments: unknown metric vmav; choose from: ");
+    invalid_prefix({"--segments", "saved,vmaf=80"}, "--segments: invalid condition 'vmaf=80'");
+    invalid_prefix({"--name", "runs/{test}"}, "--name: it names files, not folders");
+    invalid_prefix({"--model-hdr", "vmaf_v1_3d0h"}, "--model-hdr: invalid choice:");
+    invalid_prefix({"--source-crop", "16385:0:0:0"}, "--source-crop: invalid crop:");
+    invalid_prefix({"--source-lead", "0:00"}, "--source-offset/--source-lead: invalid start offset:");
     const std::pair<const char*, const char*> gates[] = {
         {"vmaf=90", "invalid rule"}, {"vmaf.mean>=90", "unknown statistic mean"}, {"foo>1", "unknown metric foo"},
         {"vmaf>=x", "invalid rule"}, {"", "no rule given"}};
-    for (const auto& [rule, reason] : gates) error_starts({"--require", rule}, std::string("--require: ") + reason);
+    for (const auto& [rule, reason] : gates) invalid_prefix({"--require", rule}, std::string("--require: ") + reason);
 }
 
 TEST(CommandLine, UsageErrorsRespectProgressJsonl) {
-    // --progress may appear after the error. An option after -- is a file name.
-    error_of(compare_command({"--subsample", "x", "--progress", "jsonl"}), true);
-    error_of(compare_command({"--nothing", "--progress", "jsonl"}), true);
-    error_of(compare_command({"--name", "{nothing}", "--progress", "jsonl"}), true);
-    error_of(compare_command({"--prog=jsonl", "--frames", "banana"}), true);
-    error_of({"compare", "--progr", "jsonl", "--source-lead", "0:10", "--frames", "0-5"}, true);
-    error_of({"compare", "a.mkv", "--threads", "x", "--progress", "jsonl", "--progress", "text"});
-    error_of(compare_command({"--progress", "json"}));
-    error_of({"compare", "a.mkv", "--progress", "--frames", "1-2"});
-    error_of(compare_command({"--threads", "x", "--", "--progress", "jsonl"}));
-    error_of({"bitrate", "a.mkv", "--progress", "jsonl"});
-    EXPECT_EQ(error_of(compare_command({"--progress", "jsonl", "--subsample", "x"}), true),
-              "error: argument --subsample: invalid parse value: 'x'");
+    // Match the reason too: missing inputs can mask a conflicting option.
+    const std::string subsample = "argument --subsample: invalid parse value: 'x'";
+    error_starts(compare_command({"--subsample", "x", "--progress", "jsonl"}), true, subsample);
+    EXPECT_EQ(error_of(compare_command({"--progress", "jsonl", "--subsample", "x"}), true), "error: " + subsample);
+    error_starts(compare_command({"--nothing", "--progress", "jsonl"}), true, "unrecognized arguments: --nothing");
+    error_starts(compare_command({"--name", "{nothing}", "--progress", "jsonl"}), true, "argument --name: {nothing}");
+    error_starts(compare_command({"--prog=jsonl", "--frames", "banana"}), true, "argument --frames: invalid frame");
+    const Words conflict{"--progr", "jsonl", "--source-lead", "0:10", "--frames", "0-5"};
+    error_starts(compare_command(conflict), true, "A start offset given as a time cannot go with a range");
+    error_starts({"compare", "--progr", "jsonl", "--source-lead", "0:10", "--frames", "0-5"}, true,
+                 "the following arguments are required: REFERENCE, TEST");
+    error_starts({"compare", "a.mkv", "--threads", "x", "--progress", "jsonl", "--progress", "text"}, false,
+                 "argument --threads: invalid int value");
+    error_starts(compare_command({"--progress", "json"}), false, "argument --progress: invalid choice");
+    error_starts({"compare", "a.mkv", "--progress", "--frames", "1-2"}, false,
+                 "argument --progress: expected one argument");
+    error_starts(compare_command({"--threads", "x", "--", "--progress", "jsonl"}), false,
+                 "argument --threads: invalid int value");
+    error_starts({"bitrate", "a.mkv", "--progress", "jsonl"}, false, "unrecognized arguments: --progress");
 }
 
 TEST(CommandLine, VideoPatternsRespectUnicodeAndProduceAbsolutePaths) {
@@ -1075,11 +1085,12 @@ TEST(CommandLine, SaysWhereEachMetricIsCalculatedAsThePythonApp) {
                 line.replace(at, 10, platform::executable_name("ffmpeg"));
             }
         }
-        // Newer metrics follow the fixture's original lines.
-        Words said = device_lines(found);
-        ASSERT_GE(said.size(), lines.size());
-        said.resize(lines.size());
-        EXPECT_EQ(said, lines);
+        // The historical lines precede the newer metrics. The structural group has its own route.
+        const auto said = device_lines(found);
+        ASSERT_GT(said.size(), lines.size());
+        EXPECT_TRUE(std::equal(lines.begin(), lines.end(), said.begin())) << Json(said);
+        const std::string route = api == "vulkan" ? "GPU (Vulkan, GPU 0)" : "CPU (built-in SIMD)";
+        EXPECT_EQ(std::ranges::count(said, "3-SSIM, HDR PSNR, HDR SSIM, HDR MS-SSIM: " + route), 1) << Json(said);
     }
 }
 
@@ -1088,25 +1099,22 @@ TEST(CommandLine, DecoderAndMetricOptionsOverrideTheirOwnSettings) {
     settings.default_gpu_decode = false;
     settings.vvc_decode_on_gpu = false;
     settings.film_grain_default = "without";
-    CompareArguments arguments;
-    EXPECT_FALSE(row_options(arguments, settings, {"vmaf"}).gpu_decode);
-    arguments.vvc_decoder = Device::gpu;
-    EXPECT_EQ(film_grain_choice(arguments, settings), false);
-    arguments.gpu_decode = "intel";
-    arguments.model_v1 = "vmaf_v1_3d0h_2160";
-    arguments.film_grain = "with";
-    const VmafOptions options = row_options(arguments, settings, {"vmaf_v1"});
+    EXPECT_FALSE(row_options({}, settings, {"vmaf"}).gpu_decode);
+    EXPECT_EQ(film_grain_choice({}, settings), false);
+    const auto arguments = compare_args({"--vvc-decoder", "gpu", "--gpu-decode", "intel", "--film-grain", "with",
+                                         "--model-v1", "vmaf_v1_3d0h_2160", "--cvvdp-fill",
+                                         "--cvvdp-display", "6-inch phone"});
+    const auto options = row_options(arguments, settings, {"vmaf_v1"});
     EXPECT_TRUE(options.gpu_decode);
     EXPECT_TRUE(options.vvc_on_gpu);
     EXPECT_EQ(options.gpu_vendor, GpuVendor::intel);
     EXPECT_EQ(options.model_choice_v1, builtin_choice("vmaf_v1_3d0h_2160"));
     EXPECT_EQ(film_grain_choice(arguments, settings), true);
     settings.film_grain_default = "ask";
-    EXPECT_EQ(film_grain_choice(CompareArguments{}, settings), std::nullopt);
-
-    arguments.cvvdp_fill = true;
-    arguments.cvvdp_displays = {"6-inch phone"};
-    EXPECT_TRUE(cvvdp_displays(arguments, settings).front().second.resize_to_display);
+    EXPECT_EQ(film_grain_choice({}, settings), std::nullopt);
+    const auto displays = cvvdp_displays(arguments, settings);
+    ASSERT_EQ(displays.size(), 1U);
+    EXPECT_TRUE(displays.front().second.resize_to_display);
     EXPECT_TRUE(display_for({}, VideoInfo{}, true).second.resize_to_display);
     EXPECT_FALSE(display_for({}, VideoInfo{}, false).second.resize_to_display);
 
@@ -1121,7 +1129,7 @@ TEST(CommandLine, DecoderAndMetricOptionsOverrideTheirOwnSettings) {
         {{"--cpu"}, {{"cambi", false}}},
         {{"--cpu", "--cambi-on", "gpu"}, {{"cambi", true}}},
         {{"--vmaf-on", "gpu", "--cambi-on", "cpu"}, {{"cambi", false}}},
-        {{"--vmaf-on", "cpu", "--vmaf-v1-on", "gpu"}, {{"vmaf_v1", true}}},
+        {{"--vmaf-on", "cpu", "--vmaf-v1-on", "gpu"}, {{"vmaf", false}, {"vmaf_v1", true}, {"vmaf_neg", false}}},
         {{"--3ssim-on", "cpu"}, {{"3ssim", false}, {"hdr_psnr", true}}},
         {{"--cpu", "--3ssim-on", "gpu"}, {{"3ssim", true}}},
     };
@@ -1237,30 +1245,27 @@ TEST(CommandLine, SettingsAndSavedScoresUseTheSelectedProfile) {
     const auto file = path_text(temporary / "mine.json");
     const auto parsed = compare_args({"--settings", file, "--no-save"});
     const ChosenSettings chosen = choose_settings(parsed.profile);
-    EXPECT_EQ(chosen.from, "file");
     EXPECT_EQ(chosen.settings.weak_segment_min_frames, 7);
     EXPECT_FALSE(chosen.settings.default_compute_cvvdp);
-    const SavedScoresUse saved = saved_scores_use(parsed.profile, chosen.settings);
-    EXPECT_EQ(saved.folder, temporary / "theirs");
-    EXPECT_TRUE(saved.read);
-    EXPECT_FALSE(saved.save);
-    const auto json = profile_json(chosen, saved, options_from_settings(parsed, false));
-    EXPECT_EQ(json["settings"], "file");
-    EXPECT_EQ(json["settings_file"], file);
-    EXPECT_EQ(json["saved_scores"]["save"], false);
-    const auto& taken = json["options_from_settings"];
-    EXPECT_NE(std::find(taken.begin(), taken.end(), "--metrics"), taken.end());
-    EXPECT_NE(std::find(taken.begin(), taken.end(), "--cache-dir"), taken.end());
-    EXPECT_EQ(std::find(taken.begin(), taken.end(), "--gpu"), taken.end());  // not the settings' GPU
+    const auto saved = saved_scores_use(parsed.profile, chosen.settings);
+    const Json json = profile_json(chosen, saved, options_from_settings(parsed, false));
+    EXPECT_EQ(json.at("settings"), "file");
+    EXPECT_EQ(json.at("settings_file"), file);
+    EXPECT_EQ(json.at("saved_scores"),
+              (Json{{"folder", path_text(temporary / "theirs")}, {"read", true}, {"save", false}}));
+    const auto taken = json.at("options_from_settings").get<Words>();
+    EXPECT_EQ(std::ranges::count(taken, "--metrics"), 1);
+    EXPECT_EQ(std::ranges::count(taken, "--cache-dir"), 1);
+    EXPECT_EQ(std::ranges::count(taken, "--gpu"), 0);
 
     const auto defaults = compare_args({"--no-settings", "--no-cache"});
-    const ChosenSettings none = choose_settings(defaults.profile);
-    EXPECT_EQ(none.from, "defaults");
+    const auto none = choose_settings(defaults.profile);
     EXPECT_TRUE(none.settings.default_compute_cvvdp);
-    EXPECT_FALSE(none.file);
-    const SavedScoresUse unused = saved_scores_use(defaults.profile, none.settings);
-    EXPECT_FALSE(unused.read || unused.save);
-    EXPECT_TRUE(profile_json(none, unused, {}).at("saved_scores").at("folder").is_null());
+    const auto unused = saved_scores_use(defaults.profile, none.settings);
+    const Json no_cache = profile_json(none, unused, {});
+    EXPECT_EQ(no_cache.at("settings"), "defaults");
+    EXPECT_TRUE(no_cache.at("settings_file").is_null());
+    EXPECT_EQ(no_cache.at("saved_scores"), (Json{{"folder", nullptr}, {"read", false}, {"save", false}}));
 
     temporary.write("broken.json", "{\"weak_segment_min_frames\": ");
     for (const char* name : {"missing.json", "broken.json"}) {
@@ -1542,7 +1547,8 @@ TEST(CommandLine, DeadlinesCancellationAndExitCodePrecedence) {
     EXPECT_EQ(parsed.progress, "jsonl");
     EXPECT_TRUE(parsed.cancel_on_stdin_eof);
 
-    Deadlines deadlines(100.0, 60.0, 10.0);
+    Deadlines deadlines(100.0, static_cast<double>(parsed.timeout.value()),
+                        static_cast<double>(parsed.video_timeout.value()));
     deadlines.started(0, 105.0);
     deadlines.started(1, 110.0);
     EXPECT_TRUE(deadlines.due(114.9).jobs.empty());
@@ -1582,24 +1588,21 @@ TEST(CommandLine, DeadlinesCancellationAndExitCodePrecedence) {
     EXPECT_EQ(entry.at("metric_status").at("psnr").at("status"), metric_failed);
     EXPECT_EQ(entry.at("metric_status").at("psnr").at("code"), codes::timed_out);
 
-    // Accumulate failures in increasing priority.
+    // Accumulate failures in increasing priority, distinguishing a write failure from a failed score.
     CompareOutcome run;
+    const auto change = [&](bool& flag, bool value, int expected) {
+        flag = value;
+        EXPECT_EQ(run.exit_code(), expected);
+    };
     EXPECT_EQ(run.exit_code(), exit_ok);
-    run.gate_failed = true;
-    EXPECT_EQ(run.exit_code(), exit_gate_failed);
-    run.written = false;
-    EXPECT_EQ(run.exit_code(), exit_failed);
-    run.written = true;
-    run.every_ok = false;
-    EXPECT_EQ(run.exit_code(), exit_failed);
-    run.input_unread = true;
-    EXPECT_EQ(run.exit_code(), exit_input);
-    run.video_timed_out = true;
-    EXPECT_EQ(run.exit_code(), exit_timeout);
-    run.cancelled = true;  // Ctrl+C after --video-timeout stopped a video
-    EXPECT_EQ(run.exit_code(), exit_cancelled);
-    run.run_timed_out = true;  // --timeout, which cancels the run
-    EXPECT_EQ(run.exit_code(), exit_timeout);
+    change(run.gate_failed, true, exit_gate_failed);
+    change(run.written, false, exit_failed);
+    change(run.written, true, exit_gate_failed);
+    change(run.every_ok, false, exit_failed);
+    change(run.input_unread, true, exit_input);
+    change(run.video_timed_out, true, exit_timeout);
+    change(run.cancelled, true, exit_cancelled);
+    change(run.run_timed_out, true, exit_timeout);
     EXPECT_TRUE(run.timed_out());
 }
 
@@ -1666,12 +1669,9 @@ TEST(CommandLine, ErrorsNotesAndWhysComeWithCodes) {
 
     const test::Folder folder;
     const Path temporary = folder / "not there yet";
-    BdrateArguments rates;
-    rates.anchor = path_text(temporary / "missing.csv");
-    rates.test = rates.anchor;
-    rates.json_path = path_text(temporary / "bdrate.json");
-    rates.quiet = true;
-    EXPECT_EQ(bdrate(rates), exit_input);
+    const auto missing = path_text(temporary / "missing.csv");
+    EXPECT_EQ(bdrate(parse_arguments({"bdrate", "--anchor", missing, "--test", missing, "--json",
+                                      path_text(temporary / "bdrate.json"), "-q"}).bdrate), exit_input);
     const Json written = test::read_json(temporary / "bdrate.json");
     EXPECT_EQ(written["format"], "bdrate-1");
     EXPECT_EQ(written["error_code"], "rates_unreadable");
@@ -1693,28 +1693,25 @@ TEST(CommandLine, AnOutputCannotReplaceAnInput) {
 
     // bdrate refuses before it reads, and the file is left as it was.
     folder.write("anchor.csv", "sequence,kbps,vmaf\n");
-    BdrateArguments rates;
-    rates.anchor = path_text(folder / "anchor.csv");
-    rates.test = path_text(folder / "test.csv");
-    rates.json_path = path_text(folder / "sub" / ".." / "anchor.csv");
-    rates.quiet = true;
-    EXPECT_EQ(bdrate(rates), exit_usage);
+    const auto rates = parse_arguments({"bdrate", "--anchor", path_text(folder / "anchor.csv"), "--test",
+                                        path_text(folder / "test.csv"), "--json",
+                                        path_text(folder / "sub" / ".." / "anchor.csv"), "-q"});
+    EXPECT_EQ(bdrate(rates.bdrate), exit_usage);
     EXPECT_EQ(read_whole_file(folder / "anchor.csv"), "sequence,kbps,vmaf\n");
 
     // saved show's video path, diff's runs and the --settings file are inputs too.
-    SavedArguments shown;
-    shown.action = "show";
-    shown.items = {path_text(folder / "a.mkv")};
-    shown.output.json_path = other_spelling;
-    EXPECT_TRUE(saved_outputs_refusal(shown));
-    SavedArguments compared;
-    compared.action = "diff";
-    compared.items = {"0123456789ab", path_text(folder / "b.metrics.json")};
-    compared.profile.settings_file = path_text(folder / "s.json");
-    compared.output.json_path = path_text(folder / "s.json");
-    EXPECT_EQ(saved_outputs_refusal(compared), "--json names the --settings file: " + *compared.output.json_path);
+    const auto shown = parse_arguments({"saved", "show", path_text(folder / "a.mkv"), "--json", other_spelling}).saved;
+    EXPECT_EQ(saved_outputs_refusal(shown), "--json names one of the items: " + other_spelling);
+    const auto settings = path_text(folder / "s.json");
+    const auto newer = path_text(folder / "b.metrics.json");
+    auto compared = parse_arguments({"diff", "0123456789ab", newer, "--settings", settings, "--json", settings}).saved;
+    EXPECT_EQ(saved_outputs_refusal(compared), "--json names the --settings file: " + settings);
+    compared.output.json_path = "0123456789ab";
+    EXPECT_EQ(saved_outputs_refusal(compared), "--json names OLD: 0123456789ab");
+    compared.output.json_path = newer;
+    EXPECT_EQ(saved_outputs_refusal(compared), "--json names NEW: " + newer);
     compared.output.json_path = path_text(folder / "diff.json");
-    EXPECT_EQ(saved_outputs_refusal(compared), std::nullopt);
+    EXPECT_FALSE(saved_outputs_refusal(compared));
 
     // Protect all three input forms during validation and when an earlier settings error needs reporting.
     folder.write("b.csv", "reference,test\nref.mkv,a.mkv\n");

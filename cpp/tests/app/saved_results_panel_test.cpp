@@ -16,7 +16,8 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
-#include <future>
+#include <memory>
+#include <mutex>
 #include <stdexcept>
 #ifdef _WIN32
 #include <share.h>
@@ -154,6 +155,9 @@ TEST_F(SavedResultsPanelTest, SelectionReadsOnceAndUsesOnlyCurrentScores) {
     auto result = test::comparison(folder / "s.mp4", folder / "t.mp4",
                                    {test::scores("vmaf", {95, 60, 95}), test::scores("psnr", {40, 30, 40}),
                                     test::scores("xpsnr", {40, 30, 40})});
+    // Whole-video JOD differs from the mean of the two timeline samples.
+    const MetricProvenance gpu{"Vship/cvvdp", "Vship-fast", "gpu", "cvvdp-vship-gpu-v2", {}};
+    result.metric_results.add(SequenceMetricResult{"cvvdp", 8.75, gpu, {0, 30}, {0, 1}, {8, 9}});
     result.source_info.pix_fmt = result.distorted_info.pix_fmt = "yuv420p10le";  // FFmpeg XPSNR is stale
     const auto saved = test::save(cache, result, "t");
     const auto list = list_saved_comparisons(cache);
@@ -188,8 +192,8 @@ TEST_F(SavedResultsPanelTest, SelectionReadsOnceAndUsesOnlyCurrentScores) {
     EXPECT_LT(column->geometry().right(), table.geometry().left());
     panel.scores_settings_changed();
     panel.scores_settings_changed();
-    for (const std::string key : {"vmaf", "psnr"}) {
-        const auto name = QString::fromStdString(key);
+    const auto tile = [&](QString name, QString value, QString device) {
+        SCOPED_TRACE(name.toStdString());
         const auto tiles = panel.findChildren<QWidget*>("tile_" + name);
         const auto scores = panel.findChildren<QLabel*>("score_" + name);
         ASSERT_EQ(tiles.size(), 1);
@@ -198,12 +202,15 @@ TEST_F(SavedResultsPanelTest, SelectionReadsOnceAndUsesOnlyCurrentScores) {
         auto* made = tiles.front()->findChild<ElidedLabel*>("made_" + name);
         ASSERT_NE(made, nullptr);
         EXPECT_TRUE(tiles.front()->isAncestorOf(score));
-        EXPECT_TRUE(tiles.front()->accessibleName().endsWith(score->text()));
-        EXPECT_EQ(score->text().toStdString(), find_metric(key)->format_value(result.metric_results.frame(key)->aggregate()));
+        EXPECT_TRUE(tiles.front()->accessibleName().endsWith(value));
+        EXPECT_EQ(score->text(), value);
         EXPECT_GT(score->font().pointSizeF(), made->font().pointSizeF());
         EXPECT_TRUE(made->toolTip().isEmpty());
-        EXPECT_TRUE(made->full_text().contains("CPU") || made->full_text().contains("GPU"));
-    }
+        EXPECT_EQ(made->full_text(), device);
+    };
+    tile("vmaf", "83.33", "CPU");
+    tile("psnr", "36.67", "CPU");
+    tile("cvvdp", "8.750", "GPU");
 
     // Open must reuse the completed read even if the underlying files have vanished.
     for (const auto& score : list.front().scores) {
@@ -217,6 +224,17 @@ TEST_F(SavedResultsPanelTest, SelectionReadsOnceAndUsesOnlyCurrentScores) {
     ASSERT_TRUE(metrics.frame("vmaf"));
     EXPECT_EQ(metrics.frame("vmaf")->values, (std::vector<float>{95, 60, 95}));
     EXPECT_FALSE(metrics.frame("xpsnr"));
+    ASSERT_NE(metrics.sequence("cvvdp"), nullptr);
+    EXPECT_EQ(metrics.sequence("cvvdp")->values, (std::vector<float>{8, 9}));
+}
+
+static void expect_older_version(const Results& results) {
+    ASSERT_EQ(results.size(), 1U);
+    EXPECT_EQ(results.front().label, "t");
+    ASSERT_TRUE(results.front().result);
+    const auto* vmaf = results.front().result->metric_results.frame("vmaf");
+    ASSERT_NE(vmaf, nullptr);
+    EXPECT_EQ(vmaf->values, (std::vector<float>{90, 80}));
 }
 
 TEST_F(SavedResultsPanelTest, VersionChoicesInTabOrderAndSharedExportActions) {
@@ -231,15 +249,20 @@ TEST_F(SavedResultsPanelTest, VersionChoicesInTabOrderAndSharedExportActions) {
         panel.filter(), button("Refresh"), panel.save_button(), &table, panel.details_button(),
         panel.findChild<QScrollArea*>(), picks()[0], picks()[1], button("Open in Metric Graphs"),
         button("Relocate files..."), button("Reports..."), button("Delete...")}));
+    picks()[1]->click();
+    QCoreApplication::sendPostedEvents(&panel);
     QMenu context, quick;
     panel.fill_context_menu(context);
     panel.save_button()->save_as(quick);
+    using Grabs = std::vector<std::pair<QString, Export>>;
+    const Grabs grabs{
+        {"Results as JSON...", Export::results_json}, {"Results as CSV...", Export::results_csv},
+        {"Per-frame scores as JSON...", Export::frames_json}, {"Per-frame scores as CSV...", Export::frames_csv},
+        {"Score summary as JSON...", Export::score_summary_json}, {"Score summary as CSV...", Export::score_summary_csv},
+        {"Graphs as ZIP...", Export::graphs}, {"Weak segments as JSON or CSV...", Export::segments},
+        {"Run file (.metrics.json)...", Export::run_file}};
     const QString contents = "Export this video's results, graphs, worst frames and weak segments...";
-    const QStringList grabs{"Results as JSON...", "Results as CSV...", "Per-frame scores as JSON...",
-                            "Per-frame scores as CSV...", "Score summary as JSON...", "Score summary as CSV...",
-                            "Graphs as ZIP...", "Weak segments as JSON or CSV...", "Run file (.metrics.json)..."};
-    ASSERT_EQ(labels(quick), grabs);
-    ASSERT_EQ(labels(context), (QStringList{"Open in Metric Graphs", contents} + grabs + QStringList{"Delete..."}));
+    ASSERT_EQ(labels(context), (QStringList{"Open in Metric Graphs", contents} + labels(quick) + QStringList{"Delete..."}));
     QSignalSpy opened(&panel, &SavedResultsPanel::open_requested);
     emit table.cellDoubleClicked(0, 0);
     EXPECT_EQ(opened.size(), 1);
@@ -247,22 +270,20 @@ TEST_F(SavedResultsPanelTest, VersionChoicesInTabOrderAndSharedExportActions) {
     EXPECT_EQ(opened.size(), 2);
     button("Open in Metric Graphs")->click();
     ASSERT_EQ(opened.size(), 3);
-    for (const auto& request : opened) {
-        const auto results = request[0].value<Results>();
-        ASSERT_EQ(results.size(), 1U);
-        EXPECT_EQ(results.front().label, "t");
-    }
+    for (const auto& request : opened) expect_older_version(request[0].value<Results>());
     QSignalSpy sent(&panel, &SavedResultsPanel::export_requested);
+    Grabs dispatched;
     for (auto* action : quick.actions()) {
         if (action->isSeparator()) continue;
+        SCOPED_TRACE(action->text().toStdString());
         action->trigger();
         wait_for_reads();
+        ASSERT_EQ(sent.size(), 1);
+        const auto request = sent.takeFirst();
+        dispatched.emplace_back(action->text(), request[0].value<Export>());
+        expect_older_version(request[1].value<Results>());
     }
-    std::vector<Export> kinds;
-    for (const auto& request : sent) kinds.push_back(request[0].value<Export>());
-    EXPECT_EQ(kinds, (std::vector{Export::results_json, Export::results_csv, Export::frames_json, Export::frames_csv,
-                                  Export::score_summary_json, Export::score_summary_csv, Export::graphs,
-                                  Export::segments, Export::run_file}));
+    EXPECT_EQ(dispatched, grabs);
     ASSERT_TRUE(panel.save_button()->isEnabled());
     panel.save_button()->save();
     wait_for_reads();
@@ -435,16 +456,31 @@ TEST_F(SavedResultsPanelTest, MissingReferencesAppearAfterListingAndBeforeDelete
 TEST_F(SavedResultsPanelTest, DeleteRunsAfterPreviouslyQueuedSaves) {
     const auto saved = entry("first");
     select({saved});
-    std::promise<void> release;
-    writes.submit("save", [ready = release.get_future().share(), path = saved.folder] {
-        ready.wait();
-        fs::create_directories(path);
-        std::ofstream(path / "vmaf_0.npz") << "score";
-    });
-    panel.delete_selected();
-    EXPECT_TRUE(fs::exists(saved.folder / "context.json"));
-    release.set_value();
-    drain();
+    QMenu menu;
+    panel.fill_context_menu(menu);
+    ASSERT_FALSE(menu.isEmpty());
+    auto* remove = menu.actions().last();
+    ASSERT_EQ(remove->text(), "Delete...");
+    ASSERT_TRUE(remove->isEnabled());
+    struct Order {
+        std::mutex gate;
+        bool saved = false, deleted = false;
+    };
+    const auto order = std::make_shared<Order>();
+    {
+        const std::lock_guard hold(order->gate);  // Release on every exit, even if triggering Delete fails.
+        writes.submit("save", [order, folder = saved.folder] {
+            const std::lock_guard lock(order->gate);
+            std::ofstream(folder / "vmaf_0.npz") << "score";
+            order->saved = fs::exists(folder / "context.json") && fs::file_size(folder / "vmaf_0.npz") == 5;
+        });
+        remove->trigger();
+        EXPECT_TRUE(fs::exists(saved.folder / "context.json"));
+        writes.submit("after Delete", [order, folder = saved.folder] { order->deleted = !fs::exists(folder); });
+    }
+    ASSERT_NO_FATAL_FAILURE(drain());
+    EXPECT_TRUE(order->saved);
+    EXPECT_TRUE(order->deleted);
     EXPECT_FALSE(fs::exists(saved.folder));
 }
 
@@ -551,9 +587,8 @@ TEST_F(SavedResultsPanelTest, DetailsAndExportsUseThePickedVersion) {
     EXPECT_EQ(rows.item(1, 9)->text(), "\u25CF");
     EXPECT_EQ(panel.used_score("vmaf"), files.at(1).file);
     const auto read = panel.selected_results();
-    ASSERT_EQ(read.size(), 1U);
+    ASSERT_NO_FATAL_FAILURE(expect_older_version(read));
     EXPECT_EQ(read.front().saved.at("vmaf"), files.at(1).saved);
-    EXPECT_EQ(read.front().result->metric_results.frame("vmaf")->values, (std::vector<float>{90, 80}));
 
     Results later;
     panel.load_selected([&](Results loaded) {
@@ -563,10 +598,8 @@ TEST_F(SavedResultsPanelTest, DetailsAndExportsUseThePickedVersion) {
     });
     EXPECT_TRUE(later.empty());
     wait_for_reads();
-    ASSERT_EQ(later.size(), 1U);
-    EXPECT_EQ(later.front().label, read.front().label);
+    ASSERT_NO_FATAL_FAILURE(expect_older_version(later));
     EXPECT_EQ(later.front().saved, read.front().saved);
-    EXPECT_EQ(later.front().result->metric_results.frame("vmaf")->values, (std::vector<float>{90, 80}));
     details->close();
 
     settings.saved_score_versions = "each";

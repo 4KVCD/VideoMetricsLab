@@ -565,18 +565,37 @@ TEST(MetricCache, MigrateSeparateLumaFileIntoPlainPsnr) {
     const auto& y = pair.request.metrics.front();
     const auto shared = metric_path(dir, plain);
     const auto legacy = dir / ("psnr_yuv_y_" + metric_identity_hash(y) + ".npz");
+    const auto values = pair.frame("psnr").values;
+    auto different = values;
+    ++different.at(0);
     const auto check = [&](const fs::path& expected) {
-        const auto row = pair.single();
-        std::map<string, SavedScoreFile> files;
-        for (const auto& score : row.scores) EXPECT_TRUE(files.emplace(score.key, score).second);
-        EXPECT_EQ(files.size(), 4U);
-        EXPECT_TRUE(files.contains("psnr_yuv_u") && files.contains("psnr_yuv_v"));
-        EXPECT_EQ(files.at("psnr").file, shared);
-        EXPECT_EQ(files.at(y.key).file, expected);
-        EXPECT_EQ(files.at(y.key).bytes, expected == shared ? 0U : fs::file_size(legacy));
+        SCOPED_TRACE(expected.string());
+        auto row = pair.single();
+        ASSERT_EQ(row.scores.size(), 4U);
+        ASSERT_EQ(row.keys(), (Strings{"psnr", "psnr_yuv_y", "psnr_yuv_u", "psnr_yuv_v"}));
+        EXPECT_EQ(row.scores[0].file, shared);
+        EXPECT_EQ(row.scores[1].file, expected);
+        EXPECT_EQ(row.scores[1].bytes, expected == shared ? 0U : fs::file_size(legacy));
+
+        // The preferred plain score vanished. Only reuse the actual fallback for Y when its path matches.
+        const auto missing = dir / "psnr_bad.npz";
+        row.scores.push_back({missing, "psnr", {}});
+        std::map<fs::path, int> reads;
+        const auto loaded = load_saved_comparison(row, {{"psnr", missing}}, [&](const fs::path& file) {
+            ++reads[file];
+            return read_saved_score(file);
+        });
+        ASSERT_TRUE(loaded);
+        EXPECT_EQ(reads[missing], 1);
+        EXPECT_EQ(reads[shared], 1);
+        EXPECT_EQ(reads[legacy], expected == legacy ? 1 : 0);
+        EXPECT_EQ(frame_of(loaded->first.metric_results, "psnr").values, values);
+        EXPECT_EQ(frame_of(loaded->first.metric_results, y.key).values, expected == legacy ? different : values);
     };
     check(shared);
-    fs::copy_file(shared, legacy);
+    auto arrays = read_npz(shared).value();
+    arrays.at("values") = npy_float32(different);
+    touch(legacy, npz_bytes({arrays.begin(), arrays.end()}));
     ASSERT_EQ(saved_index::rebuild(pair.cache), 1);
     check(legacy);
     pair.write({y});
