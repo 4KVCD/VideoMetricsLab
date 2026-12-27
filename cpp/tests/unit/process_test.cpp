@@ -99,6 +99,23 @@ TEST(Process, ReadsAFrameBiggerThanItsPipeWhole) {
     EXPECT_EQ(process.wait(), 0);
 }
 
+// A line read can take part of the following binary payload into its buffer.
+// After the payload the last line has no newline, so its final CR is data.
+TEST(Process, ReadsLinesAndBinaryDataFromTheSameOutput) {
+    ChildProcess process = ChildProcess::start({VML_TEST_CHILD, "data", "5034"});
+    ASSERT_EQ(process.read_line(), std::string("\0\1\2\3\4\5\6\7\b\t", 10));
+    EXPECT_EQ(process.read(nullptr, 0), 0u);
+    std::vector<std::uint8_t> data(5020);
+    ASSERT_EQ(process.read_full(data.data(), data.size()), data.size());
+    for (std::size_t i = 0; i < data.size(); ++i) {
+        ASSERT_EQ(data[i], (11 + i) % 251) << i;
+    }
+    EXPECT_EQ(process.read_line(), std::string("\v\f\r"));
+    EXPECT_FALSE(process.read_line());
+    EXPECT_EQ(process.output_error(), 0);
+    EXPECT_EQ(process.wait(), 0);
+}
+
 // A program gets its own three handles and none of the app's others. Given
 // whatever the app could hand down, a program started while another one's
 // pipe was being made took a copy of that pipe, and the other program's

@@ -221,6 +221,20 @@ struct ChildProcess::State {
     std::string error_text;
     bool error_ended = false;
 
+    std::size_t read_raw(void* into, std::size_t bytes) {
+        while (!output_ended) {
+            const ssize_t count = ::read(output.get(), into, bytes);
+            if (count > 0) {
+                return static_cast<std::size_t>(count);
+            }
+            if (count == 0 || errno != EINTR) {
+                output_ended = true;
+                output_error = count == 0 ? 0 : errno;
+            }
+        }
+        return 0;
+    }
+
     // Reaps the child if it has exited (blocking until exit if `block` is true).
     // Uses waitid(WNOWAIT) before reaping so orphaned grandchildren in the same
     // process group can be SIGKILLed while the leader's PID/PGID cannot be recycled.
@@ -454,45 +468,11 @@ ChildProcess& ChildProcess::operator=(ChildProcess&&) noexcept = default;
 ChildProcess::~ChildProcess() = default;
 
 std::optional<std::string> ChildProcess::read_line() {
-    while (true) {
-        if (std::optional<std::string> line = take_line(state_->unread)) {
-            return line;
-        }
-        if (state_->output_ended) {
-            if (state_->unread.empty()) {
-                return std::nullopt;
-            }
-            return std::exchange(state_->unread, std::string());
-        }
-        char buffer[4096];
-        const ssize_t count = ::read(state_->output.get(), buffer, sizeof buffer);
-        if (count > 0) {
-            state_->unread.append(buffer, static_cast<std::size_t>(count));
-        } else if (count == 0 || errno != EINTR) {
-            state_->output_ended = true;
-            state_->output_error = count == 0 ? 0 : errno;
-        }
-    }
+    return read_output_line(state_.get());
 }
 
 std::size_t ChildProcess::read(void* into, std::size_t bytes) {
-    if (bytes == 0) {
-        return 0;
-    }
-    if (!state_->unread.empty()) {  // Drain bytes buffered by an earlier read_line().
-        return take_bytes(state_->unread, into, bytes);
-    }
-    while (!state_->output_ended) {
-        const ssize_t count = ::read(state_->output.get(), into, bytes);
-        if (count > 0) {
-            return static_cast<std::size_t>(count);
-        }
-        if (count == 0 || errno != EINTR) {
-            state_->output_ended = true;
-            state_->output_error = count == 0 ? 0 : errno;
-        }
-    }
-    return 0;
+    return read_output(state_.get(), into, bytes);
 }
 
 int ChildProcess::output_error() const { return state_->output_error; }

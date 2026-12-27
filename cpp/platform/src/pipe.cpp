@@ -2,11 +2,11 @@
 #include "vml/platform/pipe.h"
 
 #include <algorithm>
-#include <cstdint>
 #include <random>
 #include <string>
 
 #include "pipe_name.h"
+#include "read_ahead.h"
 
 namespace vml::platform {
 
@@ -72,16 +72,7 @@ PipeWriteError pipe_write_error(unsigned long code) {
 }
 
 std::size_t InboundPipe::read_full(void* into, std::size_t bytes) {
-    auto* const start = static_cast<std::uint8_t*>(into);
-    std::size_t filled = 0;
-    while (filled < bytes) {
-        const std::size_t got = read(start + filled, bytes - filled);
-        if (got == 0) {
-            break;
-        }
-        filled += got;
-    }
-    return filled;
+    return read_fully(*this, into, bytes);
 }
 
 }  // namespace vml::platform

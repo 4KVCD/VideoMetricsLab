@@ -2,12 +2,12 @@
 #include "vml/platform/process.h"
 
 #include <algorithm>
-#include <cstdint>
 #include <filesystem>
 #include <thread>
 #include <utility>
 #include <vector>
 
+#include "read_ahead.h"
 #include "vml/platform/blocking_calls.h"
 
 namespace vml::platform {
@@ -38,16 +38,7 @@ int ChildProcess::wait() {
 }
 
 std::size_t ChildProcess::read_full(void* into, std::size_t bytes) {
-    auto* const start = static_cast<std::uint8_t*>(into);
-    std::size_t filled = 0;
-    while (filled < bytes) {
-        const std::size_t got = read(start + filled, bytes - filled);
-        if (got == 0) {
-            break;
-        }
-        filled += got;
-    }
-    return filled;
+    return read_fully(*this, into, bytes);
 }
 
 std::string error_tail(const std::string& kept) {

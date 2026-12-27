@@ -178,13 +178,24 @@ struct ChildProcess::State {
     std::string unread;  // Buffered stdout bytes read ahead by read_line().
     bool output_ended = false;
     int output_error = 0;  // Win32 error code on failed read (0 on clean EOF).
-    // Marks stdout ended after a 0-byte or failed ReadFile() call.
-    // ERROR_BROKEN_PIPE is normal EOF when the child closes stdout.
-    void end_output(BOOL succeeded) {
+
+    std::size_t read_raw(void* into, std::size_t bytes) {
+        if (output_ended) {
+            return 0;
+        }
+        const DWORD wanted = static_cast<DWORD>(std::min<std::size_t>(bytes, 1u << 30));
+        DWORD count = 0;
+        const BOOL succeeded = ReadFile(output.get(), into, wanted, &count, nullptr);
         const DWORD error = succeeded ? ERROR_SUCCESS : GetLastError();
+        if (succeeded && count > 0) {
+            return count;
+        }
         output_ended = true;
+        // ERROR_BROKEN_PIPE is normal EOF when the child closes stdout.
         output_error = error == ERROR_BROKEN_PIPE ? 0 : static_cast<int>(error);
+        return 0;
     }
+
     // Processes suspended by suspend() in suspension order (open handles pin
     // their PIDs against recycling) and nested hold count, guarded by hold_mutex.
     std::mutex hold_mutex;
@@ -332,45 +343,11 @@ ChildProcess& ChildProcess::operator=(ChildProcess&&) noexcept = default;
 ChildProcess::~ChildProcess() = default;
 
 std::optional<std::string> ChildProcess::read_line() {
-    while (true) {
-        if (std::optional<std::string> line = take_line(state_->unread)) {
-            return line;
-        }
-        if (state_->output_ended) {
-            if (state_->unread.empty()) {
-                return std::nullopt;
-            }
-            return std::exchange(state_->unread, std::string());
-        }
-        char buffer[4096];
-        DWORD count = 0;
-        const BOOL succeeded = ReadFile(state_->output.get(), buffer, sizeof buffer, &count, nullptr);
-        if (succeeded && count > 0) {
-            state_->unread.append(buffer, count);
-        } else {
-            state_->end_output(succeeded);
-        }
-    }
+    return read_output_line(state_.get());
 }
 
 std::size_t ChildProcess::read(void* into, std::size_t bytes) {
-    if (bytes == 0) {
-        return 0;
-    }
-    if (!state_->unread.empty()) {  // Drain bytes buffered by an earlier read_line().
-        return take_bytes(state_->unread, into, bytes);
-    }
-    if (state_->output_ended) {
-        return 0;
-    }
-    DWORD count = 0;
-    const DWORD wanted = static_cast<DWORD>(std::min<std::size_t>(bytes, 1u << 30));
-    const BOOL succeeded = ReadFile(state_->output.get(), into, wanted, &count, nullptr);
-    if (succeeded && count > 0) {
-        return count;
-    }
-    state_->end_output(succeeded);
-    return 0;
+    return read_output(state_.get(), into, bytes);
 }
 
 int ChildProcess::output_error() const { return state_->output_error; }
