@@ -198,7 +198,7 @@ protected:
     }
     // A test video's row, as it is once read.
     static int add_row(const char* path) {
-        const int row = window_->add_table_row(path);
+        const int row = window_->add_table_row(window_->default_row(path));
         VideoInfo info = *window_->rows_.reference();
         info.path = path;
         window_->set_row_info(row, info);
@@ -251,7 +251,7 @@ protected:
     // alone (no GPU check to wait for).
     static int add_unread_row(const char* path, int batch) {
         if (batch >= 0) window_->read_batches_.batches_.at(batch).unread.insert(QString::fromUtf8(path));
-        const int row = window_->add_table_row(path);
+        const int row = window_->add_table_row(window_->default_row(path));
         window_->set_row_status(row, RowState::reading);
         RowData& data = *window_->rows_[static_cast<std::size_t>(row)];
         for (const MetricDefinition& metric : metrics()) {

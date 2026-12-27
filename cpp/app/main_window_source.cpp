@@ -323,7 +323,8 @@ std::vector<QString> MainWindow::remove_rows_owned_by_the_previous_source() {
 }
 
 void MainWindow::invalidate_completed_results(const std::vector<int>& rows,
-                                              const std::optional<std::vector<std::string>>& keys) {
+                                              const std::optional<std::vector<std::string>>& keys,
+                                              bool refresh_unscored) {
     ScoreChanges changes;
     for (int row : rows) {
         RowData& row_data = *rows_[static_cast<std::size_t>(row)];
@@ -343,7 +344,7 @@ void MainWindow::invalidate_completed_results(const std::vector<int>& rows,
         }
         set_row_metrics(row);
     }
-    show_score_changes(changes);
+    show_score_changes(changes, refresh_unscored);
     refresh_length_note();
 }
 

@@ -11,6 +11,7 @@
 #include <memory>
 #include <optional>
 #include <set>
+#include <span>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -167,6 +168,8 @@ public:
     // First listed match. A held row and a new row at the same path are different objects.
     std::optional<int> index_of(const RowData* row) const;
     std::optional<int> index_of(const std::filesystem::path& path) const;
+    // A parent can have a twin and display variants of that twin. Valid until the list changes.
+    std::span<const RowData* const> grain_twins(const std::filesystem::path& parent) const;
     // Reorders rows so new index `i` receives old row `order[i]`. Returns false if invalid or no-op.
     bool reorder(const std::vector<int>& order);
 
@@ -208,6 +211,7 @@ private:
     struct Positions {
         std::unordered_map<const RowData*, int> objects;
         std::unordered_map<std::filesystem::path::string_type, int> paths;
+        std::unordered_map<std::filesystem::path::string_type, std::vector<const RowData*>> twins;
         void add(const RowData* row, int index);
     };
     const Positions& positions() const;

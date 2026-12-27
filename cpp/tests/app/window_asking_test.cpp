@@ -99,7 +99,7 @@ protected:
     }
     // A test video's row asking for PSNR alone (no GPU check to wait for), read.
     static std::shared_ptr<RowData> add_row(const std::filesystem::path& path) {
-        const int row = window_->add_table_row(path);
+        const int row = window_->add_table_row(window_->default_row(path));
         const std::shared_ptr<RowData>& data = window_->rows_[static_cast<std::size_t>(row)];
         for (const MetricDefinition& metric : metrics()) {
             if (metric.ffmpeg_binding) {

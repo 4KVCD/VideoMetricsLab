@@ -36,6 +36,30 @@ TEST(RowsModel, AReorderMovesEveryRowOnceOrNothing) {
     EXPECT_EQ(rows.index_of(a), 1);
 }
 
+TEST(RowsModel, AGrainCompanionCanOutliveItsParent) {
+    RowsModel rows;
+    auto parent = row_of("parent.mkv");
+    auto twin = row_of("twin.mkv");
+    auto display = row_of("display.mkv");
+    twin->film_grain_twin_of = display->film_grain_twin_of = parent->path;
+    rows.append(parent);
+    EXPECT_TRUE(rows.grain_twins(parent->path).empty());
+    rows.append(twin);
+    rows.append(display);
+    ASSERT_EQ(rows.grain_twins(parent->path).size(), 2U);
+    EXPECT_EQ(rows.grain_twins(parent->path).front(), twin.get());
+    ASSERT_TRUE(rows.reorder({0, 2, 1}));
+    rows.remove(0);
+    ASSERT_EQ(rows.grain_twins(parent->path).size(), 2U);
+    EXPECT_EQ(rows.grain_twins(parent->path).front(), display.get());
+    rows.append(parent);
+    rows.remove(0);
+    ASSERT_EQ(rows.grain_twins(parent->path).size(), 1U);
+    EXPECT_EQ(rows.grain_twins(parent->path).front(), twin.get());
+    rows.remove(0);
+    EXPECT_TRUE(rows.grain_twins(parent->path).empty());
+}
+
 TEST(RowsModel, AReusedPathDoesNotMakeAnOldJobCurrent) {
     RowsModel rows;
     auto first = row_of("dir/a.mkv");

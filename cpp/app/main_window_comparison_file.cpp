@@ -216,12 +216,12 @@ void MainWindow::open_comparison(const std::filesystem::path& file) {
             opening.not_added.push_back(entry.path);
             continue;
         }
-        const int row = add_table_row(entry.path, &entry);
-        RowData& item_row = *rows_[static_cast<std::size_t>(row)];
-        item_row.given_range = entry.options.compared_range();
-        item_row.paired_with = {.path = opening.list.reference, .fps = 0.0};
-        item_row.film_grain_from_list = entry.with_film_grain;
-        set_row_status(row, RowState::reading);
+        auto item_row = row_from_entry(entry);
+        item_row->given_range = entry.options.compared_range();
+        item_row->paired_with = {.path = opening.list.reference, .fps = 0.0};
+        item_row->film_grain_from_list = entry.with_film_grain;
+        item_row->analysis_status = RowState::reading;
+        add_table_row(std::move(item_row));
         videos.push_back(entry.path);
     }
     opening_list_ = std::move(opening);

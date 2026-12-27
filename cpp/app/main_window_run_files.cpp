@@ -189,15 +189,10 @@ void MainWindow::load_saved_run(const std::filesystem::path& path) {
     run->label = QString::fromStdString(loaded.second);
     // Match Metric Graphs' run-file identity so re-importing updates in place.
     run->graph_identity = saved_run_identity(path);
-    const int row = add_table_row(result.distorted);
-    removed_note_ = taken;
-    removed_note_tip_ = taken_tip;
-    show_footer_note();
-    RowData& row_data = *rows_[static_cast<std::size_t>(row)];
+    auto item_row = default_row(result.distorted);
+    RowData& row_data = *item_row;
     row_data.video_info = result.distorted_info;
     row_data.completed_run = run;
-    row_data.analysis_status.reset();
-    refresh_length_note();
     take_run_options(row_data.options, result);
     row_data.given_range = row_data.options.compared_range();
     // Adopt the CVVDP display recorded with the score so the row and score stay consistent.
@@ -209,14 +204,13 @@ void MainWindow::load_saved_run(const std::filesystem::path& path) {
         }
     }
     take_run_kind(row_data, result);
-    videos_->set_checked(row, false);
-    if (result.resample_target) {
-        set_resample_row_info(row, *result.resample_target);
-    } else {
-        show_video_info(row);
-    }
     row_data.status_detail = app::tr("Loaded from saved run");
-    set_row_metrics(row);
+    const int row = add_table_row(std::move(item_row));
+    removed_note_ = taken;
+    removed_note_tip_ = taken_tip;
+    show_footer_note();
+    refresh_length_note();
+    videos_->set_checked(row, false);
     on_table_selection_changed();
     read_details_of_loaded_run(result);
 }

@@ -308,14 +308,16 @@ private:
     void set_reference(const std::optional<VideoInfo>& reference, ReferenceFrom from);
     void check_rows_against_new_source(const std::filesystem::path& path);
     void invalidate_completed_results(const std::vector<int>& rows,
-                                      const std::optional<std::vector<std::string>>& keys = std::nullopt);
+                                      const std::optional<std::vector<std::string>>& keys = std::nullopt,
+                                      bool refresh_unscored = false);
     void show_reading(const QString& text);
     void end_reading();
     std::vector<QString> remove_rows_owned_by_the_previous_source();
     void say_what_the_previous_source_took(const std::vector<QString>& dropped);
 
     // ------------------------------------------------------------------ Test videos & alignment
-    int add_table_row(const std::filesystem::path& path, const ComparisonEntry* entry = nullptr);
+    std::shared_ptr<RowData> default_row(const std::filesystem::path& path) const;
+    int add_table_row(std::shared_ptr<RowData> item_row);
     void read_added_videos(const std::vector<std::filesystem::path>& added);
     void set_row_metrics(int row);
     QString scores_detail(const ComparisonResult& result) const;
@@ -451,7 +453,7 @@ private:
     void show_model_in_list(std::string_view choice);
     void on_scale_direction_combo_changed(int index);
     static ComparisonEntry entry_of(const RowData& row_data);
-    static void take_entry(RowData& row_data, const ComparisonEntry& entry);
+    static std::shared_ptr<RowData> row_from_entry(const ComparisonEntry& entry);
     int add_companion_row(int row, const ComparisonEntry& entry);
     void finish_companions(const std::vector<std::filesystem::path>& added);
     RowAddition companion_for(int row, const CvvdpPreset* display) const;

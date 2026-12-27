@@ -40,25 +40,33 @@ namespace vml::app {
 
 // --------------------------------------------------------------- Test videos
 
-int MainWindow::add_table_row(const std::filesystem::path& path, const ComparisonEntry* entry) {
+std::shared_ptr<RowData> MainWindow::default_row(const std::filesystem::path& path) const {
+    auto item_row = std::make_shared<RowData>();
+    item_row->path = path;
+    item_row->options = default_options_;
+    item_row->extra_metric_keys = default_extra_metric_keys_;
+    const CvvdpPreset preset = new_row_cvvdp_preset();
+    item_row->cvvdp.display = preset.settings.display;
+    item_row->cvvdp_preset = preset.name;
+    item_row->cvvdp_automatic = cvvdp_default_automatic();
+    return item_row;
+}
+
+int MainWindow::add_table_row(std::shared_ptr<RowData> item_row) {
     waits_->drop();
-    // Appending at the end invalidates any active column sort order.
     videos_->clear_sort();
-    auto row_data = std::make_shared<RowData>();
-    row_data->path = path;
-    if (entry) {
-        take_entry(*row_data, *entry);
-    } else {
-        row_data->options = default_options_;
-        row_data->extra_metric_keys = default_extra_metric_keys_;
-        const CvvdpPreset preset = new_row_cvvdp_preset();
-        row_data->cvvdp.display = preset.settings.display;
-        row_data->cvvdp_preset = preset.name;
-        row_data->cvvdp_automatic = cvvdp_default_automatic();
+    // Index only fully initialized paths and variant links, including imported runs.
+    const int row = videos_->append(item_row);
+    if (item_row->options.resample_test) {
+        set_resample_row_info(row, *item_row->options.resample_test);
+    } else if (item_row->video_info) {
+        if (item_row->completed_run) {
+            show_video_info(row);  // Imported run, no test probe pending.
+        } else {
+            mark_row_length(row, true);
+        }
     }
-    const int row = videos_->append(std::move(row_data));
-    // Variants paint once their video information and overrides are in place.
-    if (!entry || !entry->media_path) set_row_metrics(row);
+    set_row_metrics(row);
     return row;
 }
 
@@ -225,7 +233,9 @@ void MainWindow::add_test_videos(const std::vector<std::filesystem::path>& paths
             if (*row < first_added) listed.push_back(path);
             continue;
         }
-        set_row_status(add_table_row(path), RowState::reading);
+        auto item_row = default_row(path);
+        item_row->analysis_status = RowState::reading;
+        add_table_row(std::move(item_row));
         added.push_back(path);
     }
     read_added_videos(added);
@@ -282,17 +292,13 @@ void MainWindow::add_resample_test(const ResampleTarget& target) {
 }
 
 void MainWindow::add_resample_row(const ComparisonEntry& entry, bool whole_entry) {
-    const int row = add_table_row(entry.path, whole_entry ? &entry : nullptr);
-    RowData& row_data = *rows_[static_cast<std::size_t>(row)];
-    // Resolution tests decode only the reference and generate the distorted video
-    // in the filter graph, so saved scores key off the reference path + target options.
+    auto item_row = whole_entry ? row_from_entry(entry) : default_row(entry.path);
     if (!whole_entry) {
-        row_data.media_path = entry.media_path;
-        row_data.options.resample_test = entry.options.resample_test;
+        item_row->media_path = entry.media_path;
+        item_row->options.resample_test = entry.options.resample_test;
     }
-    row_data.video_info = *rows_.reference();
-    set_resample_row_info(row, *row_data.options.resample_test);
-    set_row_metrics(row);  // Redraw metric cells now that video_info is set.
+    item_row->video_info = *rows_.reference();
+    const int row = add_table_row(std::move(item_row));
     videos_->select_if_none(row);
 }
 
@@ -379,18 +385,19 @@ void MainWindow::on_probed(Probed&& probed) {
     };
     const std::optional<std::string> asked = rows_.reference() ? std::optional(token()) : std::nullopt;
     auto& info = probed.info;
-    // If this video was re-added while its film-grain twin is still in the
-    // table, force the opposite film-grain choice so both rows don't match.
-    const auto twin = std::find_if(rows_.begin(), rows_.end(), [&row_data](const auto& other) {
-        return other->film_grain_twin_of && other->video_info && same_path(*other->film_grain_twin_of, row_data.path);
-    });
-    const std::optional<bool> twin_other =
-        twin != rows_.end() ? std::optional(effective_film_grain(*(*twin)->video_info).scoring != GrainScoring::with)
-                            : std::nullopt;
-    const std::optional<bool> with =
-        film_grain_choice_on_read(row_data.film_grain_from_list, twin_other, settings_.film_grain_default);
-    if (info && with && film_grain_choosable(*info)) {
-        info->with_film_grain = *with;  // Initial choice until overridden.
+    if (info && film_grain_choosable(*info)) {
+        // A re-added parent takes the opposite choice from the first readable twin.
+        std::optional<bool> opposite;
+        if (!row_data.film_grain_from_list) {
+            for (const auto* twin : rows_.grain_twins(row_data.path)) {
+                if (!twin->video_info) continue;
+                opposite = effective_film_grain(*twin->video_info).scoring != GrainScoring::with;
+                break;
+            }
+        }
+        if (auto with = film_grain_choice_on_read(row_data.film_grain_from_list, opposite, settings_.film_grain_default)) {
+            info->with_film_grain = *with;
+        }
     }
     set_row_info(*row, std::move(info), probed.error);
     // Keep Video Compare up to date while it is visible (coalesced per batch).

@@ -83,7 +83,7 @@ protected:
         reference.fps = 30;
         reference.codec_name = "h264";
         window_->rows_.set_reference(reference);
-        const int row = window_->add_table_row("C:/clips/crf20.mkv");
+        const int row = window_->add_table_row(window_->default_row("C:/clips/crf20.mkv"));
         VideoInfo test = reference;
         test.path = "C:/clips/crf20.mkv";
         window_->set_row_info(row, test);

@@ -336,49 +336,45 @@ ComparisonEntry MainWindow::entry_of(const RowData& row_data) {
     return entry;
 }
 
-void MainWindow::take_entry(RowData& row_data, const ComparisonEntry& entry) {
-    row_data.media_path = entry.media_path;
-    row_data.options = entry.options;
+std::shared_ptr<RowData> MainWindow::row_from_entry(const ComparisonEntry& entry) {
+    auto item_row = std::make_shared<RowData>();
+    item_row->path = entry.path;
+    item_row->media_path = entry.media_path;
+    item_row->options = entry.options;
     // Copy metric ticks and CVVDP settings from `entry` instead of keeping row
     // defaults (FFmpeg-bound metric ticks live in `options`).
     for (const std::string& key : entry.metrics) {
         if (!metric_definition(key).ffmpeg_binding) {
-            row_data.extra_metric_keys.insert(key);
+            item_row->extra_metric_keys.insert(key);
         }
     }
-    row_data.cvvdp = entry.cvvdp;
-    row_data.cvvdp_preset = entry.cvvdp_preset;
-    row_data.cvvdp_automatic = entry.cvvdp_automatic;
-    row_data.scale_direction_pinned = entry.scale_direction_pinned;
-    row_data.film_grain_twin_of = entry.film_grain_twin_of;
-    row_data.cvvdp_display_of = entry.cvvdp_display_of;
+    item_row->cvvdp = entry.cvvdp;
+    item_row->cvvdp_preset = entry.cvvdp_preset;
+    item_row->cvvdp_automatic = entry.cvvdp_automatic;
+    item_row->scale_direction_pinned = entry.scale_direction_pinned;
+    item_row->film_grain_twin_of = entry.film_grain_twin_of;
+    item_row->cvvdp_display_of = entry.cvvdp_display_of;
+    return item_row;
 }
 
 int MainWindow::add_companion_row(int row, const ComparisonEntry& entry) {
     // Add a companion row for a variant `entry` derived from `row` (same media
     // file and choices except for the variant's override).
-    const std::shared_ptr<RowData> original = rows_[static_cast<std::size_t>(row)];
-    const int new_row = add_table_row(entry.path, &entry);
-    RowData& companion = *rows_[static_cast<std::size_t>(new_row)];
+    const auto& original = rows_[static_cast<std::size_t>(row)];
+    auto companion = row_from_entry(entry);
     // Any entered frame rate propagates from the original file (enter_frame_rate),
     // so don't prompt separately for this companion.
-    companion.frame_rate_asked = true;
-    companion.video_info = original->video_info;
-    if (entry.with_film_grain && companion.video_info) {
-        companion.video_info->with_film_grain = entry.with_film_grain;
+    companion->frame_rate_asked = true;
+    companion->video_info = original->video_info;
+    if (entry.with_film_grain && companion->video_info) {
+        companion->video_info->with_film_grain = entry.with_film_grain;
     }
-    companion.paired_with = original->paired_with;
-    companion.given_range = original->given_range;
+    companion->paired_with = original->paired_with;
+    companion->given_range = original->given_range;
     if (rows_.reference()) {
-        share_alignment(*original, companion, *rows_.reference(), settings_.align_whole_video);
+        share_alignment(*original, *companion, *rows_.reference(), settings_.align_whole_video);
     }
-    if (companion.options.resample_test) {
-        set_resample_row_info(new_row, *companion.options.resample_test);
-    } else if (companion.video_info) {
-        mark_row_length(new_row, true);
-    }
-    set_row_metrics(new_row);
-    return new_row;
+    return add_table_row(std::move(companion));
 }
 
 void MainWindow::finish_companions(const std::vector<std::filesystem::path>& added) {
@@ -718,52 +714,35 @@ void MainWindow::on_cvvdp_other_display_requested() {
 
 std::vector<std::filesystem::path> MainWindow::choose_film_grain(const std::vector<int>& rows, bool reference,
                                                                  bool with) {
-    // Set film grain scoring (`with`) for `rows` (and optionally the reference).
-    // Invalidates and returns paths of rows whose cache lookup token changed.
-    std::vector<int> affected = rows;
-    if (reference) {
-        affected.resize(rows_.size());
-        std::iota(affected.begin(), affected.end(), 0);  // Reference change affects every row.
-    }
-    const auto token = [this](int row) {
-        const RowData& row_data = *rows_[static_cast<std::size_t>(row)];
-        return rows_.reference()
-                   ? lookup_token(rows_.reference()->path, row_data.identity_path(), analysis_request_of(row_data))
-                   : std::string();
-    };
-    std::vector<std::string> before;
-    for (const int row : affected) {
-        before.push_back(token(row));
-    }
+    // The rest of the recipe is unchanged. Compare the same grain fields as analysis_request.
+    std::vector<int> changed;
     if (reference && rows_.reference()) {
+        const auto before = film_grain_identity(*rows_.reference());
         rows_.set_reference_film_grain(with);
-        for (const std::shared_ptr<RowData>& row_data : rows_) {
-            if (row_data->options.resample_test && row_data->video_info) {
-                take_film_grain(*row_data->video_info, *rows_.reference());  // Resolution tests mirror the reference.
+        if (before != film_grain_identity(*rows_.reference())) {
+            changed.resize(rows_.size());
+            std::iota(changed.begin(), changed.end(), 0);
+        }
+        for (const auto& item_row : rows_) {
+            if (item_row->options.resample_test && item_row->video_info) {
+                take_film_grain(*item_row->video_info, *rows_.reference());
             }
         }
         show_source_label();
     }
-    for (const int row : rows) {
-        RowData& row_data = *rows_[static_cast<std::size_t>(row)];
-        if (!row_data.options.resample_test && row_data.video_info && film_grain_choosable(*row_data.video_info) &&
-            !film_grain_twinned(row_data)) {
-            row_data.video_info->with_film_grain = with;
-            if (row_data.completed_run) {
-                row_data.completed_run->result.distorted_info.with_film_grain = with;
-            }
-        }
+    const bool compare_tests = rows_.reference() && changed.empty();
+    for (int row : rows) {
+        RowData& item_row = *rows_[static_cast<std::size_t>(row)];
+        auto& info = item_row.video_info;
+        if (item_row.options.resample_test || !info || !film_grain_choosable(*info) || film_grain_twinned(item_row)) continue;
+        const auto before = compare_tests ? film_grain_identity(*info) : std::nullopt;
+        info->with_film_grain = with;
+        if (item_row.completed_run) item_row.completed_run->result.distorted_info.with_film_grain = with;
+        if (compare_tests && before != film_grain_identity(*info)) changed.push_back(row);
     }
-    std::vector<int> changed;
     std::vector<std::filesystem::path> paths;
-    for (std::size_t i = 0; i < affected.size(); ++i) {
-        if (token(affected[i]) != before[i]) {
-            changed.push_back(affected[i]);
-            paths.push_back(rows_[static_cast<std::size_t>(affected[i])]->path);
-        }
-    }
-    invalidate_completed_results(changed);
-    result_tabs_->sync_frame_compare();  // Keep viewers in sync with how videos are scored.
+    for (int row : changed) paths.push_back(rows_[static_cast<std::size_t>(row)]->path);
+    invalidate_completed_results(changed, std::nullopt, true);
     return paths;
 }
 
@@ -802,10 +781,9 @@ void MainWindow::offer_film_grain_twins(const std::vector<std::filesystem::path>
         }
         // Eligible if not already a twin and no twin exists for this row yet.
         const RowData& row_data = *rows_[static_cast<std::size_t>(*row)];
-        ComparisonEntry entry = entry_of(row_data);
-        const bool can =
-            row_data.video_info && !film_grain_twinned(row_data) && film_grain_twin_entry(entry, *row_data.video_info);
-        return can ? &row_data : nullptr;
+        if (!row_data.video_info || film_grain_twinned(row_data)) return nullptr;
+        auto entry = entry_of(row_data);
+        return film_grain_twin_entry(entry, *row_data.video_info) ? &row_data : nullptr;
     };
     for (const std::filesystem::path& path : paths) {
         const RowData* row_data = twinnable(rows_.index_of(path));
@@ -853,12 +831,7 @@ void MainWindow::add_film_grain_twin(int row) {
 }
 
 bool MainWindow::film_grain_twinned(const RowData& row_data) const {
-    if (row_data.film_grain_twin_of) {
-        return true;
-    }
-    return std::any_of(rows_.begin(), rows_.end(), [&row_data](const auto& row) {
-        return row->film_grain_twin_of && same_path(*row->film_grain_twin_of, row_data.path);
-    });
+    return row_data.film_grain_twin_of || !rows_.grain_twins(row_data.path).empty();
 }
 
 bool MainWindow::fill_manual_crops(RowData& row_data) {

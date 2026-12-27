@@ -21,6 +21,7 @@ std::string new_frame_identity() {
 void RowsModel::Positions::add(const RowData* row, int index) {
     objects.try_emplace(row, index);
     paths.try_emplace(same_path_key(row->path), index);
+    if (row->film_grain_twin_of) twins[same_path_key(*row->film_grain_twin_of)].push_back(row);
 }
 
 const RowsModel::Positions& RowsModel::positions() const {
@@ -45,6 +46,13 @@ std::optional<int> RowsModel::index_of(const std::filesystem::path& path) const 
     const auto& paths = positions().paths;
     if (auto found = paths.find(same_path_key(path)); found != paths.end()) return found->second;
     return std::nullopt;
+}
+
+std::span<const RowData* const> RowsModel::grain_twins(const std::filesystem::path& parent) const {
+    const auto& twins = positions().twins;
+    if (twins.empty()) return {};
+    if (auto found = twins.find(same_path_key(parent)); found != twins.end()) return found->second;
+    return {};
 }
 
 void RowsModel::append(std::shared_ptr<RowData> row) {
