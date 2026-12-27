@@ -67,18 +67,19 @@ MetricRequestSpec stored_request(const MetricRequestSpec& spec, const std::strin
 
 // Returns cached perceptual scores matching an auto-device request, ranked with Vship before CPU.
 std::vector<FoundScore> auto_direct_candidates(const std::filesystem::path& directory,
-                                                   const MetricRequestSpec& spec) {
+                                               const MetricRequestSpec& spec) {
     return matching_scores(directory, spec.key, [&spec](const SavedScoreRecord& record) -> ScoreMatch {
-        const nlohmann::json request = record.metadata.value("request", nlohmann::json::object());
-        const nlohmann::json compatibility = request.value("implementation_compatibility_id", nlohmann::json());
-        const nlohmann::json provenance = record.metadata.value("provenance", nlohmann::json::object());
-        const std::string value = compatibility.is_string() ? compatibility.get<std::string>() : std::string();
-        if (!auto_direct_compatible(spec, value) || !provenance.is_object() ||
-            provenance.value("implementation_compatibility_id", nlohmann::json()) != compatibility) {
+        const auto& request = field_of(record.metadata, "request");
+        const auto& id = field_of(request, "implementation_compatibility_id");
+        const auto& provenance = field_of(record.metadata, "provenance");
+        if (!id.is_string() || field_of(provenance, "implementation_compatibility_id") != id) {
             return std::nullopt;
         }
-        MetricRequestSpec concrete = spec;
-        concrete.implementation_compatibility_id = value;
+        const auto& value = id.get_ref<const std::string&>();
+        if (!auto_direct_compatible(spec, value)) {
+            return std::nullopt;
+        }
+        MetricRequestSpec concrete{spec.key, spec.backend_id, spec.parameters, spec.coverage, value};
         if (request != concrete.identity()) {
             return std::nullopt;
         }

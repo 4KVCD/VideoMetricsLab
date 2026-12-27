@@ -502,6 +502,20 @@ TEST(MetricCache, ResolutionTestsRejectUnscaledCpuScores) {
     result.metric_results.add(gpu);
     devices.at("ssimulacra2") = Device::gpu;
     check(keys, true);
+
+    // Automatic lookup and Clear must agree about which archives belong to this request.
+    const auto spec = scores.spec("ssimulacra2");
+    const auto files = cache_parts::score_files(scores.directory("t.mp4"), spec.key);
+    ASSERT_EQ(files.size(), 2U);
+    for (const auto& file : files) {
+        if (metadata(file).at("provenance").at("compute_backend") != "gpu") continue;
+        patch_metadata(file, [](json& meta) { meta["request"]["parameters"]["unknown"] = true; });
+        EXPECT_FALSE(scores.found().has(spec.key));  // the older CPU score lacks the size mark
+        EXPECT_EQ(clear_metrics(scores.cache, scores.source, scores.distorted, scores.request.recipe, {spec}), 1);
+        EXPECT_TRUE(fs::exists(file));
+        return;
+    }
+    FAIL() << "No GPU archive";
 }
 
 TEST(MetricCache, ExactLumaIsSharedWithPlainPsnr) {
