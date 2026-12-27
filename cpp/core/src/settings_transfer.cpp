@@ -92,7 +92,7 @@ SettingsImport read_settings_import(const std::filesystem::path& file) {
 }
 
 SettingsImport read_settings_import_text(const std::string& text, const std::string& name) {
-    const Json data = Json::parse(python_json_readable(text), nullptr, false);
+    Json data = Json::parse(python_json_readable(text), nullptr, false);
     if (data.is_discarded() || !data.is_object()) {
         throw std::runtime_error(name + ": it is not JSON");
     }
@@ -113,19 +113,18 @@ SettingsImport read_settings_import_text(const std::string& text, const std::str
         imported.kind = export_kind != data.end() && *export_kind == "complete" ? SettingsExport::complete
                                                                                 : SettingsExport::scrubbed;
         // Parse profiles through Settings so validation matches normal loading.
-        const Settings read = Settings::from_object_text(settings->dump());
+        const Settings read = read_settings_object(*settings);
         imported.profiles = segment_profiles(read);
         // Only include Default if the export explicitly contained weak_segment_conditions.
         if (!settings->contains("weak_segment_conditions")) {
             imported.profiles.erase(imported.profiles.begin());
         }
         imported.profile_in_use = read.weak_segment_profile;
-        const Json typed = with_written_keys(*settings, false);  // (from_object_text above logs a key given twice)
-        for (auto item = typed.begin(); item != typed.end(); ++item) {
+        for (auto item = settings->begin(); item != settings->end(); ++item) {
             // Scrubbed exports ignore machine-specific settings even if hand-edited in.
             const bool this_pc = *imported.kind == SettingsExport::scrubbed && this_pcs_setting(item.key());
             if (!never_exported(item.key()) && !this_pc && scope_of(item.key()) != SettingScope::profile) {
-                imported.settings[item.key()] = item.value();
+                imported.settings[item.key()] = std::move(item.value());
             }
         }
         return imported;
@@ -176,7 +175,7 @@ SettingsImported apply_settings_import(const Settings& current, const SettingsIm
         merged[item.key()] = item.value();
         done.taken.insert(item.key());
     }
-    done.settings = Settings::from_object_text(merged.dump());
+    done.settings = read_settings_object(merged);
     // Merge weak-segment profiles, consulting `conflict` on name collisions with different rules.
     std::vector<SegmentProfile> profiles = segment_profiles(current);
     const auto active = incoming.kind ? segment_profile_index(incoming.profiles, incoming.profile_in_use) : std::nullopt;

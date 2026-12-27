@@ -285,11 +285,11 @@ std::optional<Json> saved_value(const Settings& settings, const Field& field) {
     const auto value = Overloaded{
         [&](JsonList list) -> std::optional<Json> {
             Json items = Json::parse(settings.*list.text, nullptr, false);
-            return items.is_array() ? items : Json::array();
+            return items.is_array() ? std::move(items) : Json::array();
         },
         [&](JsonObject object) -> std::optional<Json> {
             Json changed = Json::parse(settings.*object.text, nullptr, false);
-            return changed.is_object() && !changed.empty() ? std::optional(changed) : std::nullopt;
+            return changed.is_object() && !changed.empty() ? std::optional(std::move(changed)) : std::nullopt;
         },
         [&](auto member) -> std::optional<Json> { return Json(settings.*member); },
     };
@@ -398,17 +398,15 @@ void complete_metric_devices(Json& data) {
     data[devices_key] = devices;
 }
 
-}  // namespace
-
-nlohmann::ordered_json with_written_keys(nlohmann::ordered_json data, bool log) {
+// When both spellings occur, the written key wins.
+void migrate_keys(Json& data, bool log) {
     for (const auto& [typed, written] : typed_keys) {
         const std::string typed_key(typed);
         const std::string written_key(written);
-        if (!data.contains(typed_key)) {
-            continue;
-        }
-        Json value = data[typed_key];
-        data.erase(typed_key);
+        const auto found = data.find(typed_key);
+        if (found == data.end()) continue;
+        Json value = std::move(*found);
+        data.erase(found);
         if (!data.contains(written_key)) {
             data[written_key] = std::move(value);
         } else if (log) {
@@ -418,8 +416,9 @@ nlohmann::ordered_json with_written_keys(nlohmann::ordered_json data, bool log) 
         }
     }
     complete_metric_devices(data);
-    return data;
 }
+
+}  // namespace
 
 std::string mouse_bindings_without_clash(const std::string& json) {
     Json data = Json::parse(json, nullptr, false);
@@ -528,16 +527,15 @@ Json object_in(const std::string& file_text) {
     throw std::runtime_error("it is not a settings file (no JSON object)");
 }
 
-// Controls whether mistyped settings are logged while parsing (suppressed during save-time reloads).
-enum class ReadPast {
-    logged,
-    unsaid,  // already logged on initial load
-};
+Settings read_settings_text(const std::string& text) {
+    Json data = object_in(text);
+    return read_settings_object(data);
+}
 
-// Populates a Settings struct from a parsed settings.json object, migrating legacy keys.
-Settings from_object(Json data, ReadPast read_past = ReadPast::logged) {
-    const bool log = read_past == ReadPast::logged;
-    data = with_written_keys(std::move(data), log);
+}  // namespace
+
+Settings read_settings_object(Json& data, bool log) {
+    migrate_keys(data, log);
     Settings settings = Settings::defaults();
     for (auto item = data.begin(); item != data.end(); ++item) {
         if (const std::optional<std::string> kind = misfit(item.key(), item.value())) {
@@ -545,10 +543,14 @@ Settings from_object(Json data, ReadPast read_past = ReadPast::logged) {
                 log_unfit(item.key(), item.value(), *kind);
             }
         } else if (const Field* field = field_of(item.key())) {
-            if (item.key() == "mouse_bindings" && drop_click_play_pause(item.value()) && log) {
-                log_click_dropped();
+            if (item.key() == "mouse_bindings") {
+                // Import conflict reporting still needs the original binding.
+                Json bindings = item.value();
+                if (drop_click_play_pause(bindings) && log) log_click_dropped();
+                set_field(settings, *field, bindings);
+            } else {
+                set_field(settings, *field, item.value());
             }
-            set_field(settings, *field, item.value());
         }
     }
     if (!data.contains("remember_window_position")) {
@@ -562,6 +564,8 @@ Settings from_object(Json data, ReadPast read_past = ReadPast::logged) {
     hide_new_metrics(settings);
     return settings;
 }
+
+namespace {
 
 // Returns true if `file_text` contains only whitespace or NUL bytes (e.g. power-loss truncation).
 bool holds_nothing(const std::string& file_text) {
@@ -635,7 +639,7 @@ Settings Settings::load_checked(const std::filesystem::path& path) {
                                         : ": it could not be read (no such file, or no access)"));
     }
     try {
-        return from_object(object_in(file.text));
+        return read_settings_text(file.text);
     } catch (const std::runtime_error& error) {
         throw std::runtime_error(platform::path_text(path) + ": " + error.what());
     }
@@ -667,7 +671,7 @@ Settings Settings::load_from(const std::filesystem::path& path, std::chrono::mil
         return settings;
     }
     try {
-        return from_object(object_in(file.text));
+        return read_settings_text(file.text);
     } catch (const std::runtime_error& error) {
         switch (keep_damaged(path, file.text, error.what())) {
         case DamagedCopy::kept:
@@ -691,7 +695,7 @@ Settings Settings::load_from(const std::filesystem::path& path, std::chrono::mil
 
 Settings Settings::from_object_text(const std::string& text) {
     try {
-        return from_object(object_in(text));
+        return read_settings_text(text);
     } catch (const std::runtime_error&) {
         return defaults();
     }
@@ -747,20 +751,19 @@ const bool* Settings::default_compute(std::string_view key) const {
 std::optional<std::filesystem::path> Settings::cache_dir_path() const { return folder_of_setting(cache_dir); }
 
 nlohmann::ordered_json settings_object(const Settings& settings, EmptyObjects empty_objects) {
-    // Record all current top-level metrics in listed_metrics (preserving unknown ones from other versions).
-    Settings saved = settings;
-    for (const MetricDefinition& metric : metrics()) {
-        // Plane metrics follow their parent metric's toggle rather than listed_metrics.
-        if (!metric.is_plane() && std::ranges::find(saved.listed_metrics, metric.key) == saved.listed_metrics.end()) {
-            saved.listed_metrics.emplace_back(metric.key);
-        }
-    }
     Json data = Json::object();
     for (const KeyedField& setting : saved_fields) {
-        if (std::optional<Json> value = saved_value(saved, setting.field)) {
+        if (std::optional<Json> value = saved_value(settings, setting.field)) {
             data[std::string(setting.key)] = std::move(*value);
         } else if (empty_objects == EmptyObjects::kept) {
             data[std::string(setting.key)] = Json::object();
+        }
+    }
+    // Extend only the serialized list. Keep unknown entries in their original order.
+    auto& listed = data.at("listed_metrics");
+    for (const auto& metric : metrics()) {
+        if (!metric.is_plane() && std::ranges::find(settings.listed_metrics, metric.key) == settings.listed_metrics.end()) {
+            listed.emplace_back(std::string(metric.key));
         }
     }
     return data;
@@ -801,8 +804,7 @@ std::string changed_text(const std::filesystem::path& path, const Settings& befo
         return now.text();
     }
     // A key typed in American spelling is written as its own name (and not kept beside it as an unknown key)
-    file = with_written_keys(std::move(file), false);
-    const Settings as_read = from_object(file, ReadPast::unsaid);
+    const Settings as_read = read_settings_object(file, false);
     Settings merged = as_read;
     std::set<std::string> changed = imported;
     for (const KeyedField& setting : saved_fields) {
