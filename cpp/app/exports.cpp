@@ -15,13 +15,13 @@
 #include "vml/bitrate_store.h"
 #include "vml/export_csv.h"
 #include "vml/metric_cache.h"
+#include "vml/output_names.h"
 #include "vml/platform/system.h"
 #include "vml/python_json.h"
 #include "vml/results_summary.h"
 #include "vml/run_file.h"
 #include "vml/settings.h"
 #include "vml/temp_files.h"
-#include "vml/zip_archive.h"
 #include "window_helpers.h"
 
 namespace vml::app {
@@ -475,9 +475,9 @@ void Exports::save(Plan plan, const std::optional<std::filesystem::path>& folder
     }
     // The folders the videos' files go in (in_video_folders): their names,
     // with several videos; none for one.
-    const std::vector<QString> folders =
+    std::vector<QString> folders =
         plan.several && plan.videos.size() > 1 ? bundle_names(plan.videos) : std::vector<QString>{};
-    const std::vector<std::string> shared = shared_stems(plan.name, plan.videos, plan.reference);
+    std::vector<std::string> shared = shared_stems(plan.name, plan.videos, plan.reference);
     const bool zip = settings_.export_zip;
     const QString zip_name = file_safe(plan.name + QStringLiteral(" - VideoMetricsLab")) + ".zip";
     std::filesystem::path destination;  // the .zip file, or the folder of loose files
@@ -495,42 +495,22 @@ void Exports::save(Plan plan, const std::optional<std::filesystem::path>& folder
     }
     // Overwrite an explicitly chosen .zip filename; auto-number when exporting into a folder
     // so automatic after-run exports never overwrite another video's archive.
-    const bool numbered = zip && folder.has_value();
+    BundleOutput output{std::move(destination), !zip, zip && folder.has_value(), std::move(folders), std::move(shared)};
     if (plan.graphs) {
-        // Queue loose files together with graphs so collision numbering stays consistent across all files.
-        queue_bundle_({plan.videos, plan.reference, destination, std::move(plan.files), plan.several, automatic, !zip,
-                       numbered, std::move(plan.saved_bitrate), std::move(plan.frames), folders, shared, plan.note,
-                       std::move(plan.prepare)});
+        // Keep the files together so even loose graph exports use consistent collision numbering.
+        queue_bundle_({std::move(plan.videos), std::move(plan.reference), std::move(output),
+                       std::move(plan.saved_bitrate), plan.several, automatic, plan.note, std::move(plan.files),
+                       std::move(plan.frames), std::move(plan.prepare)});
         return;
     }
-    // Automatic after-run exports stay silent on ExportIndicator unless they fail.
-    const QString name = zip ? name_of(destination) : plan.name;
-    when_ready(std::move(plan), automatic,
-               [this, name, destination, zip, numbered, folders, shared, automatic](MakeFiles make,
-                                                                                    const QString& note) {
-                   submit(
-                       app::tr("export {name}", {{"name", name}}),
-                       [make = std::move(make), destination, zip, numbered, folders, shared] {
-                           const auto [files, frames] = make();
-                           const auto placed = in_video_folders(made_files(files, frames), folders, shared);
-                           if (!zip) {
-                               return write_loose(destination, placed);
-                           }
-                           const std::filesystem::path written = numbered ? free_path(destination) : destination;
-                           write_zip(written, placed);
-                           return QStringList{text_of(written)};
-                       },
-                       automatic, note);
-               });
-}
-
-void Exports::when_ready(Plan plan, bool automatic, std::function<void(MakeFiles make, const QString& note)> write) {
-    std::vector<std::filesystem::path> files = plan.bitrate_files;
+    const QString name = zip ? name_of(output.destination) : plan.name;
     when_read(
-        std::move(files),
-        [plan = std::move(plan), write = std::move(write)]() mutable {
-            // Prepared with the bitrate read by now.
-            write(files_maker(plan.prepare, std::move(plan.files), std::move(plan.frames)), plan.note);
+        std::move(plan.bitrate_files),
+        [this, name, output = std::move(output), automatic, note = plan.note, prepare = std::move(plan.prepare),
+         files = std::move(plan.files), frames = std::move(plan.frames)]() mutable {
+            auto make = files_maker(std::move(prepare), std::move(files), std::move(frames));
+            submit(app::tr("export {name}", {{"name", name}}), std::move(output).writer(std::move(make)),
+                   automatic, note);
         },
         automatic);
 }
@@ -629,7 +609,7 @@ void Exports::export_as(SavedResultsPanel::Export kind, const ExportSet& set) {
         // Saved comparisons' files drawn as their bitrate was saved; the
         // Videos table's as the Bitrate tab reads them.
         SavedBitrates saved = folders.empty() ? SavedBitrates{} : saved_bitrates(videos, folders, first.reference);
-        queue_bundle_({videos, first.reference, path_of(path), {}, true, false, false, false, std::move(saved)});
+        queue_bundle_({std::move(videos), first.reference, {path_of(path)}, std::move(saved)});
         return;
     }
     case Export::segments: {

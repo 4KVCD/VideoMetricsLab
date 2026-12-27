@@ -124,8 +124,6 @@ private:
     // Saves `files` into the export folder via quick_saves(); clears "Saving..." if `files` is empty
     // (e.g., all Quick Save formats were unchecked while waiting).
     void quick_save(std::vector<QuickFile> files);
-    // Waits for `plan`'s bitrate scans to finish, prepares its files, and invokes `write`.
-    void when_ready(Plan plan, bool automatic, std::function<void(MakeFiles make, const QString& note)> write);
     // Writes per-frame JSON or CSV score files for each result into a user-chosen folder.
     void save_per_frame_files(const std::vector<std::pair<std::shared_ptr<const ComparisonResult>, QString>>& results,
                               bool json);

@@ -28,23 +28,30 @@ class BitratePanel;
 using MadeFiles = std::pair<std::vector<BundleFile>, std::vector<FrameFiles>>;
 using MakeFiles = std::function<MadeFiles()>;
 using PrepareFiles = std::function<MakeFiles()>;
-MakeFiles files_maker(const PrepareFiles& prepare, std::vector<BundleFile> files, std::vector<FrameFiles> frames);
+MakeFiles files_maker(PrepareFiles prepare, std::vector<BundleFile> files, std::vector<FrameFiles> frames);
+
+// A single background write, with or without graph images.
+struct BundleOutput {
+    std::filesystem::path destination;
+    bool loose = false;
+    bool numbered = false;
+    std::vector<QString> folders{};
+    std::vector<std::string> shared{};
+
+    std::function<QStringList()> writer(MakeFiles make, std::vector<BundleFile> graphs = {}) &&;
+};
 
 // Queued graph/archive export waiting for bitrate data and incremental PNG rendering.
 struct PendingBundle {
     std::vector<BundleVideo> videos;
     std::filesystem::path reference;
-    std::filesystem::path destination;
-    std::vector<BundleFile> extra;
+    BundleOutput output;
+    SavedBitrates saved_bitrate{};
     bool together = true;
     bool automatic = false;
-    bool loose = false;     // Write loose files into `destination` folder instead of a .zip
-    bool numbered = false;  // Pick a unique filename if `destination` already exists
-    SavedBitrates saved_bitrate{};
-    std::vector<FrameFiles> frames{};
-    std::vector<QString> folders{};
-    std::vector<std::string> shared{};
     QString note{};
+    std::vector<BundleFile> extra{};
+    std::vector<FrameFiles> frames{};
     PrepareFiles prepare{};  // Captures bitrate-dependent reports once bitrate scanning finishes
 };
 
@@ -120,10 +127,5 @@ private:
     void poll();               // Re-checks whether pending bitrate scans have completed
     QTimer* timer_ = nullptr;  // Polls bitrate scan readiness while exports are waiting
 };
-
-// Returns `out`, or a numbered sibling path if `out` already exists (used for automatic after-run .zip exports).
-std::filesystem::path free_path(const std::filesystem::path& out);
-// Writes loose export files into `folder` and returns the written paths for ExportIndicator.
-QStringList write_loose(const std::filesystem::path& folder, const std::vector<BundleFile>& files);
 
 }  // namespace vml::app

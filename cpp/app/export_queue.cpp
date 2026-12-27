@@ -15,6 +15,7 @@
 #include "vml/app_log.h"
 #include "vml/append.h"
 #include "vml/export_csv.h"
+#include "vml/output_names.h"
 #include "vml/platform/system.h"
 #include "vml/zip_archive.h"
 #include "window_helpers.h"
@@ -51,15 +52,6 @@ bool still_reading(const BitratePanel& panel, const std::filesystem::path& path)
     return state == BitrateState::queued || state == BitrateState::reading || state == BitrateState::packets_read;
 }
 
-}  // namespace
-
-MakeFiles files_maker(const PrepareFiles& prepare, std::vector<BundleFile> files, std::vector<FrameFiles> frames) {
-    if (prepare) {
-        return prepare();
-    }
-    return [files = std::move(files), frames = std::move(frames)] { return MadeFiles{files, frames}; };
-}
-
 std::filesystem::path free_path(const std::filesystem::path& out) {
     std::set<std::filesystem::path> reserved;
     const std::filesystem::path free =
@@ -74,6 +66,38 @@ QStringList write_loose(const std::filesystem::path& folder, const std::vector<B
         log_numbered(folder / platform::path_from_text(files.front().first), written.front());
     }
     return texts_of(written);
+}
+
+}  // namespace
+
+MakeFiles files_maker(PrepareFiles prepare, std::vector<BundleFile> files, std::vector<FrameFiles> frames) {
+    if (prepare) {
+        return prepare();
+    }
+    return [files = std::move(files), frames = std::move(frames)]() mutable {
+        return MadeFiles{std::move(files), std::move(frames)};
+    };
+}
+
+std::function<QStringList()> BundleOutput::writer(MakeFiles make, std::vector<BundleFile> graphs) && {
+    return [output = std::move(*this), make = std::move(make), graphs = std::move(graphs)]() mutable {
+        for (const auto& [name, bytes] : graphs) {
+            if (bytes.empty()) {
+                throw std::runtime_error("Could not write " + name);
+            }
+        }
+        auto [files, frames] = make();
+        // Worst-frame placeholders refer to existing positions. Append graphs after them.
+        files.insert(files.end(), std::make_move_iterator(graphs.begin()), std::make_move_iterator(graphs.end()));
+        auto placed = in_video_folders(made_files(std::move(files), frames), output.folders, output.shared);
+        if (output.loose) {
+            return write_loose(output.destination, placed);
+        }
+        const auto& out = output.destination;
+        const auto written = output.numbered ? free_path(out) : out;
+        write_zip(written, placed);
+        return QStringList{text_of(written)};
+    };
 }
 
 ExportQueue::ExportQueue(Window window) : QObject(window.parent), window_(std::move(window)) {}
@@ -108,7 +132,7 @@ void ExportQueue::queue(PendingBundle bundle) {
         if (!bundle.automatic && reading(paths)) {
             window_.show_saving(app::tr("The bitrate graphs are still being built; the graphs will be exported to "
                                         "{path} as soon as they're done.",
-                                        {{"path", text_of(bundle.destination)}}));
+                                        {{"path", text_of(bundle.output.destination)}}));
         }
     }
     pending_.push_back({std::move(paths), std::move(bundle)});
@@ -172,13 +196,12 @@ void ExportQueue::start(PendingBundle bundle) {
     const BundleStyle style = window_.style();
     Drawing drawing;
     // Its results with the bitrate read by now, made as it is written.
-    drawing.make = files_maker(bundle.prepare, bundle.extra, bundle.frames);
+    drawing.make = files_maker(std::move(bundle.prepare), std::move(bundle.extra), std::move(bundle.frames));
     drawing.pictures = metric_graphs(bundle.videos, style, bundle.together);
-    std::vector<BundleVideo> with_files;
-    std::copy_if(bundle.videos.begin(), bundle.videos.end(), std::back_inserter(with_files),
-                 [](const BundleVideo& video) { return !video.result->resample_target; });
-    append(drawing.pictures, bitrate_graphs(window_.bitrate, bundle.reference, with_files, style, drawing.missing,
+    std::erase_if(bundle.videos, [](const BundleVideo& video) { return video.result->resample_target.has_value(); });
+    append(drawing.pictures, bitrate_graphs(window_.bitrate, bundle.reference, bundle.videos, style, drawing.missing,
                                             bundle.saved_bitrate));
+    bundle.videos.clear();
     if (!bundle.automatic) {
         window_.go_on_saving();  // no longer waiting
     }
@@ -215,45 +238,20 @@ void ExportQueue::write_drawn() {
 }
 
 void ExportQueue::write(Drawing drawing) {
-    const PendingBundle& ready = drawing.bundle;
-    // The graphs go after the files made: the per-frame files' places are in
-    // those (made_files). Run once: the graphs moved, not copied.
-    auto all_files = [make = std::move(drawing.make), graphs = std::move(drawing.drawn), folders = ready.folders,
-                      shared = ready.shared]() mutable {
-        for (const auto& [name, bytes] : graphs) {
-            if (bytes.empty()) {  // no picture could be made (image_bytes)
-                throw std::runtime_error("Could not write " + name);
-            }
-        }
-        auto [files, frames] = make();
-        files.insert(files.end(), std::make_move_iterator(graphs.begin()), std::make_move_iterator(graphs.end()));
-        return in_video_folders(made_files(std::move(files), frames), folders, shared);
-    };
-    // An archive of several videos: each one's files in a folder of its
-    // own (save_export's folders). One the user asked for says how it
-    // went on the indicator; the after-run one only where it fails.
-    std::function<QStringList()> write;
-    if (ready.loose) {
-        write = [all_files = std::move(all_files), out = ready.destination]() mutable {
-            return write_loose(out, all_files());
-        };
-    } else {
-        write = [all_files = std::move(all_files), out = ready.destination, numbered = ready.numbered]() mutable {
-            const std::filesystem::path written = numbered ? free_path(out) : out;
-            write_zip(written, all_files());
-            return QStringList{text_of(written)};
-        };
-    }
+    PendingBundle& ready = drawing.bundle;
+    const QString name = name_of(ready.output.destination);
+    const auto destination = platform::path_text(ready.output.destination);
+    auto write = std::move(ready.output).writer(std::move(drawing.make), std::move(drawing.drawn));
     // Append missing-bitrate notice to the final save outcome so "Saved" doesn't immediately overwrite it.
     const QString names = QStringList(drawing.missing.begin(), drawing.missing.end()).join(", ");
     const QString lacking = drawing.missing.empty()
                                 ? QString()
                                 : app::tr("Graphs exported to {path}, without a bitrate graph for {names}: their "
                                           "bitrate couldn't be read.",
-                                          {{"path", name_of(ready.destination)}, {"names", names}});
-    window_.submit(app::tr("export {name}", {{"name", name_of(ready.destination)}}), std::move(write),
+                                          {{"path", name}, {"names", names}});
+    window_.submit(app::tr("export {name}", {{"name", name}}), std::move(write),
                    ready.automatic, ready.note, lacking);
-    logger.info("Graphs exported to " + platform::path_text(ready.destination) +
+    logger.info("Queued graph export to " + destination +
                 (drawing.missing.empty() ? std::string() : " without the bitrate of " + names.toStdString()));
 }
 

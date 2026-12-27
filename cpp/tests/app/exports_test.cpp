@@ -286,9 +286,9 @@ TEST(Exports, TheAfterRunExportKeepsWhatItsGraphsLackUntilClicked) {
     PendingBundle bundle;
     bundle.videos = {video.video};
     bundle.reference = video.reference;
-    bundle.destination = path_of(folder.path()) / "a - VideoMetricsLab.zip";
+    bundle.output.destination = path_of(folder.path()) / "a - VideoMetricsLab.zip";
     bundle.automatic = true;
-    bundle.numbered = true;
+    bundle.output.numbered = true;
     bundle.saved_bitrate = {{video.reference, std::nullopt}, {video.video.path, std::nullopt}};
     int prepared = 0;
     std::atomic<bool> made_on_window = true;  // until made
