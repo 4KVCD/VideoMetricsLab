@@ -439,13 +439,6 @@ int VideosTable::append(std::shared_ptr<RowData> row_data) {
     table_->setItem(row, col_black_bars, bars_item);
     table_->setItem(row, col_scaling, new QTableWidgetItem(QString()));
     table_->setItem(row, col_bitrate, new QTableWidgetItem(QString()));
-    for (const MetricColumn& item : metric_columns()) {
-        auto* cell = new QTableWidgetItem(QString());
-        cell->setTextAlignment(Qt::AlignCenter);
-        // Transparent baseline; only best/worst highlighting sets a background color.
-        cell->setBackground(QColor(0, 0, 0, 0));
-        table_->setItem(row, item.column, cell);
-    }
     window_.rows.append(std::move(row_data));
     emit list_changed(ListChange::added);
     return row;
@@ -614,8 +607,18 @@ void VideosTable::show_metric_cells(int row, const std::function<MetricCellLook(
     // Suppress on_item_changed() so programmatic updates are not treated as clicks.
     syncing_ = true;
     for (const MetricColumn& metric : metric_columns()) {
+        // MainWindow refreshes every row when a metric or its YUV planes become visible.
+        if (table_->isColumnHidden(metric.column)) continue;
+        const MetricCellLook look = look_of(metric);
         if (QTableWidgetItem* item = table_->item(row, metric.column)) {
-            apply(*item, look_of(metric));
+            apply(*item, look);
+        } else {
+            // Populate before insertion so Qt sees a single change for the new cell.
+            auto* cell = new QTableWidgetItem;
+            cell->setTextAlignment(Qt::AlignCenter);
+            cell->setBackground(QColor(0, 0, 0, 0));
+            apply(*cell, look);
+            table_->setItem(row, metric.column, cell);
         }
     }
     syncing_ = false;
@@ -705,7 +708,17 @@ void VideosTable::select_if_none(int row) { table_->select_row_if_none_is(row); 
 
 // ------------------------------------------------------- Columns and styling
 
-void VideosTable::set_column_shown(int column, bool shown) { table_->setColumnHidden(column, !shown); }
+void VideosTable::set_column_shown(int column, bool shown) {
+    const bool hidden = !shown;
+    if (table_->isColumnHidden(column) == hidden) return;
+    table_->setColumnHidden(column, hidden);
+    if (hidden && metric_column_of(column)) {
+        // RowData keeps the scores and ticks. Drop the old highlights with the cells.
+        for (int row = 0; row < table_->rowCount(); ++row) {
+            delete table_->takeItem(row, column);
+        }
+    }
+}
 
 void VideosTable::fit_if_changed(int column, const std::pair<QString, bool>& before, const QTableWidgetItem& item) {
     if (fitted_content(item) != before) {
@@ -754,6 +767,7 @@ void VideosTable::apply_best_worst() {
     // Suppress itemChanged while writing cell backgrounds.
     const bool syncing = std::exchange(syncing_, true);
     for (const MetricColumn& column : metric_columns()) {
+        if (table_->isColumnHidden(column.column)) continue;
         std::vector<QTableWidgetItem*> items;
         std::vector<std::optional<double>> scores;
         for (int row = 0; row < table_->rowCount(); ++row) {

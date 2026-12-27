@@ -370,6 +370,9 @@ TEST_F(MetricsPanelInWindow, ShowingAMetricLeavesWhatRowsCalculate) {
     auto* header = window_->findChild<CheckableHeaderView*>();
     ASSERT_NE(table, nullptr);
     ASSERT_NE(header, nullptr);
+    const auto cleanup = qScopeGuard([] { clear_rows(); });
+    add_psnr_row("test.mkv");  // Row opts out even though the column header is ticked.
+    EXPECT_EQ(table->item(0, col_cambi), nullptr);
     EXPECT_TRUE(table->isColumnHidden(col_cambi));
     EXPECT_TRUE(header->is_checked(col_cambi));  // ticked but hidden at first
     EXPECT_TRUE(header->is_checked(col_psnr_yuv));
@@ -379,9 +382,15 @@ TEST_F(MetricsPanelInWindow, ShowingAMetricLeavesWhatRowsCalculate) {
     list->box("psnr_yuv")->click();
     EXPECT_FALSE(table->isColumnHidden(col_cambi));
     EXPECT_TRUE(header->is_checked(col_cambi));
+    ASSERT_NE(table->item(0, col_cambi), nullptr);
+    EXPECT_EQ(table->item(0, col_cambi)->checkState(), Qt::Unchecked);
     EXPECT_TRUE(table->isColumnHidden(col_psnr_yuv_y));
     list->planes_box()->click();
     EXPECT_FALSE(table->isColumnHidden(col_psnr_yuv_y));
+    const auto* plane = table->item(0, col_psnr_yuv_y);
+    ASSERT_NE(plane, nullptr);
+    EXPECT_FALSE(plane->data(Qt::CheckStateRole).isValid());
+    EXPECT_TRUE(plane->toolTip().contains("PSNR"));
     EXPECT_TRUE(table->isColumnHidden(col_ssim_yuv_y));  // its metric hidden
     const Settings saved = saved_settings();
     EXPECT_TRUE(saved.show_yuv_planes);

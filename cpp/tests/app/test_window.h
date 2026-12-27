@@ -127,6 +127,7 @@ protected:
         return row;
     }
 
+    static void clear_rows() { window_->remove_all_rows(); }
     static bool run_started() { return window_->run_ != nullptr; }
     static void finish_run() {
         if (!window_->run_) return;

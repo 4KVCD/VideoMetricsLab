@@ -83,7 +83,7 @@ public:
     void clear_sort();
 
     // -------------------------------------------------------------- Cell updates
-    // Updates all metric cells of `row` without emitting metric_ticked.
+    // Creates or updates visible metric cells of `row` without emitting metric_ticked.
     void show_metric_cells(int row, const std::function<MetricCellLook(const MetricColumn&)>& look_of);
     void show_name(int row, const NameLook& look);
     void show_bars(int row, const BarsLook& look);
@@ -108,6 +108,7 @@ public:
     void select_if_none(int row);
 
     // ------------------------------------------------------- Columns and styling
+    // Hiding a metric releases its cells. Refresh rows after changing column visibility.
     void set_column_shown(int column, bool shown);
     // Schedules a deferred resize-to-contents for Info, Scaling, and Bitrate columns.
     void refit_content_columns();
