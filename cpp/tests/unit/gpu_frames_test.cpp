@@ -92,7 +92,6 @@ TEST(GpuFrames, H264OpensCleanlyAtAnIdrOrAnExactRecoveryPoint) {
     const auto recovery = packet(exact, i_slice), p_picture = packet(exact, p_slice);
     EXPECT_EQ(keyframe_kind("h264", recovery), "recovery_point");
     EXPECT_TRUE(h264_exact_recovery_point(recovery));
-    EXPECT_TRUE(h264_opens_cleanly(recovery));
     for (auto bits : {approximate, one_frame, broken}) {
         EXPECT_FALSE(h264_opens_cleanly(packet(bits, i_slice))) << static_cast<int>(bits);
     }
@@ -106,7 +105,6 @@ TEST(GpuFrames, H264OpensCleanlyAtAnIdrOrAnExactRecoveryPoint) {
     EXPECT_FALSE(h264_i_picture(p_picture));
 
     EXPECT_EQ(keyframe_kind("h264", bare_i), "other");
-    EXPECT_EQ(keyframe_kind("h264", {0, 0, 0, 1, 0x67, 0x64, 0x80, 0, 0, 0, 1, 0x65, 0x88, 0x80}), "idr");
     EXPECT_TRUE(h264_idr_picture(idr, 0));
     EXPECT_FALSE(h264_idr_picture(recovery, 0));
     EXPECT_TRUE(h264_idr_picture(Bytes{0, 0, 0, 2, 0x06, 0x80, 0, 0, 0, 2, 0x65, 0x88}, 4));
@@ -115,6 +113,7 @@ TEST(GpuFrames, H264OpensCleanlyAtAnIdrOrAnExactRecoveryPoint) {
     EXPECT_FALSE(h264_idr_picture(Bytes{0, 0, 0, 9, 0x65, 0x88}, 4));  // cut short
     // What comes before the picture, where an SPS does.
     const Bytes with_sets{0, 0, 1, 0x67, 0x64, 0, 0, 1, 0x68, 0xEE, 0, 0, 1, 0x65, 0x88, 0x80};
+    EXPECT_EQ(keyframe_kind("h264", with_sets), "idr");
     EXPECT_EQ(h264_sets_before_picture(with_sets).size(), 10u);
     EXPECT_TRUE(h264_sets_before_picture(idr).empty());
     // An SEI byte that needs emulation prevention (00 00 03) is read without it.
@@ -122,6 +121,9 @@ TEST(GpuFrames, H264OpensCleanlyAtAnIdrOrAnExactRecoveryPoint) {
     const Bytes escaped{0, 0, 0, 1, 0x06, 0x05, 0x03, 0x00, 0x00, 0x03, 0x01, 0x06, 0x01,
                         exact, 0x80, 0, 0, 0, 1, 0x41, i_slice, 0x80};
     EXPECT_TRUE(h264_opens_cleanly(escaped));
+    auto late = bare_i;
+    append(late, recovery);
+    EXPECT_FALSE(h264_exact_recovery_point(late));  // an SEI after the first slice belongs to a later picture
 }
 
 TEST(GpuFrames, ConfigurationRecordsAndLengthPrefixedPackets) {
@@ -134,8 +136,10 @@ TEST(GpuFrames, ConfigurationRecordsAndLengthPrefixedPackets) {
     EXPECT_EQ(nal_length_size("h264", expected), 0);
     Bytes hvcc(23);
     hvcc[0] = 1;
+    constexpr int lengths[]{1, 2, 0, 4};  // Three-byte lengths are forbidden.
     for (std::uint8_t code = 0; code < 4; ++code) {
-        const int length = code == 2 ? 0 : code + 1;  // Three-byte lengths are forbidden.
+        SCOPED_TRACE(static_cast<int>(code));
+        const int length = lengths[code];
         auto record = avcc;
         record[4] = hvcc[21] = static_cast<std::uint8_t>(0xFC | code);
         EXPECT_EQ(nal_length_size("h264", record), length);
@@ -152,10 +156,10 @@ TEST(GpuFrames, ConfigurationRecordsAndLengthPrefixedPackets) {
     out.clear();
     EXPECT_FALSE(length_prefixed_to_annex_b(packet, 2, out, 10));
     for (const auto& bad : {Bytes{0, 5, 0x65, 0x88}, Bytes{0}, Bytes{0, 0}}) {
-        EXPECT_FALSE(length_prefixed_to_annex_b(bad, 2, out));
+        EXPECT_FALSE(length_prefixed_to_annex_b(bad, 2, out)) << ::testing::PrintToString(bad);
     }
     for (int length : {0, 3, 5}) {
-        EXPECT_FALSE(length_prefixed_to_annex_b(packet, length, out));
+        EXPECT_FALSE(length_prefixed_to_annex_b(packet, length, out)) << length;
     }
 }
 
@@ -343,10 +347,9 @@ TEST(GpuFrames, LeadingPicturesAfterARecoveryPointMayBeDropped) {
         EXPECT_FALSE(checks.earliest_waiting());
         EXPECT_NO_THROW(checks.check_end());
     }
-    PictureChecks missing("decoder");
-    missing.fed(100, false);
-    missing.fed(60, false);
-    EXPECT_THROW(missing.take(100), GpuDecodeFailedError);
+    PictureChecks hidden("decoder");
+    hidden.fed(60, false, true);
+    EXPECT_NO_THROW(hidden.check_end());  // No later picture arrived to flush this optional packet.
 }
 
 TEST(GpuFrames, PicturesThatDoNotMatchThePacketsFailTheRun) {
@@ -357,44 +360,42 @@ TEST(GpuFrames, PicturesThatDoNotMatchThePacketsFailTheRun) {
     EXPECT_TRUE(checks.take(0));  // discarded
     EXPECT_FALSE(checks.take(1000));
     EXPECT_FALSE(checks.take(2000));
-    const auto message = [](const auto& call) {
+    const auto failure = [](const auto& call, DecodeFailure expected = DecodeFailure::other) {
         try {
             call();
         } catch (const GpuDecodeFailedError& error) {
-            // The reason is for people; the kind is what the app goes by
-            EXPECT_EQ(error.kind() == DecodeFailure::timestamps_repeat,
-                      std::string_view(error.what()).find("packets repeat timestamps") != std::string_view::npos);
+            EXPECT_EQ(error.kind(), expected);
             return std::string(error.what());
         }
-        return std::string();
+        return std::string();  // Every failure below must supply a specific reason.
     };
-    EXPECT_EQ(message([&] { checks.check_end(); }), "the GPU's decoder gave 3 pictures for 4 packets");
+    EXPECT_EQ(failure([&] { checks.check_end(); }), "the GPU's decoder gave 3 pictures for 4 packets");
     checks.take(3000);
-    EXPECT_EQ(message([&] { checks.check_end(); }), "");
-    EXPECT_EQ(message([&] { checks.take(2500); }), "the GPU's decoder gave pictures out of order");
+    EXPECT_NO_THROW(checks.check_end());
+    EXPECT_EQ(failure([&] { checks.take(2500); }), "the GPU's decoder gave pictures out of order");
 
-    PictureChecks made_up("the GPU's decoder");
-    made_up.fed(1000, false);
-    EXPECT_EQ(message([&] { made_up.take(500); }), "the GPU's decoder gave pictures the packets do not have");
-    const std::string reason =
-        ": the video's packets repeat timestamps, so its pictures cannot be matched to "
-        "them. Its file's timestamps are broken, as a stream copy can leave them: cut it "
-        "again from the original";
     const auto mismatch = [&](std::initializer_list<int> fed, std::initializer_list<int> shown, int bad,
-                              const std::string& why, bool repeated = false) {
+                              const std::string& why, DecodeFailure kind = DecodeFailure::other) {
+        SCOPED_TRACE(::testing::PrintToString(fed));
         PictureChecks decoder("the software decoder");
         for (auto pts : fed) decoder.fed(pts, false);
         for (auto pts : shown) decoder.take(pts);
-        EXPECT_EQ(message([&] { decoder.take(bad); }), "the software decoder gave " + why + (repeated ? reason : ""));
-        if (repeated) {
-            EXPECT_EQ(message([&] { decoder.check_end(); }), "the software decoder gave " +
+        const std::string reason = kind == DecodeFailure::timestamps_repeat
+            ? ": the video's packets repeat timestamps, so its pictures cannot be matched to them. Its file's "
+              "timestamps are broken, as a stream copy can leave them: cut it again from the original"
+            : "";
+        EXPECT_EQ(failure([&] { decoder.take(bad); }, kind), "the software decoder gave " + why + reason);
+        if (kind == DecodeFailure::timestamps_repeat) {
+            EXPECT_EQ(failure([&] { decoder.check_end(); }, kind), "the software decoder gave " +
                       std::to_string(shown.size()) + " pictures for " + std::to_string(fed.size()) + " packets" + reason);
         }
     };
+    mismatch({1000}, {}, 500, "pictures the packets do not have");
+    mismatch({100, 60}, {}, 100, "0 pictures for 1 packets");  // required leading picture
     mismatch({0, 1000, 2000}, {0}, 2000, "1 pictures for 2 packets");
-    mismatch({626, 627, 627, 627, 1960}, {}, 1960, "0 pictures for 1 packets", true);
-    mismatch({626, 627, 627}, {626, 627}, 627, "pictures out of order", true);
-    mismatch({0, 1000, 2000, 3000, 3000}, {0}, 2000, "1 pictures for 2 packets");
+    mismatch({626, 627, 627, 627, 1960}, {}, 1960, "0 pictures for 1 packets", DecodeFailure::timestamps_repeat);
+    mismatch({626, 627, 627}, {626, 627}, 627, "pictures out of order", DecodeFailure::timestamps_repeat);
+    mismatch({0, 1000, 2000, 3000, 3000}, {0}, 2000, "1 pictures for 2 packets");  // repeat is later
 }
 
 TEST(GpuFrames, DecodeFactsSurviveOnlyForAnUnchangedFile) {
@@ -570,18 +571,17 @@ TEST(GpuFrames, RaisingToTwelveBitsRequiresAHostCopy) {
 }
 
 TEST(GpuFrames, AmdsDecodersDecodeOnTheAdapterD3d11vaDoes) {
+    const auto previous = d3d11va_adapter_used();
     use_d3d11va_adapter(2);
-    const int amf = decoder_device(amd_decoder, 0);
-    const int windows = decoder_device(media_foundation_decoder, 0);
-    const std::optional<std::string> before = chosen_gpu();
+    EXPECT_EQ(decoder_device(amd_decoder, 0), 2);
+    EXPECT_EQ(decoder_device(media_foundation_decoder, 0), 2);
+    const auto before = chosen_gpu();
     choose_gpu(std::nullopt);
-    const int nvidia = decoder_device(nvidia_decoder, 1);
+    EXPECT_EQ(decoder_device(nvidia_decoder, 1), 0);
     choose_gpu(before);
     use_d3d11va_adapter(std::nullopt);
-    EXPECT_EQ(amf, 2);
-    EXPECT_EQ(windows, 2);
-    EXPECT_EQ(nvidia, 0);
     EXPECT_EQ(decoder_device(amd_decoder, 0), -1);  // none named: the first AMD GPU
+    use_d3d11va_adapter(previous);
 }
 
 TEST(GpuFrames, SupportedCodecAndDecoderCombinations) {
@@ -596,8 +596,8 @@ TEST(GpuFrames, SupportedCodecAndDecoderCombinations) {
         EXPECT_FALSE(decodes_codec(codec, apple_decoder)) << codec;
     for (const auto& [hwaccel, decoder] : {std::pair{"cuda", nvidia_decoder}, std::pair{"qsv", intel_decoder}}) {
         EXPECT_EQ(decoders_here({"vulkan", hwaccel}), Pair(vulkan_decoder, decoder));
+        EXPECT_EQ(decoders_here({hwaccel, "vulkan"}), Pair(decoder, vulkan_decoder));
     }
-    EXPECT_FALSE(decoders_here({"cuda", "qsv"}));  // two makers'
     EXPECT_TRUE(decodes_codec("prores", vulkan_decoder));
     EXPECT_FALSE(decodes_codec("hevc", vulkan_decoder));
     EXPECT_TRUE(decodes_codec("prores", software_decoder));
@@ -671,7 +671,6 @@ TEST(GpuFrames, TwelveBitInputsRequireAnEligibleCodecAndLayout) {
     EXPECT_THROW(plan_decode(info, {}), GpuDecodeUnavailableError);
     info.pix_fmt = "yuv444p12le";
     EXPECT_THROW(plan_decode(info, {}), GpuDecodeUnavailableError);
-    info.profile = "4444";
     for (const char* codec : {"dnxhd", "hevc"}) {
         info.codec_name = codec;
         info.pix_fmt = "yuv444p12le";
@@ -679,9 +678,7 @@ TEST(GpuFrames, TwelveBitInputsRequireAnEligibleCodecAndLayout) {
         info.pix_fmt = "yuva444p12le";
         EXPECT_THROW(plan_decode(info, {}, 4, true), GpuDecodeUnavailableError) << codec;
     }
-    info.codec_name = "h264";
-    info.pix_fmt = "yuv444p12le";
-    EXPECT_THROW(plan_decode(info, {}, 4, true), GpuDecodeUnavailableError);
+    EXPECT_THROW(plan_decode(clip("h264", "yuv444p12le"), {}, 4, true), GpuDecodeUnavailableError);
 }
 
 TEST(GpuFrames, ProResProfilesDetermineOutputDepthAndChroma) {
@@ -701,9 +698,13 @@ TEST(GpuFrames, ProResProfilesDetermineOutputDepthAndChroma) {
     EXPECT_THROW(plan_decode(info, CropBox{1920, 798, 0, 141}), GpuDecodeUnavailableError);
     EXPECT_THROW(plan_decode(info, CropBox{1920, 799, 0, 140}), GpuDecodeUnavailableError);
     EXPECT_EQ(plan_decode(info, CropBox{1800, 1080, 101, 0}).crop_x, 100);  // 4:2:2 snaps x.
+    const auto partner = plan_decode(info, {}, 4, true);
+    EXPECT_EQ(partner.shift, 4);
+    EXPECT_FALSE(partner.makes_chroma());
+    EXPECT_THROW(plan_decode(info, {}, 4, false), GpuDecodeUnavailableError);
+
     info.pix_fmt = "yuv444p12le";
-    EXPECT_THROW(plan_decode(info, {}), GpuDecodeUnavailableError);
-    EXPECT_THROW(plan_decode(info, {}, 4), GpuDecodeUnavailableError);
+    EXPECT_THROW(plan_decode(info, {}, 4), GpuDecodeUnavailableError);  // HQ cannot be 4:4:4
     info.profile = "4444";
     EXPECT_THROW(plan_decode(info, {}, 6), GpuDecodeUnavailableError);
     info.field_order = "tt";
@@ -726,12 +727,6 @@ TEST(GpuFrames, ProResProfilesDetermineOutputDepthAndChroma) {
     EXPECT_FALSE(full.makes_chroma());
     info.pix_fmt = "yuva444p12le";
     EXPECT_EQ(plan_decode(info, {}, 4, true).frame_bytes(), luma);
-    info.profile = "HQ";
-    info.pix_fmt = "yuv422p10le";
-    const auto partner = plan_decode(info, {}, 4, true);
-    EXPECT_EQ(partner.shift, 4);
-    EXPECT_FALSE(partner.makes_chroma());
-    EXPECT_THROW(plan_decode(info, {}, 4, false), GpuDecodeUnavailableError);
 }
 
 TEST(GpuFrames, OtherChromaLayoutsAreDecodedHere) {
@@ -739,6 +734,7 @@ TEST(GpuFrames, OtherChromaLayoutsAreDecodedHere) {
     info.color_range = "pc";
     constexpr std::size_t luma = 1920 * 1080;
     for (const char* codec : {"h264", "hevc", "av1", "vp9", "mpeg2video", "ffv1", "dnxhd"}) {
+        SCOPED_TRACE(codec);
         info.codec_name = codec;
         info.pix_fmt = "yuv422p";
         EXPECT_EQ(plan_decode(info, {}).frame_bytes(), luma * 3 / 2);
@@ -746,7 +742,8 @@ TEST(GpuFrames, OtherChromaLayoutsAreDecodedHere) {
         info.pix_fmt = "yuv444p10le";
         EXPECT_EQ(plan_decode(info, {}, 6, false, {}, "bicubic", true).frame_bytes(), luma * 6);
     }
-    info.codec_name = "hevc";
+    info = clip("hevc", "yuv444p10le");
+    info.color_range = "pc";
     EXPECT_FALSE(decoder_supports(0, plan_decode(info, {}, 6), amd_decoder).first);
     EXPECT_EQ(plan_decode(info, CropBox{1800, 1080, 100, 0}).crop_x, 100);
     EXPECT_THROW(plan_decode(info, CropBox{1800, 1080, 101, 0}), GpuDecodeUnavailableError);

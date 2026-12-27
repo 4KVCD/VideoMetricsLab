@@ -12,6 +12,7 @@
 #include <QHelpEvent>
 #include <QAbstractItemView>
 #include <QGroupBox>
+#include <QGridLayout>
 #include <QHeaderView>
 #include <QIcon>
 #include <QImage>
@@ -60,6 +61,7 @@
 #include "app_dialog.h"
 #include "formatting.h"
 #include "theme.h"
+#include "video_lines.h"
 #include "vml/cvvdp.h"
 
 namespace vml::app {
@@ -285,6 +287,27 @@ TEST_F(Appearance, ControlsHaveAccessibleNamesAndRolesOnEveryTab) {
     EXPECT_TRUE(status->isVisibleTo(window_));
     indicator->dismiss_note(note);
     EXPECT_TRUE(seen.contains(button_saying(window_, "Calculate metrics")));
+}
+
+TEST(VideoLines, ProgressFillsFromTheReadingEdge) {
+    VideoLines row(1);
+    row.set(0, VideoLine{.name = "film", .done = 0.382});
+    auto* grid = qobject_cast<QGridLayout*>(row.layout());
+    ASSERT_NE(grid, nullptr);
+    ASSERT_NE(grid->itemAtPosition(0, 1), nullptr);
+    QWidget* bar = grid->itemAtPosition(0, 1)->widget();
+    ASSERT_NE(bar, nullptr);
+    QPalette colours = bar->palette();
+    colours.setColor(QPalette::Highlight, Qt::magenta);
+    bar->setPalette(colours);
+    for (auto direction : {Qt::LeftToRight, Qt::RightToLeft}) {
+        row.setLayoutDirection(direction);
+        const QImage fill = drawn_unscaled(*bar);
+        const auto lit = [&](int x) { return fill.pixelColor(x, fill.height() / 2) == QColor(Qt::magenta); };
+        EXPECT_EQ(lit(fill.width() / 4), direction == Qt::LeftToRight);
+        EXPECT_EQ(lit(3 * fill.width() / 4), direction == Qt::RightToLeft);
+        EXPECT_FALSE(lit(fill.width() / 2));
+    }
 }
 
 TEST(RowMarks, AreSaidAsWhatAClickDoes) {

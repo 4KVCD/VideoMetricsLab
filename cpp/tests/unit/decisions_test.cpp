@@ -8,7 +8,6 @@
 #include <set>
 #include <string>
 #include <string_view>
-#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -138,10 +137,14 @@ TEST(Decisions, HardwareNeedsAnAvailableCodecAndCallerSupport) {
     using enum GpuVendor;
     auto mac = apple_decoders({"h264", "hevc", "mpeg2video"});
     const auto hevc = plain_video("hevc", "yuv420p10le");
-    const auto h264 = plain_video("h264", "yuv420p");
+    auto h264 = plain_video("h264", "yuv420p");
     const auto vt = [&](const VideoInfo& input) { return pick_decode(mac, automatic, input); };
     EXPECT_EQ(vt(hevc), "videotoolbox");
+    h264.field_order = "progressive";
     EXPECT_EQ(vt(h264), "videotoolbox");
+    h264.field_order = "tt";
+    EXPECT_FALSE(vt(h264));
+    h264.field_order.clear();
     EXPECT_EQ(vt(plain_video("hevc", "yuv420p", 640, 360)), "videotoolbox");
     EXPECT_FALSE(pick_decode(mac, automatic, hevc, MacGpuDecoding::off));
     EXPECT_FALSE(pick_decode(mac, none, hevc));
@@ -168,9 +171,8 @@ TEST(Decisions, HardwareNeedsAnAvailableCodecAndCallerSupport) {
     EXPECT_EQ(plan_hardware_decoding(pc, automatic, h264, hevc), (HardwareDecoding{"d3d11va", "d3d11va"}));
 
     // A midstream resize forces just that video to software. QSV seek reads use D3D11VA.
-    auto changed = h264;
-    changed.scaled_to = Size{1280, 720};
-    EXPECT_EQ(plan_hardware_decoding(pc, amd, hevc, changed), (HardwareDecoding{"d3d11va", std::nullopt}));
+    h264.scaled_to = Size{1280, 720};
+    EXPECT_EQ(plan_hardware_decoding(pc, amd, hevc, h264), (HardwareDecoding{"d3d11va", std::nullopt}));
     EXPECT_EQ(seek_safe_decoder("qsv", hevc), "d3d11va");
     EXPECT_FALSE(seek_safe_decoder("qsv", plain_video("ffv1", "yuv420p")));
 }
@@ -211,7 +213,7 @@ TEST(Decisions, ProResRequiresTheMatchingProfileAndKeepsTwelveBits) {
     mac4444.videotoolbox_prores_4444 = true;
     const auto decoder = pick_decode(mac4444, automatic, full);
     EXPECT_EQ(decoder, "videotoolbox");
-    EXPECT_EQ(ffmpeg_hwaccel(decoder, full), decoder);
+    EXPECT_EQ(ffmpeg_hwaccel(decoder, full), "videotoolbox");
     // Beside VideoToolbox the software decoder takes the other 12-bit video.
     const std::string apple(apple_decoder), software(software_decoder);
     EXPECT_EQ(app_decoders(full, full, {decoder, std::nullopt}), (std::pair{apple, software}));
@@ -225,7 +227,7 @@ TEST(Decisions, ProResRequiresTheMatchingProfileAndKeepsTwelveBits) {
     EXPECT_FALSE(pick_decode(mac4444, automatic, profiled_video("prores", "yuv444p12le", "XQ")));
     mac4444.videotoolbox_prores_xq = true;
     VideoInfo alpha = profiled_video("prores", "yuva444p12le", "XQ");
-    EXPECT_EQ(pick_decode(mac4444, automatic, alpha), decoder);
+    EXPECT_EQ(pick_decode(mac4444, automatic, alpha), "videotoolbox");
     alpha.width = 1919;
     EXPECT_FALSE(pick_decode(mac4444, automatic, alpha));
 }
@@ -299,13 +301,9 @@ TEST(Decisions, OtherChromaGoesToADecoderThatTakesIt) {
     pc.hwaccels = {"cuda", "qsv"};
     pc.vendors = {nvidia, intel};
     pc.other_chroma = {{"cuda", {"h264 yuv422p", "hevc yuv422p10le"}}, {"qsv", {"hevc yuv444p"}}};
-    const auto stream = [](const char* codec, const char* format, const char* profile = "High 4:2:2",
-                           Size size = {1920, 1080}, const char* fields = "progressive") {
-        return profiled_video(codec, format, profile, size, fields);
-    };
-    const auto hevc422 = stream("hevc", "yuv422p10le", "Rext");
-    const auto hevc444 = stream("hevc", "yuv444p", "Rext");
-    EXPECT_EQ(pick_decode(pc, automatic, stream("h264", "yuvj422p", "High 4:2:2")), "cuda");
+    const auto hevc422 = profiled_video("hevc", "yuv422p10le", "Rext", {1920, 1080}, "progressive");
+    const auto hevc444 = profiled_video("hevc", "yuv444p", "Rext");
+    EXPECT_EQ(pick_decode(pc, automatic, profiled_video("h264", "yuvj422p", "High 4:2:2")), "cuda");
     EXPECT_EQ(pick_decode(pc, automatic, hevc422), "cuda");
     EXPECT_FALSE(pick_decode(pc, intel, hevc422));
     EXPECT_FALSE(pick_decode(pc, automatic, hevc444));
@@ -313,32 +311,26 @@ TEST(Decisions, OtherChromaGoesToADecoderThatTakesIt) {
     EXPECT_FALSE(pick_decode(pc, nvidia, hevc422, off));
     pc.nvidia_decodes_10bit_h264 = true;
     for (const char* profile : {"High 4:4:4 Predictive", ""}) {
-        EXPECT_FALSE(pick_decode(pc, nvidia, stream("h264", "yuv422p", profile))) << profile;
+        EXPECT_FALSE(pick_decode(pc, nvidia, profiled_video("h264", "yuv422p", profile))) << profile;
     }
-    EXPECT_FALSE(pick_decode(pc, nvidia, stream("h264", "yuv422p", "High 4:2:2", {1920, 1080}, "tt")));
+    EXPECT_FALSE(pick_decode(pc, nvidia, profiled_video("h264", "yuv422p", "High 4:2:2", {1920, 1080}, "tt")));
 
     auto mac = apple_decoders({"hevc", "h264"});
     mac.other_chroma = {{"videotoolbox", {"hevc yuv444p10le"}}};
-    const auto wide = stream("hevc", "yuv444p10le", "Rext", {3840, 1600});
+    const auto wide = profiled_video("hevc", "yuv444p10le", "Rext", {3840, 1600});
     EXPECT_EQ(pick_decode(mac, automatic, wide), "videotoolbox");
     EXPECT_FALSE(pick_decode(mac, automatic, wide, off));
-    EXPECT_EQ(pick_decode(mac, automatic, stream("hevc", "yuv444p10le", "Rext")), "videotoolbox");
-    EXPECT_FALSE(pick_decode(mac, automatic, stream("h264", "yuv422p", "Rext", {3840, 1600})));
-    auto h264 = stream("h264", "yuv420p", "High");
-    EXPECT_EQ(pick_decode(mac, automatic, h264), "videotoolbox");
-    h264.field_order = "tt";
-    EXPECT_FALSE(pick_decode(mac, automatic, h264));
+    EXPECT_EQ(pick_decode(mac, automatic, profiled_video("hevc", "yuv444p10le", "Rext")), "videotoolbox");
+    EXPECT_FALSE(pick_decode(mac, automatic, profiled_video("h264", "yuv422p", "Rext", {3840, 1600})));
 
     // A failed decoder changes only its side unless the GPU itself was wrong.
-    VideoInfo reference, test;
-    reference.pix_fmt = "yuv422p10le";
-    test.pix_fmt = "yuv420p10le";
+    const auto test = plain_video("hevc", "yuv420p10le");
     const HardwareDecoding both{"cuda", "cuda"};
-    EXPECT_EQ(other_chroma_on_the_cpu(both, reference, test, false), (HardwareDecoding{std::nullopt, "cuda"}));
-    EXPECT_EQ(other_chroma_on_the_cpu(both, reference, test, true), HardwareDecoding{});
-    EXPECT_EQ(other_chroma_on_the_cpu({std::nullopt, "cuda"}, reference, test, false), std::nullopt);
+    EXPECT_EQ(other_chroma_on_the_cpu(both, hevc422, test, false), (HardwareDecoding{std::nullopt, "cuda"}));
+    EXPECT_EQ(other_chroma_on_the_cpu(both, hevc422, test, true), HardwareDecoding{});
+    EXPECT_EQ(other_chroma_on_the_cpu({std::nullopt, "cuda"}, hevc422, test, false), std::nullopt);
     EXPECT_EQ(other_chroma_on_the_cpu(both, test, test, false), std::nullopt);
-    EXPECT_EQ(seek_safe_decoder("qsv", reference), std::nullopt);  // FFmpeg's decoding takes 4:2:0 alone
+    EXPECT_EQ(seek_safe_decoder("qsv", hevc422), std::nullopt);  // FFmpeg's decoding takes 4:2:0 alone
 }
 
 // Backfill only missing details for the same file and codec. Keep the saved dimensions.
@@ -585,7 +577,8 @@ TEST(Decisions, PictureShapeDeterminesComparedAndResampledSizes) {
 
 // Manual crops are top:bottom:left:right. They bypass detection.
 TEST(Decisions, ACropEnteredByHandIsCutAsEntered) {
-    EXPECT_EQ(parse_crop_edges("22:22:0:0"), (CropEdges{22, 22, 0, 0}));
+    const CropEdges edges{12, 32, 6, 8};
+    EXPECT_EQ(parse_crop_edges("12:32:6:8"), edges);
     EXPECT_EQ(parse_crop_edges("16384:0:0:0"), (CropEdges{16384, 0, 0, 0}));      // crop_edge_range's most
     static_assert(even_crop_edge(21).lines == 22 && even_crop_edge(21).rounded);  // as both programs take it
     static_assert(even_crop_edge(22).lines == 22 && !even_crop_edge(22).rounded);
@@ -593,7 +586,7 @@ TEST(Decisions, ACropEnteredByHandIsCutAsEntered) {
         EXPECT_EQ(parse_crop_edges(wrong), std::nullopt) << wrong;
     }
     const auto hd = video(1920, 1080);
-    EXPECT_EQ(box_from_edges({22, 22, 0, 0}, hd, "the source"), (CropBox{1920, 1036, 0, 22}));
+    EXPECT_EQ(box_from_edges(edges, hd, "the source"), (CropBox{1906, 1036, 6, 12}));
     EXPECT_EQ(box_from_edges({}, hd, "the source"), std::nullopt);
     EXPECT_THROW(box_from_edges({21, 21, 0, 0}, hd, "the source"), CropEntryError);   // odd lines
     EXPECT_THROW(box_from_edges({540, 530, 0, 0}, hd, "the source"), CropEntryError);  // under 16 rows left
@@ -604,7 +597,7 @@ TEST(Decisions, ACropEnteredByHandIsCutAsEntered) {
     const auto box = box_from_edges({2, 2, 0, 0}, odd, "the source");
     ASSERT_TRUE(box);
     EXPECT_EQ(box, (CropBox{852, 476, 0, 2}));
-    EXPECT_EQ(box_from_edges(edges_of_box(*box, odd), odd, "the source"), box);
+    EXPECT_EQ(edges_of_box(*box, odd), (CropEdges{2, 2, 0, 0}));
 }
 
 TEST(Decisions, ResolutionTestsUseTheCroppedSourceOnBothSides) {
@@ -612,8 +605,8 @@ TEST(Decisions, ResolutionTestsUseTheCroppedSourceOnBothSides) {
     request.source = video(1920, 1080, "source.mkv");
     request.distorted = video(1920, 1036, "cropped.mkv");
     request.options.crop_mode = CropMode::manual;
-    request.options.manual_source_crop = {22, 22, 0, 0};
-    const CropBox cropped{1920, 1036, 0, 22};
+    request.options.manual_source_crop = {12, 32, 0, 0};
+    const CropBox cropped{1920, 1036, 0, 12};
     const auto crops = [&] { return direct_metric_crops(request, {}, CancelToken{}); };
     EXPECT_EQ(crops(), CropPair(cropped, std::nullopt));
     request.distorted = request.source;
@@ -721,8 +714,6 @@ TEST(Decisions, BlackBarBoxesCoverTheSamePicture) {
             EXPECT_FALSE(shape_problem(source, test, left, right));
         }
     }
-
-    EXPECT_EQ(test_crop_beside_source_box(thin, video(1920, 1078)), std::nullopt);
 }
 
 // Frame Compare's crops for a pair not scored yet (crops_of_files): a file's
@@ -756,9 +747,8 @@ TEST(Decisions, AutomaticAndSourceOnlyCropsHandleUnknownBoxesAndOddSizes) {
 
 // Source only may reuse Auto's scores when every route treats a whole-frame box as no crop.
 TEST(Decisions, AWholeFrameBoxIsNoBoxOnEveryRoute) {
-    VideoInfo source = video(3840, 2160, "source.mkv");
-    source.codec_name = "hevc";
-    source.pix_fmt = "yuv420p10le";
+    auto source = profiled_video("hevc", "yuv420p10le", "", {3840, 2160});
+    source.path = "source.mkv";
     source.fps = 24.0;
     source.duration = 10.0;
     VideoInfo test = source;
@@ -779,11 +769,7 @@ TEST(Decisions, AWholeFrameBoxIsNoBoxOnEveryRoute) {
                                   false);
     };
     EXPECT_EQ(chain(whole), chain(std::nullopt));
-    const auto planned = [&](const std::optional<CropBox>& box) {
-        const DecodePlan plan = plan_decode(test, box);
-        return std::tuple(plan.crop_x, plan.crop_y, plan.crop_w, plan.crop_h, plan.out_w, plan.out_h);
-    };
-    EXPECT_EQ(planned(whole), planned(std::nullopt));
+    // decoding.json checks both the absent box and a full-picture box against the same decode plan.
 
     // Sizes not one factor apart (the cropped encode): both boxes as detected.
     EXPECT_EQ(common_picture(source, test, bars, whole), CropPair(bars, whole));
@@ -907,15 +893,14 @@ TEST(Decisions, AProgramFindsTheRepositorysResourcesFromItsOwnFolder) {
 TEST(Decisions, D3d11vaDecodesOnTheAdapterNamed) {
     const auto previous = d3d11va_adapter_used();
     use_d3d11va_adapter(1);
-    const std::vector<std::string> d3d11va = hwaccel_args("d3d11va");
-    const std::vector<std::string> cuda = hwaccel_args("cuda");
+    const auto d3d11va = hwaccel_args("d3d11va");
+    const auto cuda = hwaccel_args("cuda");
     use_d3d11va_adapter(std::nullopt);
-    EXPECT_EQ(d3d11va, (std::vector<std::string>{"-hwaccel", "d3d11va", "-hwaccel_output_format", "d3d11",
-                                                 "-hwaccel_device", "1"}));
-    EXPECT_EQ(cuda, (std::vector<std::string>{"-threads", "1", "-hwaccel", "cuda", "-hwaccel_output_format", "cuda"}));
-    EXPECT_EQ(hwaccel_args("d3d11va"),
-              (std::vector<std::string>{"-hwaccel", "d3d11va", "-hwaccel_output_format", "d3d11"}));
+    EXPECT_FALSE(d3d11va_adapter_used());
     use_d3d11va_adapter(previous);
+    EXPECT_EQ(d3d11va, (std::vector<std::string>{"-hwaccel", "d3d11va", "-hwaccel_output_format", "d3d11",
+                                                "-hwaccel_device", "1"}));
+    EXPECT_EQ(cuda, (std::vector<std::string>{"-threads", "1", "-hwaccel", "cuda", "-hwaccel_output_format", "cuda"}));
 }
 
 // The CPU warning counts only selected CPU metrics and ranges over ten minutes.

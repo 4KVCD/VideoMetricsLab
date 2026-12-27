@@ -38,8 +38,8 @@ namespace vml {
 
 using run_parts::SlowerProgress;
 using test::job_of;
-using test::output_with;
-using test::result_with;
+using test::pass_of;
+using test::two_frames;
 
 namespace {
 
@@ -86,7 +86,13 @@ enum class Doing { nothing, runs, waits };
 // One run of one to three videos, all its dice thrown from `seed`.
 class DicedRun {
 public:
-    explicit DicedRun(unsigned seed) : seed_(seed), dice_(seed), undisturbed_(dice_.chance(50)) {}
+    explicit DicedRun(unsigned seed) : seed_(seed), dice_(seed), undisturbed_(dice_.chance(50)) {
+        reported_.problem = [this](std::size_t video, const std::string& error) { wrong(video, error); };
+        reported_.events.scores_withdrawn = [this](std::size_t video, const MetricResultSet& scores) {
+            const std::lock_guard lock(reported_.mutex);
+            for (const auto& key : scores.keys()) kept_[video].erase(key);
+        };
+    }
 
     // The first thing that was wrong, with all that had happened by then; empty: nothing.
     std::string faults() {
@@ -95,7 +101,7 @@ public:
         }
         const test::DecodingTrusted trusted;
         JobScheduler scheduler(
-            jobs_, events(),
+            jobs_, reported_.events,
             [this](const VmafJob& job, const VmafOptions& options, const ProgressCallback& progress,
                    const StatusCallback& status, const CancelToken& token) {
                 return score_plainly(index_of(job), options.requested_metrics(), progress, status, token);
@@ -105,11 +111,19 @@ public:
             dice_.chance(50), gpu_pass_capacity, cancel_);
         scheduler_ = &scheduler;
         scheduler.run();
-        const std::lock_guard lock(mutex_);
-        for (const auto& [video, state] : states_) {
-            if (state.end == VideoEnd::none) {
-                wrong(video, "has not ended");
+        // All lanes have joined. Compare the final reports with what each scorer actually delivered.
+        for (const auto& [video, message] : reported_.failed) check_message(video, message);
+        for (const auto& [video, partial] : reported_.partial) {
+            check_message(video, partial.message);
+            if (partial.failures.empty() || std::ranges::any_of(partial.failures, [](const auto& failure) {
+                    return failure.first.empty();
+                })) {
+                wrong(video, "failed in part without saying which metrics");
             }
+        }
+        for (const auto& [video, facts] : reported_.facts) check_facts(video, facts);
+        for (const auto& [video, state] : reported_.states) {
+            if (state.end == VideoEnd::none) wrong(video, "has not ended");
             check_kept(video, state);
         }
         return fault_;
@@ -139,86 +153,24 @@ private:
         }
         const bool with_vship = tasks.empty() || dice_.chance(60);
         VmafJob job = job_of(tasks, dice_.chance(30) ? 5 : 1);
-        const auto add = [&job](const MetricTask& task) {
-            job.tasks.push_back(task);
-            job.metric_keys.insert(job.metric_keys.end(), task.metric_keys.begin(), task.metric_keys.end());
-        };
         Keys keys = dice_.one_of(vship);
         if (with_vship && keys.size() > 1 && dice_.chance(25)) {  // set to run on the CPU, all but CVVDP
             const Keys on_cpu = without(keys, {"cvvdp"});
-            add({.kind = TaskKind::direct_builtin, .metric_keys = on_cpu, .heavy_cpu = true});
+            test::add_direct(job, TaskKind::direct_builtin, on_cpu);
+            job.tasks.back().heavy_cpu = true;
             for (const std::string& key : on_cpu) {
                 job.metric_backends[key] = Device::cpu;
             }
             keys = without(keys, on_cpu);
         }
         if (with_vship && !keys.empty()) {
-            add({TaskKind::vship_gpu, keys});
+            test::add_direct(job, TaskKind::vship_gpu, keys);
         }
         job.label = std::to_string(jobs_.size());
         return job;
     }
     static std::size_t index_of(const VmafJob& job) { return static_cast<std::size_t>(std::stoi(job.label)); }
 
-    // ------------------------------------------------------------ what the run says
-
-    RunEvents events() {
-        RunEvents events;
-        events.video_state = [this](std::size_t video, const VideoState& state) {
-            const std::lock_guard lock(mutex_);
-            check_percent(video, states_[video].percent, state);
-            states_[video] = state;
-            if (const std::string broken = broken_rule(state); !broken.empty()) {
-                wrong(video, broken);
-            }
-            if (const std::string broken = broken_rule_of(video_words(view_of(state))); !broken.empty()) {
-                wrong(video, "its lines: " + broken);
-            }
-        };
-        events.result_updated = [this](std::size_t video, const ComparisonResult& result) { take(video, result); };
-        events.job_finished = [this](std::size_t video, const ComparisonResult& result) { take(video, result); };
-        events.scores_withdrawn = [this](std::size_t video, const MetricResultSet& scores) {
-            const std::lock_guard lock(mutex_);
-            for (const std::string& key : scores.keys()) {
-                kept_[video].erase(key);
-            }
-        };
-        events.job_facts = [this](std::size_t video, const RunFacts& facts) {
-            const std::lock_guard lock(mutex_);
-            check_facts(video, facts);
-            facts_[video] = facts;
-        };
-        events.job_failed = [this](std::size_t video, const std::string& message, const std::string&, FailureCause) {
-            check_message(video, message);
-        };
-        events.job_partially_failed = [this](std::size_t video, const ComparisonResult& result,
-                                             const std::string& message, const std::string&,
-                                             const MetricFailures& failures) {
-            take(video, result);
-            check_message(video, message);
-            const std::lock_guard lock(mutex_);
-            if (failures.empty() || std::any_of(failures.begin(), failures.end(),
-                                                [](const auto& failure) { return failure.first.empty(); })) {
-                wrong(video, "failed in part without saying which metrics");
-            }
-        };
-        return events;
-    }
-    void take(std::size_t video, const ComparisonResult& result) {
-        const std::lock_guard lock(mutex_);
-        results_[video] = result.metric_results.keys();
-    }
-
-    // With mutex_ held, as are the checks that follow. A percent never falls or goes away, and is whole only at the
-    // end.
-    void check_percent(std::size_t video, const std::optional<double>& before, const VideoState& now) {
-        if (before && now.percent.value_or(-1.0) < *before) {
-            wrong(video, "its percent falls");
-        }
-        if (now.percent.value_or(0.0) > 99.9 && now.end == VideoEnd::none) {
-            wrong(video, "is said to be whole before its end");
-        }
-    }
     // A video's passes are those its scorers made: each with its metrics and frames, and whether it gave scores; where
     // it has frames, on its device too. Besides, a task may have ended before its first.
     void check_facts(std::size_t video, const RunFacts& facts) {
@@ -243,7 +195,6 @@ private:
     // Why a video failed, a line for each reason: none is empty, nor has nothing before its "failed", nor says that
     // the user stopped what he did not.
     void check_message(std::size_t video, const std::string& message) {
-        const std::lock_guard lock(mutex_);
         if (("\n" + message + "\n").find("\n\n") != std::string::npos ||
             ("\n" + message).find("\n failed") != std::string::npos ||
             message.find("Canceled by user") != std::string::npos) {
@@ -254,8 +205,8 @@ private:
     void check_kept(std::size_t video, const VideoState& state) {
         for (const auto& [key, place] : kept_[video]) {
             check_made(state, key, place);
-            const auto& outcomes = facts_[video].metrics;
-            if (!has(results_[video], key) ||
+            const auto& outcomes = reported_.facts[video].metrics;
+            if (!has(reported_.published[video], key) ||
                 std::none_of(outcomes.begin(), outcomes.end(), [&key](const auto& outcome) {
                     return outcome.first == key && outcome.second.status == metric_calculated;
                 })) {
@@ -293,7 +244,7 @@ private:
 
     Scorer scorer(std::size_t video, const Keys& keys, const CancelToken& cancel) {
         // Its own dice, whatever the other lane's has done by now
-        const std::lock_guard lock(mutex_);
+        const std::lock_guard lock(reported_.mutex);
         std::uint64_t seed = seed_ * 1000003ULL + video * 1009ULL + static_cast<std::uint64_t>(begun_[{video, keys}]++);
         for (const char letter : listed(keys)) {
             seed = seed * 31ULL + static_cast<std::uint64_t>(letter);
@@ -302,6 +253,13 @@ private:
         std::copy_if(keys.begin(), keys.end(), std::back_inserter(scorer.gpu_fails),
                      [&scorer](const std::string&) { return scorer.dice.chance(40); });
         return scorer;
+    }
+
+    static ProgressCallback counting(Scorer& scorer, const ProgressCallback& progress) {
+        return [&scorer, progress](long long done, long long total) {
+            scorer.counted = done;
+            progress(done, total);
+        };
     }
 
     static void now(Scorer& scorer, const Keys& keys, Doing doing, Device place) {
@@ -317,13 +275,13 @@ private:
     // `done`: it gave scores.
     void ends_pass(Scorer& scorer, bool done) {
         if (const auto pass = std::exchange(scorer.pass, std::nullopt)) {
-            const std::lock_guard lock(mutex_);
+            const std::lock_guard lock(reported_.mutex);
             passes_[scorer.video].push_back(pass_text(pass->first, pass->second, scorer.counted, done));
         }
     }
     // Scores the run has been told of, made on `place`: they are kept.
     void has_made(Scorer& scorer, const Keys& keys, Device place) {
-        const std::lock_guard lock(mutex_);
+        const std::lock_guard lock(reported_.mutex);
         for (const std::string& key : keys) {
             scorer.made[key] = kept_[scorer.video][key] = place;
         }
@@ -332,9 +290,9 @@ private:
     // The scorer has reported `what`: its video's state has to say what it does. `frames`: how far the pass is whose
     // count it was.
     void told(const Scorer& scorer, const std::string& what, std::optional<long long> frames = std::nullopt) {
-        const std::lock_guard lock(mutex_);
+        const std::lock_guard lock(reported_.mutex);
         log_ += "\n  video " + std::to_string(scorer.video) + " " + listed(scorer.keys) + ": " + what;
-        const VideoState& state = states_[scorer.video];
+        const VideoState& state = reported_.states[scorer.video];
         bool counted = false;
         for (const auto& [key, metric] : scorer.metrics) {
             const PassState* const pass = pass_of(state, key);
@@ -372,17 +330,6 @@ private:
             wrong(key + " is done, and the state does not say so, or not where");
         }
     }
-    static const PassState* pass_of(const VideoState& state, const std::string& key) {
-        for (const PassState& pass : state.passes) {
-            for (const MetricState& metric : pass.metrics) {
-                if (metric.key == key) {
-                    return &pass;
-                }
-            }
-        }
-        return nullptr;
-    }
-
     // What can come between any two reports: the user's Pause and Cancel, the video stopped by itself as it takes too
     // long, and another task that finds the GPU's decoding wrong. Half of the runs are spared: else few would come to
     // what follows a failure of both the GPU and the CPU.
@@ -481,8 +428,8 @@ private:
                                         std::nullopt};
         part.status({.text = "TEXT", .decoding = decoding});
         told(scorer, listed(part.keys) + " decodes: " + decoding.describe());
-        const std::lock_guard lock(mutex_);
-        const PassState* const pass = pass_of(states_[scorer.video], part.keys.front());
+        const std::lock_guard lock(reported_.mutex);
+        const PassState* const pass = pass_of(reported_.states[scorer.video], part.keys.front());
         if (part.says_decoders && (pass == nullptr || pass->decoding != decoding)) {
             wrong(scorer.video, "is said to decode another way");
         }
@@ -535,8 +482,8 @@ private:
         told(scorer, listed(part.keys) + " has " + std::to_string(part.done) + " frames",
              said ? std::optional(scorer.counted) : std::nullopt);
         // Where the part is a pass by itself, that has its own count, whoever is behind
-        const std::lock_guard lock(mutex_);
-        const PassState* const pass = pass_of(states_[scorer.video], part.keys.front());
+        const std::lock_guard lock(reported_.mutex);
+        const PassState* const pass = pass_of(reported_.states[scorer.video], part.keys.front());
         if (pass != nullptr && pass->frames != part.done &&
             std::all_of(pass->metrics.begin(), pass->metrics.end(),
                         [&part](const MetricState& metric) { return has(part.keys, metric.key); })) {
@@ -548,12 +495,8 @@ private:
     ComparisonResult score_plainly(std::size_t video, const Keys& asked, const ProgressCallback& progress,
                                    const StatusCallback& status, const CancelToken& cancel) {
         Scorer scorer = this->scorer(video, asked, cancel);
-        const ProgressCallback counted = [&scorer, &progress](long long done, long long total) {
-            scorer.counted = done;
-            progress(done, total);
-        };
         try {
-            play_plainly(scorer, counted, status);
+            play_plainly(scorer, counting(scorer, progress), status);
         } catch (...) {
             ends_pass(scorer, false);
             throw;
@@ -563,7 +506,7 @@ private:
         for (const auto& [key, metric] : scorer.metrics) {
             has_made(scorer, {key}, metric.place);
         }
-        ComparisonResult result = result_with(scores_of(asked));
+        ComparisonResult result = two_frames(asked);
         result.compared_frame_count = video_frames;
         return result;
     }
@@ -710,11 +653,7 @@ private:
             told(scorer, "a pass on the " + std::string(device_text(place)) + ": " + listed(keys));
             Part part{.keys = keys,
                       .place = place,
-                      .progress =
-                          [&scorer, &progress](long long done, long long total) {
-                              scorer.counted = done;
-                              progress(done, total);
-                          },
+                      .progress = counting(scorer, progress),
                       .status = status};
             part.length = keys == Keys{"cvvdp"} ? video_frames : video_frames * 3 / 5;
             part.promised = some_promise(scorer.dice, part.length);
@@ -728,7 +667,7 @@ private:
         now(scorer, keys, Doing::nothing, place);
         for (const std::string& key : keys) {
             if (scorer.dice.chance(80) && (place == Device::cpu || !has(scorer.gpu_fails, key))) {
-                output.metrics.copy_from(output_with(scores_of({key})).metrics, key);
+                output.metrics.copy_from(two_frames({key}).metric_results, key);
             } else {
                 output.failures.emplace_back(key, "its handler failed");
             }
@@ -761,29 +700,17 @@ private:
         }
     }
 
-    static std::vector<std::pair<std::string, std::vector<int>>> scores_of(const Keys& keys) {
-        std::vector<std::pair<std::string, std::vector<int>>> scores;
-        for (const std::string& key : keys) {
-            scores.push_back({key, {0, 1}});
-        }
-        return scores;
-    }
-
     const unsigned seed_;
     Dice dice_;  // of the run before it starts; each scorer has its own
     const bool undisturbed_;
     std::vector<VmafJob> jobs_;
     CancelToken cancel_;
     JobScheduler* scheduler_ = nullptr;  // while it runs
-    std::mutex mutex_;                   // guards what follows
-    std::map<std::size_t, VideoState> states_;
+    test::Reported reported_;  // The same mutex protects observations and the expectations below.
     std::map<std::pair<std::size_t, Keys>, int> begun_;  // how often each task has begun
-    // Of each video: the passes its scorers made (pass_text), the scores the run has to have and where they were made,
-    // and those its last result has
+    // Per-video expectations, independent of the reports.
     std::map<std::size_t, std::vector<std::string>> passes_;
     std::map<std::size_t, std::map<std::string, Device>> kept_;
-    std::map<std::size_t, Keys> results_;
-    std::map<std::size_t, RunFacts> facts_;
     std::string log_;
     std::string fault_;
 };

@@ -31,7 +31,6 @@ TEST(VideoLines, ANewTextMovesNothing) {
     }
     lines.set(1, waits);
     EXPECT_GE(lines.sizeHint().height(), 2 * one);
-    EXPECT_GE(lines.sizeHint().height(), 2 * one);
     lines.close(0);
     EXPECT_LT(lines.sizeHint().height(), 2 * one);
     QStringList shown;

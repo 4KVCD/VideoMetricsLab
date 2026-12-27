@@ -60,7 +60,7 @@ TEST(ComparisonRun, FailedAndCancelledJobsNeverPublishOrSaveScores) {
     const test::Folder folder;
     const auto saved = folder / "saved";
     for (const auto mode : {FakeRun::none, FakeRun::failing, FakeRun::endless}) {
-        SCOPED_TRACE(static_cast<int>(mode));
+        SCOPED_TRACE(mode == FakeRun::none ? "missing files" : mode == FakeRun::failing ? "failure" : "cancel");
         auto job = test::job_of({{TaskKind::ffmpeg, {"psnr"}}});
         job.source_info.path = folder / "missing-reference.mkv";
         job.distorted_info.path = folder / "missing-test.mkv";
@@ -69,6 +69,7 @@ TEST(ComparisonRun, FailedAndCancelledJobsNeverPublishOrSaveScores) {
         request.fake = mode;
         Trace trace;
         const auto record = [&](const RunEvent& event) { trace.record(event); };
+        int ended = 0;
         if (mode == FakeRun::none) {
             request.environment.ffmpeg = (folder / "missing-ffmpeg.exe").string();
             request.environment.ffprobe = (folder / "missing-ffprobe.exe").string();
@@ -86,18 +87,15 @@ TEST(ComparisonRun, FailedAndCancelledJobsNeverPublishOrSaveScores) {
             }
             job.cached_metrics = job.cached_result->metric_results;
             request.jobs.push_back({job, target});
-            int ended = 0;
             ComparisonRun run(session, {}, std::move(request), record, [&] { ++ended; });
             if (mode == FakeRun::endless) {
                 EXPECT_EQ(trace.progress.get_future().wait_for(std::chrono::seconds(30)), std::future_status::ready);
                 run.cancel();  // Always stop before joining, even if progress never came.
+                run.wait();
             }
-            run.wait();
-            EXPECT_EQ(ended, 1);
-            if (mode == FakeRun::failing) {
-                EXPECT_NE(trace.failure.find("fake"), std::string::npos) << trace.failure;
-            }
-        }
+        }  // On failure the owner relies on destruction to join the worker.
+        if (mode != FakeRun::none) EXPECT_EQ(ended, 1);
+        if (mode == FakeRun::failing) EXPECT_NE(trace.failure.find("fake"), std::string::npos) << trace.failure;
         if (mode == FakeRun::endless) {
             trace.expect({JobStarted{}, JobFacts{}, RunCancelled{}});
         } else {
@@ -115,12 +113,25 @@ TEST(ComparisonRun, CancellationSkipsSavedFrameCounts) {
     auto result = std::make_shared<ComparisonResult>();
     result->frames_short = FramesShort{.scored_pairs = 700, .length_frames = 712};
     request.saved.push_back({result, SaveTarget{saved, folder / "test.mkv", {}, "test", {}}});
-    CancelToken cancel;
-    cancel.cancel();
-    Trace trace;
-    run_comparisons(session, std::move(request), [&](const RunEvent& event) { trace.record(event); }, cancel);
-    trace.expect({RunCancelled{}});
-    EXPECT_FALSE(std::filesystem::exists(saved));
+    for (bool before : {true, false}) {
+        SCOPED_TRACE(before ? "before counting" : "when counting starts");
+        CancelToken cancel;
+        if (before) cancel.cancel();
+        Trace trace;
+        run_comparisons(session, request, [&](const RunEvent& event) {
+            trace.record(event);
+            if (const auto* counting = std::get_if<CountingSaved>(&event)) {
+                EXPECT_EQ(counting->count, 1U);
+                cancel.cancel();
+            }
+        }, cancel);
+        if (before) {
+            trace.expect({RunCancelled{}});
+        } else {
+            trace.expect({CountingSaved{}, RunCancelled{}});
+        }
+        EXPECT_FALSE(std::filesystem::exists(saved));
+    }
 }
 
 // #365: zero means the packets were read. An unset rate would make the next load scan them again.

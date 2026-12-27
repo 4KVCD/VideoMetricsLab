@@ -1,5 +1,8 @@
 // The window's saved-score lookups (saved_lookups.h): whose answers still
 // apply, and which rows are asked about again.
+#include <QCoreApplication>
+#include <QEvent>
+
 #include <gtest/gtest.h>
 
 #include <filesystem>
@@ -7,6 +10,7 @@
 #include <vector>
 
 #include "saved_lookups.h"
+#include "saved_scores.h"
 
 namespace vml::app {
 namespace {
@@ -18,6 +22,25 @@ SavedScoresLookup request(const Paths& paths, bool streams = false) {
     lookup.whole_streams = streams;
     for (const auto& path : paths) lookup.rows.emplace_back().path = path;
     return lookup;
+}
+
+TEST(SavedScoresLookup, CancelledLookupPostsNoScoresForAnOtherwiseMatchingRow) {
+    const test::SavedScores saved;
+    saved.save("a.mkv");
+    const auto file = saved.folder / "a.mkv";
+    const SavedScoresLookup lookup{saved.cache, saved.folder / "s.mp4", false, {{file, file, saved.request, {}, {}}}};
+    BackgroundTasks tasks;
+    Paths found;
+    const LookupAnswers answers{.saved_found = [&](SavedScoresFound&& row) { found.push_back(row.path); }};
+    CancelToken cancel;
+    cancel.cancel();
+    look_up_saved_scores(lookup, answers, tasks.post(), cancel);
+    QCoreApplication::sendPostedEvents(qApp, QEvent::MetaCall);
+    EXPECT_TRUE(found.empty());
+
+    look_up_saved_scores(lookup, answers, tasks.post(), CancelToken{});
+    QCoreApplication::sendPostedEvents(qApp, QEvent::MetaCall);
+    EXPECT_EQ(found, Paths{file});
 }
 
 // Lookups started, kept instead of run, so a test gives their answers and

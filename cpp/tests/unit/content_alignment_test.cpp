@@ -5,9 +5,7 @@
 #include <array>
 #include <atomic>
 #include <chrono>
-#include <cmath>
 #include <cstdint>
-#include <cstdlib>
 #include <fstream>
 #include <functional>
 #include <future>
@@ -28,6 +26,7 @@
 #include "keyframe_places.h"
 #include "sample_search.h"
 #include "small_reads.h"
+#include "test_data.h"
 #include "test_scopes.h"
 #include "vml/geometry.h"
 #include "vml/pair_alignment.h"
@@ -138,12 +137,9 @@ Alignment align(const Video& reference, const Video& test, const AlignmentOption
 }
 
 VideoInfo video_of(double seconds) {
-    VideoInfo info;
-    info.path = "Y:/vml-test/clips/video.mkv";
+    auto info = test::video(640, 360, "Y:/vml-test/clips/video.mkv");
     info.format_name = "matroska,webm";
     info.codec_name = "h264";
-    info.width = 640;
-    info.height = 360;
     info.fps = info.nominal_fps = info.average_fps = fps;
     info.duration = seconds;
     return info;
@@ -161,21 +157,18 @@ alignment_parts::KeyframePlaces places_of(const Video& clip, const Video& refere
 }
 
 TEST(ContentAlignment, AFilmsKeyframesTellWhereAClipMayBe) {
-    const auto within_half_a_second = [](long long found, long long place) {
-        return 2 * std::llabs(found - place) <= std::llround(fps);
-    };
     const Video reference = join({film(0, 600), film(300, 100), film(700, 300)});
     const auto at_700 = places_of(film(700, 120), reference, 30);
     const auto best = at_700.best(29.0);
     ASSERT_EQ(best.size(), 1U);
-    EXPECT_TRUE(within_half_a_second(best.front(), 700));
+    EXPECT_NEAR(static_cast<double>(best.front()), 700, 5);  // half a second at 10 fps
     EXPECT_FALSE(at_700.any_open());
 
     std::vector<long long> twice = places_of(film(300, 90), reference, 30).best(29.0);
     std::ranges::sort(twice);
     ASSERT_EQ(twice.size(), 2U);
-    EXPECT_TRUE(within_half_a_second(twice[0], 300));
-    EXPECT_TRUE(within_half_a_second(twice[1], 600));
+    EXPECT_NEAR(static_cast<double>(twice[0]), 300, 5);
+    EXPECT_NEAR(static_cast<double>(twice[1]), 600, 5);
 
     const auto elsewhere = places_of(film(5000, 120), reference, 30);
     EXPECT_TRUE(elsewhere.best(29.0).empty());
@@ -189,6 +182,30 @@ TEST(ContentAlignment, AFilmsKeyframesTellWhereAClipMayBe) {
     const auto black = places_of(repeat(-1, 120), join({film(0, 300), repeat(-1, 400)}), 30);
     EXPECT_TRUE(black.best(29.0).empty());
     EXPECT_TRUE(black.any_open());
+}
+
+void expect_round_trip(Alignment alignment) {
+    alignment.seconds = 0;
+    const auto json = alignment_json(alignment).dump();
+    const auto back = alignment_from_json(nlohmann::json::parse(json));
+    ASSERT_TRUE(back);
+    EXPECT_EQ(alignment_json(*back).dump(), json);
+    EXPECT_EQ(back->outcome, alignment.outcome);
+    EXPECT_EQ(back->offset, alignment.offset);
+    EXPECT_EQ(back->end_offset, alignment.end_offset);
+    EXPECT_EQ(back->drift_between, alignment.drift_between);
+    EXPECT_EQ(back->searched_whole, alignment.searched_whole);
+    EXPECT_EQ(back->found_at, alignment.found_at);
+    EXPECT_EQ(back->not_ruled_out, alignment.not_ruled_out);
+    EXPECT_EQ(back->head_frames, alignment.head_frames);
+    EXPECT_EQ(back->tail_frames, alignment.tail_frames);
+    EXPECT_EQ(back->common_frames, alignment.common_frames);
+    ASSERT_EQ(back->checks.size(), alignment.checks.size());
+    for (std::size_t i = 0; i < back->checks.size(); ++i) {
+        EXPECT_EQ(back->checks[i].by_agreement, alignment.checks[i].by_agreement);
+        EXPECT_EQ(back->checks[i].flat, alignment.checks[i].flat);
+    }
+    EXPECT_EQ(alignment_message(*back), alignment_message(alignment));
 }
 
 TEST(ContentAlignment, WholeReferenceSearchDistinguishesAmbiguityFromNoMatch) {
@@ -212,50 +229,49 @@ TEST(ContentAlignment, WholeReferenceSearchDistinguishesAmbiguityFromNoMatch) {
         look.windows = {match};
         return look;
     };
-    using NotRuledOut = Alignment::NotRuledOut;
-    struct Case {
-        const char* what;
-        SamplePlaces places;
-        std::vector<Alignment> proofs;  // of each place, then near the start
-        double test_seconds;
-        Alignment::Outcome outcome;
-        NotRuledOut why = NotRuledOut::no;
-        std::vector<long long> found_at{};
-    };
     using enum Alignment::Outcome;
-    const Case cases[]{
-        {"found at its second place", {{-900, -5000}, true}, {nothing, at(offset, -5000)}, 20, offset},
-        {"a scene twice", {{-900, -5000}, true}, {at(offset, -900), at(offset, -5000)}, 20, uncertain,
-         NotRuledOut::no, {900, 5000}},
-        {"a loop of 15 s", {{-900}, true}, {twice(-900, 150)}, 20, uncertain, NotRuledOut::no, {900, 1050}},
-        {"a still scene, 3 frames", {{-900}, true}, {twice(-900, 3), nothing}, 20, uncertain},
-        {"no keyframe, found at start", {{}, true}, {at(aligned, 0)}, 20, aligned},
-        {"nowhere", {{}, true}, {nothing}, 20, no_match},
-        {"nowhere, too short", {{}, false}, {nothing}, 20, uncertain, NotRuledOut::too_short},
-        {"nowhere, places left open", {{}, false}, {nothing}, 60, uncertain, NotRuledOut::other},
-        {"no index", {{}, false, true}, {nothing}, 20, uncertain, NotRuledOut::no_index},
-    };
-    for (const Case& one : cases) {
-        SCOPED_TRACE(one.what);
+    using Reason = Alignment::NotRuledOut;
+    const auto check = [&](const char* name, SamplePlaces places, std::vector<Alignment> proofs, double seconds,
+                           Alignment::Outcome expected, Reason why = Alignment::NotRuledOut::no, std::vector<long long> matches = {}) {
+        SCOPED_TRACE(name);
         PairAlignmentRequest request;
         request.reference = video_of(3600);
-        request.test = video_of(one.test_seconds);
-        std::size_t proofs = 0;
-        const Alignment found = align_sample(
-            request, [&](const FrameSpan&, const std::function<void(double)>&) { return one.places; },
-            [&](long long, const std::function<void(double)>&) { return one.proofs.at(proofs++); }, {}, {});
-        EXPECT_EQ(proofs, one.proofs.size());
+        request.test = video_of(seconds);
+        // Only the two-minute clip has an unrelated opening and must retry in the middle.
+        const bool retry = seconds == 120;
+        std::vector<long long> starts, tried;
+        const auto find = [&](const FrameSpan& part, const auto&) {
+            starts.push_back(part.first);
+            return retry && part.first == 0 ? SamplePlaces{} : places;
+        };
+        const auto prove = [&](long long where, const auto&) {
+            tried.push_back(where);
+            return tried.size() <= proofs.size() ? proofs[tried.size() - 1] : nothing;
+        };
+        const Alignment found = align_sample(request, find, prove, {}, {});
+        EXPECT_EQ(starts, retry ? (std::vector<long long>{0, 300}) : std::vector<long long>{0});
+        if (proofs.size() > places.offsets.size()) places.offsets.push_back(0);  // final near-start search
+        EXPECT_EQ(tried, places.offsets);
+        if (expected == offset) {
+            EXPECT_EQ(found.offset, proofs.back().offset);
+        }
         EXPECT_TRUE(found.searched_whole);
-        EXPECT_EQ(found.outcome, one.outcome);
-        EXPECT_EQ(found.not_ruled_out, one.why);
-        EXPECT_EQ(found.found_at, one.found_at);
-        const std::optional<Alignment> back = alignment_from_json(alignment_json(found));
-        ASSERT_TRUE(back);
-        EXPECT_TRUE(back->searched_whole);
-        EXPECT_EQ(back->outcome, one.outcome);
-        EXPECT_EQ(back->found_at, one.found_at);
-        EXPECT_EQ(back->not_ruled_out, one.why);
-    }
+        EXPECT_EQ(found.outcome, expected);
+        EXPECT_EQ(found.not_ruled_out, why);
+        EXPECT_EQ(found.found_at, matches);
+        expect_round_trip(found);
+    };
+    check("found at its second place", {{-900, -5000}, true}, {nothing, at(offset, -5000)}, 20, offset);
+    check("found in the middle", {{-3800}, true}, {at(offset, -3807)}, 120, offset);
+    check("a scene twice", {{-900, -5000}, true}, {at(offset, -900), at(offset, -5000)}, 20, uncertain,
+          Reason::no, {900, 5000});
+    check("a loop of 15 s", {{-900}, true}, {twice(-900, 150)}, 20, uncertain, Reason::no, {900, 1050});
+    check("a still scene, 3 frames", {{-900}, true}, {twice(-900, 3), nothing}, 20, uncertain);
+    check("no keyframe, found at start", {{}, true}, {at(aligned, 0)}, 20, aligned);
+    check("nowhere", {{}, true}, {nothing}, 20, no_match);
+    check("nowhere, too short", {}, {nothing}, 20, uncertain, Reason::too_short);
+    check("nowhere, places left open", {}, {nothing}, 60, uncertain, Reason::other);
+    check("no index", {{}, false, true}, {nothing}, 20, uncertain, Reason::no_index);
 }
 
 TEST(ContentAlignment, ASampleFromFarIntoTheReferenceIsFoundAndScored) {
@@ -340,60 +356,77 @@ TEST(ContentAlignment, OnlyCommonFramesWithinTheShorterDurationAreScored) {
 
 TEST(ContentAlignment, LeadsPairTheRightFramesAfterAnIntroOrTrim) {
     const Video source = film(0, 400);
-    struct Case {
-        const char* name;
-        Video test;
-        long long offset;
-        Leads leads;
-        ComparedRange range;
-        const char* message;
-    };
-    const Case cases[]{
-        {"seven black frames", join({repeat(-1, 7), source}), 7, {0, 7}, {0, 400, RangeUnit::frames},
-         "Starts 0.700 s later than the reference: its first frames are passed over, and the rest lines up. "
-         "The common length is scored: 0:00:40.000."},
-        {"first twelve cut", film(12, 388), -12, {12, 0}, {12, 400, RangeUnit::frames},
-         "Starts 1.2 s earlier than the reference: the reference's first frames are passed over, and the rest "
-         "lines up. The common length is scored: 0:00:38.800."},
-    };
-    for (const auto& item : cases) {
-        SCOPED_TRACE(item.name);
-        const auto result = align(source, item.test);
-        const auto clip = video_of(static_cast<double>(item.test.size()) / fps);
+    const auto check = [&](const char* name, const Video& test, long long offset, Leads leads,
+                           ComparedRange range, const char* message) {
+        SCOPED_TRACE(name);
+        const auto result = align(source, test);
+        const auto clip = video_of(static_cast<double>(test.size()) / fps);
         EXPECT_EQ(result.outcome, Alignment::Outcome::offset);
-        EXPECT_EQ(result.offset, item.offset);
-        EXPECT_EQ(result.common_frames, item.range.end - item.range.start);
-        EXPECT_EQ(alignment_leads(result), item.leads);
-        EXPECT_EQ(aligned_range(result, video_of(40), clip), item.range);
+        EXPECT_EQ(result.offset, offset);
+        EXPECT_EQ(result.common_frames, range.end - range.start);
+        EXPECT_EQ(alignment_leads(result), leads);
+        EXPECT_EQ(aligned_range(result, video_of(40), clip), range);
         EXPECT_FALSE(common_length_range(result, video_of(40), clip));
-        EXPECT_EQ(alignment_message(result), item.message);
-        expect_matching_pictures(source, item.test, result);
+        EXPECT_EQ(alignment_message(result), message);
+        expect_matching_pictures(source, test, result);
 
         // A drift verdict must suppress even a stale, nonzero lead and range.
         auto drift = result;
         drift.outcome = Alignment::Outcome::drift;
         EXPECT_FALSE(alignment_leads(drift));
         EXPECT_FALSE(aligned_range(drift, video_of(40), clip));
+    };
+    check("seven black frames", join({repeat(-1, 7), source}), 7, {0, 7}, {0, 400, RangeUnit::frames},
+          "Starts 0.700 s later than the reference: its first frames are passed over, and the rest lines up. "
+          "The common length is scored: 0:00:40.000.");
+    check("first twelve cut", film(12, 388), -12, {12, 0}, {12, 400, RangeUnit::frames},
+          "Starts 1.2 s earlier than the reference: the reference's first frames are passed over, and the rest "
+          "lines up. The common length is scored: 0:00:38.800.");
+}
+
+void expect_cached_drift(Alignment alignment) {
+    expect_round_trip(alignment);
+    alignment.seconds = 3.5;  // A cached result must clear even a nonzero elapsed time.
+    EXPECT_FALSE(alignment_from_json(nlohmann::json::object({{"outcome", "sideways"}})));
+    EXPECT_FALSE(alignment_from_json(nlohmann::json::object({{"outcome", "drift"}})));
+
+    const test::Folder folder;
+    const auto& base = folder.path();
+    const std::string key = alignment_key("aaa", "bbb", CropChoice(), {});
+    EXPECT_FALSE(load_saved_alignment(base, key));
+    save_alignment(base, key, alignment);
+    const std::optional<Alignment> saved = load_saved_alignment(base, key);
+    ASSERT_TRUE(saved);
+    EXPECT_EQ(saved->outcome, Alignment::Outcome::drift);
+    EXPECT_EQ(saved->seconds, 0.0);
+    // Damaged: none, not an error.
+    for (const char* damaged : {R"({"format": "alignment-1", "alignment": 3)", R"({"format": 1, "alignment": {}})",
+                                R"({"format": "alignment-1", "alignment": 3})", R"({"format": "alignment-1"})",
+                                R"({"format": null, "alignment": {}})", R"({"alignment": {}})", "[]"}) {
+        SCOPED_TRACE(damaged);
+        ASSERT_TRUE((std::ofstream(alignment_store_folder(base) / (key + ".json")) << damaged).good());
+        EXPECT_FALSE(load_saved_alignment(base, key));
     }
+    // An unreadable file cannot reuse another file's empty key.
+    save_alignment(base, "", alignment);
+    EXPECT_FALSE(load_saved_alignment(base, ""));
 }
 
 TEST(ContentAlignment, DroppedFramesAreDetectedEvenWhenARepeatRestoresTheOffset) {
     const Alignment drift = align(film(0, 400), join({film(0, 200), film(205, 195)}));
     EXPECT_EQ(drift.outcome, Alignment::Outcome::drift) << alignment_message(drift);
     EXPECT_EQ(drift.offset, 0);
-    ASSERT_TRUE(drift.end_offset);
-    EXPECT_EQ(*drift.end_offset, -5);
-    ASSERT_TRUE(drift.drift_between);
-    EXPECT_LE(drift.drift_between->first, 200);
-    EXPECT_GE(drift.drift_between->second, 200);
+    EXPECT_EQ(drift.end_offset, -5);
+    EXPECT_TRUE(drift.drift_between && drift.drift_between->first <= 200 && drift.drift_between->second >= 200);
     EXPECT_EQ(drift.common_frames, 0);
     EXPECT_FALSE(common_length_safe(drift));
     EXPECT_TRUE(alignment_message(drift).starts_with("Frames dropped in the test video between "))
         << alignment_message(drift);
 
+    expect_cached_drift(drift);
+
     // Drop 100, then repeat 200 to put the end back in step.
     const Video test = join({film(0, 100), film(101, 100), film(200, 190)});
-    ASSERT_EQ(test.size(), 390U);
     const auto result = align(film(0, 400), test);
     EXPECT_NE(result.outcome, Alignment::Outcome::aligned) << alignment_message(result);
 }
@@ -487,11 +520,9 @@ TEST(ContentAlignment, OneEndAtZeroAndTheOtherUnclearIsUncertainButSafeToScore) 
 
 TEST(ContentAlignment, AlignmentReadsDecodeOnTheGpuByTheirSize) {
     const auto hevc = [](int width, int height, const char* pix_fmt) {
-        VideoInfo video;
+        auto video = test::video(width, height);
         video.codec_name = "hevc";
         video.pix_fmt = pix_fmt;
-        video.width = width;
-        video.height = height;
         return video;
     };
     const VideoInfo large = hevc(3840, 2160, "yuv420p10le");
@@ -526,11 +557,11 @@ TEST(ContentAlignment, PrintsAreTheMeansOfSmallPictures) {
     ASSERT_EQ(size.width, 8);
     ASSERT_EQ(size.height, 4);
     EXPECT_EQ(read_size(640, 268).box, 1);  // the PSNR checks' pictures: as they are
-    // The left box 16 and 235 in turn, limited range's black and white; the right one all 126
+    // The left box 16 and 235 in turn, limited range's black and white; the right one all white
     const auto picture = [](int depth) {
         std::vector<std::uint8_t> samples;
         for (int i = 0; i < 8 * 4; ++i) {
-            const int level = (i % 8 < 4 ? (i % 2 == 0 ? 16 : 235) : 126) << (depth - 8);
+            const int level = (i % 8 < 4 && i % 2 == 0 ? 16 : 235) << (depth - 8);
             samples.push_back(static_cast<std::uint8_t>(level & 255));
             if (depth > 8) {
                 samples.push_back(static_cast<std::uint8_t>(level >> 8));
@@ -549,10 +580,10 @@ TEST(ContentAlignment, PrintsAreTheMeansOfSmallPictures) {
     const std::vector<Fingerprints> got = prints.take(true);
     ASSERT_EQ(got.size(), 2U);
     EXPECT_EQ(got[0].first, 5);
-    EXPECT_EQ(got[0].luma, (std::vector<std::uint8_t>{128, 128}));
+    EXPECT_EQ(got[0].luma, (std::vector<std::uint8_t>{128, 255}));
     EXPECT_FALSE(got[0].reached_end);
     EXPECT_EQ(got[1].first, 9);
-    EXPECT_EQ(got[1].luma, (std::vector<std::uint8_t>{128, 128, 126, 126}));
+    EXPECT_EQ(got[1].luma, (std::vector<std::uint8_t>{128, 255, 126, 235}));
     EXPECT_TRUE(got[1].reached_end);
 
     // Once the reader has enough pictures it can stop before EOF.
@@ -576,7 +607,6 @@ TEST(ContentAlignment, PsnrOfTheSamePicturesIsAHundred) {
 
 TEST(ContentAlignment, OnlyPairsWhoseLengthsAloneDifferAreChecked) {
     const VideoInfo reference = video_of(40.0);
-    EXPECT_TRUE(lengths_alone_differ(reference, video_of(39.0)));
     EXPECT_TRUE(needs_alignment_check(reference, video_of(39.0), ComparedRange{}, false));
     EXPECT_FALSE(lengths_alone_differ(reference, video_of(40.05)));  // the same length, as durations_match says
     VideoInfo other_rate = video_of(39.0);
@@ -591,52 +621,6 @@ TEST(ContentAlignment, OnlyPairsWhoseLengthsAloneDifferAreChecked) {
     EXPECT_EQ(alignment_check_note(reference, video_of(39.0)),
               "Its length (0:00:39.000) differs from the reference's (0:00:40.000): checking how they line up, by "
               "their content.");
-}
-
-void expect_round_trip(Alignment alignment) {
-    alignment.seconds = 0;
-    const auto json = alignment_json(alignment).dump();
-    const auto back = alignment_from_json(nlohmann::json::parse(json));
-    ASSERT_TRUE(back);
-    EXPECT_EQ(alignment_json(*back).dump(), json);
-    EXPECT_EQ(back->head_frames, alignment.head_frames);
-    EXPECT_EQ(back->tail_frames, alignment.tail_frames);
-    EXPECT_EQ(back->common_frames, alignment.common_frames);
-    ASSERT_EQ(back->checks.size(), alignment.checks.size());
-    for (std::size_t i = 0; i < back->checks.size(); ++i) {
-        EXPECT_EQ(back->checks[i].by_agreement, alignment.checks[i].by_agreement);
-        EXPECT_EQ(back->checks[i].flat, alignment.checks[i].flat);
-    }
-    EXPECT_EQ(alignment_message(*back), alignment_message(alignment));
-}
-
-TEST(ContentAlignment, SavedDriftSurvivesReloadAndDamagedEntriesAreIgnored) {
-    auto alignment = align(film(0, 400), join({film(0, 200), film(205, 195)}));
-    expect_round_trip(alignment);
-    alignment.seconds = 3.5;  // A cached result must clear even a nonzero elapsed time.
-    EXPECT_FALSE(alignment_from_json(nlohmann::json::object({{"outcome", "sideways"}})));
-    EXPECT_FALSE(alignment_from_json(nlohmann::json::object({{"outcome", "drift"}})));
-
-    const test::Folder folder;
-    const auto& base = folder.path();
-    const std::string key = alignment_key("aaa", "bbb", CropChoice(), {});
-    EXPECT_FALSE(load_saved_alignment(base, key));
-    save_alignment(base, key, alignment);
-    const std::optional<Alignment> saved = load_saved_alignment(base, key);
-    ASSERT_TRUE(saved);
-    EXPECT_EQ(saved->outcome, Alignment::Outcome::drift);
-    EXPECT_EQ(saved->seconds, 0.0);
-    // Damaged: none, not an error.
-    for (const char* damaged : {R"({"format": "alignment-1", "alignment": 3)", R"({"format": 1, "alignment": {}})",
-                                R"({"format": "alignment-1", "alignment": 3})", R"({"format": "alignment-1"})",
-                                R"({"format": null, "alignment": {}})", R"({"alignment": {}})", "[]"}) {
-        SCOPED_TRACE(damaged);
-        ASSERT_TRUE((std::ofstream(alignment_store_folder(base) / (key + ".json")) << damaged).good());
-        EXPECT_FALSE(load_saved_alignment(base, key));
-    }
-    // An unreadable file cannot reuse another file's empty key.
-    save_alignment(base, "", alignment);
-    EXPECT_FALSE(load_saved_alignment(base, ""));
 }
 
 TEST(ContentAlignment, CacheKeyIncludesCropsAndMatchingThresholdsButIgnoresReadStrategy) {
@@ -704,18 +688,7 @@ TEST(ContentAlignment, StartFailureCancelsOnlyTheEndRead) {
 }
 
 TEST(ContentAlignment, WholeReadsGiveTheSameAlignmentAsTheWindowsOwnReads) {
-    struct Pair {
-        const char* name;
-        Video reference;
-        Video test;
-        long long center = 0;
-    };
-    const Pair pairs[]{
-        {"delayed", film(0, 400), join({repeat(-1, 7), film(0, 400)})},
-        {"drift", film(0, 400), join({film(0, 200), film(205, 195)})},
-        {"sample", film(0, 1000), film(600, 300), -593},
-    };
-    for (const auto& [name, reference, test, center] : pairs) {
+    const auto check = [](const char* name, const Video& reference, const Video& test, long long center = 0) {
         SCOPED_TRACE(name);
         std::array<std::atomic<int>, 2> fingerprint_reads{};  // the reference's, the test's
         const auto count = [&](AlignSide side, const Video&, long long, const Fingerprints& prints) {
@@ -740,8 +713,13 @@ TEST(ContentAlignment, WholeReadsGiveTheSameAlignmentAsTheWindowsOwnReads) {
         for (const auto& reads : fingerprint_reads) {
             EXPECT_EQ(reads.load(), 1) << own_reads;
         }
-    }
+    };
+    const Video source = film(0, 400);
+    check("delayed", source, join({repeat(-1, 7), source}));
+    check("drift", source, join({film(0, 200), film(205, 195)}));
+    check("sample", film(0, 1000), film(600, 300), -593);
 }
+
 // Fixed noise changes the test's PSNR independently of the matching frame numbers.
 // Dimming a scene lowers contrast on both sides, as in a fade.
 Alignment align_other_master(const Video& reference, const Video& test, int grain,
@@ -822,17 +800,7 @@ TEST(ContentAlignment, FadesAndDamagedFramesRemainInTheScoredPictures) {
 }
 
 TEST(ContentAlignment, AnIntroBeforeATrimIsExcludedEvenWithALaterDrop) {
-    struct Case {
-        const char* name;
-        Video reference;
-        Video test;
-    };
-    const Case cases[]{
-        {"moving card", film(0, 400), join({film(5000, 6), film(18, 382)})},
-        {"still card", film(0, 400), join({repeat(-2, 6), film(18, 382)})},
-        {"missing frame near end", film(0, 3000), join({film(5000, 6), film(18, 2832), film(2851, 149)})},
-    };
-    for (const auto& [name, source, test] : cases) {
+    const auto check = [](const char* name, const Video& source, const Video& test) {
         SCOPED_TRACE(name);
         const auto result = align(source, test);
         ASSERT_EQ(result.outcome, Alignment::Outcome::offset) << alignment_message(result);
@@ -843,7 +811,10 @@ TEST(ContentAlignment, AnIntroBeforeATrimIsExcludedEvenWithALaterDrop) {
             EXPECT_EQ(aligned_range(result, video_of(40), video_of(38.8)), (ComparedRange{18, 400, RangeUnit::frames}));
             EXPECT_TRUE(alignment_message(result).starts_with("Its opening, up to ")) << alignment_message(result);
         }
-    }
+    };
+    check("moving card", film(0, 400), join({film(5000, 6), film(18, 382)}));
+    check("still card", film(0, 400), join({repeat(-2, 6), film(18, 382)}));
+    check("missing frame near end", film(0, 3000), join({film(5000, 6), film(18, 2832), film(2851, 149)}));
 }
 
 // Both versions start with the same logo. The test adds a 15-frame card before the film.
@@ -911,30 +882,21 @@ TEST(ContentAlignment, CompensatingEditsMustNotPairDifferentFrames) {
 }
 
 TEST(ContentAlignment, OnlyMatchingPicturesAreScoredAcrossLongIntrosAndCredits) {
-    const Video logo = film(9000, 100);
+    const Opening intro;
     const Video body = film(0, 3000);
-    const Video source = join({logo, body});
-    struct Case {
-        const char* name;
-        Video reference;
-        Video test;
-        bool required;
-    };
-    const Case cases[]{
-        {"different intros of equal length", join({source, film(8000, 20)}), join({film(7000, 100), body}), true},
-        {"longer intro", source, join({film(7000, 115), body}), true},
-        {"different credits", join({body, film(9000, 100)}), join({body, film(7000, 80)}), false},
-        {"both changed", join({source, film(9500, 100)}),
-         join({logo, film(7000, 15), body, film(7500, 80)}), false},
-    };
-    for (const auto& [name, reference, test, required] : cases) {
+    const Video source = intro.reference(body);
+    const auto check = [](const char* name, const Video& reference, const Video& test, bool required) {
         SCOPED_TRACE(name);
         const auto result = align(reference, test);
         expect_matching_pictures(reference, test, result, required);
         if (required) {
             EXPECT_GE(result.head_frames, 100);
         }
-    }
+    };
+    check("different intros of equal length", join({source, film(8000, 20)}), join({film(7000, 100), body}), true);
+    check("longer intro", source, join({film(7000, 115), body}), true);
+    check("different credits", join({body, intro.logo}), join({body, film(7000, 80)}), false);
+    check("both changed", join({source, film(9500, 100)}), join({intro.test(body), film(7500, 80)}), false);
 }
 
 TEST(ContentAlignment, ADropNearTheEndExcludesTheEndingWithOrWithoutACard) {

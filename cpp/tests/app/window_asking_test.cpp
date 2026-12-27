@@ -173,6 +173,13 @@ protected:
         window_->start_count_run({place(row)});
         ASSERT_TRUE(window_->run_active_);
     }
+    static void cancel_counting() {
+        window_->cancel_button_->click();
+        ASSERT_TRUE(window_->run_book_.cancel_requested());
+        EXPECT_EQ(status(), "Canceling...");
+        // Fake runs skip saved counts. Supply the worker's acknowledgement before draining its queued end.
+        window_->on_run_event(run_events::RunCancelled{});
+    }
     static void open_without(const std::filesystem::path& video) {
         MainWindow::OpeningList opening;
         opening.list.reference = reference();
@@ -681,6 +688,14 @@ TEST_F(WindowAskingTest, WhatWaitsForARunIsDoneAtItsEnd) {
     read_again(a, video_with_film_grain("C:/clips/a.mkv"));
     const auto scored = add_row("C:/clips/scored.mkv");
     score(scored);
+    const auto before = status();
+    said();  // Clear the previous notice.
+    start_counting(scored);
+    cancel_counting();
+    join_run();
+    EXPECT_EQ(status(), before);
+    EXPECT_EQ(said(), nothing_said);
+
     start_counting(scored);
     choose_film_grain_default("without");
     EXPECT_EQ(a->video_info->with_film_grain, std::nullopt);

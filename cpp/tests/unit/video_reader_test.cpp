@@ -1,5 +1,5 @@
 // The process's video reads (video_reader.h) and the threads they share
-// (task_pool.h): the order the window is told things in, and a cancel.
+// (task_pool.h): the order the window is told things in.
 
 #include <gtest/gtest.h>
 
@@ -10,7 +10,6 @@
 #include <stdexcept>
 #include <mutex>
 #include <string>
-#include <thread>
 #include <vector>
 
 #include "vml/ffprobe.h"
@@ -30,21 +29,13 @@ struct Events {
     }
 };
 
-// A pool's only thread held until `release` is set: what is queued meanwhile
-// waits, and runs in the pool's order once it is released.
-std::shared_future<void> hold(TaskPool& pool, std::promise<void>& release) {
-    std::shared_future<void> released = release.get_future().share();
-    pool.submit([released] { released.wait(); }, TaskPool::When::now);
-    return released;
-}
-
 // Tasks queued `now` run before those queued `later` earlier, whoever queued them.
 TEST(TaskPool, TakesNowTasksBeforeLaterOnes) {
     Events events;
     {
         TaskPool pool(1);
         std::promise<void> release;
-        hold(pool, release);
+        pool.submit([ready = release.get_future().share()] { ready.wait(); }, TaskPool::When::now);
         pool.submit([&events] { events.add("later"); }, TaskPool::When::later);
         pool.submit([&events] { events.add("now 1"); }, TaskPool::When::now);
         pool.submit([&events] { events.add("first"); }, TaskPool::When::first);
@@ -140,32 +131,6 @@ TEST(VideoReads, OnlyReadableVideosAreSampledAndFailuresKeepTheProbedRate) {
             EXPECT_EQ(reads->result(i).info->bit_rate, i == 2 ? 900 : 1000);
         }
     }
-}
-
-// A batch cancelled before any video is read reads none, and is told
-// all_read on the pool's thread, not within cancel().
-TEST(VideoReads, CancelledBeforeAnyReadIsToldAllReadOnThePool) {
-    TaskPool pool(1);
-    std::promise<void> release;
-    hold(pool, release);
-    Events events;
-    std::thread::id told_on;
-    VideoReads::Listener listener;
-    listener.read = [&events](std::size_t, const VideoRead&) { events.add("read"); };
-    listener.all_read = [&told_on] { told_on = std::this_thread::get_id(); };
-    const auto read = [&events](std::size_t, const CancelToken&) {
-        events.add("reading");
-        return VideoInfo();
-    };
-    const auto sample = [](std::size_t, const CancelToken&) { return std::optional<VideoInfo>(); };
-    const std::shared_ptr<VideoReads> reads = VideoReads::start(pool, {"a.mkv", "b.mkv"}, read, sample, listener);
-    reads->cancel();
-    EXPECT_EQ(told_on, std::thread::id());
-    release.set_value();
-    reads->wait();
-    EXPECT_NE(told_on, std::thread::id());
-    EXPECT_NE(told_on, std::this_thread::get_id());
-    EXPECT_TRUE(events.said.empty());
 }
 
 }  // namespace

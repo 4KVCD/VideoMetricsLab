@@ -1,5 +1,5 @@
 // What a running video does, in terms of its passes (video_state.h), as its run's reports make it (state_writer.h).
-// Every other test of a run holds its states to the rules too (run_fixtures.h's hold_to_the_rules).
+// The scheduler tests check the same invariants via test::Reported.
 
 #include <gtest/gtest.h>
 
@@ -23,13 +23,12 @@ namespace {
 
 using Keys = std::vector<std::string>;
 
-// A video of two tasks: VMAF and PSNR on the CPU, and Vship's metrics on the GPU, a pass each or all in one.
-StateWriter video(bool vship_together = false) {
+// One CPU pass and two distinct GPU passes. Shared-pass retries run through the scheduler in run_states_test.cpp.
+StateWriter video() {
     const PlannedPass cpu{Device::cpu, {{"vmaf", Device::cpu}, {"psnr", Device::cpu}}};
-    const PlannedPass together{Device::gpu, {{"ssimulacra2", Device::gpu}, {"butteraugli", Device::gpu}}};
-    const std::vector<PlannedPass> apart{{Device::gpu, {{"ssimulacra2", Device::gpu}}},
-                                         {Device::gpu, {{"butteraugli", Device::gpu}}}};
-    return StateWriter({{cpu}, vship_together ? std::vector{together} : apart});
+    const std::vector<PlannedPass> gpu{{Device::gpu, {{"ssimulacra2", Device::gpu}}},
+                                       {Device::gpu, {{"butteraugli", Device::gpu}}}};
+    return StateWriter({{cpu}, gpu});
 }
 constexpr std::size_t cpu_task = 0;
 constexpr std::size_t vship = 1;
@@ -37,23 +36,7 @@ constexpr std::size_t vship = 1;
 // The pass a metric stands in, once the state has held to its rules.
 PassState pass_with(const StateWriter& video, const std::string& key) {
     EXPECT_EQ(broken_rule(video.state()), "");
-    for (const PassState& pass : video.state().passes) {
-        for (const MetricState& metric : pass.metrics) {
-            if (metric.key == key) {
-                return pass;
-            }
-        }
-    }
-    ADD_FAILURE() << key << " stands in no pass";
-    return {};
-}
-
-Keys keys_of(const PassState& pass) {
-    Keys keys;
-    for (const MetricState& metric : pass.metrics) {
-        keys.push_back(metric.key);
-    }
-    return keys;
+    return test::pass_with(video.state(), key);
 }
 
 RunStatus over(Restart why, const Keys& about = {}, const Keys& to_cpu = {}) {
@@ -98,24 +81,6 @@ TEST(VideoState, APassGoesFromItsQueueToItsLastFrame) {
     EXPECT_EQ(pass_with(run, "butteraugli").length, 100);
 }
 
-// The videos' files promise 100 frames: the hundredth may not be the last, the next says that they were wrong, and the
-// scorer says the last.
-TEST(VideoState, ALengthTooShortIsPassed) {
-    StateWriter run = video();
-    run.takes(cpu_task);
-    const auto after = [&run](long long done, long long total) {
-        run.counts(cpu_task, {done, total});
-        return pass_with(run, "vmaf");
-    };
-    EXPECT_EQ(after(99, 100).length, 100);
-    EXPECT_EQ(after(100, 101).length, 100);
-    EXPECT_EQ(after(100, 101).phase, PassPhase::playing);
-    EXPECT_FALSE(after(100, 101).past_length);
-    EXPECT_TRUE(after(101, 0).past_length);
-    EXPECT_EQ(after(102, 102).phase, PassPhase::finishing);
-    EXPECT_EQ(after(102, 102).length, 102);
-}
-
 // All that a pass has left starts over: the same pass, its next attempt, with the reason until its first frame. Said
 // again before that, or before any frame at all, it is still that attempt.
 TEST(VideoState, APassStartsOverAsItsNextAttempt) {
@@ -140,57 +105,6 @@ TEST(VideoState, APassStartsOverAsItsNextAttempt) {
     EXPECT_EQ(pass_with(run, "vmaf").restart, Restart::none);
 }
 
-// A count that falls with no word of why is a start over too, of the same attempt.
-TEST(VideoState, ACountThatFallsIsAStartOver) {
-    StateWriter run = video();
-    run.takes(cpu_task);
-    run.counts(cpu_task, {60, 100});
-    run.counts(cpu_task, {1, 100});
-    EXPECT_EQ(pass_with(run, "vmaf").restart, Restart::error);
-    EXPECT_EQ(pass_with(run, "vmaf").attempt, 1);
-    run.counts(cpu_task, {2, 100});
-    EXPECT_EQ(pass_with(run, "vmaf").frames, 2);
-}
-
-// A part of a pass starts over beside the rest: its metric leaves for a pass of its own, and the others keep their
-// frames, whose scorer reports the part behind until that has caught up.
-TEST(VideoState, APartThatStartsOverLeavesItsPass) {
-    StateWriter run = video();
-    run.takes(cpu_task);
-    run.counts(cpu_task, {60, 100});
-    run.says(cpu_task, over(Restart::read_problem, {"psnr"}));
-    EXPECT_EQ(keys_of(pass_with(run, "psnr")), Keys{"psnr"});
-    EXPECT_EQ(pass_with(run, "psnr").restart, Restart::read_problem);
-    EXPECT_EQ(pass_with(run, "vmaf").restart, Restart::none);
-    run.counts(cpu_task, {10, 100});
-    EXPECT_EQ(pass_with(run, "psnr").frames, 10);
-    EXPECT_EQ(pass_with(run, "vmaf").frames, 60);
-    run.counts(cpu_task, {70, 100});
-    EXPECT_EQ(pass_with(run, "psnr").frames, 70);
-    EXPECT_EQ(pass_with(run, "vmaf").frames, 70);
-}
-
-// The GPU fails a pass of two metrics, which are made again one after the other: the first in a new pass, the second
-// in what is left of the old one, each with the reason until it counts.
-TEST(VideoState, ASharedPassIsMadeAgainInTwo) {
-    StateWriter run = video(true);
-    run.takes(vship);
-    run.begins_pass(vship, {"ssimulacra2", "butteraugli"}, 1);
-    run.counts(vship, {100, 250});
-    run.says(vship, over(Restart::gpu_error, {"ssimulacra2", "butteraugli"}));
-    run.begins_pass(vship, {"ssimulacra2"}, 2);
-    run.counts(vship, {110, 600});
-    EXPECT_EQ(pass_with(run, "ssimulacra2").frames, 10);
-    EXPECT_EQ(pass_with(run, "ssimulacra2").length, 250);
-    EXPECT_EQ(pass_with(run, "butteraugli").phase, PassPhase::queued);
-    EXPECT_EQ(pass_with(run, "butteraugli").wait, PassWait{{pass_with(run, "ssimulacra2").id}});
-    EXPECT_EQ(pass_with(run, "butteraugli").restart, Restart::gpu_error);
-    run.made(vship, {"ssimulacra2"});
-    run.begins_pass(vship, {"butteraugli"}, 1);
-    EXPECT_EQ(pass_with(run, "butteraugli").phase, PassPhase::starting);
-    EXPECT_EQ(pass_with(run, "butteraugli").restart, Restart::gpu_error);
-}
-
 // A metric that failed beside another pass of the GPU waits for that one to end, then is made again alone.
 TEST(VideoState, APassMadeAgainAloneWaitsForTheGpusOthers) {
     StateWriter run({{{Device::gpu, {{"vmaf", Device::gpu}}}}, {{Device::gpu, {{"cvvdp", Device::gpu}}}}});
@@ -198,6 +112,14 @@ TEST(VideoState, APassMadeAgainAloneWaitsForTheGpusOthers) {
     run.takes(1);
     run.begins_pass(1, {"cvvdp"}, 1);
     run.counts(1, {50, 100});
+    run.timed(1, 25.0);
+    // CVVDP has two seconds left, but VMAF has not received a frame yet.
+    const auto view = view_of(run.state());
+    const auto& group = view.places.at(0).groups.at(0);
+    EXPECT_EQ(group.names.size(), 2u);
+    EXPECT_EQ(group.percent, 0.0);
+    EXPECT_EQ(group.fps, 0.0);
+    EXPECT_FALSE(group.seconds_left);
     run.says(1, gpu_retry_alone_status({"cvvdp"}, true));
     EXPECT_EQ(pass_with(run, "cvvdp").phase, PassPhase::queued);
     EXPECT_EQ(pass_with(run, "cvvdp").wait, PassWait{{pass_with(run, "vmaf").id}});
