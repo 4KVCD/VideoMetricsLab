@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <cstddef>
-#include <iterator>
 
 #include "vship_builds.h"
 
@@ -14,19 +13,22 @@ namespace {
 constexpr std::array<std::string_view, metric_devices.size()> device_words{"gpu", "cpu", "vship", "vship-hip",
                                                                            "vship-cuda"};
 
-bool scored_by_vship(const MetricDefinition& metric) {
-    return metric.scorer == MetricScorer::vship_or_cpu || metric.scorer == MetricScorer::vship_only;
+bool supports_device(const MetricDefinition& metric, MetricDevice device) {
+    switch (device) {
+    case MetricDevice::gpu: return true;
+    case MetricDevice::cpu: return metric.scorer != MetricScorer::vship_only;
+    case MetricDevice::vship:
+    case MetricDevice::vship_hip:
+    case MetricDevice::vship_cuda:
+        return metric.scorer == MetricScorer::vship_or_cpu || metric.scorer == MetricScorer::vship_only;
+    }
+    return false;
 }
 
-// The place in metrics() of the metric whose choice `key` goes by, a plane's being its metric's.
-std::optional<std::size_t> place_of(std::string_view key) {
-    const MetricDefinition* const metric = find_metric(key);
-    if (metric == nullptr) {
-        return std::nullopt;
-    }
-    const std::string_view chosen = metric->is_plane() ? metric->plane_of : metric->key;
-    const auto found = std::ranges::find(metrics(), chosen, &MetricDefinition::key);
-    return static_cast<std::size_t>(found - metrics().begin());
+// Both lookups return entries in metrics(). A plane stores its choice on the parent, not its saved-score alias.
+std::size_t device_index(const MetricDefinition& metric) {
+    const auto& owner = metric.is_plane() ? metric_definition(metric.plane_of) : metric;
+    return static_cast<std::size_t>(&owner - metrics().data());
 }
 
 }  // namespace
@@ -70,24 +72,17 @@ VshipBuild build_of_device(MetricDevice device) {
 }
 
 bool can_be_on(std::string_view key, MetricDevice device) {
-    const MetricDefinition* const metric = find_metric(key);
-    if (metric == nullptr) {
-        return false;
-    }
-    switch (device) {
-    case MetricDevice::gpu: return true;
-    case MetricDevice::cpu: return metric->scorer != MetricScorer::vship_only;
-    case MetricDevice::vship:
-    case MetricDevice::vship_hip:
-    case MetricDevice::vship_cuda: return scored_by_vship(*metric);
-    }
-    return false;
+    const auto* metric = find_metric(key);
+    return metric && supports_device(*metric, device);
 }
 
 std::vector<MetricDevice> devices_of_metric(std::string_view key) {
     std::vector<MetricDevice> devices;
-    std::ranges::copy_if(metric_devices, std::back_inserter(devices),
-                         [key](MetricDevice device) { return can_be_on(key, device); });
+    if (const auto* metric = find_metric(key)) {
+        for (const auto device : metric_devices) {
+            if (supports_device(*metric, device)) devices.push_back(device);
+        }
+    }
     return devices;
 }
 
@@ -105,22 +100,21 @@ const std::vector<std::string_view>& metrics_with_a_device() {
 }
 
 MetricDevice DeviceChoices::of(std::string_view key) const {
-    const std::optional<std::size_t> place = place_of(key);
-    return place ? devices_[*place] : MetricDevice::gpu;
+    const auto* metric = find_metric(key);
+    return metric ? devices_[device_index(*metric)] : MetricDevice::gpu;
 }
 
 bool DeviceChoices::set(std::string_view key, MetricDevice device) {
-    const std::optional<std::size_t> place = place_of(key);
-    if (!place || !can_be_on(key, device)) {
-        return false;
-    }
-    devices_[*place] = device;
+    const auto* metric = find_metric(key);
+    if (!metric || !supports_device(*metric, device)) return false;
+    devices_[device_index(*metric)] = device;
     return true;
 }
 
 void DeviceChoices::set_all(MetricDevice device) {
-    for (const std::string_view key : metrics_with_a_device()) {
-        set(key, device);
+    const auto definitions = metrics();
+    for (std::size_t i = 0; i < definitions.size(); ++i) {
+        if (!definitions[i].is_plane() && supports_device(definitions[i], device)) devices_[i] = device;
     }
 }
 

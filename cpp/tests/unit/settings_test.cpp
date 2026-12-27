@@ -185,6 +185,19 @@ TEST(Settings, TheWindowsPlaceTakesTheOldChoiceForPlaceAndSize) {
     EXPECT_TRUE(settings.remember_window_size);
 }
 
+TEST(Settings, PlaneDevicesFollowTheirParentAcrossBulkChanges) {
+    DeviceChoices choices;
+    ASSERT_TRUE(choices.set("psnr_yuv_y", MetricDevice::cpu));
+    EXPECT_FALSE(choices.on_gpu("psnr_yuv"));
+    EXPECT_FALSE(choices.on_gpu("psnr_yuv_u"));
+    EXPECT_TRUE(choices.on_gpu("psnr"));
+    EXPECT_FALSE(choices.set("unknown", MetricDevice::cpu));
+    EXPECT_TRUE(devices_of_metric("unknown").empty());
+    choices.set_all(MetricDevice::cpu);
+    EXPECT_TRUE(choices.on_gpu("cvvdp"));
+    EXPECT_EQ(nlohmann::json(choices).get<DeviceChoices>(), choices);
+}
+
 // CAMBI, CIEDE2000 and MS-SSIM went where VMAF went before they had their own
 // setting: one saved without them takes VMAF's.
 TEST(Settings, MetricRoutesSavedBeforeTheirSettingFollowVmaf) {
