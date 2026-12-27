@@ -10,6 +10,7 @@
 #include <deque>
 #include <filesystem>
 #include <functional>
+#include <list>
 #include <string>
 #include <utility>
 #include <vector>
@@ -103,11 +104,19 @@ private:
     void write(Drawing drawing);
 
     Window window_;
-    std::vector<PendingBundle> pending_;
+    template<class T>
+    struct Waiting {
+        std::vector<std::filesystem::path> files;
+        T action;
+    };
+    std::list<Waiting<PendingBundle>> pending_;
+    std::list<Waiting<std::function<void()>>> waiting_;
+    bool closing_ = false;
+    bool checking_ = false;
+    bool check_again_ = false;
     std::deque<Drawing> drawing_;  // FIFO order matching user requests
     bool turn_due_ = false;
-    // Deferred when_read() callbacks paired with the files they are waiting on.
-    std::vector<std::pair<std::vector<std::filesystem::path>, std::function<void()>>> waiting_;
+    bool reading(const std::vector<std::filesystem::path>& files) const;
     void poll();               // Re-checks whether pending bitrate scans have completed
     QTimer* timer_ = nullptr;  // Polls bitrate scan readiness while exports are waiting
 };

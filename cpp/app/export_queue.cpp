@@ -1,5 +1,6 @@
 #include "export_queue.h"
 
+#include <QScopedValueRollback>
 #include <QTimer>
 
 #include <algorithm>
@@ -50,17 +51,6 @@ bool still_reading(const BitratePanel& panel, const std::filesystem::path& path)
     return state == BitrateState::queued || state == BitrateState::reading || state == BitrateState::packets_read;
 }
 
-// The files whose bitrate an export draws as the Bitrate tab reads it
-// (bitrate_files), by path.
-std::vector<std::filesystem::path> bitrate_paths(const std::filesystem::path& reference,
-                                                const std::vector<BundleVideo>& videos, const SavedBitrates& saved) {
-    std::vector<std::filesystem::path> paths;
-    for (const VideoInfo& file : bitrate_files(reference, videos, saved)) {
-        paths.push_back(file.path);
-    }
-    return paths;
-}
-
 }  // namespace
 
 MakeFiles files_maker(const PrepareFiles& prepare, std::vector<BundleFile> files, std::vector<FrameFiles> frames) {
@@ -90,45 +80,47 @@ ExportQueue::ExportQueue(Window window) : QObject(window.parent), window_(std::m
 
 bool ExportQueue::saving() const {
     const auto asked_for = [](const PendingBundle& bundle) { return !bundle.automatic; };
-    return std::ranges::any_of(pending_, asked_for) ||
+    return std::ranges::any_of(pending_, asked_for, &Waiting<PendingBundle>::action) ||
            std::ranges::any_of(drawing_, asked_for, [](const Drawing& export_) -> const PendingBundle& {
                return export_.bundle;
            });
 }
 
-void ExportQueue::queue(PendingBundle bundle) {
-    if (!bundle.automatic) {
-        window_.show_saving({});
-    }
-    // Trigger BitratePanel analysis for any unread or modified files needed by this bundle.
-    std::vector<VideoInfo> files = bitrate_files(bundle.reference, bundle.videos, bundle.saved_bitrate);
-    const bool unread = std::any_of(files.begin(), files.end(), [this](const VideoInfo& file) {
-        return window_.bitrate.wants_reading(file.path);
+bool ExportQueue::reading(const std::vector<std::filesystem::path>& files) const {
+    return !closing_ && std::ranges::any_of(files, [this](const auto& path) {
+        return still_reading(window_.bitrate, path);
     });
-    if (unread) {
-        window_.bitrate.add_and_analyze(std::move(files));
-    }
-    pending_.push_back(std::move(bundle));
-    write_ready();
-    if (!pending_.empty()) {
-        poll();
-        if (!pending_.back().automatic) {
+}
+
+void ExportQueue::queue(PendingBundle bundle) {
+    if (!bundle.automatic) window_.show_saving({});
+    std::vector<std::filesystem::path> paths;
+    if (!closing_) {
+        // Keep just the paths needed by the timer, including files a previous export is already reading.
+        auto files = bitrate_files(bundle.reference, bundle.videos, bundle.saved_bitrate);
+        std::set<std::filesystem::path> seen;
+        for (const auto& file : files) {
+            if (seen.insert(file.path).second) paths.push_back(file.path);
+        }
+        if (std::ranges::any_of(paths, [this](const auto& path) { return window_.bitrate.wants_reading(path); })) {
+            window_.bitrate.add_and_analyze(std::move(files));
+        }
+        if (!bundle.automatic && reading(paths)) {
             window_.show_saving(app::tr("The bitrate graphs are still being built; the graphs will be exported to "
                                         "{path} as soon as they're done.",
-                                        {{"path", text_of(pending_.back().destination)}}));
+                                        {{"path", text_of(bundle.destination)}}));
         }
     }
+    pending_.push_back({std::move(paths), std::move(bundle)});
+    write_ready();
 }
 
 bool ExportQueue::when_read(std::vector<std::filesystem::path> files, std::function<void()> then) {
-    const bool reading = std::any_of(files.begin(), files.end(), [this](const std::filesystem::path& path) {
-        return still_reading(window_.bitrate, path);
-    });
-    if (!reading) {
+    if (!reading(files)) {
         then();
         return false;
     }
-    waiting_.emplace_back(std::move(files), std::move(then));
+    waiting_.push_back({std::move(files), std::move(then)});
     poll();
     return true;
 }
@@ -139,40 +131,39 @@ void ExportQueue::poll() {
         timer_->setInterval(bundle_poll_ms);
         connect(timer_, &QTimer::timeout, this, [this] { write_ready(); });
     }
-    timer_->start();
+    if (!timer_->isActive()) timer_->start();
 }
 
 void ExportQueue::write_ready(bool now) {
-    // when_read's exports first, each run as its files are read: what it runs
-    // may wait again, or queue a bundle.
-    std::vector<std::function<void()>> ready_now;
-    for (auto waiting = waiting_.begin(); waiting != waiting_.end();) {
-        if (!now && std::any_of(waiting->first.begin(), waiting->first.end(),
-                                [this](const auto& path) { return still_reading(window_.bitrate, path); })) {
-            ++waiting;
-            continue;
+    if (now) closing_ = true;  // The window has stopped the bitrate scanner.
+    if (checking_) {
+        check_again_ = true;
+        return;
+    }
+    const QScopedValueRollback<bool> guard(checking_, true);
+    // Detach ready work before calling out. A callback can queue another export.
+    const auto ready = [this]<class T>(std::list<Waiting<T>>& requests) {
+        std::vector<T> actions;
+        for (auto it = requests.begin(); it != requests.end();) {
+            if (reading(it->files)) {
+                ++it;
+            } else {
+                actions.push_back(std::move(it->action));
+                it = requests.erase(it);
+            }
         }
-        ready_now.push_back(std::move(waiting->second));
-        waiting = waiting_.erase(waiting);
-    }
-    for (const std::function<void()>& then : ready_now) {
-        then();
-    }
-    for (auto bundle = pending_.begin(); bundle != pending_.end();) {
-        const std::vector<std::filesystem::path> paths =
-            bitrate_paths(bundle->reference, bundle->videos, bundle->saved_bitrate);
-        if (!now && std::any_of(paths.begin(), paths.end(), [this](const auto& path) {
-                return still_reading(window_.bitrate, path);
-            })) {
-            ++bundle;
-            continue;
-        }
-        PendingBundle ready = std::move(*bundle);
-        bundle = pending_.erase(bundle);
-        start(std::move(ready));
-    }
+        return actions;
+    };
+    do {
+        check_again_ = false;
+        for (auto& then : ready(waiting_)) then();
+        for (auto& bundle : ready(pending_)) start(std::move(bundle));
+    } while (check_again_);
+
     take_turns();
-    if (pending_.empty() && waiting_.empty() && timer_ != nullptr) {
+    if (!pending_.empty() || !waiting_.empty()) {
+        poll();
+    } else if (timer_) {
         timer_->stop();
     }
 }
