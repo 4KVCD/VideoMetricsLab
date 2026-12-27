@@ -33,18 +33,18 @@ public:
         // With --list, each entry carries its own film-grain setting.
         : grain_(arguments.list ? std::nullopt : film_grain_choice(arguments, settings)) {
         std::vector<std::filesystem::path> paths;
-        const auto add = [this, &paths](const std::filesystem::path& path, std::string which) {
-            videos_.push_back({paths.size(), path, std::move(which)});
+        const auto add = [this, &paths](const std::filesystem::path& path) {
+            videos_.push_back(paths.size());
             paths.push_back(path);
         };
         for (const std::unique_ptr<Comparison>& comparison : comparisons) {
             firsts_.push_back(videos_.size());
-            add(comparison->reference, "The reference, " + platform::path_text(comparison->reference.filename()) + ",");
+            add(comparison->reference);
             for (const std::filesystem::path& test : comparison->tests) {
                 if (found_nothing(test)) {  // Unmatched glob; reported by ComparisonPlanner::plan().
-                    videos_.push_back({std::nullopt, test, {}});
+                    videos_.push_back(std::nullopt);
                 } else {
-                    add(test, platform::path_text(test.filename()));
+                    add(test);
                 }
             }
         }
@@ -61,57 +61,58 @@ public:
     }
     // Cancel and join any in-flight probes if `compare` exits early.
     ~ComparisonReads() {
-        reads_->cancel();
-        reads_->wait();
+        if (!ready_) {
+            reads_->cancel();
+            reads_->wait();
+        }
     }
     ComparisonReads(const ComparisonReads&) = delete;
     ComparisonReads& operator=(const ComparisonReads&) = delete;
 
-    // Returns probed reference or test video info (rethrows ProbeError on read failure).
-    CommandRead reference(std::size_t comparison) { return take(firsts_[comparison]); }
-    CommandRead test(std::size_t comparison, std::size_t test) { return take(firsts_[comparison] + 1 + test); }
+    // Join the whole batch before planning any of its comparisons.
+    void wait() {
+        reads_->wait();
+        ready_ = true;
+    }
+
+    CommandRead reference(std::size_t comparison) const { return take(comparison, 0); }
+    CommandRead test(std::size_t comparison, std::size_t test) const { return take(comparison, test + 1); }
 
 private:
-    struct Video {
-        std::optional<std::size_t> read;  // Index into `reads_`, or std::nullopt for unmatched globs.
-        std::filesystem::path path;
-        std::string which;  // Label used in error messages.
-    };
-
-    CommandRead take(std::size_t index) {
-        reads_->wait();
-        const Video& video = videos_[index];
-        CommandRead taken;
-        if (!video.read) {
-            return taken;
-        }
-        const VideoRead& read = reads_->result(*video.read);
+    CommandRead take(std::size_t comparison, std::size_t offset) const {
+        const auto index = videos_[firsts_[comparison] + offset];
+        if (!index) return {};
+        const VideoRead& read = reads_->result(*index);
+        const auto which = [&] {
+            const std::string name = platform::path_text(read.path.filename());
+            return offset == 0 ? "The reference, " + name + "," : name;
+        };
         if (read.failure) {
             try {
                 std::rethrow_exception(read.failure);
             } catch (const RawYuvDetailsMissing&) {
-                taken.wrong = video.which +
-                              " is a raw YUV file, which records no picture size, pixel format or frame rate: give "
-                              "them with --size, --pix-fmt and --fps, such as --size 1920x1080 --pix-fmt yuv420p10le "
-                              "--fps 24000/1001.";
-                return taken;
+                return {std::nullopt, which() +
+                    " is a raw YUV file, which records no picture size, pixel format or frame rate: give "
+                    "them with --size, --pix-fmt and --fps, such as --size 1920x1080 --pix-fmt yuv420p10le "
+                    "--fps 24000/1001."};
             }  // Propagate all other exceptions (e.g. ProbeError).
         }
         if (read.info->frame_rate_unknown()) {
-            taken.wrong = raw_stream_needs_fps(video.which, *read.info);
-            return taken;
+            return {std::nullopt, raw_stream_needs_fps(which(), *read.info)};
         }
-        taken.info = read.info;
-        if (!is_raw_yuv(video.path)) {  // Raw YUV has no film grain metadata.
+        CommandRead taken{read.info, {}};
+        if (!is_raw_yuv(read.path)) {  // Raw YUV has no film grain metadata.
             taken.info->with_film_grain = grain_;
         }
         return taken;
     }
 
     std::optional<bool> grain_;
-    std::vector<Video> videos_;        // Flattened list: each comparison's reference followed by its tests.
+    // Each reference followed by its tests. Unmatched globs have no probe.
+    std::vector<std::optional<std::size_t>> videos_;
     std::vector<std::size_t> firsts_;  // Start index of each comparison in `videos_`.
     std::shared_ptr<VideoReads> reads_;
+    bool ready_ = false;
 };
 
 }  // namespace vml::cli

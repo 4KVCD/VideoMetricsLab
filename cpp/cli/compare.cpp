@@ -241,9 +241,8 @@ private:
     std::optional<int> refuse_wrong_difference_or_gpu();
     void take_saved_scores_use();
     std::optional<int> refuse_wrong_arguments();
-    std::optional<int> plan_comparison(std::size_t index, ComparisonReads& reads);
+    std::optional<int> plan_comparison(std::size_t index, const ComparisonReads& reads);
     void report_plans(const std::vector<TestVideo>& videos);
-    std::optional<int> plan_comparisons(ComparisonReads& reads);
     void say_notes();
     // Returns the cache directory if score saving is enabled, else std::nullopt.
     std::optional<std::filesystem::path> saved_in() const;
@@ -346,9 +345,12 @@ int CompareCommand::run() {
     // (cancelled below if all metrics hit cache).
     std::optional<ChildrenAhead> children_ahead;
     children_ahead.emplace(cancel_, gpu_checks.warm_up);
-    if (const std::optional<int> code = plan_comparisons(reads)) {
-        stop_gpu_probes();
-        return *code;
+    reads.wait();
+    for (std::size_t index = 0; index < comparisons_.size(); ++index) {
+        if (const std::optional<int> code = plan_comparison(index, reads)) {
+            stop_gpu_probes();
+            return *code;
+        }
     }
     outcome_.written = !arguments_.save_list || save_list(python_path(*arguments_.save_list), *comparisons_.front());
     say_notes();
@@ -553,7 +555,7 @@ void CompareCommand::report_plans(const std::vector<TestVideo>& videos) {
 
 // Plans all test videos for comparison `index`; returns exit_usage on CLI
 // errors, or records reference read errors on `comparison` (so `--batch` continues).
-std::optional<int> CompareCommand::plan_comparison(std::size_t index, ComparisonReads& reads) {
+std::optional<int> CompareCommand::plan_comparison(std::size_t index, const ComparisonReads& reads) {
     Comparison& comparison = *comparisons_[index];
     try {
         CommandRead read = reads.reference(index);
@@ -622,16 +624,6 @@ std::optional<int> CompareCommand::plan_comparison(std::size_t index, Comparison
         }
     }
     report_plans(planner.videos);
-    return std::nullopt;
-}
-
-// Plans every comparison group in order.
-std::optional<int> CompareCommand::plan_comparisons(ComparisonReads& reads) {
-    for (std::size_t index = 0; index < comparisons_.size(); ++index) {
-        if (const std::optional<int> wrong = plan_comparison(index, reads)) {
-            return *wrong;
-        }
-    }
     return std::nullopt;
 }
 
