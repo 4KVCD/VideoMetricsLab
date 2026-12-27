@@ -93,7 +93,7 @@ SettingsImport read_settings_import(const std::filesystem::path& file) {
 
 SettingsImport read_settings_import_text(const std::string& text, const std::string& name) {
     Json data = Json::parse(python_json_readable(text), nullptr, false);
-    if (data.is_discarded() || !data.is_object()) {
+    if (data.is_discarded()) {
         throw std::runtime_error(name + ": it is not JSON");
     }
     const auto format = data.find("format");

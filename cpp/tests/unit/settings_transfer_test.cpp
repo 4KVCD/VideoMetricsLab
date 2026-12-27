@@ -69,8 +69,9 @@ TEST(SettingsTransfer, ImportErrorsDistinguishNewerFormatsFromMissingData) {
         }
     };
     EXPECT_EQ(error("{"), "bad.json: it is not JSON");
-    EXPECT_EQ(error("[1]"), "bad.json: it is not JSON");
-    EXPECT_EQ(error("{}"), "bad.json: it is not a settings export or weak segment profiles file");
+    for (const auto* value : {"{}", "[1]", "null"}) {
+        EXPECT_EQ(error(value), "bad.json: it is not a settings export or weak segment profiles file") << value;
+    }
     EXPECT_EQ(error(R"({"format":"settings-export-1"})"), "bad.json: it holds no settings");
     EXPECT_EQ(error(R"({"format":"segment-profiles-1"})"), "bad.json: it holds no profiles");
     EXPECT_EQ(error(R"({"format":"settings-export-2","settings":{"theme":"dark"}})"),
