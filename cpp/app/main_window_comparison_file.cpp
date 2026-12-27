@@ -207,35 +207,26 @@ void MainWindow::open_comparison(const std::filesystem::path& file) {
     set_reference(std::nullopt, ReferenceFrom::start_over);
     show_metrics_of(list);  // Reveal hidden metrics before rows exist to avoid redundant redraws/lookups.
     choose_source(list.reference);
-    // Add primary video rows now; variants and resolution tests wait until probing finishes (add_listed_variants).
+    // Install the listed settings before the first probe or saved-score request for a test.
+    OpeningList opening{std::move(list), {}};
     std::vector<std::filesystem::path> videos;
-    for (const ComparisonEntry& entry : list.entries) {
-        if (!entry.media_path) {
-            videos.push_back(entry.path);
-        }
-    }
-    opening_list_ = OpeningList{std::move(list), {}};
-    add_test_videos(videos);
-    std::set<std::filesystem::path> taken;
-    for (const ComparisonEntry& entry : opening_list_->list.entries) {
-        if (entry.media_path) {
+    for (const auto& entry : opening.list.entries) {
+        if (entry.media_path) continue;
+        if (rows_.index_of(entry.path)) {
+            opening.not_added.push_back(entry.path);
             continue;
         }
-        const std::optional<int> row = rows_.index_of(entry.path);
-        if (!row || !taken.insert(entry.path).second) {
-            opening_list_->not_added.push_back(entry.path);  // Deduplicate: one primary row per video.
-            continue;
-        }
-        RowData& row_data = *rows_[static_cast<std::size_t>(*row)];
-        take_entry(row_data, entry);
-        // Bind the list's range and leads to its reference so switching references clears them.
-        row_data.given_range = entry.options.compared_range();
-        row_data.paired_with = {.path = opening_list_->list.reference, .fps = 0.0};
-        row_data.film_grain_from_list = entry.with_film_grain;
-        set_row_metrics(*row);
+        const int row = add_table_row(entry.path, &entry);
+        RowData& item_row = *rows_[static_cast<std::size_t>(row)];
+        item_row.given_range = entry.options.compared_range();
+        item_row.paired_with = {.path = opening.list.reference, .fps = 0.0};
+        item_row.film_grain_from_list = entry.with_film_grain;
+        set_row_status(row, RowState::reading);
+        videos.push_back(entry.path);
     }
-    // Re-run cache lookup with the loaded entry options (superseding the default-options lookup from add_test_videos).
-    start_cache_lookup(videos);
+    opening_list_ = std::move(opening);
+    read_added_videos(videos);
+    add_listed_variants();  // A resolution-only list has no test probes to finish.
     on_table_selection_changed();  // Sync Options panel to the selected row.
 }
 
@@ -270,6 +261,7 @@ void MainWindow::add_listed_variants() {
     }
     OpeningList opening = std::move(*opening_list_);
     opening_list_.reset();
+    std::vector<std::filesystem::path> added_paths;
     for (const ComparisonEntry& entry : opening.list.entries) {
         if (!entry.media_path) {
             continue;
@@ -280,6 +272,7 @@ void MainWindow::add_listed_variants() {
         }
         if (entry.options.resample_test) {
             add_resample_row(entry, true);
+            added_paths.push_back(entry.path);
             continue;
         }
         // Locate the parent row this variant derives from (CVVDP display, film-grain twin, or opposite scale).
@@ -292,6 +285,7 @@ void MainWindow::add_listed_variants() {
             continue;
         }
         const int added = add_companion_row(*row, entry);
+        added_paths.push_back(entry.path);
         if (const ComparedRange range = entry.options.compared_range(); !range.whole()) {
             rows_[static_cast<std::size_t>(added)]->given_range = range;
         }
@@ -299,6 +293,7 @@ void MainWindow::add_listed_variants() {
     videos_->reorder(listed_order(
         opening.list, [this](const std::filesystem::path& path) { return rows_.index_of(path); },
         static_cast<int>(rows_.size())));
+    finish_companions(added_paths);
     if (opening.not_added.empty()) {
         return;
     }

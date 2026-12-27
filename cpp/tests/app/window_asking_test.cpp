@@ -263,7 +263,7 @@ protected:
     static std::filesystem::path decoded_by(int row) { return window_->rows_[row]->video_info->path; }
     static void remove(int row) { window_->remove_distorted_rows({row}); }
     static void score_on_another_display(int row) {
-        window_->add_cvvdp_display_rows({row}, builtin_cvvdp_presets().back());
+        window_->add_companions({row}, &builtin_cvvdp_presets().back());
     }
     static QString reference_length() { return length_string(*window_->rows_.reference()); }
     static QString media_info_tip(int row) { return window_->videos_->table().item(row, col_info)->toolTip(); }

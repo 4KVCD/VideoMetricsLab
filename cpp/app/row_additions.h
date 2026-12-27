@@ -37,6 +37,6 @@ RowAddition cvvdp_display_addition(const ComparisonEntry& entry, bool read, cons
 
 // Summarizes refusals across a multi-row selection: returns nullptr if any row can be added
 // (or `additions` is empty), the common reason if all match, or "nothing to add" if mixed.
-const char* refusal_of(const std::vector<RowAddition>& additions);
+const char* refusal_of(const std::vector<int>& rows, const std::function<RowAddition(int)>& addition_for);
 
 }  // namespace vml::app

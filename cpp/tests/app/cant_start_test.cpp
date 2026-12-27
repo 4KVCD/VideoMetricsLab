@@ -239,7 +239,7 @@ protected:
     static QWidget* reference_box() { return window_->source_edit_; }
     static QWidget* table() { return window_->videos_->table().viewport(); }
     static QComboBox* scale_combo() { return window_->options_panel_->scale_direction_combo; }
-    static void test_both() { window_->add_opposite_scale_direction_rows({}); }
+    static void test_both() { window_->add_companions({}); }
     static Dialogs& dialogs() { return window_->dialogs_; }
     static void show_tab(int tab) { window_->tabs_->setCurrentIndex(tab); }
     static QPushButton* cancel_button() { return window_->cancel_button_; }
@@ -403,7 +403,7 @@ protected:
         VideoInfo& info = *window_->rows_[static_cast<std::size_t>(row)]->video_info;
         info.width = 320;
         info.height = 180;
-        window_->add_opposite_scale_direction_rows({row});
+        window_->add_companions({row});
         return static_cast<int>(window_->rows_.size()) - 1;
     }
     // What the footer says a new reference took away.

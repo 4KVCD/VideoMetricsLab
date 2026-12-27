@@ -314,7 +314,8 @@ private:
     void say_what_the_previous_source_took(const std::vector<QString>& dropped);
 
     // ------------------------------------------------------------------ Test videos & alignment
-    int add_table_row(const std::filesystem::path& path);
+    int add_table_row(const std::filesystem::path& path, const ComparisonEntry* entry = nullptr);
+    void read_added_videos(const std::vector<std::filesystem::path>& added);
     void set_row_metrics(int row);
     QString scores_detail(const ComparisonResult& result) const;
     void refresh_row_state(int row);
@@ -445,9 +446,10 @@ private:
     static ComparisonEntry entry_of(const RowData& row_data);
     static void take_entry(RowData& row_data, const ComparisonEntry& entry);
     int add_companion_row(int row, const ComparisonEntry& entry);
-    void add_opposite_scale_direction_rows(const std::vector<int>& rows);
-    InList rows_in_list() const;
-    QString test_both_refusal() const;
+    void finish_companions(const std::vector<std::filesystem::path>& added);
+    RowAddition companion_for(int row, const CvvdpPreset* display) const;
+    QString companion_refusal(const CvvdpPreset* display = nullptr) const;
+    void add_companions(std::vector<int> rows, const CvvdpPreset* display = nullptr);
     void apply_cvvdp(const std::function<CvvdpSettings(const CvvdpSettings&)>& change,
                      const std::optional<std::vector<int>>& rows = std::nullopt,
                      const std::optional<std::string>& preset_name = std::nullopt,
@@ -461,7 +463,6 @@ private:
                            const std::optional<std::string>& replacing, const std::vector<int>& rows);
     void on_cvvdp_delete_preset();
     void on_cvvdp_other_display_requested();
-    void add_cvvdp_display_rows(const std::vector<int>& rows, const CvvdpPreset& preset);
     std::vector<std::filesystem::path> choose_film_grain(const std::vector<int>& rows, bool reference, bool with);
     std::vector<std::filesystem::path> apply_film_grain_default();
     void offer_film_grain_twins(const std::vector<std::filesystem::path>& paths);

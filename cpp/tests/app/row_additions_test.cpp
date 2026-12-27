@@ -80,15 +80,20 @@ TEST(RowAdditions, AlsoScoreCvvdpSaysWhyItAddsNothing) {
 // any; else their one reason, or "nothing to add" for different ones. The
 // reason follows the selection: a row chosen with others changes it.
 TEST(RowAdditions, SeveralRowsGiveOneReason) {
-    const RowAddition adds{ComparisonEntry{}, nullptr};
-    const RowAddition added{std::nullopt, "already added"};
-    const RowAddition same_size{std::nullopt, "same size as the reference"};
-    EXPECT_EQ(refusal_of({}), nullptr);
-    EXPECT_EQ(refusal_of({added, adds}), nullptr);
-    EXPECT_STREQ(refusal_of({added}), "already added");
-    EXPECT_STREQ(refusal_of({added, added}), "already added");
-    EXPECT_STREQ(refusal_of({added, same_size}), "nothing to add");
-    EXPECT_STREQ(refusal_of({same_size}), "same size as the reference");
+    enum { adds, added, same_size };
+    const RowAddition outcomes[] = {{ComparisonEntry{}, nullptr},
+                                    {std::nullopt, "already added"},
+                                    {std::nullopt, "same size as the reference"}};
+    const auto check = [&](const std::vector<int>& rows) {
+        return refusal_of(rows, [&](int row) { return outcomes[row]; });
+    };
+    EXPECT_EQ(check({}), nullptr);
+    EXPECT_EQ(check({added, adds}), nullptr);
+    EXPECT_EQ(check({added, same_size, adds}), nullptr);
+    EXPECT_STREQ(check({added}), "already added");
+    EXPECT_STREQ(check({added, added}), "already added");
+    EXPECT_STREQ(check({added, same_size}), "nothing to add");
+    EXPECT_STREQ(check({same_size}), "same size as the reference");
 }
 
 }  // namespace

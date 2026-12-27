@@ -102,7 +102,7 @@ void MainWindow::write_panel_options(const VmafOptions& options) {
     }
     options_panel_->show_options(options, selected);
     // Refresh "Test both" availability whenever selection, rows, or reference change.
-    options_panel_->show_test_both(test_both_refusal());
+    options_panel_->show_test_both(companion_refusal());
     const auto any_row_can_change = [this](PanelField field) {
         return panel_target_rows_.empty() || std::any_of(panel_target_rows_.begin(), panel_target_rows_.end(), [&](int row) {
                    return !field_is_fixed_for(*rows_[static_cast<std::size_t>(row)], field);
@@ -328,7 +328,7 @@ void MainWindow::on_scale_direction_combo_changed(int index) {
     if (index == 2) {
         // "Test both" is an action rather than a row value: add a companion row
         // for the opposite direction and restore the dropdown to this row's direction.
-        add_opposite_scale_direction_rows(panel_target_rows_);
+        add_companions(panel_target_rows_);
         if (!panel_target_rows_.empty()) {
             write_panel_options(rows_[static_cast<std::size_t>(panel_target_rows_.front())]->options);
         }
@@ -336,7 +336,7 @@ void MainWindow::on_scale_direction_combo_changed(int index) {
     }
     on_panel_field_edited(PanelField::scale_direction);
     // Update "Test both" availability for the new scale direction.
-    options_panel_->show_test_both(test_both_refusal());
+    options_panel_->show_test_both(companion_refusal());
 }
 
 ComparisonEntry MainWindow::entry_of(const RowData& row_data) {
@@ -362,7 +362,6 @@ void MainWindow::take_entry(RowData& row_data, const ComparisonEntry& entry) {
     row_data.options = entry.options;
     // Copy metric ticks and CVVDP settings from `entry` instead of keeping row
     // defaults (FFmpeg-bound metric ticks live in `options`).
-    row_data.extra_metric_keys.clear();
     for (const std::string& key : entry.metrics) {
         if (!metric_definition(key).ffmpeg_binding) {
             row_data.extra_metric_keys.insert(key);
@@ -380,11 +379,8 @@ int MainWindow::add_companion_row(int row, const ComparisonEntry& entry) {
     // Add a companion row for a variant `entry` derived from `row` (same media
     // file and choices except for the variant's override).
     const std::shared_ptr<RowData> original = rows_[static_cast<std::size_t>(row)];
-    const int new_row = add_table_row(entry.path);
+    const int new_row = add_table_row(entry.path, &entry);
     RowData& companion = *rows_[static_cast<std::size_t>(new_row)];
-    // Decodes the same file as `row`; saved scores distinguish variants via
-    // options, CVVDP display, or film grain choice.
-    take_entry(companion, entry);
     // Any entered frame rate propagates from the original file (enter_frame_rate),
     // so don't prompt separately for this companion.
     companion.frame_rate_asked = true;
@@ -392,76 +388,70 @@ int MainWindow::add_companion_row(int row, const ComparisonEntry& entry) {
     if (entry.with_film_grain && companion.video_info) {
         companion.video_info->with_film_grain = entry.with_film_grain;
     }
-    if (companion.options.resample_test) {
-        // Resolution tests display their downscale/upscale target sizes.
-        set_resample_row_info(new_row, *companion.options.resample_test);
-    } else {
-        set_row_info(new_row, std::optional<VideoInfo>(companion.video_info));
-    }
-    // Redraw metric cells with the copied settings (add_table_row used defaults).
-    set_row_metrics(new_row);
-    start_cache_lookup({entry.path});
-    // Inherit pairing and alignment state from `row` last, since sharing
-    // alignment may set a common range and trigger another cache lookup.
     companion.paired_with = original->paired_with;
     companion.given_range = original->given_range;
     if (rows_.reference()) {
         share_alignment(*original, companion, *rows_.reference(), settings_.align_whole_video);
     }
-    refresh_length_note();
+    if (companion.options.resample_test) {
+        set_resample_row_info(new_row, *companion.options.resample_test);
+    } else {
+        set_row_info(new_row, companion.video_info);
+    }
+    set_row_metrics(new_row);
     return new_row;
 }
 
-void MainWindow::add_opposite_scale_direction_rows(const std::vector<int>& rows) {
-    // For each row whose resolution differs from the reference, add a companion
-    // row using the opposite scale direction so both can be compared side by side.
-    if (!rows_.reference()) {
+void MainWindow::finish_companions(const std::vector<std::filesystem::path>& added) {
+    if (added.empty()) return;
+    refresh_length_note();
+    start_cache_lookup(added);
+}
+
+// With no display requested, the companion tests the opposite scaling direction.
+RowAddition MainWindow::companion_for(int row, const CvvdpPreset* display) const {
+    const RowData& item_row = *rows_[static_cast<std::size_t>(row)];
+    const InList listed = [this](const auto& path) { return rows_.index_of(path).has_value(); };
+    if (display) {
+        return cvvdp_display_addition(entry_of(item_row), item_row.video_info.has_value(), *display, listed);
+    }
+    return opposite_direction_addition(entry_of(item_row), item_row.video_info, *rows_.reference(), listed);
+}
+
+QString MainWindow::companion_refusal(const CvvdpPreset* display) const {
+    if (!display && !rows_.reference()) return {};
+    const char* reason =
+        refusal_of(panel_target_rows_, [this, display](int row) { return companion_for(row, display); });
+    return reason ? app::tr(reason) : QString();
+}
+
+void MainWindow::add_companions(std::vector<int> rows, const CvvdpPreset* display) {
+    if (!display && !rows_.reference()) {
         // Defer the callout until the combo popup closes so it isn't dismissed with it.
         QTimer::singleShot(0, this, [this] { call_for_reference(options_panel_->scale_direction_combo); });
         return;
     }
-    const InList in_list = rows_in_list();
-    int added = 0;
-    // Iterate a copy because adding rows can change the selection.
-    for (const int row : std::vector<int>(rows)) {
-        const RowData& row_data = *rows_[static_cast<std::size_t>(row)];
-        // Skips unprobed rows, resolution tests, CVVDP display rows, existing
-        // companions, same-size videos, and already-listed companions.
-        const RowAddition companion =
-            opposite_direction_addition(entry_of(row_data), row_data.video_info, *rows_.reference(), in_list);
-        if (companion.entry) {
-            add_companion_row(row, *companion.entry);
-            ++added;
-        }
+    // Appending can change the selection. Keep the original rows, but recheck duplicates as we go.
+    std::vector<std::filesystem::path> added;
+    for (int row : rows) {
+        auto choice = companion_for(row, display);
+        if (!choice.entry) continue;
+        add_companion_row(row, *choice.entry);
+        added.push_back(std::move(choice.entry->path));
     }
-    if (added == 0) {
-        // "Test both" is disabled in the dropdown with a reason when nothing can be added.
-        return;
+    if (added.empty()) return;
+    finish_companions(added);
+    const auto count = static_cast<long long>(added.size());
+    if (display) {
+        notify_done(ntr("Added {count} row scoring CVVDP on {display} -- click Calculate metrics.",
+                        "Added {count} rows scoring CVVDP on {display} -- click Calculate metrics.", count,
+                        {{"display", preset_label(*display)}}));
+    } else {
+        notify_done(ntr("Added {count} row testing the opposite scaling direction -- check it and click Calculate "
+                        "metrics.",
+                        "Added {count} rows testing the opposite scaling direction -- check them and click Calculate "
+                        "metrics.", count));
     }
-    notify_done(ntr("Added {count} row testing the opposite scaling direction -- check it and click Calculate "
-                    "metrics.",
-                    "Added {count} rows testing the opposite scaling direction -- check them and click Calculate "
-                    "metrics.",
-                    added));
-}
-
-InList MainWindow::rows_in_list() const {
-    return [this](const std::filesystem::path& path) { return rows_.index_of(path).has_value(); };
-}
-
-QString MainWindow::test_both_refusal() const {
-    if (!rows_.reference() || panel_target_rows_.empty()) {
-        return {};
-    }
-    const InList in_list = rows_in_list();
-    std::vector<RowAddition> additions;
-    for (const int row : panel_target_rows_) {
-        const RowData& row_data = *rows_[static_cast<std::size_t>(row)];
-        additions.push_back(
-            opposite_direction_addition(entry_of(row_data), row_data.video_info, *rows_.reference(), in_list));
-    }
-    const char* refusal = refusal_of(additions);
-    return refusal != nullptr ? app::tr(refusal) : QString();
 }
 
 // ---------------------------------------------------------------- CVVDP display
@@ -722,56 +712,25 @@ void MainWindow::on_cvvdp_other_display_requested() {
     // Presets that cannot add any row are shown disabled with the reason.
     QMenu menu(this);
     const RowsModel::Held selected = rows_.hold(panel_target_rows_);
-    const InList in_list = rows_in_list();
     for (const CvvdpPreset& preset : cvvdp_presets(settings_.cvvdp_presets_json)) {
-        std::vector<RowAddition> additions;
-        for (const int row : panel_target_rows_) {
-            const RowData& row_data = *rows_[static_cast<std::size_t>(row)];
-            additions.push_back(cvvdp_display_addition(entry_of(row_data), row_data.video_info.has_value(), preset,
-                                                       in_list));
-        }
-        if (const char* refusal = refusal_of(additions)) {
-            add_refused_action(&menu, preset_label(preset), app::tr(refusal));
+        const QString refusal = companion_refusal(&preset);
+        if (!refusal.isEmpty()) {
+            add_refused_action(&menu, preset_label(preset), refusal);
         } else {
             menu.addAction(preset_label(preset))->setData(QString::fromStdString(preset.name));
         }
     }
     const QPushButton* button = options_panel_->cvvdp_other_button;
     const QAction* chosen = menu.exec(button->mapToGlobal(QPoint(0, button->height())));
-    const std::vector<int> rows = chosen != nullptr ? rows_to_change(selected) : std::vector<int>();
+    if (!chosen) return;
+    auto rows = rows_to_change(selected);
     if (rows.empty()) {
         return;
     }
     if (const std::optional<CvvdpPreset> preset =
             cvvdp_preset_named(chosen->data().toString().toStdString(), settings_.cvvdp_presets_json)) {
-        add_cvvdp_display_rows(rows, *preset);
+        add_companions(std::move(rows), &*preset);
     }
-}
-
-void MainWindow::add_cvvdp_display_rows(const std::vector<int>& rows, const CvvdpPreset& preset) {
-    // Add a companion row scoring only CVVDP on `preset`'s display for each
-    // eligible row in `rows`.
-    const InList in_list = rows_in_list();
-    int added = 0;
-    // Iterate a copy because adding rows can change the selection.
-    for (const int row : std::vector<int>(rows)) {
-        const RowData& row_data = *rows_[static_cast<std::size_t>(row)];
-        // Preserves resize_to_display; skips unprobed rows, existing display
-        // companions, the row's own display, and already-listed companions.
-        const RowAddition display_row =
-            cvvdp_display_addition(entry_of(row_data), row_data.video_info.has_value(), preset, in_list);
-        if (display_row.entry) {
-            add_companion_row(row, *display_row.entry);
-            ++added;
-        }
-    }
-    const QString display = preset_label(preset);
-    if (added == 0) {
-        return;  // Unusable presets are shown disabled in the menu.
-    }
-    notify_done(ntr("Added {count} row scoring CVVDP on {display} -- click Calculate metrics.",
-                    "Added {count} rows scoring CVVDP on {display} -- click Calculate metrics.", added,
-                    {{"display", display}}));
 }
 
 // ------------------------------------------------------------------ film grain
@@ -900,8 +859,10 @@ void MainWindow::add_film_grain_twin(int row) {
     if (!twin) {
         return;  // Only offered for twinnable rows (offer_film_grain_twins).
     }
-    start_cache_lookup(choose_film_grain({row}, false, *entry.with_film_grain));
+    auto changed = choose_film_grain({row}, false, *entry.with_film_grain);
     add_companion_row(row, *twin);
+    changed.push_back(twin->path);
+    finish_companions(changed);
     show_panel_film_grain();  // Original row's film grain choice is now locked.
     notify_done(app::tr("Added {name} again, scored with the other film grain choice -- check it and click "
                         "Calculate metrics.",

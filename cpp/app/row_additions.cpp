@@ -34,7 +34,7 @@ RowAddition opposite_direction_addition(const ComparisonEntry& entry, const std:
 RowAddition cvvdp_display_addition(const ComparisonEntry& entry, bool read, const CvvdpPreset& preset,
                                    const InList& in_list) {
     if (!read) {
-        // Companion row needs probed VideoInfo (see MainWindow::add_cvvdp_display_rows).
+        // Companion row needs probed VideoInfo (see MainWindow::add_companion_row).
         return {std::nullopt, N_("not read yet")};
     }
     std::optional<ComparisonEntry> display = cvvdp_display_entry(entry, preset.name, preset.settings.display);
@@ -47,18 +47,15 @@ RowAddition cvvdp_display_addition(const ComparisonEntry& entry, bool read, cons
     return {std::move(display), nullptr};
 }
 
-const char* refusal_of(const std::vector<RowAddition>& additions) {
-    const char* refusal = nullptr;
-    for (const RowAddition& addition : additions) {
-        if (addition.entry) {
-            return nullptr;
-        }
-        if (refusal != nullptr && std::strcmp(refusal, addition.refusal) != 0) {
-            return N_("nothing to add");
-        }
-        refusal = addition.refusal;
+const char* refusal_of(const std::vector<int>& rows, const std::function<RowAddition(int)>& addition_for) {
+    const char* reason = nullptr;
+    for (int row : rows) {
+        const RowAddition addition = addition_for(row);
+        if (addition.entry) return nullptr;
+        // Different reasons are provisional. A later row may still enable the action.
+        reason = reason && std::strcmp(reason, addition.refusal) != 0 ? N_("nothing to add") : addition.refusal;
     }
-    return refusal;
+    return reason;
 }
 
 }  // namespace vml::app
