@@ -147,11 +147,13 @@ std::filesystem::path store_result(const std::filesystem::path& base, const std:
                                    const ComparisonResult& result, const std::string& label,
                                    const std::vector<MetricRequestSpec>& specs, WrittenScores* written = nullptr);
 
+using CachedComparison = std::pair<ComparisonResult, std::string>;
+
 // Loads saved scores matching `specs` (plus any unrequested `supplemental`
 // scores) and the saved label, or std::nullopt if none exist. Also checks
 // equivalent recipes (e.g., Auto when Source-only matches full frame, or other
 // scalers when unscaled) except for metrics in `not_from_other_recipes`.
-std::optional<std::pair<ComparisonResult, std::string>> load_result(
+std::optional<CachedComparison> load_result(
     const std::filesystem::path& base, const std::filesystem::path& source, const std::filesystem::path& distorted,
     const ComparisonRecipe& recipe, const std::vector<MetricRequestSpec>& specs, const MetricBackends& backends,
     const std::vector<MetricRequestSpec>& supplemental = {}, const std::set<std::string>& not_from_other_recipes = {},
@@ -174,14 +176,13 @@ struct OtherCvvdpScores {
     nlohmann::json parameters;                             // active request's CVVDP parameters
     std::vector<std::pair<CvvdpSettings, double>> scores;  // scores for other displays
 };
-std::optional<OtherCvvdpScores> other_cvvdp_scores(const std::filesystem::path& base,
-                                                   const std::filesystem::path& source,
-                                                   const std::filesystem::path& distorted,
-                                                   const ComparisonRecipe& recipe,
-                                                   const std::vector<MetricRequestSpec>& specs,
-                                                   const std::vector<MetricRequestSpec>& supplemental = {},
-                                                   const std::set<std::string>& not_from_other_recipes = {},
-                                                   StreamReads* reads = nullptr);
+// Deliver the comparison as soon as available, then look for other displays in those same folders.
+// A present but empty list clears an earlier notification, even when the primary scores were absent.
+std::optional<OtherCvvdpScores> lookup_with_displays(
+    const std::filesystem::path& base, const std::filesystem::path& source, const std::filesystem::path& distorted,
+    const AnalysisRequest& request, const std::vector<MetricRequestSpec>& supplemental = {},
+    const std::set<std::string>& not_from_other_recipes = {}, StreamReads* reads = nullptr,
+    const std::function<void(CachedComparison&&)>& primary = {});
 
 // Deletes saved score files answering `specs` (including compatible aliases and
 // both CPU/GPU perceptual copies) and removes the folder if empty. Returns

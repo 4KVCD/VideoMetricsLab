@@ -79,8 +79,8 @@ std::optional<std::pair<ComparisonResult, std::string>> comparison_of(const nloh
 void forget_scores_of_another_picture(const std::filesystem::path& directory, const nlohmann::json& context);
 
 // Loads cached sequence scores for `spec.key` saved with different parameters (e.g. other CVVDP display presets).
-std::vector<std::pair<nlohmann::json, double>> other_parameters(const std::filesystem::path& directory,
-                                                                const MetricRequestSpec& spec, bool ranged,
+std::vector<std::pair<nlohmann::json, double>> other_parameters(const SavedFolder& folder,
+                                                                const MetricRequestSpec& spec,
                                                                 const ComparisonRecipe& recipe);
 
 // Loads a single valid metric score from `folder` matching `spec` and preferred `backend` (skipping stale scores).

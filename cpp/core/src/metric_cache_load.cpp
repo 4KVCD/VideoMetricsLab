@@ -627,6 +627,7 @@ namespace {
 
 // Candidate cache folders that can supply scores for a recipe.
 struct RecipeFolders {
+    std::filesystem::path directory;  // Also needed for older displays without a current context.
     std::optional<SavedFolder> own;
     // Auto-crop folder reusable when recipe uses Source-only crop mode.
     std::optional<SavedFolder> automatic;
@@ -643,8 +644,8 @@ RecipeFolders recipe_folders(const std::filesystem::path& base, const std::files
                              StreamReads* reads) {
     const auto address = [](const std::optional<SavedFolder>& folder) { return folder ? &*folder : nullptr; };
     RecipeFolders found;
-    found.own =
-        folder_of_recipe(base, source, distorted, recipe, recipe_directory(base, source, distorted, recipe, reads));
+    found.directory = recipe_directory(base, source, distorted, recipe, reads);
+    found.own = folder_of_recipe(base, source, distorted, recipe, found.directory);
     const SavedFolder* own = address(found.own);
     found.automatic = auto_folder_for_source_only(base, source, distorted, recipe, own);
     found.whole = whole_video_folder(base, source, distorted, recipe, own);
@@ -703,7 +704,7 @@ std::optional<MetricResult> load_from(const RecipeFolders& folders, const Metric
 std::optional<std::pair<ComparisonResult, std::string>> comparison_in(
     const RecipeFolders& folders, const ComparisonRecipe& recipe, MetricResultSet results,
     ScoreLists loaded_for) {
-    const auto& [own, automatic, whole, automatic_whole, unscaled] = folders;
+    const auto& [directory, own, automatic, whole, automatic_whole, unscaled] = folders;
     if (own) {
         return comparison_from(own->context, recipe, std::move(results), loaded_for);
     }
@@ -731,13 +732,10 @@ std::optional<std::pair<ComparisonResult, std::string>> comparison_in(
     return found;
 }
 
-// Core implementation of load_result() before updating paths to the current file locations.
-std::optional<std::pair<ComparisonResult, std::string>> load_saved_result(
-    const std::filesystem::path& base, const std::filesystem::path& source, const std::filesystem::path& distorted,
+std::optional<CachedComparison> load_saved_result(
+    const RecipeFolders& folders, const std::filesystem::path& source, const std::filesystem::path& distorted,
     const ComparisonRecipe& recipe, const std::vector<MetricRequestSpec>& specs, const MetricBackends& backends,
-    const std::vector<MetricRequestSpec>& supplemental, const std::set<std::string>& not_from_other_recipes,
-    StreamReads* reads) {
-    const RecipeFolders folders = recipe_folders(base, source, distorted, recipe, reads);
+    const std::vector<MetricRequestSpec>& supplemental, const std::set<std::string>& not_from_other_recipes) {
     if (folders.none()) {
         return std::nullopt;
     }
@@ -764,18 +762,7 @@ std::optional<std::pair<ComparisonResult, std::string>> load_saved_result(
     if (results.empty()) {
         return std::nullopt;
     }
-    return comparison_in(folders, recipe, std::move(results), {specs, supplemental});
-}
-
-}  // namespace
-
-std::optional<std::pair<ComparisonResult, std::string>> load_result(
-    const std::filesystem::path& base, const std::filesystem::path& source, const std::filesystem::path& distorted,
-    const ComparisonRecipe& recipe, const std::vector<MetricRequestSpec>& specs, const MetricBackends& backends,
-    const std::vector<MetricRequestSpec>& supplemental, const std::set<std::string>& not_from_other_recipes,
-    StreamReads* reads) {
-    auto found = load_saved_result(base, source, distorted, recipe, specs, backends, supplemental,
-                                   not_from_other_recipes, reads);
+    auto found = comparison_in(folders, recipe, std::move(results), {specs, supplemental});
     if (found) {
         // Update stored paths to the current file locations (folder may have been matched after a move/rename/remux).
         // Resolution tests always decode `source` for both sides.
@@ -786,6 +773,17 @@ std::optional<std::pair<ComparisonResult, std::string>> load_result(
         // Missing identity.json files are backfilled later via record_saved_files().
     }
     return found;
+}
+
+}  // namespace
+
+std::optional<CachedComparison> load_result(
+    const std::filesystem::path& base, const std::filesystem::path& source, const std::filesystem::path& distorted,
+    const ComparisonRecipe& recipe, const std::vector<MetricRequestSpec>& specs, const MetricBackends& backends,
+    const std::vector<MetricRequestSpec>& supplemental, const std::set<std::string>& not_from_other_recipes,
+    StreamReads* reads) {
+    return load_saved_result(recipe_folders(base, source, distorted, recipe, reads), source, distorted, recipe,
+                             specs, backends, supplemental, not_from_other_recipes);
 }
 
 void record_saved_files(const std::filesystem::path& base, const std::filesystem::path& source,
@@ -802,42 +800,42 @@ void record_saved_files(const std::filesystem::path& base, const std::filesystem
     record_confirmed(directory);
 }
 
-std::optional<OtherCvvdpScores> other_cvvdp_scores(const std::filesystem::path& base,
-                                                   const std::filesystem::path& source,
-                                                   const std::filesystem::path& distorted,
-                                                   const ComparisonRecipe& recipe,
-                                                   const std::vector<MetricRequestSpec>& specs,
-                                                   const std::vector<MetricRequestSpec>& supplemental,
-                                                   const std::set<std::string>& not_from_other_recipes,
-                                                   StreamReads* reads) {
+std::optional<OtherCvvdpScores> lookup_with_displays(
+    const std::filesystem::path& base, const std::filesystem::path& source, const std::filesystem::path& distorted,
+    const AnalysisRequest& request, const std::vector<MetricRequestSpec>& supplemental,
+    const std::set<std::string>& not_from_other_recipes, StreamReads* reads,
+    const std::function<void(CachedComparison&&)>& primary) {
+    const auto& [recipe, specs, backends] = request;
+    const auto folders = recipe_folders(base, source, distorted, recipe, reads);
+    if (primary) {
+        if (auto result = load_saved_result(folders, source, distorted, recipe, specs, backends, supplemental,
+                                            not_from_other_recipes)) {
+            primary(std::move(*result));
+        }
+    }
     const auto* spec = find_spec({specs, supplemental}, "cvvdp");
-    if (spec == nullptr) {
-        return std::nullopt;
-    }
-    const std::filesystem::path directory = recipe_directory(base, source, distorted, recipe, reads);
-    const std::optional<SavedFolder> own = folder_of_recipe(base, source, distorted, recipe, directory);
-    const bool ranged = recipe.range_end > 0;
-    std::vector<std::pair<nlohmann::json, double>> saved =
-        other_parameters(own ? own->directory : directory, *spec, ranged, recipe);
-    // Also include other-display CVVDP scores from Auto and unscaled fallback folders unless recalculating CVVDP.
-    std::vector<std::filesystem::path> others;
-    if (!not_from_other_recipes.contains("cvvdp")) {
-        const SavedFolder* known = own ? &*own : nullptr;
-        if (const auto automatic = auto_folder_for_source_only(base, source, distorted, recipe, known)) {
-            others.push_back(automatic->directory);
-        }
-        for (const SavedFolder& unscaled : unscaled_folders(base, source, distorted, recipe, known)) {
-            others.push_back(unscaled.directory);
-        }
-    }
-    for (const std::filesystem::path& other : others) {
-        for (auto& [parameters, score] : other_parameters(other, *spec, ranged, recipe)) {
-            const bool known = std::any_of(saved.begin(), saved.end(),
-                                           [&parameters](const auto& own) { return own.first == parameters; });
-            if (!known) {
-                saved.emplace_back(std::move(parameters), score);
+    if (!spec || (reads && reads->cancel.cancelled())) return std::nullopt;
+
+    // Match only the requested range. Whole-video fallbacks supply primary scores, never display notes.
+    std::vector<std::pair<nlohmann::json, double>> saved;
+    const auto collect = [&](const SavedFolder& folder) {
+        for (auto& entry : other_parameters(folder, *spec, recipe)) {
+            if (std::ranges::none_of(saved, [&](const auto& known) { return known.first == entry.first; })) {
+                saved.push_back(std::move(entry));
             }
         }
+    };
+    if (folders.own) {
+        saved = other_parameters(*folders.own, *spec, recipe);
+    } else if (!score_files(folders.directory, spec->key).empty()) {
+        // A legacy score can have a readable display even without a current-format context.
+        auto context = read_json(folders.directory / "context.json").value_or(nlohmann::json());
+        with_profiles_read_now(context, recipe);
+        saved = other_parameters(with_context(folders.directory, std::move(context)), *spec, recipe);
+    }
+    if (!not_from_other_recipes.contains("cvvdp")) {
+        if (folders.automatic) collect(*folders.automatic);
+        for (const auto& folder : folders.unscaled) collect(folder);
     }
     OtherCvvdpScores found{spec->parameters, {}};
     for (const auto& [parameters, score] : saved) {

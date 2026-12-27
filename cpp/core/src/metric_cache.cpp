@@ -211,20 +211,14 @@ nlohmann::json older_identity(const ComparisonRecipe& recipe) {
     return identity;
 }
 
-std::vector<std::pair<nlohmann::json, double>> other_parameters(const std::filesystem::path& directory,
-                                                                const MetricRequestSpec& spec, bool ranged,
+std::vector<std::pair<nlohmann::json, double>> other_parameters(const SavedFolder& folder,
+                                                                const MetricRequestSpec& spec,
                                                                 const ComparisonRecipe& recipe) {
     const nlohmann::json wanted = spec.identity();
     const nlohmann::json rest = without(wanted, {"parameters"});
-    if (score_files(directory, spec.key).empty()) {
-        return {};  // Skip reading context.json when no score files exist for this key.
-    }
-    nlohmann::json context = read_json(directory / "context.json").value_or(nlohmann::json());
-    if (made_with_another_scaler(context, recipe)) {
-        return {};
-    }
-    with_profiles_read_now(context, recipe);
-    const PairFacts pair = pair_facts(context);
+    if (made_with_another_scaler(folder.context, recipe)) return {};
+    const auto& pair = folder.pair;
+    const bool ranged = recipe.range_end > 0;
     const auto match = [&](const SavedScoreRecord& record) -> ScoreMatch {
         const nlohmann::json& metadata = record.metadata;
         const nlohmann::json request = metadata.value("request", nlohmann::json::object());
@@ -248,7 +242,7 @@ std::vector<std::pair<nlohmann::json, double>> other_parameters(const std::files
         return other.parameters.is_object() ? ScoreMatch(std::pair{0, std::move(other)}) : std::nullopt;
     };
     std::vector<std::pair<nlohmann::json, double>> found;
-    for (const FoundScore& score : matching_scores(directory, spec.key, match)) {
+    for (const FoundScore& score : matching_scores(folder.directory, spec.key, match)) {
         // Read only the scalar score (per-second timelines may be truncated).
         if (const std::optional<double> value = single_score(score.record); value && std::isfinite(*value)) {
             found.emplace_back(score.request.parameters, *value);

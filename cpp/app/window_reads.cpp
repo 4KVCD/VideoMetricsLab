@@ -155,17 +155,15 @@ void look_up_row(const SavedScoresLookup& lookup, const SavedScoresQuery& query,
         }
     }};
     double backfilled_rate = 0;
-    if (auto found = load_result(lookup.base, lookup.source, query.identity, request.recipe, request.metrics,
-                                 request.metric_backends, query.supplemental, query.not_from_other_recipes,
-                                 &stream_reads);
-        found && answers.saved_found) {
-        if (!(request.recipe.test_rate > 0)) backfilled_rate = found->first.distorted_info.fps;
-        post([call = answers.saved_found, found = SavedScoresFound{path, std::move(found->first), token}]() mutable {
+    const auto deliver = [&](CachedComparison&& result) {
+        if (!answers.saved_found) return;
+        if (!(request.recipe.test_rate > 0)) backfilled_rate = result.first.distorted_info.fps;
+        post([call = answers.saved_found, found = SavedScoresFound{path, std::move(result.first), token}]() mutable {
             call(std::move(found));
         });
-    }
-    if (auto others = other_cvvdp_scores(lookup.base, lookup.source, query.identity, request.recipe, request.metrics,
-                                         query.supplemental, query.not_from_other_recipes, &stream_reads);
+    };
+    if (auto others = lookup_with_displays(lookup.base, lookup.source, query.identity, request, query.supplemental,
+                                           query.not_from_other_recipes, &stream_reads, deliver);
         others && answers.other_displays_found) {
         post([call = answers.other_displays_found,
               found = OtherDisplaysFound{path, std::move(others->scores), std::move(others->parameters),

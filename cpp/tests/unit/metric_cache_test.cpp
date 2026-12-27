@@ -1351,12 +1351,23 @@ TEST_F(ScoresUnderAnotherScaler, AnswerForTheirOwnAloneAndGoBackAtASave) {
         analysis_request(test::options_from(stored.at("options")), {"cvvdp"}, {}, other_display, VideoInfo{},
                          VideoInfo{});
     const auto displays = [&](const ComparisonRecipe& asked) {
-        return other_cvvdp_scores(folder / "cache", folder / "s.mp4", folder / "t.mp4", asked, other_request.metrics)
-            ->scores.size();
+        return lookup_with_displays(folder / "cache", folder / "s.mp4", folder / "t.mp4",
+                                    {asked, other_request.metrics, {}})->scores.size();
     };
     EXPECT_EQ(displays(automatic), 0U);
     EXPECT_EQ(displays(lanczos), 1U);
     EXPECT_EQ(found(load("cache", lanczos)), request.metrics.size());
+
+    StreamReads reads;
+    int delivered = 0;
+    const auto cancelled = lookup_with_displays(
+        folder / "cache", folder / "s.mp4", folder / "t.mp4", {lanczos, request.metrics, request.metric_backends},
+        {}, {}, &reads, [&](CachedComparison&&) {
+            ++delivered;
+            reads.cancel.cancel();
+        });
+    EXPECT_EQ(delivered, 1);
+    EXPECT_FALSE(cancelled);  // A primary answer can retire the lookup before the display list is read.
 
     // lanczos scored again, before any save with bicubic: under its own name.
     EXPECT_EQ(save("cache", lanczos, psnr_of(1.0F)), named("cache", lanczos));
@@ -1502,8 +1513,8 @@ TEST_F(SourceOnlyReuse, AutosScoresRankAndListAsOneFolders) {
     const AnalysisRequest other_request = analysis_request(test::options_from(stored.at("options")), {"cvvdp"}, {},
                                                            other_display, VideoInfo{}, VideoInfo{});
     const auto others = [&](const std::set<std::string>& asked_again) {
-        const auto listed = other_cvvdp_scores(folder / "whole", folder / "s.mp4", folder / "t.mp4", source_only,
-                                               other_request.metrics, {}, asked_again);
+        const auto listed = lookup_with_displays(folder / "whole", folder / "s.mp4", folder / "t.mp4",
+                                                  {source_only, other_request.metrics, {}}, {}, asked_again);
         return listed ? listed->scores.size() : 0U;
     };
     EXPECT_EQ(others({}), 1U);
@@ -3987,8 +3998,8 @@ TEST(MetricCache, ScoresOfAnOlderBlackBarRuleAreReadAsSaved) {
     const AnalysisRequest other_request = analysis_request(test::options_from(stored.at("options")), {"cvvdp"}, {},
                                                            other_display, VideoInfo{}, VideoInfo{});
     const auto other_displays = [&] {
-        const auto listed = other_cvvdp_scores(scores.cache, scores.folder / "s.mp4", scores.folder / "t.mp4",
-                                               request.recipe, other_request.metrics);
+        const auto listed = lookup_with_displays(scores.cache, scores.folder / "s.mp4", scores.folder / "t.mp4",
+                                                  {request.recipe, other_request.metrics, {}});
         return listed ? listed->scores.size() : 0U;
     };
     const std::size_t all = every_metric.size();
@@ -4446,11 +4457,10 @@ TEST(MetricCache, FindsWhatTheWindowShowsAsThePythonApp) {
             actual.push_back(python_json_compact(spec.identity()));
         }
         EXPECT_EQ(actual, extra);
-        expect_loaded(load_result(base, folder / "s.mp4", folder / "t.mp4", request.recipe, request.metrics,
-                                  request.metric_backends, shown),
-                      item.at("loaded"), saved.at("label"));
-        const std::optional<OtherCvvdpScores> others =
-            other_cvvdp_scores(base, folder / "s.mp4", folder / "t.mp4", request.recipe, request.metrics, shown);
+        std::optional<CachedComparison> loaded;
+        const auto others = lookup_with_displays(base, folder / "s.mp4", folder / "t.mp4", request, shown, {}, nullptr,
+                                                  [&](CachedComparison&& result) { loaded = std::move(result); });
+        expect_loaded(loaded, item.at("loaded"), saved.at("label"));
         const nlohmann::json& expected = item.at("other_cvvdp");
         ASSERT_EQ(others.has_value(), !expected.is_null());
         if (others) {
