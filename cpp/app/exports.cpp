@@ -373,6 +373,12 @@ Exports::Plan Exports::plan(std::vector<BundleVideo> videos, const std::filesyst
                             const QString& name, std::vector<std::optional<std::filesystem::path>> saved_folders) {
     const auto items = exported_items(settings_);
     Plan plan{std::move(videos), reference, {}, {}, ticked(items, "graphs"), several, name};
+    // Only a per-video folder layout needs reserved names. Reuse those groups if summaries are written.
+    std::vector<SummaryFile> summaries;
+    if (several && plan.videos.size() > 1) {
+        summaries = score_summary_files(plan.videos, reference, name);
+        plan.shared = shared_stems(name, summaries);
+    }
     // A document and a score summary need the current readings. Snapshot only the requested reports
     // after any pending scans, then leave the report generation to the writer.
     std::optional<WeakCondition> taken;
@@ -384,7 +390,7 @@ Exports::Plan Exports::plan(std::vector<BundleVideo> videos, const std::filesyst
         }
         plan.bitrate_files = bitrate_files_of(results);
         plan.prepare = [this, videos = plan.videos, reference, document, rules, several, name,
-                        saved_folders = std::move(saved_folders)]() mutable {
+                        summaries = std::move(summaries), saved_folders = std::move(saved_folders)]() mutable {
             const auto selected = exported_items(settings_);
             std::vector<SummaryBitrates> rates;
             if (bitrate_ && ticked(selected, "score_summary")) {
@@ -396,11 +402,11 @@ Exports::Plan Exports::plan(std::vector<BundleVideo> videos, const std::filesyst
             }
             return MakeFiles([settings = settings_, videos = std::move(videos), reference, rules, several, name,
                               report = ticked(selected, "results") ? document() : MakeDocument{},
-                              rates = std::move(rates)] {
+                              rates = std::move(rates), summaries = std::move(summaries)]() mutable {
                 MadeFiles made;
                 std::optional<WeakCondition> taken_then;  // already reported below
                 made.first = export_files(settings, videos, reference, report, rules, several, name, made.second,
-                                          taken_then, rates);
+                                          taken_then, rates, std::move(summaries));
                 return made;
             });
         };
@@ -432,7 +438,6 @@ void Exports::save(Plan plan, const std::optional<std::filesystem::path>& folder
     // with several videos; none for one.
     std::vector<QString> folders =
         plan.several && plan.videos.size() > 1 ? bundle_names(plan.videos) : std::vector<QString>{};
-    std::vector<std::string> shared = shared_stems(plan.name, plan.videos, plan.reference);
     const bool zip = settings_.export_zip;
     const QString zip_name = file_safe(plan.name + QStringLiteral(" - VideoMetricsLab")) + ".zip";
     std::filesystem::path destination;  // the .zip file, or the folder of loose files
@@ -450,7 +455,8 @@ void Exports::save(Plan plan, const std::optional<std::filesystem::path>& folder
     }
     // Overwrite an explicitly chosen .zip filename; auto-number when exporting into a folder
     // so automatic after-run exports never overwrite another video's archive.
-    BundleOutput output{std::move(destination), !zip, zip && folder.has_value(), std::move(folders), std::move(shared)};
+    BundleOutput output{std::move(destination), !zip, zip && folder.has_value(), std::move(folders),
+                        std::move(plan.shared)};
     if (plan.graphs) {
         // Keep the files together so even loose graph exports use consistent collision numbering.
         queue_bundle_({std::move(plan.videos), std::move(plan.reference), std::move(output),

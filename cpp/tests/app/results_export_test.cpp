@@ -278,8 +278,8 @@ TEST(ResultsExport, AScoreSummaryForEachReference) {
     std::optional<WeakCondition> taken;
     const nlohmann::ordered_json document;
     const std::vector<BundleVideo> videos{{scored("Y:/x/refA.mkv"), QStringLiteral("a"), "a.mkv"},
-                                          {scored("Y:/x/refB.mkv"), QStringLiteral("b"), "b.mkv"},
-                                          {scored("Y:/x/refA.mkv"), QStringLiteral("c"), "c.mkv"},
+                                          {scored("Y:/x/ref.B.mkv"), QStringLiteral("b"), "b.mkv"},
+                                          {scored(""), QStringLiteral("c"), "c.mkv"},
                                           {scored("Y:/y/refA.mkv"), QStringLiteral("d"), "d.mkv"}};
     const QString name = QStringLiteral("Saved Results");
     std::vector<SummaryBitrates> rates(videos.size());
@@ -292,7 +292,7 @@ TEST(ResultsExport, AScoreSummaryForEachReference) {
         names.push_back(file.first);
     }
     EXPECT_EQ(names, (std::vector<std::string>{"refA - score summary.json", "refA - score summary.csv",
-                                               "refB - score summary.json", "refB - score summary.csv",
+                                               "ref.B - score summary.json", "ref.B - score summary.csv",
                                                "refA (2) - score summary.json", "refA (2) - score summary.csv"}));
     const auto group = nlohmann::json::parse(files.at(0).second).at("comparisons");
     EXPECT_TRUE(group.at(0).at("bitrate").at("test").is_null());
@@ -308,14 +308,15 @@ TEST(ResultsExport, AScoreSummaryForEachReference) {
     };
     const std::string a = platform::path_text("Y:/x/refA.mkv");
     EXPECT_EQ(references(0), (std::vector<std::string>{a + " a", a + " c"}));
-    EXPECT_EQ(references(2), (std::vector<std::string>{platform::path_text("Y:/x/refB.mkv") + " b"}));
+    EXPECT_EQ(references(2), (std::vector<std::string>{platform::path_text("Y:/x/ref.B.mkv") + " b"}));
     EXPECT_EQ(references(4), (std::vector<std::string>{platform::path_text("Y:/y/refA.mkv") + " d"}));
     EXPECT_NE(files[1].second.find("\r\na,"), std::string::npos);  // the CSV: refA's two
     EXPECT_NE(files[1].second.find("\r\nc,"), std::string::npos);
     EXPECT_EQ(files[1].second.find("\r\nb,"), std::string::npos);
     // In a folder for each video, they stay at the archive's top.
     const std::vector<BundleFile> placed =
-        in_video_folders(files, bundle_names(videos), shared_stems(name, videos, "Y:/x/refA.mkv"));
+        in_video_folders(files, {QStringLiteral("refA"), QStringLiteral("refA (2)"), QStringLiteral("ref.B")},
+                         shared_stems(name, score_summary_files(videos, "Y:/x/refA.mkv", name)));
     for (const BundleFile& file : placed) {
         EXPECT_EQ(file.first.find('/'), std::string::npos) << file.first;
     }
@@ -429,7 +430,8 @@ TEST(ResultsExport, SeveralVideosFilesGoInAFolderEach) {
                                         {"a - weak segments.vmaf.segments.csv", "6"},
                                         {"a - score summary.csv", "7"}};
     const std::vector<BundleFile> foldered =
-        in_video_folders(files, {QStringLiteral("a"), QStringLiteral("a - b")}, shared_stems(QStringLiteral("a")));
+        in_video_folders(files, {QStringLiteral("a"), QStringLiteral("a - b")},
+                         shared_stems(QStringLiteral("a"), score_summary_files({}, {}, QStringLiteral("a"))));
     std::vector<std::string> names;
     for (const BundleFile& file : foldered) {
         names.push_back(file.first);

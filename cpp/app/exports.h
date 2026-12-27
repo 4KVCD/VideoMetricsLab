@@ -97,6 +97,7 @@ public:
         QString note{};
         std::vector<std::filesystem::path> bitrate_files{};
         PrepareFiles prepare{};
+        std::vector<std::string> shared{};
     };
     Plan plan(std::vector<BundleVideo> videos, const std::filesystem::path& reference,
               const PrepareDocument& document, const SegmentRules& rules, bool several,

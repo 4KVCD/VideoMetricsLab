@@ -2,7 +2,8 @@
 
 #include <algorithm>
 #include <memory>
-#include <numeric>
+#include <map>
+#include <string_view>
 #include <set>
 
 #include "i18n.h"
@@ -320,77 +321,69 @@ std::vector<std::filesystem::path> write_loose_export(const std::filesystem::pat
 
 std::vector<SummaryFile> score_summary_files(const std::vector<BundleVideo>& videos,
                                              const std::filesystem::path& reference, const QString& name) {
-    const auto reference_of = [&reference](const BundleVideo& video) -> const std::filesystem::path& {
-        return video.result->source.empty() ? reference : video.result->source;
+    // Use the first occurrence for the name and order, retaining each original row for its bitrate.
+    const auto source = [&](std::size_t i) -> const std::filesystem::path& {
+        const auto& own = videos[i].result->source;
+        return own.empty() ? reference : own;
     };
-    // Group video indices by reference path, preserving first-seen order.
-    std::vector<std::pair<std::filesystem::path, std::vector<std::size_t>>> groups;
+    std::map<std::filesystem::path::string_type, std::size_t> by_source;
+    std::vector<SummaryFile> files;
     for (std::size_t i = 0; i < videos.size(); ++i) {
-        const std::filesystem::path& own = reference_of(videos[i]);
-        const auto found = std::find_if(groups.begin(), groups.end(),
-                                        [&own](const auto& group) { return same_path(group.first, own); });
-        if (found != groups.end()) {
-            found->second.push_back(i);
-        } else {
-            groups.push_back({own, {i}});
-        }
+        const auto [at, added] = by_source.try_emplace(same_path_key(source(i)), files.size());
+        if (added) files.emplace_back();
+        files[at->second].videos.push_back(i);
     }
     const QString suffix = QStringLiteral(" - score summary");
-    if (groups.size() <= 1) {
-        std::vector<std::size_t> all(videos.size());
-        std::iota(all.begin(), all.end(), std::size_t{0});
-        return {{file_safe(name + suffix).toStdString(), std::move(all)}};
+    if (files.size() <= 1) {
+        if (files.empty()) files.emplace_back();
+        files.front().stem = file_safe(name + suffix).toStdString();
+        return files;
     }
-    std::vector<SummaryFile> files;
-    std::set<std::string> taken;
-    for (auto& [path, places] : groups) {
-        const QString base = text_of(path.stem());
-        std::string stem = file_safe(base + suffix).toStdString();
-        for (int number = 2; taken.contains(ascii_lower(stem)); ++number) {
-            stem = file_safe(base + QStringLiteral(" (%1)").arg(number) + suffix).toStdString();
-        }
-        taken.insert(ascii_lower(stem));
-        files.push_back({std::move(stem), std::move(places)});
+    // Each stem remembers its next suffix. A literal "clip (2)" can also occupy that slot.
+    std::map<std::string, int> next;
+    for (auto& file : files) {
+        const QString base = text_of(source(file.videos.front()).stem());
+        file.stem = file_safe(base + suffix).toStdString();
+        const auto [at, first] = next.try_emplace(ascii_lower(file.stem), 2);
+        if (first) continue;
+        do {
+            file.stem = file_safe(base + QStringLiteral(" (%1)").arg(at->second++) + suffix).toStdString();
+        } while (!next.try_emplace(ascii_lower(file.stem), 2).second);
     }
     return files;
 }
 
-std::vector<std::string> shared_stems(const QString& name, const std::vector<BundleVideo>& videos,
-                                      const std::filesystem::path& reference) {
+std::vector<std::string> shared_stems(const QString& name, const std::vector<SummaryFile>& summaries) {
     std::vector<std::string> stems{file_safe(name + QStringLiteral(" - results")).toStdString(),
                                    file_safe(name + QStringLiteral(" - weak segments")).toStdString()};
-    for (SummaryFile& file : score_summary_files(videos, reference, name)) {
-        stems.push_back(std::move(file.stem));
-    }
+    for (const auto& file : summaries) stems.push_back(file.stem);
     return stems;
 }
 
 std::vector<BundleFile> in_video_folders(std::vector<BundleFile> files, const std::vector<QString>& names,
                                          const std::vector<std::string>& shared) {
-    // Video files are named file_safe(name + " - ..."), so match against that exact
-    // sanitized prefix rather than file_safe(name) + " - " (they differ for names ending
-    // in a dot like "v2." or Windows reserved names like "CON").
-    struct VideoFolder {
-        std::string start;
-        std::string folder;
-    };
-    std::vector<VideoFolder> folders;
+    if (names.empty()) return files;
+    const std::set<std::string_view> at_root(shared.begin(), shared.end());
+    std::map<std::string, std::string, std::less<>> folders;
     for (const QString& name : names) {
-        folders.push_back({file_safe(name + QStringLiteral(" - ")).toStdString() + " ", file_safe(name).toStdString()});
+        // The full prefix and folder sanitize differently for names like "v2." and "CON".
+        folders.emplace(file_safe(name + QStringLiteral(" - ")).toStdString() + " ", file_safe(name).toStdString());
     }
-    std::sort(folders.begin(), folders.end(),
-              [](const VideoFolder& a, const VideoFolder& b) { return a.start.size() > b.start.size(); });
-    for (BundleFile& file : files) {
-        if (std::any_of(shared.begin(), shared.end(),
-                        [&file](const std::string& stem) { return file.first.starts_with(stem + "."); })) {
-            continue;
-        }
-        for (const VideoFolder& video : folders) {
-            if (file.first.starts_with(video.start)) {
-                file.first = video.folder + "/" + file.first;
+    for (auto& file : files) {
+        const std::string_view path = file.first;
+        auto folder = folders.end();
+        // Keep the longest matching video prefix, unless any shared stem precedes an extension.
+        for (std::size_t i = 0; i < path.size(); ++i) {
+            if (path[i] == '.' && at_root.contains(path.substr(0, i))) {
+                folder = folders.end();
                 break;
             }
+            if (path[i] == '-' && path.substr(i, 2) == "- ") {
+                const auto found = folders.find(path.substr(0, i + 2));
+                if (found != folders.end()) folder = found;
+            }
         }
+        if (folder != folders.end()) file.first = folder->second + "/" + file.first;
     }
     return files;
 }
@@ -423,7 +416,7 @@ std::vector<BundleFile> export_files(const Settings& settings, const std::vector
                                      const std::filesystem::path& reference, const std::function<Json()>& document,
                                      const SegmentRules& rules, bool several, const QString& name,
                                      std::vector<FrameFiles>& frames, std::optional<WeakCondition>& taken,
-                                     const std::vector<SummaryBitrates>& rates) {
+                                     const std::vector<SummaryBitrates>& rates, std::vector<SummaryFile> summaries) {
     const std::vector<std::string> items = exported_items(settings);
     const auto wanted = [&items](std::string_view key) {
         return std::find(items.begin(), items.end(), key) != items.end();
@@ -448,8 +441,10 @@ std::vector<BundleFile> export_files(const Settings& settings, const std::vector
     if (wanted("score_summary") && (json || csv) && !videos.empty()) {
         // Emit one score-summary file per reference (Saved Results can export comparisons
         // from multiple references together when graphs and weak segments are excluded).
-        for (const SummaryFile& summary : score_summary_files(videos, reference, name)) {
+        if (summaries.empty()) summaries = score_summary_files(videos, reference, name);
+        for (const SummaryFile& summary : summaries) {
             std::vector<ScoreSummaryEntry> entries;
+            entries.reserve(summary.videos.size());
             for (const std::size_t i : summary.videos) {
                 const BundleVideo& video = videos[i];
                 const std::filesystem::path& own = video.result->source.empty() ? reference : video.result->source;
@@ -472,17 +467,16 @@ std::vector<BundleFile> export_files(const Settings& settings, const std::vector
             }
         }
     }
-    if (wanted("frames") && (json || csv)) {
-        // Queue one per-frame file per video, matching its graph filename stem.
-        const std::vector<QString> names = bundle_names(videos);
+    const bool per_frame = (json || csv) && wanted("frames");
+    const bool worst_frames = (json || csv) && wanted("worst_frames");
+    const auto names = per_frame || worst_frames ? bundle_names(videos) : std::vector<QString>{};
+    if (per_frame) {
         for (std::size_t i = 0; i < videos.size(); ++i) {
             frames.push_back(
                 {videos[i].result, file_safe(names[i] + QStringLiteral(" - frames")).toStdString(), json, csv});
         }
     }
-    if (wanted("worst_frames") && (json || csv)) {
-        // Queue worst-frame reports for each video using the configured dip count.
-        const std::vector<QString> names = bundle_names(videos);
+    if (worst_frames) {
         const auto dips = static_cast<std::size_t>(std::max(settings.graph_worst_frames, 1));
         // Reserve output slots now and materialize on the write queue via made_files().
         for (std::size_t i = 0; i < videos.size(); ++i) {

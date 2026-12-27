@@ -137,8 +137,7 @@ std::vector<SummaryFile> score_summary_files(const std::vector<BundleVideo>& vid
 
 // Returns the filename stems of root-level shared files in an export archive
 // (results, score summaries, and weak segments).
-std::vector<std::string> shared_stems(const QString& name, const std::vector<BundleVideo>& videos = {},
-                                      const std::filesystem::path& reference = {});
+std::vector<std::string> shared_stems(const QString& name, const std::vector<SummaryFile>& summaries);
 
 // Deferred per-frame / worst-frame export specification built on the background write queue
 // (serializing long videos' frame tables can take ~1 s and should not block the UI or run
@@ -164,7 +163,8 @@ std::vector<BundleFile> export_files(const Settings& settings, const std::vector
                                      const std::filesystem::path& reference,
                                      const std::function<nlohmann::ordered_json()>& document, const SegmentRules& rules,
                                      bool several, const QString& name, std::vector<FrameFiles>& frames,
-                                     std::optional<WeakCondition>& taken, const std::vector<SummaryBitrates>& rates = {});
+                                     std::optional<WeakCondition>& taken, const std::vector<SummaryBitrates>& rates = {},
+                                     std::vector<SummaryFile> summaries = {});
 
 // Returns the fallback weak-segment condition export_files() would use, or nullopt if none is needed.
 std::optional<WeakCondition> export_files_condition(const Settings& settings, const std::vector<BundleVideo>& videos,
