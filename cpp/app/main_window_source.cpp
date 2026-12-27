@@ -6,6 +6,7 @@
 #include "remembered_videos.h"
 
 #include <exception>
+#include <utility>
 #include <QDropEvent>
 #include <QEvent>
 #include <QFileInfo>
@@ -321,29 +322,28 @@ std::vector<QString> MainWindow::remove_rows_owned_by_the_previous_source() {
     return removed;
 }
 
-void MainWindow::invalidate_completed_results(const std::vector<int>& rows) {
-    // Clears scores, status, and graph series for `rows` in one batch.
-    std::vector<std::string> lines;
-    std::vector<std::filesystem::path> paths;
-    for (const int row : rows) {
+void MainWindow::invalidate_completed_results(const std::vector<int>& rows,
+                                              const std::optional<std::vector<std::string>>& keys) {
+    ScoreChanges changes;
+    for (int row : rows) {
         RowData& row_data = *rows_[static_cast<std::size_t>(row)];
+        if (keys && row_data.completed_run) {
+            drop_metric_results(row, *keys, changes);
+            continue;
+        }
         row_data.analysis_status.reset();
         row_data.status_detail.clear();
         row_data.metric_failures.clear();
-        if (row_data.completed_run) {
-            lines.push_back(row_data.completed_run->graph_identity);
-            paths.push_back(row_data.path);
+        if (auto run = std::exchange(row_data.completed_run, nullptr)) {
+            changes.removed.push_back(run->graph_identity);
+            changes.paths.push_back(row_data.path);
         }
-        row_data.completed_run.reset();
         if (row_data.options.resample_test) {
-            set_resample_row_info(row, *row_data.options.resample_test);  // Clear stale crop dimensions.
+            set_resample_row_info(row, *row_data.options.resample_test);
         }
         set_row_metrics(row);
     }
-    if (!lines.empty()) {
-        graph_panel_->remove_by_identities(lines, paths);
-        result_tabs_->sync_frame_compare();
-    }
+    show_score_changes(changes);
     refresh_length_note();
 }
 

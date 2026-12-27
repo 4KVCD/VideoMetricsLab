@@ -588,7 +588,9 @@ void MainWindow::on_scores_withdrawn(const run_events::ScoresWithdrawn& withdraw
     const RowData& row_data = *run_book_.jobs()[withdrawn.job].row;
     const std::optional<int> row = rows_.index_of(&row_data);
     if (row && row_data.completed_run && row_data.completed_run->partial) {
-        drop_metric_results(*row, withdrawn.metrics);
+        ScoreChanges changes;
+        drop_metric_results(*row, withdrawn.metrics, changes);
+        show_score_changes(changes);
         set_row_status(*row, RowState::calculating);
     }
 }

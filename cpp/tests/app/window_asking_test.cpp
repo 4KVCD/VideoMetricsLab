@@ -143,6 +143,11 @@ protected:
         return found != names.end() &&
                window_->rows_[static_cast<std::size_t>(found - names.begin())]->completed_run != nullptr;
     }
+    static auto recalculate_both() {
+        window_->result_tabs_->sync_graph();
+        window_->recompute_rows({0, 1}, false);
+        return window_->graph_panel_->runs();
+    }
     static void select(int row) {
         window_->videos_->table().selectRow(row);
         settle();
@@ -492,8 +497,14 @@ TEST_F(WindowAskingTest, RecalculateKeepsUntickedScoresWithoutChangingThePriorGr
     score(row);
     const auto snapshot = row->completed_run;
     snapshot->result.metric_results.add(test::scores("ssim", {0.95F, 0.9F}));
-    recalculate(row, [] {});
+    const auto other = add_row("C:/clips/b.mkv");
+    score(other);
+    const auto plotted = recalculate_both();
+    EXPECT_EQ(other->completed_run, nullptr);
     ASSERT_NE(row->completed_run, nullptr);
+    ASSERT_EQ(plotted.size(), 1U);
+    EXPECT_EQ(plotted.front().identity, snapshot->graph_identity);
+    EXPECT_EQ(plotted.front().result.get(), &row->completed_run->result);
     EXPECT_EQ(row->completed_run->graph_identity, snapshot->graph_identity);
     EXPECT_FALSE(row->completed_run->result.has_metric("psnr"));
     EXPECT_TRUE(snapshot->result.has_metric("psnr"));

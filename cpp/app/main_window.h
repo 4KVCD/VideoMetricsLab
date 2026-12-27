@@ -307,7 +307,8 @@ private:
     // Single entry point for changing the active reference (cancels any prior probe and updates rows).
     void set_reference(const std::optional<VideoInfo>& reference, ReferenceFrom from);
     void check_rows_against_new_source(const std::filesystem::path& path);
-    void invalidate_completed_results(const std::vector<int>& rows);
+    void invalidate_completed_results(const std::vector<int>& rows,
+                                      const std::optional<std::vector<std::string>>& keys = std::nullopt);
     void show_reading(const QString& text);
     void end_reading();
     std::vector<QString> remove_rows_owned_by_the_previous_source();
@@ -428,7 +429,13 @@ private:
     void show_table_menu(const QPoint& position);
     void recompute_rows(const std::vector<int>& rows, bool forget_saved = true);
     void on_saved_results_cleared();
-    void drop_metric_results(int row, const std::vector<std::string>& keys);
+    struct ScoreChanges {
+        std::vector<std::string> removed;
+        std::vector<std::filesystem::path> paths;
+        std::vector<std::shared_ptr<CompletedRun>> updated;
+    };
+    void drop_metric_results(int row, const std::vector<std::string>& keys, ScoreChanges& changes);
+    void show_score_changes(const ScoreChanges& changes, bool refresh_unscored = false);
     QString cvvdp_elsewhere_note(const RowData& row_data) const;
 
     // ------------------------------------------------------------------ Options panel (main_window_options.cpp)
@@ -439,7 +446,6 @@ private:
     std::vector<int> apply_field_to_rows(PanelField field, const VmafOptions& panel, double reference_fps,
                                          const std::vector<int>& rows);
     std::vector<int> switch_range_unit_of_rows(bool to_frames, double reference_fps, const std::vector<int>& rows);
-    void forget_scores_decided_by(PanelField field, const std::vector<int>& changed);
     void on_model_changed(int index);
     void show_model_in_list(std::string_view choice);
     void on_scale_direction_combo_changed(int index);

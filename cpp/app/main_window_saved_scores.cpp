@@ -366,7 +366,8 @@ void MainWindow::show_table_menu(const QPoint& position) {
 void MainWindow::recompute_rows(const std::vector<int>& rows, bool forget_saved) {
     // Clears ticked metrics on `rows` (and deletes their cached entries when
     // `forget_saved` is true), leaving unticked metrics intact.
-    const std::filesystem::path base = cache_folder();
+    ScoreChanges changes;
+    const auto base = forget_saved ? cache_folder() : std::filesystem::path{};
     // Cancel active lookups so cleared scores are not repopulated; re-query unaffected rows below.
     auto interrupted = interrupt_lookups();
     std::set<std::filesystem::path::string_type> cleared;
@@ -374,7 +375,7 @@ void MainWindow::recompute_rows(const std::vector<int>& rows, bool forget_saved)
         RowData& row_data = *rows_[static_cast<std::size_t>(row)];
         row_data.analysis_status.reset();
         const auto keys = metrics_.requested_metrics(row_data);
-        drop_metric_results(row, keys);
+        drop_metric_results(row, keys, changes);
         if (!interrupted.empty()) cleared.insert(same_path_key(row_data.path));
         row_data.status_detail.clear();
         if (forget_saved && rows_.reference()) {
@@ -395,7 +396,7 @@ void MainWindow::recompute_rows(const std::vector<int>& rows, bool forget_saved)
     notify_done(ntr("Cleared {count} result -- make sure it is checked, then click Calculate metrics to recompute.",
                     "Cleared {count} results -- make sure they're checked, then click Calculate metrics to recompute.",
                     static_cast<long long>(rows.size())));
-    result_tabs_->sync_frame_compare();
+    show_score_changes(changes, true);
     std::erase_if(interrupted, [&](const auto& path) { return cleared.contains(same_path_key(path)); });
     start_cache_lookup(interrupted);
 }
@@ -403,19 +404,15 @@ void MainWindow::recompute_rows(const std::vector<int>& rows, bool forget_saved)
 void MainWindow::on_saved_results_cleared() {
     interrupt_lookups();  // A posted hit may still be waiting even when no row shows scores yet.
     // After cache deletion in Settings, clear on-screen cached scores so the next run recomputes them.
-    for (std::size_t row = 0; row < rows_.size(); ++row) {
-        if (!rows_[row]->cvvdp_elsewhere.empty()) {
-            rows_[row]->cvvdp_elsewhere.clear();
-            set_row_metrics(static_cast<int>(row));
-        }
-    }
-    if (run_active_) {
-        return;
-    }
     std::vector<int> scored;
     for (std::size_t row = 0; row < rows_.size(); ++row) {
-        if (rows_[row]->completed_run) {
-            scored.push_back(static_cast<int>(row));
+        auto& item_row = *rows_[row];
+        const bool had_displays = !item_row.cvvdp_elsewhere.empty();
+        item_row.cvvdp_elsewhere.clear();
+        if (!run_active_ && item_row.completed_run) {
+            scored.push_back(static_cast<int>(row));  // Recompute also refreshes the display tooltip.
+        } else if (had_displays) {
+            set_row_metrics(static_cast<int>(row));
         }
     }
     if (!scored.empty()) {
@@ -423,7 +420,14 @@ void MainWindow::on_saved_results_cleared() {
     }
 }
 
-void MainWindow::drop_metric_results(int row, const std::vector<std::string>& keys) {
+void MainWindow::show_score_changes(const ScoreChanges& changes, bool refresh_unscored) {
+    if (changes.removed.empty() && changes.updated.empty() && !refresh_unscored) return;
+    if (!changes.removed.empty()) graph_panel_->remove_by_identities(changes.removed, changes.paths);
+    if (!changes.updated.empty()) result_tabs_->add_to_graph(changes.updated);
+    result_tabs_->sync_frame_compare();
+}
+
+void MainWindow::drop_metric_results(int row, const std::vector<std::string>& keys, ScoreChanges& changes) {
     // Removes `keys` from a row's CompletedRun while preserving all other metrics.
     RowData& row_data = *rows_[static_cast<std::size_t>(row)];
     for (const std::string& key : keys) {
@@ -441,7 +445,8 @@ void MainWindow::drop_metric_results(int row, const std::vector<std::string>& ke
     }
     row_data.analysis_status.reset();
     if (std::ranges::all_of(run->result.metric_results.keys(), dropped)) {
-        graph_panel_->remove_by_identities({run->graph_identity}, {row_data.path});
+        changes.removed.push_back(run->graph_identity);
+        changes.paths.push_back(row_data.path);
         row_data.completed_run.reset();
         row_data.status_detail.clear();
     } else {
@@ -455,11 +460,10 @@ void MainWindow::drop_metric_results(int row, const std::vector<std::string>& ke
             }
         }
         rest->picture_shift.reset();
-        graph_panel_->add_run(graph_run_of(rest));
-        row_data.completed_run = std::move(rest);
+        row_data.completed_run = rest;
+        changes.updated.push_back(std::move(rest));
     }
     set_row_metrics(row);
-    result_tabs_->sync_frame_compare();
 }
 
 QString MainWindow::cvvdp_elsewhere_note(const RowData& row_data) const {

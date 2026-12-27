@@ -210,13 +210,12 @@ void MainWindow::on_panel_field_edited(PanelField field, const std::optional<std
     if (!panel_target_rows_.empty() && (filled || unit_switched || lead)) {
         write_panel_options(rows_[static_cast<std::size_t>(panel_target_rows_.front())]->options);
     }
-    const std::vector<int> changed = execution_only(field) ? std::vector<int>() : applied;
-    forget_scores_decided_by(field, changed);
-    for (const int row : applied) {
-        set_row_black_bars(row);
+    if (execution_only(field)) {
+        refresh_length_note();  // Clear a prior run refusal without invalidating scores.
+        return;
     }
-    reload_saved_scores(changed);
-    refresh_length_note();  // A range may have been set or cleared.
+    invalidate_completed_results(applied, decided_metrics(field));
+    reload_saved_scores(applied);
 }
 
 void MainWindow::remember_panel_choice(PanelField field, const VmafOptions& panel) {
@@ -260,26 +259,6 @@ std::vector<int> MainWindow::switch_range_unit_of_rows(bool to_frames, double re
         }
     }
     return applied;
-}
-
-void MainWindow::forget_scores_decided_by(PanelField field, const std::vector<int>& changed) {
-    // Invalidate scores in `changed` that depend on `field`. Fields that only
-    // affect specific metrics (e.g. VMAF model or a metric's Vship) drop only those
-    // metrics' scores.
-    const std::optional<std::vector<std::string>> decided = decided_metrics(field);
-    if (!decided) {
-        invalidate_completed_results(changed);
-        return;
-    }
-    std::vector<int> without_scores;
-    for (const int row : changed) {
-        if (rows_[static_cast<std::size_t>(row)]->completed_run) {
-            drop_metric_results(row, *decided);
-        } else {
-            without_scores.push_back(row);
-        }
-    }
-    invalidate_completed_results(without_scores);
 }
 
 void MainWindow::on_model_changed(int index) {
@@ -465,6 +444,7 @@ void MainWindow::apply_cvvdp(const std::function<CvvdpSettings(const CvvdpSettin
     if (syncing_panel_ || run_active_) {
         return;
     }
+    ScoreChanges changes;
     std::vector<int> changed;
     for (const int row : rows ? *rows : panel_target_rows_) {
         RowData& row_data = *rows_[static_cast<std::size_t>(row)];
@@ -486,9 +466,10 @@ void MainWindow::apply_cvvdp(const std::function<CvvdpSettings(const CvvdpSettin
             continue;
         }
         row_data.cvvdp = settings;
-        drop_metric_results(row, {"cvvdp"});
+        drop_metric_results(row, {"cvvdp"}, changes);
         changed.push_back(row);
     }
+    show_score_changes(changes);
     reload_saved_scores(changed);
     if (!panel_target_rows_.empty()) {
         write_panel_options(rows_[static_cast<std::size_t>(panel_target_rows_.front())]->options);
