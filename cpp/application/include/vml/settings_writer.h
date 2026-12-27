@@ -54,7 +54,7 @@ private:
     std::mutex mutex_;  // Guards the fields below.
     std::optional<Settings> latest_;  // Coalesced pending snapshot.
     Keys imported_;                   // Keys explicitly imported with `latest_`.
-    bool writing_ = false;
+    bool writing_ = false;  // A worker is queued or draining the latest snapshots.
     Failure failure_;
     std::optional<Settings> failed_;  // Snapshot from the most recent failed write.
     std::vector<std::function<void(const Failure&)>> waiting_;

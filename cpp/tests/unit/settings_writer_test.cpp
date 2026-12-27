@@ -102,24 +102,27 @@ TEST(SettingsWriter, FailedWritesNotifyWaitersAndRetryFromTheLastSuccess) {
 
 TEST(SettingsWriter, RejectedSnapshotAndImportsNeverReachTheNextSave) {
     Keys seen;
-    auto launch = [](std::function<void()> run) -> std::thread {
-        static thread_local bool reject = true;
-        if (std::exchange(reject, !reject)) throw std::runtime_error("no worker");
-        return std::thread(std::move(run));
-    };
-    bool idle = false;
-    {
-        SettingsWriter writer(themed("A"), [&](const Settings& from, const Settings& to, const Keys& keys) -> Failure {
-            EXPECT_EQ(from.theme, "A");
-            EXPECT_EQ(to.theme, "C");
-            seen = keys;
-            return {};
-        }, launch);
-        EXPECT_THROW(writer.save(themed("B"), {"old"}), std::runtime_error);
-        writer.when_saved([&](const auto&) { idle = true; });
-        EXPECT_TRUE(idle);
-        writer.save(themed("C"), {"new"});
-    }
+    static thread_local bool reject;
+    reject = true;
+    SettingsWriter writer(themed("A"), [&](const Settings& from, const Settings& to, const Keys& keys) -> Failure {
+        EXPECT_EQ(from.theme, "A");
+        EXPECT_EQ(to.theme, "C");
+        seen = keys;
+        return {};
+    }, [](std::function<void()> run) {
+        if (std::exchange(reject, false)) throw std::runtime_error("no worker");
+        return defer(std::move(run));
+    });
+    writer.save(themed("B"), {"old"});
+    Failure notice;
+    writer.when_saved([&](const Failure& error) { notice = error; });
+    EXPECT_EQ(notice, "Could not save settings: no worker");
+    EXPECT_EQ(writer.failure(), notice);
+    EXPECT_EQ(writer.unsaved(), Keys{"theme"});
+    writer.save(themed("C"), {"new"});
+    drain();
+    EXPECT_FALSE(writer.failure());
+    EXPECT_TRUE(writer.unsaved().empty());
     EXPECT_EQ(seen, Keys{"new"});
 }
 

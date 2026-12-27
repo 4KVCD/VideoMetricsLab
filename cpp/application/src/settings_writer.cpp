@@ -15,34 +15,47 @@ SettingsWriter::Failure SettingsWriter::save_to_profile(const Settings& before, 
     return now.save_changes(before, Settings::file(), imported);
 }
 
-void SettingsWriter::save(Settings now, const Keys& imported) {
-    const std::lock_guard lock(mutex_);
-    const bool queued = latest_.has_value();
-    if (!queued) {
-        // The worker must take mutex_ before consuming the new snapshot.
-        // Prepare the potentially throwing copies before publishing any work.
-        Keys pending = imported;
-        latest_ = std::move(now);
-        try {
-            writes_.submit([this] { write_latest(); });
-        } catch (...) {
-            latest_.reset();
-            throw;
-        }
-        imported_.swap(pending);
-    } else {
-        Keys pending = imported_;
-        pending.insert(imported.begin(), imported.end());
-        latest_ = std::move(now);
-        imported_.swap(pending);
+// Starting the writer and saving the file must report failures through the same
+// channel, including to callers that wait for an import before restarting.
+static SettingsWriter::Failure try_save(auto action) {
+    try {
+        return action();
+    } catch (const std::exception& error) {
+        return std::string("Could not save settings: ") + error.what();
+    } catch (...) {
+        return "Could not save settings: an unknown error";
     }
+}
+
+void SettingsWriter::save(Settings now, const Keys& imported) {
+    std::unique_lock lock(mutex_);
+    Keys pending = imported;
+    pending.insert(imported_.begin(), imported_.end());
+    latest_ = std::move(now);
+    imported_.swap(pending);
+    if (writing_) return;  // The active worker takes the newest snapshot before going idle.
+
+    // The worker takes the same lock, so it observes the queued state when we unlock.
+    const auto failure = try_save([this]() -> Failure {
+        writes_.submit([this] { write_latest(); });
+        return {};
+    });
+    if (!failure) {
+        writing_ = true;
+        return;
+    }
+    failure_ = failure;
+    failed_ = std::exchange(latest_, {});
+    imported_.clear();
+    lock.unlock();
+    app_log::write(app_log::Level::warning, "vml.settings", *failure);
 }
 
 void SettingsWriter::when_saved(std::function<void(const Failure&)> then) {
     Failure failure;
     {
         const std::lock_guard lock(mutex_);
-        if (latest_ || writing_) {
+        if (writing_) {
             waiting_.push_back(std::move(then));
             return;
         }
@@ -62,31 +75,18 @@ SettingsWriter::Keys SettingsWriter::unsaved() {
 }
 
 void SettingsWriter::write_latest() {
-    Settings now;
-    Keys imported;
-    {
-        const std::lock_guard lock(mutex_);
-        now = std::move(*latest_);
-        latest_.reset();
-        imported = std::exchange(imported_, {});
-        writing_ = true;
-    }
+    std::unique_lock lock(mutex_);
     Failure failure;
-    try {
-        failure = write_(written_, now, imported);
-    } catch (const std::exception& error) {
-        failure = std::string("Could not save settings: ") + error.what();
-    } catch (...) {
-        // WriteQueue cannot update this writer's state or release its waiters.
-        failure = "Could not save settings: an unknown error";
-    }
-    if (failure) {
-        app_log::write(app_log::Level::warning, "vml.settings", *failure);
-    }
-    std::vector<std::function<void(const Failure&)>> told;
-    {
-        const std::lock_guard lock(mutex_);
-        writing_ = false;
+    while (latest_) {
+        Settings now = std::move(*latest_);
+        latest_.reset();
+        Keys imported = std::exchange(imported_, {});
+        lock.unlock();
+
+        failure = try_save([&] { return write_(written_, now, imported); });
+        if (failure) app_log::write(app_log::Level::warning, "vml.settings", *failure);
+
+        lock.lock();
         failure_ = failure;
         if (failure) {
             failed_ = std::move(now);
@@ -94,13 +94,11 @@ void SettingsWriter::write_latest() {
             written_ = std::move(now);
             failed_.reset();
         }
-        if (!latest_) {  // Keep waiters queued if a newer save arrived while writing.
-            told.swap(waiting_);
-        }
     }
-    for (const auto& then : told) {
-        then(failure);
-    }
+    writing_ = false;
+    auto told = std::exchange(waiting_, {});
+    lock.unlock();
+    for (const auto& then : told) then(failure);
 }
 
 }  // namespace vml
