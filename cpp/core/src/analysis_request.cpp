@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include <stdexcept>
 #include <system_error>
+#include <utility>
 
 #include "vml/film_grain_scoring.h"
 #include "vml/geometry.h"
@@ -169,7 +170,7 @@ std::vector<MetricRequestSpec> metric_specs(const VmafOptions& options, const st
 }
 
 AnalysisRequest analysis_request(const VmafOptions& options, const std::vector<std::string>& metric_keys,
-                                 const MetricBackends& metric_backends, const CvvdpSettings& cvvdp,
+                                 MetricBackends metric_backends, const CvvdpSettings& cvvdp,
                                  const VideoInfo& source, const VideoInfo& distorted) {
     AnalysisRequest request;
     // Manual leads with no explicit range score the overlapping span (pair_setup),
@@ -203,13 +204,13 @@ AnalysisRequest analysis_request(const VmafOptions& options, const std::vector<s
     request.recipe.distorted_profile = distorted.profile;
     request.recipe.test_rate = distorted.fps;
     request.recipe.test_raw = distorted.is_raw_stream();
-    request.metric_backends = automatic_metric_backends;
     for (const auto& [key, backend] : metric_backends) {
-        if (!request.metric_backends.contains(key)) {
+        if (!automatic_metric_backends.contains(key))
             throw std::invalid_argument("Unknown perceptual metric backend setting: '" + key + "'");
-        }
-        request.metric_backends[key] = backend;
     }
+    if (metric_backends.size() < automatic_metric_backends.size())
+        metric_backends.insert(automatic_metric_backends.begin(), automatic_metric_backends.end());
+    request.metric_backends = std::move(metric_backends);
     request.metrics = metric_specs(options, metric_keys, cvvdp);
     return request;
 }

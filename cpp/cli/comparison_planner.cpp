@@ -110,17 +110,17 @@ std::string long_cpu_run_note(const LongCpuRun& run) {
 void queue(TestVideo& video, const VideoInfo& source, PairSetup setup, const CvvdpSettings& cvvdp, bool use_saved,
            bool save, const std::filesystem::path& cache_folder,
            StreamReads& stream_reads, std::vector<VmafJob>& jobs) {
-    // Build the same request key the GUI uses so CLI and GUI share cached scores.
-    const MetricBackends backends = metric_backends_of(video.options.devices);
-    const auto on_vship_fast = [&video](const std::string& key) {
-        return is_vship_metric(key) && video.options.devices.of(key) == MetricDevice::gpu;
+    const DeviceChoices& devices = video.options.devices;
+    const auto on_vship_fast = [&devices](const std::string& key) {
+        return is_vship_metric(key) && devices.of(key) == MetricDevice::gpu;
     };
     if (vship_build_bundled(VshipBuild::stock) && std::ranges::any_of(video.metrics, on_vship_fast)) {
         // Wait for the Vship-fast probe started by `start_gpu_checks` before building the request:
         // if only Vship 5.1.2 found a GPU, `vship_build_in_use` switches the request to 5.1.2.
         detect_vship_device(VshipBuild::fast, gpu_probes_token());
     }
-    video.request = analysis_request(video.options, video.metrics, backends, cvvdp, source, *video.info);
+    video.request = analysis_request(video.options, video.metrics, metric_backends_of(devices), cvvdp, source, *video.info);
+    const auto& backends = video.request.metric_backends;
     auto planes = metric_specs(video.options, companion_planes(video.metrics), cvvdp);
     std::optional<ComparisonResult> saved;
     if (use_saved) {
@@ -129,8 +129,7 @@ void queue(TestVideo& video, const VideoInfo& source, PairSetup setup, const Cvv
         std::copy_if(planes.begin(), planes.end(), std::back_inserter(lumas),
                      [](const MetricRequestSpec& spec) { return spec.key == "psnr_yuv_y" || spec.key == "ssim_yuv_y"; });
         if (auto found = load_result(cache_folder, source.path, video.saved_path(), video.request.recipe,
-                                     video.request.metrics, video.request.metric_backends, lumas, {},
-                                     &stream_reads)) {
+                                     video.request.metrics, backends, lumas, {}, &stream_reads)) {
             saved = std::move(found->first);
             // Refresh metadata from the current probe (matching the GUI's `on_saved_found`): older
             // cache entries lack lead-in metadata or stored container bitrate instead of stream bitrate.
@@ -148,7 +147,6 @@ void queue(TestVideo& video, const VideoInfo& source, PairSetup setup, const Cvv
     if (saved) {
         // A GPU-configured metric reuses a cached CPU score only if no GPU is available for its Vship build;
         // the probe runs lazily only when a cached score actually requires that check.
-        const DeviceChoices& devices = video.options.devices;
         kept = kept_scores(
             *saved, video.request.metrics, video.metrics, backends,
             [&devices](const std::string& key) {

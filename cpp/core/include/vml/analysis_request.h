@@ -111,7 +111,7 @@ struct AnalysisRequest {
 // Builds an AnalysisRequest from VmafOptions and video metadata, selecting the
 // active Vship build via vship_build_in_use(). Unknown metric keys throw std::out_of_range.
 AnalysisRequest analysis_request(const VmafOptions& options, const std::vector<std::string>& metric_keys,
-                                 const MetricBackends& metric_backends, const CvvdpSettings& cvvdp,
+                                 MetricBackends metric_backends, const CvvdpSettings& cvvdp,
                                  const VideoInfo& source, const VideoInfo& distorted);
 
 // Remaining scores the window can display without having requested them.
