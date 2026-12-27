@@ -542,6 +542,14 @@ MetricProvenance run_provenance(const std::string& key, const std::string& model
     return provenance;
 }
 
+// Each column owns its values. All columns use the same timeline, so the
+// last one in canonical order can take it too, including single-metric runs.
+FrameMetricResult take_column(ParsedScores& part, const std::string& key, MetricProvenance provenance) {
+    const bool last = key == part.order.back();
+    return {key, last ? std::move(part.frame) : part.frame, last ? std::move(part.time) : part.time,
+            std::move(part.metrics.at(key)), std::move(provenance)};
+}
+
 // Executes one scoring pass of score_pair() using the chosen decode plan.
 ComparisonResult score_pair_once(const RunEnvironment& environment, const VideoInfo& source, const VideoInfo& distorted,
                                  VmafOptions options, const std::optional<CropBox>& source_crop,
@@ -569,8 +577,8 @@ ComparisonResult score_pair_once(const RunEnvironment& environment, const VideoI
     const RunFrames run{environment, source,         distorted, source_crop, distorted_crop, width,
                         height,      depth,          decoded_frames, decoding, cancel,         engine,
                         &vship,      &structural};
-    std::optional<RunScores> scores = score_fitting(run, options, model, on_progress, on_status);
-    for (const ParsedScores& part : scores->parts) {
+    RunScores scores = score_fitting(run, options, model, on_progress, on_status);
+    for (const ParsedScores& part : scores.parts) {
         if (part.order.empty() && !part.failed.empty()) {
             continue;  // a part whose only metric failed: the others stand
         }
@@ -582,30 +590,31 @@ ComparisonResult score_pair_once(const RunEnvironment& environment, const VideoI
         }
     }
 
-    file_gpu_metrics(*scores);
+    file_gpu_metrics(scores);
     ComparisonResult result =
         result_of_pair(source, distorted, options, model, source_crop, distorted_crop, total_frames);
     result.distorted = result_distorted_path.value_or(distorted.path);
     result.scale_direction = options.scale_direction;
-    for (const ParsedScores& part : scores->parts) {
+    count_scored_frames(result, scores.parts, options.n_subsample);
+    for (auto& part : scores.parts) {
         for (const std::string& key : part.order) {
             // VMAF YUV's U and V have VMAF's model also in a task without VMAF (`model` empty).
             const std::string key_model = uses_vmaf_model(key) ? run_vmaf_model(options, width, height) : model;
             MetricProvenance provenance =
                 run_provenance(key, key_model, options, environment.ffmpeg_version, environment.ffmpeg_build,
-                               scores->cpu_keys, scores->gpu_keys, scores->gpu_backend);
+                               scores.cpu_keys, scores.gpu_keys, scores.gpu_backend);
             mark_range(provenance, range);
-            FrameMetricResult metric{key, part.frame, part.time, part.metrics.at(key), std::move(provenance)};
+            auto metric = take_column(part, key, std::move(provenance));
             if (const auto exact = part.exact.find(key);
                 exact != part.exact.end() && exact->second.size() == metric.values.size()) {
-                metric.exact = exact->second;
+                metric.exact = std::move(exact->second);
             }
             if (options.n_subsample > 1 && options.switches.on("xpsnr") && key != "xpsnr") {
                 if (auto subset = sampled_subset(metric, options.n_subsample)) metric = std::move(*subset);
             }
             result.metric_results.add(std::move(metric));
         }
-        result.metric_failures.insert(part.failed.begin(), part.failed.end());
+        result.metric_failures.merge(part.failed);
     }
     const auto collect_side = [&result](const SideWish& wish) {
         result.metric_results.add_all(wish.output.metrics);
@@ -619,7 +628,6 @@ ComparisonResult score_pair_once(const RunEnvironment& environment, const VideoI
     };
     collect_side(vship);
     collect_side(structural);
-    count_scored_frames(result, scores->parts, options.n_subsample);
     if (!result.metric_results.frame("vmaf_hdr")) {
         result.model_hdr.clear();  // no HDR VMAF score: no model to record with it
         result.model_choice_hdr.reset();
@@ -863,7 +871,7 @@ ComparisonResult resample_test_by_ffmpeg(const RunEnvironment& environment, cons
     const long long decoded_frames = estimate_decoded_frames(source, options, nullptr);
     const int depth = bit_depth(analysis_pix_fmt({source.pix_fmt}));
     const FrameRange range = run_range(options, source);
-    const ParsedScores scores = without_app_only(options, depth, [&](const VmafOptions& scored) {
+    ParsedScores scores = without_app_only(options, depth, [&](const VmafOptions& scored) {
         VmafOptions seeking = scored;
         seeking.range_seeks.source =
             ffmpeg_range_seek(source, range.decode_start, environment.ffmpeg, environment.ffprobe, cancel);
@@ -896,14 +904,13 @@ ComparisonResult resample_test_by_ffmpeg(const RunEnvironment& environment, cons
     ComparisonResult result = result_of_pair(source, source, options, model, source_crop, source_crop, total_frames);
     result.distorted = synthetic_resample_distorted_path(source.path, *options.resample_test);
     result.resample_target = options.resample_test;
-    result.metric_failures = scores.failed;
+    result.metric_failures = std::move(scores.failed);
     count_scored_frames(result, std::span(&scores, 1), options.n_subsample);
     for (const std::string& key : scores.order) {
         MetricProvenance provenance = current_ffmpeg_provenance(
             key, environment.ffmpeg_version, scored_with(key, model, options), environment.ffmpeg_build);
-        mark_range(provenance, run_range(options, source));
-        result.metric_results.add(
-            FrameMetricResult{key, scores.frame, scores.time, scores.metrics.at(key), std::move(provenance)});
+        mark_range(provenance, range);
+        result.metric_results.add(take_column(scores, key, std::move(provenance)));
     }
     return result;
 }
