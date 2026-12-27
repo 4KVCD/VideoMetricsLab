@@ -63,7 +63,7 @@ bool metric_covers_whole_test(const ComparisonResult& result, const std::string&
 }
 
 bool scores_cover_whole_test(const ComparisonResult& result) {
-    const std::vector<std::string> keys = result.metric_results.keys();
+    const auto& keys = result.metric_results.keys();
     return !keys.empty() && std::ranges::all_of(keys, [&result](const std::string& key) {
         return metric_covers_whole_test(result, key);
     });

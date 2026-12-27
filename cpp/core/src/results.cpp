@@ -115,26 +115,18 @@ std::span<const int> MetricResultSet::frame_axis() const {
 }
 
 void drop_planes_not_in(MetricResultSet& scores, const std::vector<std::string>& wanted) {
-    const std::vector<std::string> keys = scores.keys();  // snapshot: remove() mutates keys_
-    for (const std::string& key : keys) {
-        const MetricDefinition* metric = find_metric(key);
-        if (metric != nullptr && metric->is_plane() && std::find(wanted.begin(), wanted.end(), key) == wanted.end()) {
-            scores.remove(key);
-        }
-    }
+    scores.remove_if([&](const auto& key) {
+        return is_plane_metric(key) && std::ranges::find(wanted, key) == wanted.end();
+    });
 }
 
 void drop_planes_of_scored_metrics(MetricResultSet& scores) {
-    const std::vector<std::string> keys = scores.keys();  // snapshot: remove() mutates keys_
-    const auto has = [&keys](std::string_view key) { return std::find(keys.begin(), keys.end(), key) != keys.end(); };
-    for (const std::string& key : keys) {
-        const MetricDefinition* metric = find_metric(key);
-        // Also drop a Y plane saved under its plain metric key (e.g. psnr_y -> psnr) when that key is present.
-        if (metric != nullptr && metric->is_plane() &&
-            (has(metric->plane_of) || (saved_as(key) != key && has(saved_as(key))))) {
-            scores.remove(key);
-        }
-    }
+    // Parents and plain luma aliases (e.g. SSIM) are not planes and survive this filter.
+    scores.remove_if([&](const auto& key) {
+        const auto* metric = find_metric(key);
+        return metric && metric->is_plane() &&
+               (scores.has(metric->plane_of) || (!metric->saved_as.empty() && scores.has(metric->saved_as)));
+    });
 }
 
 std::optional<MetricResultSet> with_v1_in_its_column(const ComparisonResult& result) {

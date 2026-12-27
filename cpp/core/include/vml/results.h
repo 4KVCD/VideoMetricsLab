@@ -93,6 +93,15 @@ public:
     // Restore unticked scores in their previous order. A failed request must not regain an old score.
     void add_missing_from(const MetricResultSet& previous, const std::vector<std::string>& requested = {});
     void remove(const std::string& key);
+    // Filter in insertion order, without copying the keys or walking them again per removal.
+    template <class Predicate>
+    void remove_if(Predicate drop) {
+        std::erase_if(keys_, [&](const std::string& key) {
+            if (!drop(key)) return false;
+            entries_.erase(key);
+            return true;
+        });
+    }
 
     bool has(std::string_view key) const { return entries_.contains(key); }
     // Borrowed until this key is replaced or removed.

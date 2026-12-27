@@ -197,6 +197,9 @@ TEST(Metrics, PlanesAreSavedWithTheirMetricAndDroppedWhereNotShown) {
         saved.add(FrameMetricResult{key, {0}, {0.0}, {1.0F}, {}});
     }
     drop_planes_of_scored_metrics(saved);
+    EXPECT_FALSE(saved.has("psnr_yuv_y"));
+    EXPECT_FALSE(saved.has("ssim_yuv_y"));
+    EXPECT_TRUE(saved.has("ssim_yuv_u"));
     // (SSIM YUV's Y is SSIM's score, as it is saved: saved_as)
     EXPECT_EQ(saved.keys(),
               (std::vector<std::string>{"psnr_yuv", "ssim", "ssim_yuv_u", "ssim_yuv_v", "vmaf_yuv_u"}));

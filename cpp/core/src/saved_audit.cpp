@@ -123,7 +123,7 @@ AuditEstimate estimate(const std::vector<std::string>& keys, const AuditOptions&
 // Picks a fallback starting condition when `rules` has no condition matching scored metrics.
 SegmentRules rules_for(const SegmentRules& rules, const ComparisonResult& result) {
     SegmentRules used = rules;
-    const std::vector<std::string> keys = result.metric_results.keys();
+    const auto& keys = result.metric_results.keys();
     if (const std::optional<WeakCondition> start = starting_condition_for(rules.conditions, keys, "vmaf")) {
         used.conditions = {*start};
     }

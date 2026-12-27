@@ -96,13 +96,7 @@ RowState RowMetrics::row_state(const RowData& row_data) const {
 }
 
 void RowMetrics::drop_hidden_planes(MetricResultSet& scores) const {
-    std::vector<std::string> shown_planes;
-    for (const std::string& key : scores.keys()) {
-        if (const MetricDefinition* metric = find_metric(key); metric != nullptr && metric->is_plane() && metric_shown(key)) {
-            shown_planes.push_back(key);
-        }
-    }
-    drop_planes_not_in(scores, shown_planes);
+    scores.remove_if([this](const auto& key) { return is_plane_metric(key) && !metric_shown(key); });
 }
 
 // -------------------------------------------------------------- the scores
