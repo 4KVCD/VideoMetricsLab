@@ -22,6 +22,7 @@
 #include <memory>
 #include <optional>
 #include <set>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -118,7 +119,7 @@ public:
     // Matches each pair in `wanted` to an index in `playing` ignoring crop
     // differences (each `playing` entry matched at most once).
     static std::vector<std::optional<int>> matched_pairs(const std::vector<FrameComparison>& playing,
-                                                         const std::vector<FrameComparison>& wanted);
+                                                         std::span<const FrameComparison> wanted);
 
     // Loads `comparison` (within `series`) at `position_ms`. Reuses running
     // decoders when switching within the same series, when newly detected crops
@@ -238,14 +239,13 @@ private:
     // Helper steps for tick().
     long long paired_target(long long target) const;
     void take_due_frames(long long target, long long paired);
-    std::optional<long long> newest_common_frame(long long target) const;
     void wait_for_pair(long long target);
     void show_pair(long long frame, long long target);
     void pool_status();
-    void check_end();
+    bool check_end();
     // True if the displayed frame is the last frame of the shortest video.
     bool at_end() const;
-    void start_audio(long long frame);
+    void start_audio();
     void fell_behind();
     void stop_audio(const char* why = "stopped");
     // Deduplicated diagnostic logging for playback and audio state transitions (#204, #220).
@@ -257,12 +257,14 @@ private:
     // Returns [source, distorted] PlayedVideo pointers (nullptr if not in pool).
     std::array<const PlayedVideo*, 2> shown_videos() const;
 
+    const FrameComparison& selected_pair() const { return series_[static_cast<std::size_t>(selected_)]; }
+
     std::function<std::string()> ffmpeg_;
     Found found_ = found_on_disk;
     Zoom& zoom_;
-    std::optional<FrameComparison> comparison_;
     PreviewColorSettings colors_;
     std::vector<FrameComparison> series_;
+    std::optional<double> last_frame_seconds_;
     // Async probe checking whether loaded files have repeated early packet timestamps.
     QFutureWatcher<bool>* repeats_check_ = nullptr;
     // Files already probed for this series so unreadable/timed-out files are not retried.

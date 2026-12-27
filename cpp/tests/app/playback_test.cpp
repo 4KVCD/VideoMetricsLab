@@ -187,7 +187,7 @@ protected:
     }
 
     // A view of `count` test videos at 1 s, its decoders stand-ins.
-    std::unique_ptr<VideoCompareView> make_view(int count) {
+    std::unique_ptr<VideoCompareView> make_view(int count, bool pending = false) {
         auto view = std::make_unique<VideoCompareView>([] { return std::string("ffmpeg"); }, zoom_);
         view->make_decoder = [](const FrameComparison&, FrameSide, long long start, const PreviewColorSettings&,
                                 std::optional<Size>, QObject* parent) { return new FakeDecoder(start, parent); };
@@ -198,6 +198,7 @@ protected:
         };
         view->set_audio_enabled(false);
         items_ = series(count);
+        items_.front().auto_crop_pending = pending;
         EXPECT_TRUE(view->load(items_.front(), 1000, false, {}, items_, true));
         return view;
     }
@@ -248,6 +249,12 @@ TEST(PlaybackTimeline, PauseReverseResumeUnderrunAndEofWithoutSleeping) {
     EXPECT_EQ(line.waiting(100, true), PlaybackTimeline::Wait::hold_audio);
     EXPECT_FALSE(line.present(100, 100, true, 10));
     EXPECT_TRUE(line.displayed(true, 10));
+    EXPECT_TRUE(line.take_audio_restart(true, 10));
+    EXPECT_FALSE(line.repeated(102, true));
+    EXPECT_FALSE(line.buffering());
+    EXPECT_FALSE(line.take_audio_restart(true, 10));
+    EXPECT_TRUE(line.repeated(103, true));
+    EXPECT_TRUE(line.buffering());
     EXPECT_EQ(line.due(11, 24, true), 124);
     EXPECT_EQ(line.waiting(124, true), PlaybackTimeline::Wait::underrun);
     line.play(false, 124, 11);
@@ -344,6 +351,20 @@ TEST_F(PlaybackTest, FactsNothingPlayingReadsKeepTheDecoders) {
     other = rated;
     other.front().distorted_info.format_name = "mpegts";
     EXPECT_FALSE(VideoCompareView::plays_alike(rated.front(), other.front()));
+}
+
+TEST_F(PlaybackTest, ResolvingANoopCropKeepsOnlyTheSameVideo) {
+    const auto view = make_view(1, true);
+    const auto old = decoders(*view);
+    ASSERT_FALSE(old.empty());
+    auto resolved = items_.front();
+    resolved.auto_crop_pending = false;
+    ASSERT_TRUE(view->load(resolved, 1000, false, {}, {resolved}, true));
+    EXPECT_EQ(decoders(*view), old);
+    resolved.distorted_info.path = folder_.write("other.mkv", "another video of the same size");
+    ASSERT_TRUE(view->load(resolved, 2000, false, {}, {resolved}, true));
+    for (auto* worker : old) EXPECT_TRUE(worker->cancelled);
+    EXPECT_EQ(view->position(), 2000);
 }
 
 TEST_F(PlaybackTest, PausedStepsReuseOnlyCompletePairsAndResumeAtTheRequestedFrame) {

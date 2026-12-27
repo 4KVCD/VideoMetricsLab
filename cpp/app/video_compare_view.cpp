@@ -330,10 +330,10 @@ int VideoCompareView::busy_tick_ms() const {
 // ----------------------------------------------------------------------- Zoom
 
 std::optional<VideoCompareView::ZoomContext> VideoCompareView::zoom_context(std::optional<Size> frame) const {
-    if (!comparison_) {
+    if (series_.empty()) {
         return std::nullopt;
     }
-    const Size reference = comparison_dimensions(*comparison_);
+    const Size reference = comparison_dimensions(selected_pair());
     if (reference.first <= 0 || reference.second <= 0) {
         return std::nullopt;
     }
@@ -399,7 +399,7 @@ void VideoCompareView::follow_decode_size() {
 
 bool VideoCompareView::decode_size_changes(std::optional<Size> maximum) const {
     // True if changing the max cap alters the decoded dimensions of any active stream.
-    if (!comparison_ || maximum == pool_maximum_) {
+    if (series_.empty() || maximum == pool_maximum_) {
         return false;
     }
     std::vector<FrameComparison> decoded;
@@ -407,7 +407,7 @@ bool VideoCompareView::decode_size_changes(std::optional<Size> maximum) const {
         decoded.push_back(wanted.comparison);
     }
     if (decoded.empty()) {
-        decoded = {*comparison_, source_recipe()};
+        decoded = {selected_pair(), source_recipe()};
     }
     return std::any_of(decoded.begin(), decoded.end(), [&](const FrameComparison& comparison) {
         return playback_dimensions(comparison, maximum) != playback_dimensions(comparison, pool_maximum_);
@@ -440,24 +440,10 @@ std::pair<bool, std::string> VideoCompareView::can_play(const FrameComparison& c
     return {true, ""};
 }
 
-bool VideoCompareView::crops_change_nothing(const FrameComparison& pending, const FrameComparison& cropped) {
-    const Size size = comparison_dimensions(pending);
-    if (size != comparison_dimensions(cropped)) {
-        return false;
-    }
-    for (const auto& [info, crop] : {std::pair(&cropped.source_info, &cropped.source_crop),
-                                     std::pair(&cropped.distorted_info, &cropped.distorted_crop)}) {
-        if (*crop && !(*crop)->is_noop(info->width, info->height)) {
-            return false;
-        }
-        if (would_distort(pending, *info, std::nullopt, size.first, size.second)) {
-            return false;
-        }
-    }
-    return true;
-}
-
-bool VideoCompareView::plays_alike(const FrameComparison& a, const FrameComparison& b) {
+// Native presentation can change crops without replacing the decoder.
+static bool same_playback_inputs(const FrameComparison& a, const FrameComparison& b) {
+    if (a.distorted_info.path != b.distorted_info.path || a.source_info.path != b.source_info.path) return false;
+    if (a == b) return true;
     // Copy non-playback metadata from `a` onto a copy of `b`, then compare.
     const auto as_a = [](VideoInfo& info, const VideoInfo& from) {
         info.take_bit_rate(from);
@@ -474,28 +460,52 @@ bool VideoCompareView::plays_alike(const FrameComparison& a, const FrameComparis
         }
     };
     FrameComparison alike = b;
+    alike.source_crop = a.source_crop;
+    alike.distorted_crop = a.distorted_crop;
+    alike.auto_crop_pending = a.auto_crop_pending;
     as_a(alike.source_info, a.source_info);
     as_a(alike.distorted_info, a.distorted_info);
     return alike == a;
 }
 
+bool VideoCompareView::plays_alike(const FrameComparison& a, const FrameComparison& b) {
+    return a.auto_crop_pending == b.auto_crop_pending && a.source_crop == b.source_crop &&
+           a.distorted_crop == b.distorted_crop && same_playback_inputs(a, b);
+}
+
+bool VideoCompareView::crops_change_nothing(const FrameComparison& pending, const FrameComparison& cropped) {
+    const Size size = comparison_dimensions(pending);
+    if (size != comparison_dimensions(cropped)) {
+        return false;
+    }
+    for (const auto& [info, crop] : {std::pair(&cropped.source_info, &cropped.source_crop),
+                                     std::pair(&cropped.distorted_info, &cropped.distorted_crop)}) {
+        if (*crop && !(*crop)->is_noop(info->width, info->height)) {
+            return false;
+        }
+        if (would_distort(pending, *info, std::nullopt, size.first, size.second)) {
+            return false;
+        }
+    }
+    return same_playback_inputs(pending, cropped);
+}
+
 std::vector<std::optional<int>> VideoCompareView::matched_pairs(const std::vector<FrameComparison>& playing,
-                                                                const std::vector<FrameComparison>& wanted) {
+                                                                std::span<const FrameComparison> wanted) {
     std::vector<std::optional<int>> places(wanted.size());
-    std::vector<bool> taken(playing.size(), false);
+    // Rows can have the same path but different settings. Retain original order within
+    // each path, and retire a match so its decoder is never assigned to two new rows.
+    std::multimap<std::filesystem::path, int> available;
+    for (std::size_t i = 0; i < playing.size(); ++i) {
+        available.emplace(playing[i].distorted_info.path, static_cast<int>(i));
+    }
     for (std::size_t index = 0; index < wanted.size(); ++index) {
-        for (std::size_t place = 0; place < playing.size(); ++place) {
-            if (taken[place]) {
-                continue;
-            }
-            // Compare all fields except crops and auto_crop_pending.
-            FrameComparison uncropped = wanted[index];
-            uncropped.source_crop = playing[place].source_crop;
-            uncropped.distorted_crop = playing[place].distorted_crop;
-            uncropped.auto_crop_pending = playing[place].auto_crop_pending;
-            if (plays_alike(uncropped, playing[place])) {
-                taken[place] = true;
-                places[index] = static_cast<int>(place);
+        const auto [first, last] = available.equal_range(wanted[index].distorted_info.path);
+        for (auto match = first; match != last; ++match) {
+            const auto& old = playing[static_cast<std::size_t>(match->second)];
+            if (same_playback_inputs(old, wanted[index])) {
+                places[index] = match->second;
+                available.erase(match);
                 break;
             }
         }
@@ -504,10 +514,10 @@ std::vector<std::optional<int>> VideoCompareView::matched_pairs(const std::vecto
 }
 
 int VideoCompareView::position() const {
-    if (!comparison_ || comparison_->fps <= 0) {
+    if (series_.empty() || selected_pair().fps <= 0) {
         return 0;
     }
-    return static_cast<int>(std::nearbyint(static_cast<double>(frame_) / comparison_->fps * 1000));
+    return static_cast<int>(std::nearbyint(static_cast<double>(frame_) / selected_pair().fps * 1000));
 }
 
 std::vector<QThread*> VideoCompareView::live_workers() const {
@@ -528,13 +538,9 @@ bool VideoCompareView::load(const FrameComparison& comparison, int position_ms, 
         emit status_changed(playback::CannotPlay{QString::fromStdString(reason)});
         return false;
     }
-    std::vector<FrameComparison> played = series.empty() ? std::vector<FrameComparison>{comparison} : series;
-    int selected = 0;
-    if (const auto found = std::find(played.begin(), played.end(), comparison); found != played.end()) {
-        selected = static_cast<int>(found - played.begin());
-    } else {
-        played = {comparison};
-    }
+    const auto found = std::ranges::find(series, comparison);
+    const int selected = found == series.end() ? 0 : static_cast<int>(found - series.begin());
+    const auto played = found == series.end() ? std::span{&comparison, 1} : std::span{series};
     // Reuse running decoders if the series is playback-equivalent or if newly
     // detected black-bar crops are no-ops (avoids multi-second 4K restarts).
     const auto plays_as_is = [this, &played] {
@@ -551,12 +557,12 @@ bool VideoCompareView::load(const FrameComparison& comparison, int position_ms, 
         }
         return true;
     };
-    if (colors_ == colors && comparison_ && source_native_ == source_native && plays_as_is()) {
+    const bool same_settings = colors_ == colors && source_native_ == source_native;
+    if (same_settings && plays_as_is()) {
         // Switching test videos within the same series: keep decoders running.
         const int timestamp = position();
         const bool changed = selected_ != selected;
         selected_ = selected;
-        comparison_ = series_[static_cast<std::size_t>(selected)];
         frame_ = playback_frame_at_ms(timestamp, comparison.fps);
 #ifdef VML_NATIVE_PLAYBACK
         if (native_pool_) {
@@ -592,20 +598,27 @@ bool VideoCompareView::load(const FrameComparison& comparison, int position_ms, 
     }
 #ifdef VML_NATIVE_PLAYBACK
     std::vector<std::optional<int>> previous;
-    if (native_pool_ && colors_ == colors && comparison_ && source_native_ == source_native) {
+    if (native_pool_ && same_settings) {
         previous = matched_pairs(series_, played);
     }
+    const int timestamp = position();
+#endif
+    series_.assign(played.begin(), played.end());
+    selected_ = selected;
+    // The shortest video sets the end for the entire list. Compute it once, not on each tick.
+    last_frame_seconds_.reset();
+    for (const auto& item : series_) {
+        if (item.frame_count > 0 && item.fps > 0) {
+            const double last = static_cast<double>(item.frame_count) / item.fps - 1 / series_.front().fps;
+            if (!last_frame_seconds_ || last < *last_frame_seconds_) last_frame_seconds_ = last;
+        }
+    }
+#ifdef VML_NATIVE_PLAYBACK
     if (!previous.empty() && previous[static_cast<std::size_t>(selected)]) {
-        // Hot-swap the native series when the selected pair is already decoding
-        // (e.g. test videos added/removed or crops updated) without blacking out.
-        // Update view state first since NativePool reads it for layout/zoom.
-        const int timestamp = position();
-        series_ = played;
-        selected_ = selected;
-        comparison_ = series_[static_cast<std::size_t>(selected)];
-        frame_ = playback_frame_at_ms(timestamp, comparison.fps);
+        // The selected pair is still decoding. NativePool sees the updated series before redrawing.
+        frame_ = playback_frame_at_ms(timestamp, selected_pair().fps);
         try {
-            native_pool_->set_series(played, selected, previous);
+            native_pool_->set_series(selected, previous);
         } catch (const std::exception& error) {
             native_failed(error);
             return true;
@@ -614,13 +627,10 @@ bool VideoCompareView::load(const FrameComparison& comparison, int position_ms, 
         return true;
     }
 #endif
-    series_ = played;
     repeats_asked_.clear();  // fresh load: allow re-probing previously failed files
     source_native_ = source_native;
-    selected_ = selected;
-    comparison_ = comparison;
     colors_ = colors;
-    frame_ = playback_frame_at_ms(position_ms, comparison.fps);
+    frame_ = playback_frame_at_ms(position_ms, selected_pair().fps);
     wanted_playing_ = playing;
     restart_decoder(playing);
     return true;
@@ -630,13 +640,14 @@ void VideoCompareView::clear() {
     log_playback("stopped (nothing to play)");
     wanted_playing_ = false;
     is_playing_ = false;
-    comparison_.reset();
     stop_decoder();
     stop_audio();
+    // A stop notification can synchronously load the next comparison.
+    series_.clear();
+    last_frame_seconds_.reset();
+    repeats_asked_.clear();
     playing_status();
     emit playing_changed(false);
-    series_.clear();
-    repeats_asked_.clear();
 }
 
 void VideoCompareView::set_position(int position_ms) {
@@ -648,10 +659,10 @@ void VideoCompareView::set_position(int position_ms) {
         return;
     }
 #endif
-    if (!comparison_ || comparison_->fps <= 0) {
+    if (series_.empty() || selected_pair().fps <= 0) {
         return;
     }
-    frame_ = std::max(0LL, playback_frame_at_ms(position_ms, comparison_->fps));
+    frame_ = std::max(0LL, playback_frame_at_ms(position_ms, selected_pair().fps));
     // A paused FFmpeg worker has a short history and a queue of upcoming
     // frames. Reuse an exact pair without restarting the decoder processes.
     if (pool_active_ && !wanted_playing_ && timeline_.presented() >= 0 && !series_.empty()) {
@@ -686,7 +697,7 @@ void VideoCompareView::set_playing(bool playing) {
         wanted_playing_ = playing;
         log_playback(playing ? "playing (starting the decoders)" : "paused");
         if (playing) {
-            if (!is_playing_ && comparison_) {
+            if (!is_playing_ && !series_.empty()) {
                 restart_decoder(true);
             }
         } else {
@@ -705,7 +716,7 @@ void VideoCompareView::set_playing(bool playing) {
     if (!playing) {
         stop_audio();
     } else if (!timeline_.buffering()) {
-        start_audio(frame_);
+        start_audio();
     }
     wake();
     emit playing_changed(playing);
@@ -739,7 +750,7 @@ void VideoCompareView::set_audio_enabled(bool enabled) {
             pool_status();  // clear the audio-held-back status note
         }
     } else if (is_playing_) {
-        start_audio(frame_);
+        start_audio();
     }
 }
 
@@ -748,7 +759,7 @@ void VideoCompareView::set_color_settings(const PreviewColorSettings& colors) {
         return;
     }
     colors_ = colors;
-    if (comparison_) {
+    if (!series_.empty()) {
         restart_decoder(wanted_playing_);
     }
 }
@@ -786,9 +797,9 @@ void VideoCompareView::check_repeats() {
             unknown.push_back(info.path);
         }
     };
-    if (comparison_) {
-        ask(comparison_->source_info);
-        ask(comparison_->distorted_info);
+    if (!series_.empty()) {
+        ask(selected_pair().source_info);
+        ask(selected_pair().distorted_info);
     }
     for (const FrameComparison& each : series_) {
         ask(each.distorted_info);
@@ -821,7 +832,7 @@ void VideoCompareView::check_repeats() {
 
 void VideoCompareView::restart_decoder(bool realtime) {
     // Restart playback from the current frame using NativePool if possible, else FFmpeg.
-    if (!comparison_) {
+    if (series_.empty()) {
         return;
     }
     QString reason;
@@ -829,7 +840,7 @@ void VideoCompareView::restart_decoder(bool realtime) {
     std::optional<NativePool::Parts> parts;
     // Kick off async repeated-timestamp probing for native frame-counted seeking.
     check_repeats();
-    if (const std::optional<std::string> problem = native_playback_problem(*comparison_, colors_)) {
+    if (const std::optional<std::string> problem = native_playback_problem(selected_pair(), colors_)) {
         reason = QString::fromStdString(*problem);
     } else if (!NativePool::loaded()) {
         // Initialize native playback libraries off the UI thread on first use.
@@ -839,7 +850,7 @@ void VideoCompareView::restart_decoder(bool realtime) {
             connect(native_loading_, &QFutureWatcher<void>::finished, this, [this] {
                 native_loading_->deleteLater();
                 native_loading_ = nullptr;
-                if (comparison_) {
+                if (!series_.empty()) {
                     restart_decoder(wanted_playing_);
                 }
             });
@@ -853,7 +864,7 @@ void VideoCompareView::restart_decoder(bool realtime) {
         stop_decoder();
         stop_audio();
         try {
-            native_pool_ = std::make_unique<NativePool>(*this, series_, selected_, position(), colors_, realtime,
+            native_pool_ = std::make_unique<NativePool>(*this, selected_, position(), colors_, realtime,
                                                         source_native_, std::move(*parts));
             if (!on_screen_ || reveal_after_paint_) {
                 native_pool_->conceal();  // revealed after first paint (showEvent)
@@ -879,7 +890,7 @@ void VideoCompareView::restart_decoder(bool realtime) {
 void VideoCompareView::native_status() {
 #ifdef VML_NATIVE_PLAYBACK
     const NativePool& pool = *native_pool_;
-    if ((pool.ended() || at_end()) && !wanted_playing_) {
+    if (!wanted_playing_ && (at_end() || pool.ended())) {
         // Report Ended (matching the FFmpeg path) rather than Paused while stopped at EOF.
         say(playback::Ended{});
     } else {
@@ -949,7 +960,7 @@ void VideoCompareView::say(const PlaybackStatus& status) {
 }
 
 FrameComparison VideoCompareView::source_recipe() const {
-    FrameComparison recipe = source_playback_comparison(*comparison_, source_native_);
+    FrameComparison recipe = source_playback_comparison(selected_pair(), source_native_);
     recipe.fps = series_.front().fps;
     return recipe;
 }
@@ -971,9 +982,8 @@ void VideoCompareView::sync_pool() {
     desired_.clear();
     desired_.push_back({source_key(source, playback_dimensions(source, pool_maximum_)), source, FrameSide::source});
     for (const int index : neighbour_indices(static_cast<int>(series_.size()), selected_, decoded_videos_)) {
-        FrameComparison comparison = series_[static_cast<std::size_t>(index)];
-        comparison.fps = series_.front().fps;
-        desired_.push_back({index, comparison, FrameSide::distorted});
+        desired_.push_back({index, series_[static_cast<std::size_t>(index)], FrameSide::distorted});
+        desired_.back().comparison.fps = series_.front().fps;
     }
     std::erase_if(pool_, [this](const auto& played) {
         if (std::ranges::find(desired_, played.first, &WantedVideo::key) != desired_.end()) {
@@ -1075,7 +1085,7 @@ void VideoCompareView::tick() {
     check_audio_ended();
     const long long target = target_frame();
     take_due_frames(target, paired_target(target));
-    const std::optional<long long> common = newest_common_frame(target);
+    const std::optional<long long> common = newest_common_frame(shown_videos(), target);
     if (!common) {
         wait_for_pair(target);
         return;
@@ -1089,10 +1099,7 @@ void VideoCompareView::tick() {
             pace(!wanted_playing_);  // loop mode may have restarted playback
             return;
         }
-        if (wanted_playing_ && target - frame > 2) {
-            timeline_.waiting(target, true);
-            fell_behind();
-        }
+        if (timeline_.repeated(target, wanted_playing_)) fell_behind();
         pace(!wanted_playing_ && frame >= target);
         return;
     }
@@ -1131,21 +1138,6 @@ void VideoCompareView::take_due_frames(long long target, long long paired) {
     }
 }
 
-// Paused rewinds leave newer frames in the history for forward stepping.
-std::optional<long long> VideoCompareView::newest_common_frame(long long target) const {
-    const auto [source, distorted] = shown_videos();
-    std::optional<long long> newest;
-    if (source == nullptr || distorted == nullptr) {
-        return newest;
-    }
-    for (const auto& [number, pixels] : source->frames) {
-        if (number <= target && distorted->frames.contains(number)) {
-            newest = number;  // map is ordered, so the last match is newest
-        }
-    }
-    return newest;
-}
-
 // Handles buffering when no common frame pair is ready yet.
 void VideoCompareView::wait_for_pair(long long target) {
     if (wanted_playing_) log_playback("buffering: no pair of frames to show");
@@ -1168,9 +1160,9 @@ void VideoCompareView::show_pair(long long frame, long long target) {
     const auto [source, distorted] = shown_videos();
     const double fps = series_.front().fps;
     if (timeline_.present(frame, target, wanted_playing_, clock())) fell_behind();
-    frame_ = static_cast<long long>(std::nearbyint(frame / fps * comparison_->fps));
+    frame_ = static_cast<long long>(std::nearbyint(frame / fps * selected_pair().fps));
     source_surface_->set_frame(source->frames.at(frame), playback_dimensions(desired_.front().comparison, pool_maximum_));
-    distorted_surface_->set_frame(distorted->frames.at(frame), playback_dimensions(*comparison_, pool_maximum_));
+    distorted_surface_->set_frame(distorted->frames.at(frame), playback_dimensions(selected_pair(), pool_maximum_));
     (showing_source_ ? source_surface_ : distorted_surface_)->update_frame();
     const double shown_at = clock();
     timeline_.displayed(wanted_playing_, shown_at);
@@ -1178,7 +1170,7 @@ void VideoCompareView::show_pair(long long frame, long long target) {
         log_playback("playing");
     }
     if (timeline_.take_audio_restart(wanted_playing_, shown_at)) {
-        start_audio(frame_);
+        start_audio();
     }
     emit position_changed(static_cast<int>(std::nearbyint(frame / fps * 1000)));
     // Update status for whichever backend is active (Loop may have re-entered native).
@@ -1197,29 +1189,25 @@ bool VideoCompareView::native_active() const {
 
 void VideoCompareView::native_tick() {
 #ifdef VML_NATIVE_PLAYBACK
-    NativePool& pool = *native_pool_;
     try {
-        const int position = pool.poll();
-        const auto frame = playback_frame_at_ms(position, comparison_->fps);
+        const int position = native_pool_->poll();
+        const auto frame = playback_frame_at_ms(position, selected_pair().fps);
         if (frame != frame_) {
             frame_ = frame;
             emit position_changed(position);
         }
-        if (pool.ended() && wanted_playing_) {
-            set_playing(false);
-        }
-        native_status();
-        check_end();
-        if (wanted_playing_ && !pool.buffering() && !pool.ended()) {
-            // Schedule the next tick for when the next frame is due (only if
-            // timer is active, i.e. view is on screen).
+        // Position and playback signals can clear the view, replace the pool or restart a loop.
+        // Never keep a reference to the old pool across them.
+        if (!native_pool_ || check_end()) return;
+        if (wanted_playing_ && !native_pool_->buffering()) {
             if (pool_timer_->isActive()) {
-                const std::optional<int> due = pool.next_tick_ms();
+                const auto due = native_pool_->next_tick_ms();
                 pool_timer_->start(due ? *due : busy_tick_ms());
             }
         } else {
-            pace(!wanted_playing_ && pool.paired_on_selected());
+            pace(!wanted_playing_ && native_pool_->paired_on_selected());
         }
+        native_status();
     } catch (const std::exception& error) {
         native_failed(error);
     }
@@ -1303,8 +1291,8 @@ void VideoCompareView::pool_status() {
     status.instead_of_native = !native_problem_.isEmpty();
     // FFmpeg fallback does not synthesize H.274 film grain (native playback only).
     status.grain_not_shown =
-        comparison_ && (only_the_app_adds(effective_film_grain(frame_video_info(*comparison_, FrameSide::source))) ||
-                        only_the_app_adds(effective_film_grain(frame_video_info(*comparison_, FrameSide::distorted))));
+        !series_.empty() && (only_the_app_adds(effective_film_grain(frame_video_info(selected_pair(), FrameSide::source))) ||
+                        only_the_app_adds(effective_film_grain(frame_video_info(selected_pair(), FrameSide::distorted))));
     if (!series_.empty() && series_.front().source_info.has_audio == false) {
         status.no_sound = playback::no_audio_track();
     } else if (sound_held_back_ && wanted_playing_) {
@@ -1315,15 +1303,8 @@ void VideoCompareView::pool_status() {
 }
 
 bool VideoCompareView::at_end() const {
-    std::optional<double> shortest;
-    for (const FrameComparison& item : series_) {
-        if (item.frame_count > 0 && item.fps > 0) {
-            const double seconds = static_cast<double>(item.frame_count) / item.fps;
-            shortest = shortest ? std::min(*shortest, seconds) : seconds;
-        }
-    }
     // Account for up to 0.5 ms rounding in integer millisecond position().
-    return shortest && (position() + 0.5) / 1000.0 >= *shortest - 1 / series_.front().fps;
+    return last_frame_seconds_ && (position() + 0.5) / 1000.0 >= *last_frame_seconds_;
 }
 
 bool VideoCompareView::shown_video_ended() const {
@@ -1346,27 +1327,27 @@ bool VideoCompareView::shown_video_ended() const {
     });
 }
 
-void VideoCompareView::check_end() {
-    // Stop playback when reaching the shortest stream's end (or early EOF).
-    if (wanted_playing_ && (at_end() || shown_video_ended())) {
-        set_playing(false);
-        if (wanted_playing_) {
-            return;  // loop handler restarted playback
-        }
+bool VideoCompareView::check_end() {
+    if (!wanted_playing_ || (!at_end() && !shown_video_ended())) return false;
+    // Native pause reports Ended before playing_changed. A signal handler can
+    // immediately start a loop or load a different paused comparison.
+    const bool ffmpeg = pool_active_;
+    set_playing(false);
+    if (ffmpeg && pool_active_ && !wanted_playing_ && (at_end() || shown_video_ended())) {
         log_playback("ended");
         say(playback::Ended{});
     }
+    return true;
 }
 
-void VideoCompareView::start_audio(long long frame) {
+void VideoCompareView::start_audio() {
     // Play only the source's audio track across test-video switches.
-    if (!audio_enabled_ || !comparison_ || series_.empty()) {
+    if (!audio_enabled_ || series_.empty()) {
         return;
     }
     const FrameComparison& source = series_.front();
-    if (pool_active_) {
-        frame = std::max(0LL, static_cast<long long>(std::nearbyint(timeline_.presented() / series_.front().fps * source.fps)));
-    }
+    // FFmpeg frame numbers already use the reference video's clock.
+    const auto frame = pool_active_ ? std::max(0LL, timeline_.presented()) : frame_;
     stop_audio();
     if (source.source_info.has_audio == false) {
         // Skip launching ffplay when the source has no audio stream.

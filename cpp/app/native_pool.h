@@ -22,6 +22,7 @@
 #include "native_decoder.h"
 #include "native_presentation.h"
 #include "native_soundtrack.h"
+#include "playback_timeline.h"
 #include "played_video.h"
 #include "vml/frame_extract.h"
 
@@ -66,9 +67,9 @@ public:
             make_soundtrack;
     };
 
-    // Start native playback for `series` at `position_ms` showing `selected`.
+    // Start native playback for the active series at `position_ms` showing `selected`.
     // Throws std::runtime_error if native playback cannot initialize.
-    NativePool(VideoCompareView& view, std::vector<FrameComparison> series, int selected, int position_ms,
+    NativePool(VideoCompareView& view, int selected, int position_ms,
                const PreviewColorSettings& colors, bool playing, bool source_native, Parts parts);
     ~NativePool();
     NativePool(const NativePool&) = delete;
@@ -90,7 +91,7 @@ public:
     void sync(int selected);
     // Replace the comparison list while preserving running decoders for matched
     // entries (`previous` maps new indices to old indices) and redrawing crops.
-    void set_series(std::vector<FrameComparison> series, int selected, const std::vector<std::optional<int>>& previous);
+    void set_series(int selected, const std::vector<std::optional<int>>& previous);
     void seek(int position_ms);
     void set_playing(bool playing);
     void show_source(bool showing);
@@ -150,7 +151,6 @@ private:
     std::array<const PlayedVideo*, 2> shown_videos() const { return {&videos_.at(source_key_), &videos_.at(selected_)}; }
 
     VideoCompareView& view_;
-    std::vector<FrameComparison> series_;
     PreviewColorSettings colors_;
     bool source_native_ = true;
     Parts parts_;
@@ -173,8 +173,7 @@ private:
     std::map<VideoKey, PlayedVideo> videos_;
     std::optional<std::pair<NativeFramePtr, NativeFramePtr>> pair_;
     std::optional<int> pair_index_;
-    double anchor_ = 0;
-    long long anchor_frame_ = 0;
+    PlaybackClock clock_;
     bool audio_running_ = false;
     // True if audio only failed due to preroll timeout (retried on next seek/Play).
     bool audio_timed_out() const;

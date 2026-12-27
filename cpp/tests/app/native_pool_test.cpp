@@ -200,13 +200,13 @@ protected:
         pool.playing_ = true;
         pool.buffering_ = false;
         pool.audio_running_ = true;
-        pool.anchor_ = now;
-        pool.anchor_frame_ = pool.frame_;
+        pool.clock_ = {pool.frame_, now};
         pool.audio_deadline_ = now + 15;
     }
     static void set_buffering(NativePool& pool, bool buffering) { pool.buffering_ = buffering; }
     // The test video at `index` has no more frames than those queued.
     static void end_video(NativePool& pool, int index) { pool.videos_.at(index).ended = true; }
+    static bool at_end(const VideoCompareView& view) { return view.at_end(); }
     static void native_tick(VideoCompareView& view) { view.native_tick(); }
     static const PlaybackStatus& last_status(const VideoCompareView& view) { return view.last_status_.value(); }
     static const std::optional<std::array<float, 16>>& shading(const NativePool& pool, int index) {
@@ -288,6 +288,28 @@ TEST_F(NativePoolTest, TheEndIsSaidAsPlaybackEnded) {
     native_tick(*view_);
     EXPECT_FALSE(view_->shown_video_ended());
     EXPECT_TRUE(std::holds_alternative<playback::Ended>(last_status(*view_)));
+}
+
+TEST_F(NativePoolTest, TheShortestVideoSetsTheEndEvenWhenNotSelected) {
+    pool_ = make_pool(2);
+    auto shorter = series_;
+    shorter[1].frame_count = 11;
+    ASSERT_TRUE(view_->load(shorter[0], 400, false, {}, shorter, source_native_));
+    EXPECT_TRUE(at_end(*view_));
+    ASSERT_TRUE(view_->load(series_[0], 400, false, {}, series_, source_native_));
+    EXPECT_FALSE(at_end(*view_));
+    EXPECT_EQ(pool_of(*view_), pool_);
+}
+
+TEST_F(NativePoolTest, EndNotificationCanClearTheView) {
+    pool_ = make_pool(1, true);
+    set_frame(*pool_, 247);
+    end_video(*pool_, 0);
+    QObject::connect(view_.get(), &VideoCompareView::playing_changed, [this](bool playing) {
+        if (!playing && pool_of(*view_)) view_->clear();
+    });
+    native_tick(*view_);
+    EXPECT_EQ(pool_of(*view_), nullptr);
 }
 
 // A test video that ended short of its stated length was shown: another, with frames still to come, is chosen. It has

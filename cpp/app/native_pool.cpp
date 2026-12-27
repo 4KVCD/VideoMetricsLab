@@ -32,8 +32,9 @@ constexpr double catch_up_seconds = 0.2;
 // Maximum time to wait for audio preroll before falling back to wall-clock playback.
 constexpr double audio_preroll_seconds = 15.0;
 
-// Round to nearest integer (ties to even).
-long long round_even(double value) { return static_cast<long long>(std::nearbyint(value)); }
+int position_ms_of(long long frame, double fps) {
+    return static_cast<int>(std::nearbyint(static_cast<double>(frame) * 1000 / fps));
+}
 
 // Helper thread that runs blocking teardown (presenter/audio) off the UI thread.
 class Ender : public QThread {
@@ -181,26 +182,24 @@ NativePool::Parts NativePool::default_parts(const PreviewColorSettings& colors) 
     return parts;
 }
 
-NativePool::NativePool(VideoCompareView& view, std::vector<FrameComparison> series, int selected, int position_ms,
+NativePool::NativePool(VideoCompareView& view, int selected, int position_ms,
                        const PreviewColorSettings& colors, bool playing, bool source_native, Parts parts)
     : view_(view),
-      series_(std::move(series)),
       colors_(colors),
       source_native_(source_native),
       parts_(std::move(parts)),
       selected_(selected),
-      fps_(series_.empty() ? 0.0 : series_.front().fps),
+      fps_(view_.series_.empty() ? 0.0 : view_.series_.front().fps),
       position_(position_ms),
       playing_(playing) {
-    if (fps_ <= 0 || std::any_of(series_.begin(), series_.end(), [this](const FrameComparison& item) {
+    if (fps_ <= 0 || std::any_of(view_.series_.begin(), view_.series_.end(), [this](const FrameComparison& item) {
             return std::abs(item.distorted_info.fps - fps_) > .01;
         })) {
         throw std::runtime_error("Native frame lock currently requires matching frame rates");
     }
     frame_ = playback_frame_at_ms(position_ms, fps_);
     const double now = view_.clock();
-    anchor_ = now;
-    anchor_frame_ = frame_;
+    clock_ = {frame_, now};
     audio_deadline_ = now + audio_preroll_seconds;
     surface_ = new PairedFrameWidget(&view_);
     surface_->setFocusProxy(&view_);
@@ -208,7 +207,7 @@ NativePool::NativePool(VideoCompareView& view, std::vector<FrameComparison> seri
     surface_->show();
     try {
         output_ = parts_.make_presentation(*surface_);
-        audio_ = parts_.make_soundtrack(series_.front(), position_ms, view_.audio_enabled_);
+        audio_ = parts_.make_soundtrack(view_.series_.front(), position_ms, view_.audio_enabled_);
         sync(selected);
     } catch (...) {
         stop();
@@ -239,13 +238,13 @@ void NativePool::retire_video(NativeVideo* video) {
 
 void NativePool::sync(int selected) {
     selected_ = selected;
-    source_recipe_ = source_playback_comparison(series_[static_cast<std::size_t>(selected)], source_native_);
+    source_recipe_ = source_playback_comparison(view_.series_[static_cast<std::size_t>(selected)], source_native_);
     // Share one source decoder across pairs with identical crop and scaled size.
     source_key_ = source_key(source_recipe_, source_scaled_size(source_recipe_));
     desired_.clear();
     desired_.push_back({source_key_, source_recipe_, FrameSide::source});
-    for (const int index : neighbour_indices(static_cast<int>(series_.size()), selected, view_.decoded_videos_)) {
-        desired_.push_back({index, series_[static_cast<std::size_t>(index)], FrameSide::distorted});
+    for (const int index : neighbour_indices(static_cast<int>(view_.series_.size()), selected, view_.decoded_videos_)) {
+        desired_.push_back({index, view_.series_[static_cast<std::size_t>(index)], FrameSide::distorted});
     }
     for (auto& [key, video] : videos_) {
         if (video.decoder != nullptr && std::ranges::find(desired_, key, &WantedVideo::key) == desired_.end()) {
@@ -271,11 +270,9 @@ void NativePool::sync(int selected) {
     choose_pair(frame_);
 }
 
-void NativePool::set_series(std::vector<FrameComparison> series, int selected,
-                            const std::vector<std::optional<int>>& previous) {
+void NativePool::set_series(int selected, const std::vector<std::optional<int>>& previous) {
     const VideoKey source_before = source_key_;
     renumber_test_videos(previous);
-    series_ = std::move(series);
     sync(selected);
     if (source_key_ != source_before) {
         // Source decode geometry changed; wait for new source frames.
@@ -356,32 +353,26 @@ void NativePool::stop_video(PlayedVideo& video) {
 }
 
 bool NativePool::choose_pair(long long target) {
-    const std::map<long long, NativeFramePtr>& reference = source().frames;
-    const std::map<long long, NativeFramePtr>& distorted = shown_test().frames;
-    std::optional<long long> frame;
-    for (const auto& [number, picture] : reference) {
-        if (number <= target && distorted.contains(number)) {
-            frame = number;  // Map is ordered, so the last match is the newest <= target.
-        }
-    }
-    if (!frame || *frame < frame_) {
-        return false;
-    }
+    const auto visible = shown_videos();
+    const auto frame = newest_common_frame(visible, target);
+    if (!frame || *frame < frame_) return false;
+
+    const auto& reference = visible[0]->frames.at(*frame);
+    const auto& test = visible[1]->frames.at(*frame);
     const bool changed = *frame != frame_ || pair_index_ != selected_ || !pair_;
+    if (!changed && pair_->first == reference && pair_->second == test) return true;
     frame_ = *frame;
-    position_ = static_cast<int>(round_even(static_cast<double>(*frame) * 1000 / fps_));
-    pair_ = std::pair(reference.at(*frame), distorted.at(*frame));
+    position_ = position_ms_of(*frame, fps_);
+    pair_.emplace(reference, test);
     pair_index_ = selected_;
-    if (changed) {
-        present(showing_source_);
-    }
+    if (changed) present(showing_source_);
     return true;
 }
 
 void NativePool::present(bool source) {
     const NativeFramePtr& frame = source ? pair_->first : pair_->second;
     const PlayedVideo& video = videos_.at(source ? source_key_ : VideoKey(*pair_index_));
-    const FrameComparison& comparison = source ? source_recipe_ : series_[static_cast<std::size_t>(*pair_index_)];
+    const FrameComparison& comparison = source ? source_recipe_ : view_.series_[static_cast<std::size_t>(*pair_index_)];
     output_->present(frame, view_.native_placement(*frame, comparison, source ? FrameSide::source : FrameSide::distorted),
                      video.shading);
 }
@@ -413,14 +404,14 @@ void NativePool::seek(int position_ms) {
     if (audio_timed_out()) {
         audio_->clear_failed();  // Retry audio after a previous preroll timeout.
     }
-    audio_->seek(static_cast<int>(round_even(static_cast<double>(target) * 1000 / fps_)));
+    const int position = position_ms_of(target, fps_);
+    audio_->seek(position);
     log_sound("sought: prerolling", true);
     const double now = view_.clock();
     audio_deadline_ = now + audio_preroll_seconds;
     frame_ = target;
-    position_ = static_cast<int>(round_even(static_cast<double>(target) * 1000 / fps_));
-    anchor_ = now;
-    anchor_frame_ = target;
+    position_ = position;
+    clock_ = {target, now};
     late_since_.reset();
     pair_.reset();
     pair_index_.reset();
@@ -476,8 +467,7 @@ void NativePool::set_playing(bool playing) {
         log_sound("sought again after the preroll timed out: prerolling", true);
     }
     playing_ = playing;
-    anchor_ = view_.clock();
-    anchor_frame_ = frame_;
+    clock_ = {frame_, view_.clock()};
     late_since_.reset();
     if (!playing) {
         audio_->set_playing(false);
@@ -491,23 +481,19 @@ int NativePool::poll() {
         throw std::runtime_error(error->toStdString());
     }
     launch_missing();
-    std::optional<double> audio_ms = audio_->poll();
-    double polled_at = view_.clock();
-    if (!audio_->ready() && !audio_->failed() && view_.clock() > audio_deadline_) {
+    const auto audio_ms = audio_->poll();
+    clock_at_ = view_.clock();
+    if (!audio_->ready() && !audio_->failed() && clock_at_ > audio_deadline_) {
         audio_->set_failed({playback::NoSound::Kind::preroll_timed_out, QStringLiteral("Audio preroll timed out")});
         log_sound("preroll timed out: tried again at the next seek or Play");
     } else if (audio_->ready() && !audio_running_ && sound_sought_) {
         log_sound("prerolled, ready");
     }
+    const bool advancing = playing_ && !buffering_;
+    clock_ms_ = advancing && audio_running_ ? audio_ms : std::nullopt;
     long long target = frame_;
-    std::optional<double> clock_ms;
-    if (playing_ && !buffering_) {
-        if (audio_running_ && audio_ms) {
-            target = round_even(*audio_ms * fps_ / 1000);
-            clock_ms = audio_ms;
-        } else {
-            target = anchor_frame_ + static_cast<long long>((view_.clock() - anchor_) * fps_);
-        }
+    if (advancing) {
+        target = clock_ms_ ? playback_frame_at_ms(*clock_ms_, fps_) : clock_.due(view_.clock(), fps_);
     }
     const long long reach = shown_reach();
     for (auto& [key, video] : videos_) {
@@ -515,17 +501,14 @@ int NativePool::poll() {
             take_frames(video, key == source_key_, target, reach);
         }
     }
-    // Re-read audio clock if draining decoders took >2 ms.
-    if (playing_ && !buffering_ && audio_running_ && view_.clock() - polled_at > 0.002) {
-        audio_ms = audio_->poll();
-        if (audio_ms) {
-            target = round_even(*audio_ms * fps_ / 1000);
-            clock_ms = audio_ms;
-            polled_at = view_.clock();
+    // A slow decoder drain may have crossed the audio clock's next frame boundary.
+    if (advancing && audio_running_ && view_.clock() - clock_at_ > 0.002) {
+        if (const auto updated = audio_->poll()) {
+            clock_ms_ = updated;
+            clock_at_ = view_.clock();
+            target = playback_frame_at_ms(*updated, fps_);
         }
     }
-    clock_ms_ = clock_ms;
-    clock_at_ = polled_at;
     const bool matched = shown_ = choose_pair(target);
     if (matched) {
         seek_held_back();
@@ -587,7 +570,7 @@ void NativePool::take_frames(PlayedVideo& video, bool is_source, long long targe
 void NativePool::keep_up(bool matched, long long target) {
     // Measure lag against the raw audio clock reading (not the interpolated value).
     const std::optional<double> reading = audio_running_ ? audio_->reading_ms() : std::nullopt;
-    const long long due = reading ? round_even(*reading * fps_ / 1000) : target;
+    const long long due = reading ? playback_frame_at_ms(*reading, fps_) : target;
     bool behind = due - frame_ > 1 || (reading && *reading - position_ > 1000 / fps_);
     if (!behind) {
         late_since_.reset();
@@ -614,8 +597,7 @@ void NativePool::keep_up(bool matched, long long target) {
         buffering_ = true;
     } else if (playing_ && (audio_->ready() || audio_->failed())) {
         if (buffering_) {
-            anchor_ = view_.clock();
-            anchor_frame_ = frame_;
+            clock_ = {frame_, view_.clock()};
         }
         buffering_ = false;
         if (!audio_running_ && !audio_->failed()) {
@@ -648,13 +630,13 @@ void NativePool::stop_sound_at_end() {
 }
 
 std::optional<int> NativePool::next_tick_ms() const {
-    // Wake 1 ms after the next frame crosses the midpoint rounding boundary.
+    // Sound uses the next midpoint. Without it we wait for a whole frame.
     const double frame_ms = 1000 / fps_;
     double wait = 0;
     if (clock_ms_) {
         wait = (static_cast<double>(frame_) + 0.5) * frame_ms - *clock_ms_ - (view_.clock() - clock_at_) * 1000;
     } else {
-        wait = (anchor_ + static_cast<double>(frame_ + 1 - anchor_frame_) / fps_ - view_.clock()) * 1000;
+        wait = clock_.until_next_ms(frame_, fps_, view_.clock());
     }
     if (wait <= 0) {
         return std::nullopt;

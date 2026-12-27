@@ -118,7 +118,7 @@ User data lives in `~/.videometricslab/` (or `VML_HOME`). Backward compatibility
 
 ---
 
-The window owns widget updates. `ReadBatches` tracks work that still blocks a comparison separately from background bitrate reads. It retires the reference batch before cancellation and checks each callback against the current batch ID even when the same path is selected twice. The FFmpeg playback timeline takes monotonic time as an input so pause, reverse seeks, starvation and end of input can be replayed without a timer or GPU.
+The window owns widget updates. `ReadBatches` tracks work that still blocks a comparison separately from background bitrate reads. It retires the reference batch before cancellation and checks each callback against the current batch ID even when the same path is selected twice. Video Compare owns the list of videos and selects the last common frame for playback. Native playback and the FFmpeg fallback share frame selection and a monotonic clock. Native playback can also follow the audio device clock.
 
 ## The window's interface
 

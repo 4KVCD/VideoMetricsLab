@@ -21,7 +21,7 @@ inline constexpr int default_compare_decoded_videos = 3;
 
 // Use the same nearest-frame rule in the player, the decoder and the fallback.
 // Multiply first so a half-frame tie (2300 ms at 25 fps) stays a tie.
-inline long long playback_frame_at_ms(int ms, double fps) {
+inline long long playback_frame_at_ms(double ms, double fps) {
     return static_cast<long long>(std::nearbyint(ms * fps / 1000));
 }
 
