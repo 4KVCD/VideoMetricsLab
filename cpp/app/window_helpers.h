@@ -4,6 +4,7 @@
 
 #include <QRect>
 #include <QString>
+#include <QStringView>
 
 #include <cctype>
 #include <chrono>
@@ -105,6 +106,12 @@ inline QString typed_folder(const QString& typed) { return detail::typed_folder_
 // Lexical path equality (case-insensitive with preferred separators on Windows).
 inline bool same_path(const std::filesystem::path& a, const std::filesystem::path& b) {
 #ifdef _WIN32
+    // The usual native paths can be compared directly, including mixed case.
+    if (a.native() == b.native()) return true;
+    const QStringView left(a.native()), right(b.native());
+    if (!left.contains(u'/') && !right.contains(u'/') && left.isValidUtf16() && right.isValidUtf16()) {
+        return left.compare(right, Qt::CaseInsensitive) == 0;
+    }
     return QString::compare(text_of(std::filesystem::path(a).make_preferred()),
                             text_of(std::filesystem::path(b).make_preferred()), Qt::CaseInsensitive) == 0;
 #else

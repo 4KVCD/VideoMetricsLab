@@ -121,42 +121,40 @@ void RowsModel::set_reference_frame_rate(double frames_per_second) {
     }
 }
 
-RowsModel::RateTaken RowsModel::take_rate(const VideoInfo& estimate) {
-    RateTaken taken;
-    const auto take = [&estimate](VideoInfo& info) {
-        if (same_path(info.path, estimate.path)) {
-            info.take_bit_rate(estimate);
-            return true;
+// Imported results and live metadata can name different files from the fixed row paths.
+// Update every copy, but only report live items for a table refresh.
+static bool update_video_copies(std::optional<VideoInfo>& reference, const RowsModel::Rows& rows,
+                                const auto& update, RowsModel::RateTaken* visible = nullptr) {
+    bool changed = reference && update(*reference);
+    if (visible) visible->reference = changed;
+    for (std::size_t i = 0; i < rows.size(); ++i) {
+        RowData& row = *rows[i];
+        if (row.completed_run) {
+            ComparisonResult& result = row.completed_run->result;
+            if (update(result.source_info)) changed = true;
+            if (update(result.distorted_info)) changed = true;
         }
-        return false;
-    };
-    taken.reference = reference_ && take(*reference_);
-    for (std::size_t index = 0; index < rows_.size(); ++index) {
-        RowData& row_data = *rows_[index];
-        if (row_data.completed_run) {
-            take(row_data.completed_run->result.source_info);
-            take(row_data.completed_run->result.distorted_info);
-        }
-        if (row_data.video_info && take(*row_data.video_info)) {
-            taken.rows.push_back(index);
+        if (row.video_info && update(*row.video_info)) {
+            changed = true;
+            if (visible) visible->rows.push_back(i);
         }
     }
+    return changed;
+}
+
+RowsModel::RateTaken RowsModel::take_rate(const VideoInfo& estimate) {
+    const auto take = [&](VideoInfo& info) {
+        if (!same_path(info.path, estimate.path)) return false;
+        info.take_bit_rate(estimate);
+        return true;
+    };
+    RateTaken taken;
+    update_video_copies(reference_, rows_, take, &taken);
     return taken;
 }
 
 bool RowsModel::take_read_details(const VideoInfo& read) {
-    bool taken = reference_ && vml::take_read_details(*reference_, read);
-    for (const std::shared_ptr<RowData>& row_data : rows_) {
-        if (row_data->video_info) {
-            taken = vml::take_read_details(*row_data->video_info, read) || taken;
-        }
-        if (row_data->completed_run) {
-            ComparisonResult& result = row_data->completed_run->result;
-            taken = vml::take_read_details(result.source_info, read) || taken;
-            taken = vml::take_read_details(result.distorted_info, read) || taken;
-        }
-    }
-    return taken;
+    return update_video_copies(reference_, rows_, [&](VideoInfo& info) { return vml::take_read_details(info, read); });
 }
 
 void RowsModel::take_current_rate(VideoInfo& info) const {
@@ -164,9 +162,9 @@ void RowsModel::take_current_rate(VideoInfo& info) const {
         info.take_bit_rate(*reference_);
         return;
     }
-    for (const std::shared_ptr<RowData>& row_data : rows_) {
-        if (row_data->video_info && same_path(row_data->video_info->path, info.path)) {
-            info.take_bit_rate(*row_data->video_info);
+    for (const auto& row : rows_) {
+        if (row->video_info && same_path(row->video_info->path, info.path)) {
+            info.take_bit_rate(*row->video_info);
             return;
         }
     }
