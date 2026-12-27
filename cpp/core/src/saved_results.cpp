@@ -271,16 +271,39 @@ std::optional<std::pair<ComparisonResult, std::string>> load_saved_comparison(
     if (!loaded) {
         return std::nullopt;
     }
-    for (const std::string& key : comparison.keys()) {
+    // Plain metrics precede their virtual Y planes in registry order. Remember the
+    // file that actually loaded, since either key can have a different pick or fallback.
+    struct LumaSource {
+        std::string_view key;
+        const std::filesystem::path* file = nullptr;
+    };
+    const auto keys = comparison.keys();
+    std::vector<LumaSource> sources;
+    for (const auto& key : keys) {
+        if (const auto base = saved_as(key); base != key) {
+            sources.push_back({base});
+        }
+    }
+
+    auto& results = loaded->first.metric_results;
+    for (const std::string& key : keys) {
+        const auto base = saved_as(key);
+        const auto source = std::ranges::find(sources, base, &LumaSource::key);
         for (const SavedScoreFile* file : score_files_in_load_order(comparison, key, chosen)) {
+            if (source != sources.end() && source->file && *source->file == file->file) {
+                if (const auto* frame = results.frame(base)) {
+                    auto plane = *frame;
+                    plane.key = key;
+                    results.add(std::move(plane));
+                    break;
+                }
+            }
             if (auto score = read(file->file); score && !score->outdated) {
-                // Override key so a Y-plane loaded from its plain metric's file keeps its Y key.
-                std::visit(
-                    [&loaded, &key](auto&& metric) {
-                        metric.key = key;
-                        loaded->first.metric_results.add(std::move(metric));
-                    },
-                    std::move(score->metric));
+                if (source != sources.end() && base == key) {
+                    source->file = &file->file;
+                }
+                std::visit([&key](auto& metric) { metric.key = key; }, score->metric);
+                results.add(std::move(score->metric));
                 break;
             }
         }
