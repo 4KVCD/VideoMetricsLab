@@ -204,10 +204,6 @@ bool MainWindow::alignment_range_set(const RowData& row_data) const {
     return app::alignment_range_set(row_data, rows_.reference() ? rows_.reference()->fps : 0.0);
 }
 
-bool MainWindow::alignment_range_kept(const RowData& row_data) const {
-    return app::alignment_range_kept(row_data, rows_.reference() ? rows_.reference()->fps : 0.0);
-}
-
 void MainWindow::start_alignment_checks() {
     if (closing_) {
         // Do not start or resume checks during shutdown; in-flight checks are cancelled via tasks_.
@@ -391,103 +387,76 @@ bool alignment_range_kept(const RowData& row_data, double fps) {
            row_data.options.leads == row_data.alignment->applied_leads;
 }
 
-MainWindow::AlignmentNote MainWindow::alignment_note(const RowData& row_data) const {
+static QString alignment_badge(const PairAlignment& pair, bool kept) {
+    if (!pair.common) return kept ? app::tr("not sure: common length") : app::tr("not lined up");
+    const Alignment& found = pair.alignment;
+    if (found.head_frames > pair.leads.test || found.tail_frames > 0) return app::tr("lined up: part left out");
+    if (compares_masters(found)) return app::tr("lined up: another release");
+    if (part_of_reference(found)) return app::tr("lined up: part of the reference");
+    return pair.leads == Leads{} ? app::tr("lined up: common length") : app::tr("lined up: offset");
+}
+
+MainWindow::AlignmentNote MainWindow::alignment_note(const RowData& row_data, const QString& reference_length,
+                                                     bool with_mark) const {
     if (!row_data.alignment || !rows_.reference() || row_data.alignment->reference != rows_.reference()->path ||
         !row_data.video_info) {
         return {};
     }
     const RowAlignment& alignment = *row_data.alignment;
-    const VideoInfo& reference = *rows_.reference();
-    const double apart = seconds_apart(reference, *row_data.video_info);
-    const std::vector<NamedValue> values = {{"name", name_of(row_data.path)},
-                                            {"difference", length_difference_string(std::abs(apart))},
-                                            {"length", length_string(reference)},
-                                            {"percent", alignment.percent}};
+    using Kind = AlignmentNote::Kind;
+    AlignmentNote note;
+    note.kind = Kind::warning;
     switch (alignment.state) {
         case RowAlignment::State::checking:
-        case RowAlignment::State::put_off:  // it starts again by itself once the run ends
-            return {apart < 0 ? app::tr("{name} is {difference} shorter than the reference ({length}): checking how "
-                                        "they line up, by their content ({percent}%).",
-                                        values)
-                              : app::tr("{name} is {difference} longer than the reference ({length}): checking how "
-                                        "they line up, by their content ({percent}%).",
-                                        values),
-                    AlignmentNote::Kind::checking};
-        case RowAlignment::State::stopped:
-            return {app::tr("{name}: its length differs from the reference's, and checking how they line up was "
-                            "stopped. Calculate metrics checks it again.",
-                            values),
-                    AlignmentNote::Kind::warning};
-        case RowAlignment::State::failed:
-            return {app::tr("{name}: its length differs from the reference's, and lining them up failed: {error}",
-                            {{"name", name_of(row_data.path)}, {"error", tr_message(alignment.error)}}),
-                    AlignmentNote::Kind::warning};
-        case RowAlignment::State::needs_whole_read:
-            return {app::tr("{name}: {found}", {{"name", name_of(row_data.path)}, {"found", whole_read_note()}}),
-                    AlignmentNote::Kind::warning};
-        case RowAlignment::State::done:
+        case RowAlignment::State::put_off: {
+            const double apart = seconds_apart(*rows_.reference(), *row_data.video_info);
+            const auto length = reference_length.isNull() ? length_string(*rows_.reference()) : reference_length;
+            const std::vector<NamedValue> values = {{"name", name_of(row_data.path)},
+                                                    {"difference", length_difference_string(std::abs(apart))},
+                                                    {"length", length},
+                                                    {"percent", alignment.percent}};
+            note.text = apart < 0 ? app::tr("{name} is {difference} shorter than the reference ({length}): checking how "
+                                           "they line up, by their content ({percent}%).", values)
+                                  : app::tr("{name} is {difference} longer than the reference ({length}): checking how "
+                                           "they line up, by their content ({percent}%).", values);
+            note.kind = Kind::checking;
+            if (with_mark) note.mark = app::tr("checking alignment...");
             break;
-    }
-    // Hide the alignment footer note once the row is scored or its range was manually overridden.
-    const bool kept = alignment_range_kept(row_data);
-    if (alignment.applied && !kept) {
-        return {};
-    }
-    if (kept && row_data.completed_run) {
-        return {};
-    }
-    if (kept && !alignment.found->common) {
-        return {app::tr("{name}: not sure it lines up with the reference; its common length is scored anyway.",
-                        {{"name", name_of(row_data.path)}}),
-                AlignmentNote::Kind::good};
-    }
-    const QString found = tr_message(QString::fromStdString(alignment.found->message));
-    return {app::tr("{name}: {found}", {{"name", name_of(row_data.path)}, {"found", found}}),
-            alignment.found->common ? AlignmentNote::Kind::good : AlignmentNote::Kind::warning};
-}
-
-QString MainWindow::alignment_line(const RowData& row_data) const { return alignment_note(row_data).text; }
-
-QString MainWindow::alignment_mark(const RowData& row_data) const {
-    if (!row_data.alignment || !rows_.reference() || row_data.alignment->reference != rows_.reference()->path ||
-        !row_data.video_info) {
-        return {};
-    }
-    switch (row_data.alignment->state) {
-        case RowAlignment::State::checking:
-        case RowAlignment::State::put_off:
-            return app::tr("checking alignment...");
+        }
         case RowAlignment::State::stopped:
-            return app::tr("alignment check stopped");
-        case RowAlignment::State::failed:
-            return app::tr("alignment check failed");
-        case RowAlignment::State::needs_whole_read:
-            return app::tr("not lined up");
-        case RowAlignment::State::done:
+            note.text = app::tr("{name}: its length differs from the reference's, and checking how they line up was "
+                                "stopped. Calculate metrics checks it again.", {{"name", name_of(row_data.path)}});
+            if (with_mark) note.mark = app::tr("alignment check stopped");
             break;
-    }
-    // Keep the alignment badge in Media info even after scoring so the range's origin stays visible.
-    const bool kept = alignment_range_kept(row_data);
-    if (row_data.alignment->applied && !kept) {
-        return {};  // User overrode the range.
-    }
-    if (row_data.alignment->found->common) {
-        // Opening or ending trimmed out because it did not match the reference.
-        const Alignment& found = row_data.alignment->found->alignment;
-        if (found.head_frames > row_data.alignment->found->leads.test || found.tail_frames > 0) {
-            return app::tr("lined up: part left out");
+        case RowAlignment::State::failed:
+            note.text = app::tr("{name}: its length differs from the reference's, and lining them up failed: {error}",
+                                {{"name", name_of(row_data.path)}, {"error", tr_message(alignment.error)}});
+            if (with_mark) note.mark = app::tr("alignment check failed");
+            break;
+        case RowAlignment::State::needs_whole_read:
+            note.text = app::tr("{name}: {found}", {{"name", name_of(row_data.path)}, {"found", whole_read_note()}});
+            if (with_mark) note.mark = app::tr("not lined up");
+            break;
+        case RowAlignment::State::done: {
+            const bool kept = app::alignment_range_kept(row_data, rows_.reference()->fps);
+            if (alignment.applied && !kept) return {};  // Manual override of the range or leads.
+            const PairAlignment& pair = *alignment.found;
+            if (with_mark) note.mark = alignment_badge(pair, kept);
+            if (kept && row_data.completed_run) {
+                note.kind = Kind::none;  // Keep the badge after scoring, without a footer line.
+            } else if (kept && !pair.common) {
+                note.text = app::tr("{name}: not sure it lines up with the reference; its common length is scored anyway.",
+                                    {{"name", name_of(row_data.path)}});
+                note.kind = Kind::good;
+            } else {
+                const QString found = tr_message(QString::fromStdString(pair.message));
+                note.text = app::tr("{name}: {found}", {{"name", name_of(row_data.path)}, {"found", found}});
+                note.kind = pair.common ? Kind::good : Kind::warning;
+            }
+            break;
         }
-        // Aligned windows agree, but visual difference exceeds a normal encode (different master/release).
-        if (compares_masters(found)) {
-            return app::tr("lined up: another release");
-        }
-        if (part_of_reference(found)) {
-            return app::tr("lined up: part of the reference");
-        }
-        return row_data.alignment->found->leads == Leads{} ? app::tr("lined up: common length")
-                                                           : app::tr("lined up: offset");
     }
-    return kept ? app::tr("not sure: common length") : app::tr("not lined up");
+    return note;
 }
 
 QString MainWindow::whole_read_note() const {

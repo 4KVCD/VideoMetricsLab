@@ -363,15 +363,18 @@ private:
     std::vector<std::shared_ptr<RowData>> rows_checked_by(int id) const;
     void apply_common_length(int row, const ComparedRange& range, const Leads& leads);
     void score_common_length_anyway(const RowData& asked, const ComparedRange& range);
-    QString alignment_line(const RowData& row_data) const;
     struct AlignmentNote {
         enum class Kind { none, checking, good, warning };
         QString text;
         Kind kind = Kind::none;
+        QString mark;
+        std::optional<double> apart;
+        QString video_length;
+        QString difference;
     };
-    AlignmentNote alignment_note(const RowData& row_data) const;
-    bool alignment_range_kept(const RowData& row_data) const;
-    QString alignment_mark(const RowData& row_data) const;
+    AlignmentNote alignment_note(const RowData& row_data, const QString& reference_length, bool with_mark) const;
+    enum class LengthUpdate { progress, mark, accept };
+    AlignmentNote refresh_row_length(int row, const QString& reference_length, LengthUpdate update);
     bool being_aligned(const RowData& row_data) const;
     void restart_stopped_alignments(const std::vector<int>& checked);
     void stop_alignments(const std::vector<int>& checked);

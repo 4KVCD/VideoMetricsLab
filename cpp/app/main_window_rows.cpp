@@ -504,23 +504,20 @@ void MainWindow::refresh_length_note(bool whole) {
     }
     const QString length = rows_.reference() ? length_string(*rows_.reference()) : QString();
     QStringList lines;
-    std::optional<std::pair<QString, double>> only;  // Single mismatched video, if only one.
-    QString only_aligned;                            // Single alignment line, if only one.
+    QString only_name, only_difference;
+    bool shorter = false;
     bool any_length = false;                         // True if any length mismatch lacks content alignment.
     // Counts for videos undergoing or finished with content alignment.
     int checking = 0;
     int checked_percent = 100;
     int good = 0;
     int warned = 0;
+    const auto update = whole ? LengthUpdate::mark : LengthUpdate::progress;
     for (int row = 0; row < static_cast<int>(rows_.size()); ++row) {
-        if (whole) {
-            mark_row_length(row);
-        }
         const RowData& row_data = *rows_[static_cast<std::size_t>(row)];
-        if (const AlignmentNote aligned = alignment_note(row_data); !aligned.text.isEmpty()) {
+        const AlignmentNote aligned = refresh_row_length(row, length, update);
+        if (!aligned.text.isEmpty()) {
             lines.append(aligned.text);
-            only_aligned = lines.size() == 1 ? aligned.text : QString();
-            only.reset();
             checking += aligned.kind == AlignmentNote::Kind::checking ? 1 : 0;
             good += aligned.kind == AlignmentNote::Kind::good ? 1 : 0;
             warned += aligned.kind == AlignmentNote::Kind::warning ? 1 : 0;
@@ -529,28 +526,30 @@ void MainWindow::refresh_length_note(bool whole) {
             }
             continue;
         }
-        const std::optional<double> apart = length_mismatch(row_data);
+        const auto apart = aligned.apart;
         if (!apart) {
             continue;
         }
         any_length = true;
         const QString name = name_of(row_data.path);
-        const std::vector<app::NamedValue> values = {{"name", name},
-                                                     {"video_length", length_string(*row_data.video_info)},
-                                                     {"difference", length_difference_string(std::abs(*apart))}};
+        const std::vector<app::NamedValue> values = {
+            {"name", name}, {"video_length", aligned.video_length}, {"difference", aligned.difference}};
         lines.append(*apart < 0 ? app::tr("{name}: {video_length}, {difference} shorter", values)
                                 : app::tr("{name}: {video_length}, {difference} longer", values));
-        only = lines.size() == 1 ? std::optional(std::pair(name, *apart)) : std::nullopt;
-        only_aligned.clear();
+        if (lines.size() == 1) {
+            only_name = name;
+            only_difference = aligned.difference;
+            shorter = *apart < 0;
+        }
     }
     // Show plain styling only when every noted video aligned cleanly.
     length_note_plain_ = !any_length && warned == 0 && checking == 0 && good > 0;
     if (lines.isEmpty()) {
         length_note_.clear();
         length_note_tip_.clear();
-    } else if (!only_aligned.isEmpty()) {
-        length_note_ = only_aligned;
-        length_note_tip_ = only_aligned;
+    } else if (lines.size() == 1 && !any_length) {
+        length_note_ = lines.front();
+        length_note_tip_ = length_note_;
     } else if (!any_length && warned == 0) {
         // Multiple aligned (or aligning) videos: show aggregate progress or success.
         length_note_ = checking > 0
@@ -563,11 +562,10 @@ void MainWindow::refresh_length_note(bool whole) {
                                  good);
         length_note_tip_ = lines.join("\n");
     } else {
-        if (only) {
-            const QString difference = length_difference_string(std::abs(only->second));
+        if (lines.size() == 1) {
             const std::vector<app::NamedValue> values = {
-                {"name", only->first}, {"difference", difference}, {"length", length}};
-            length_note_ = only->second < 0
+                {"name", only_name}, {"difference", only_difference}, {"length", length}};
+            length_note_ = shorter
                                ? app::tr("{name} is {difference} shorter than the reference ({length}).", values)
                                : app::tr("{name} is {difference} longer than the reference ({length}).", values);
         } else {
@@ -603,9 +601,22 @@ std::optional<double> MainWindow::length_mismatch(const RowData& row_data) const
 }
 
 void MainWindow::mark_row_length(int row, bool accepted) {
-    const std::optional<QString> shown = videos_->text(row, col_info);
+    refresh_row_length(row, {}, accepted ? LengthUpdate::accept : LengthUpdate::mark);
+}
+
+MainWindow::AlignmentNote MainWindow::refresh_row_length(int row, const QString& reference_length, LengthUpdate update) {
     RowData& row_data = *rows_[static_cast<std::size_t>(row)];
-    if (!shown || !row_data.video_info || (row_data.showing_probe_failure && !accepted)) return;
+    const bool accepted = update == LengthUpdate::accept;
+    const bool mark = update != LengthUpdate::progress && row_data.video_info &&
+                      (accepted || !row_data.showing_probe_failure);
+    AlignmentNote note = alignment_note(row_data, reference_length, mark);
+    if (note.text.isEmpty()) note.apart = length_mismatch(row_data);
+    if (note.apart) note.difference = length_difference_string(std::abs(*note.apart));
+    if (mark || note.apart) note.video_length = length_string(*row_data.video_info);
+    if (!mark) return note;
+
+    const auto shown = videos_->text(row, col_info);
+    if (!shown) return note;
     if (accepted) {
         row_data.showing_probe_failure = false;
         set_row_bitrate(row, *row_data.video_info);
@@ -614,38 +625,36 @@ void MainWindow::mark_row_length(int row, bool accepted) {
     if (const QString grain = film_grain_note(*row_data.video_info); !grain.isEmpty()) {
         tip.append(grain);
     }
-    const QString length = length_string(*row_data.video_info);
+    const QString& length = note.video_length;
     if (row_data.options.resample_test && !length.isEmpty()) {
         tip.append(length);  // Resolution test cells show target sizes instead of duration.
     }
     // Prepend content alignment status and append its short mark to the cell text.
-    const QString aligned = alignment_line(row_data);
-    const QString mark = alignment_mark(row_data);
+    const QString& badge = note.mark;
     InfoLook look;
     if (accepted) look.foreground.write = CellForeground::Write::clear;
     if (!row_data.options.resample_test) {
         // A resolution test keeps its scaling target in this cell.
         const QString text = media_info_string(*row_data.video_info) +
                              (length.isEmpty() ? QString() : "  (" + length + ")") +
-                             (mark.isEmpty() ? QString() : QString::fromUtf8("  \xC2\xB7  ") + mark);
+                             (badge.isEmpty() ? QString() : QString::fromUtf8("  \xC2\xB7  ") + badge);
         if (*shown != text) look.text = text;
     }
-    const std::optional<double> apart = aligned.isEmpty() ? length_mismatch(row_data) : std::nullopt;
-    const bool lined_up = row_data.alignment && row_data.alignment->found && row_data.alignment->found->common;
-    if (!aligned.isEmpty()) {
-        tip.prepend(aligned);
-    }
-    if (apart) {
-        const std::vector<app::NamedValue> values = {{"video_length", length},
-                                                     {"difference", length_difference_string(std::abs(*apart))},
-                                                     {"length", length_string(*rows_.reference())}};
-        tip.prepend(*apart < 0
+    if (!note.text.isEmpty()) tip.prepend(note.text);
+    if (note.apart) {
+        const std::vector<app::NamedValue> values = {
+            {"video_length", length}, {"difference", note.difference},
+            {"length", reference_length.isNull() ? length_string(*rows_.reference()) : reference_length}};
+        tip.prepend(*note.apart < 0
                         ? app::tr("Lasts {video_length}: {difference} shorter than the reference ({length}).", values)
                         : app::tr("Lasts {video_length}: {difference} longer than the reference ({length}).", values));
     }
     look.tooltip = tip.join("\n\n");
-    look.warns = apart || (!aligned.isEmpty() && !lined_up);
+    // An uncertain alignment accepted by the user has a good footer but still warns here.
+    const bool lined_up = row_data.alignment && row_data.alignment->found && row_data.alignment->found->common;
+    look.warns = note.apart || (!note.text.isEmpty() && !lined_up);
     videos_->show_info(row, look);
+    return note;
 }
 
 void MainWindow::show_footer_note() {
