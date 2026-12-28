@@ -29,7 +29,7 @@
 #include <cmath>
 #include <exception>
 #include <map>
-#include <set>
+#include <utility>
 
 #include "app_dialog.h"
 #include "i18n.h"
@@ -111,7 +111,7 @@ QTableWidgetItem* text_item(const QString& text) {
 // Default popup checklist for BdRatePanel::choose_videos anchored under `anchor`.
 // Clicking Add passes checked row indices to `add`; Esc or clicking outside cancels.
 void choose_in_panel(QWidget* anchor, const QStringList& items,
-                     const std::function<void(const std::vector<int>&)>& add) {
+                     std::function<void(const std::vector<int>&)> add) {
     auto* panel = new PopupPanel(anchor->window());
     panel->setObjectName(QStringLiteral("addScoredVideos"));
     panel->setAttribute(Qt::WA_DeleteOnClose);
@@ -156,28 +156,13 @@ void choose_in_panel(QWidget* anchor, const QStringList& items,
     };
     QObject::connect(list, &QListWidget::itemChanged, add_button,
                      [add_button, ticked] { add_button->setEnabled(!ticked().empty()); });
-    QObject::connect(add_button, &QPushButton::clicked, panel, [panel, ticked, add] {
+    QObject::connect(add_button, &QPushButton::clicked, panel, [panel, ticked, add = std::move(add)] {
         const std::vector<int> chosen = ticked();
         panel->close();
         add(chosen);
     });
     panel->open_under(anchor, true);  // Left-aligned with the button
     list->setFocus();
-}
-
-// Wraps a single scored video encode into a RateTable.
-RateTable table_of(RateTable::Encode encode) {
-    RateTable table;
-    table.columns = {"sequence", "kbps"};
-    for (const std::string& key : all_metric_keys()) {
-        const auto score = encode.scores.find(key);
-        if (score != encode.scores.end() && score->second) {
-            table.metric_keys.push_back(key);
-            table.columns.push_back(key);
-        }
-    }
-    table.encodes.push_back(std::move(encode));
-    return table;
 }
 
 // Extracts the row path, decoded file path (for synthetic companion rows), and reference path.
@@ -302,7 +287,7 @@ QGroupBox* BdRatePanel::build_side(Side& side, const QString& title) {
     side.note->setMinimumHeight(side.note->fontMetrics().height());
     theme::set_role(side.note, "hint");
     layout->addWidget(side.note);
-    refresh_side_table(side);
+    refresh_side_table(side, {}, {});
     return side.box;
 }
 
@@ -329,7 +314,7 @@ void BdRatePanel::add_options_row(QVBoxLayout* root) {
     connect(copy_button, &QPushButton::clicked, this, [this] { on_copy(); });
     row->addWidget(copy_button);
     root->addWidget(bar);
-    refresh_group_choices();
+    refresh_group_choices({});
 }
 
 void BdRatePanel::add_results(QVBoxLayout* root) {
@@ -405,7 +390,7 @@ void BdRatePanel::refresh_theme() {
 // ------------------------------------------------------------- the encodes
 
 void BdRatePanel::on_add_videos(Side& side) {
-    const std::vector<GraphPanel::Run> runs = runs_();
+    auto runs = runs_();
     if (runs.empty()) {  // Runs disappeared since button was enabled; disable and update tooltip.
         refresh_add_videos(runs);
         return;
@@ -438,8 +423,9 @@ void BdRatePanel::on_add_videos(Side& side) {
     }
     // The panel opens on the button's press (connected in build_side), and
     // what it adds comes later: the runs are the ones listed.
-    choose_videos(side.add_videos_button, items,
-                  [this, &side, runs](const std::vector<int>& chosen) { add_chosen_videos(side, runs, chosen); });
+    choose_videos(side.add_videos_button, items, [this, &side, runs = std::move(runs)](const std::vector<int>& chosen) {
+        add_chosen_videos(side, runs, chosen);
+    });
 }
 
 void BdRatePanel::add_chosen_videos(Side& side, const std::vector<GraphPanel::Run>& runs,
@@ -464,10 +450,12 @@ void BdRatePanel::add_chosen_videos(Side& side, const std::vector<GraphPanel::Ru
             refused.push_back({.video = name, .another_take = true});
             continue;
         }
-        put_source(side, {key, table_of(std::move(*encode)), video});
+        RateTable table;
+        table.encodes.push_back(std::move(*encode));
+        put_source(side, {key, std::move(table), video});
     }
     show_bitrate_note(side, refused, false);
-    side_changed(side);
+    recalculate(&side);
 }
 
 void BdRatePanel::refresh_add_videos(const std::vector<GraphPanel::Run>& runs) {
@@ -485,22 +473,22 @@ void BdRatePanel::scored_videos_changed() {
 
 void BdRatePanel::showEvent(QShowEvent* event) {
     QWidget::showEvent(event);
-    refresh_add_videos(runs_());
     bring_videos_up_to_date();
 }
 
 void BdRatePanel::bring_videos_up_to_date() {
+    const auto runs = runs_();
+    refresh_add_videos(runs);
     const auto has_videos = [](const Side& side) {
         return std::ranges::any_of(side.sources, [](const Side::Source& source) { return source.video.has_value(); });
     };
     if (!has_videos(anchor) && !has_videos(test)) {
         return;
     }
-    const std::vector<GraphPanel::Run> runs = runs_();
     for (Side* side : {&anchor, &test}) {
         std::vector<LeftOut> without_rate;
         if (update_videos_of(*side, runs, without_rate)) {
-            side_changed(*side);
+            recalculate(side);
         }
         if (!without_rate.empty()) {
             show_bitrate_note(*side, without_rate, true);
@@ -619,7 +607,7 @@ bool BdRatePanel::update_videos_of(Side& side, const std::vector<GraphPanel::Run
                                     .reason = refusal});
             changed = true;
         } else if (source->table.encodes.front() != *encode) {
-            source->table = table_of(std::move(*encode));
+            source->table.encodes.front() = std::move(*encode);
             source->video = scored_video(*run.result);
             changed = true;
         }
@@ -655,27 +643,20 @@ void BdRatePanel::import_file(Side& side, const QString& path) {
     if (side.name_edit->text().trimmed().isEmpty()) {
         side.name_edit->setText(QFileInfo(path).completeBaseName());
     }
-    side_changed(side);
+    recalculate(&side);
 }
 
 void BdRatePanel::on_clear(Side& side) {
     side.sources.clear();
     side.name_edit->clear();  // it named what was cleared
     show_bitrate_note(side, {}, false);
-    side_changed(side);
-}
-
-void BdRatePanel::side_changed(Side& side) {
-    refresh_side_table(side);
-    refresh_group_choices();
-    recalculate();
+    recalculate(&side);
 }
 
 RateTable BdRatePanel::merged(const Side& side) {
     RateTable all;
-    std::set<std::string> metric_keys;
+    // The panel requests every metric explicitly. Only grouping needs column names.
     for (const auto& [_, table, video] : side.sources) {
-        metric_keys.insert(table.metric_keys.begin(), table.metric_keys.end());
         for (const std::string& column : table.columns) {
             if (std::ranges::count(all.columns, column) == 0) {
                 all.columns.push_back(column);
@@ -683,18 +664,12 @@ RateTable BdRatePanel::merged(const Side& side) {
         }
         append(all.encodes, table.encodes);
     }
-    for (const std::string& key : all_metric_keys()) {
-        if (metric_keys.contains(key)) {
-            all.metric_keys.push_back(key);
-        }
-    }
     return all;
 }
 
 // A row per sequence: its encodes, and the metrics scored at every one.
-void BdRatePanel::refresh_side_table(Side& side) {
+void BdRatePanel::refresh_side_table(Side& side, const RateTable& all, const std::vector<std::string>& keys) {
     std::map<std::string, std::vector<const RateTable::Encode*>> by_name;
-    const RateTable all = merged(side);
     for (const RateTable::Encode& encode : all.encodes) {
         by_name[encode.sequence].push_back(&encode);
     }
@@ -702,7 +677,7 @@ void BdRatePanel::refresh_side_table(Side& side) {
     int row = 0;
     for (const auto& [name, encodes] : by_name) {
         int scored = 0;
-        for (const std::string& key : all_metric_keys()) {
+        for (const std::string& key : keys) {
             scored += std::ranges::all_of(encodes, [&key](const RateTable::Encode* encode) {
                 const auto score = encode->scores.find(key);
                 return score != encode->scores.end() && score->second.has_value();
@@ -721,12 +696,12 @@ void BdRatePanel::refresh_side_table(Side& side) {
 }
 
 // None, then the anchor's text columns; the choice kept while it is there.
-void BdRatePanel::refresh_group_choices() {
+void BdRatePanel::refresh_group_choices(const RateTable& anchor_table) {
     const QString chosen = group_combo->currentData().toString();
     const QSignalBlocker blocker(group_combo);
     group_combo->clear();
     group_combo->addItem(app::tr("None"), QString());
-    for (const std::string& column : group_columns(merged(anchor))) {
+    for (const std::string& column : group_columns(anchor_table)) {
         group_combo->addItem(qt_text(column), qt_text(column));
     }
     group_combo->setCurrentIndex(std::max(0, group_combo->findData(chosen)));
@@ -739,17 +714,22 @@ QString BdRatePanel::side_name(const Side& side) const {
 
 // ------------------------------------------------------------- the results
 
-void BdRatePanel::recalculate() {
-    report_.reset();
-    warnings_.clear();
+void BdRatePanel::recalculate(Side* changed) {
     const RateTable anchor_table = merged(anchor);
     const RateTable test_table = merged(test);
+    auto keys = all_metric_keys();
+    if (changed) {
+        refresh_side_table(*changed, changed == &anchor ? anchor_table : test_table, keys);
+        refresh_group_choices(anchor_table);
+    }
+    report_.reset();
+    warnings_.clear();
     if (anchor_table.encodes.empty() || test_table.encodes.empty()) {
         heading_label->setText(app::tr("Add the anchor's encodes and the test's: scored videos, or CSV or JSON "
                                        "files the command line's bdrate reads."));
     } else {
         BdRateOptions options;
-        options.metrics = all_metric_keys();
+        options.metrics = std::move(keys);
         options.warn_of_metrics_neither_has = false;  // Unscored columns already show n/a
         options.copies_once = true;                   // Deduplicate identical encodes added twice
         if (const QString column = group_combo->currentData().toString(); !column.isEmpty()) {
@@ -956,16 +936,18 @@ void BdRatePanel::refresh_chart() {
     const auto curve_of = [&](const Side& side) {
         RateCurveChart::Curve curve{side_name(side), {}, {}};
         std::size_t encodes = 0;
-        for (const RateTable::Encode& encode : merged(side).encodes) {
-            if (encode.sequence != *chosen_sequence_) {
-                continue;
-            }
-            ++encodes;
-            // Only plot finite positive bitrates and finite scores (CSV inputs may contain 0 or inf).
-            const auto score = encode.scores.find(key);
-            if (score != encode.scores.end() && score->second && std::isfinite(*score->second) &&
-                std::isfinite(encode.kbps) && encode.kbps > 0) {
-                curve.points.push_back({encode.kbps, *score->second});
+        for (const Side::Source& source : side.sources) {
+            for (const RateTable::Encode& encode : source.table.encodes) {
+                if (encode.sequence != *chosen_sequence_) {
+                    continue;
+                }
+                ++encodes;
+                // Only plot finite positive bitrates and finite scores (CSV inputs may contain 0 or inf).
+                const auto score = encode.scores.find(key);
+                if (score != encode.scores.end() && score->second && std::isfinite(*score->second) &&
+                    std::isfinite(encode.kbps) && encode.kbps > 0) {
+                    curve.points.push_back({encode.kbps, *score->second});
+                }
             }
         }
         // Draw the PCHIP curve only when every encode in the sequence had a valid point.

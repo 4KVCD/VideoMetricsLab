@@ -1074,11 +1074,14 @@ void MainWindow::build_saved_results_tab() {
     connect(saved_results_panel_, &SavedResultsPanel::open_requested, this,
             [this](const std::vector<LoadedSavedResult>& results) {
                 // Plot opened saved results as distinct lines alongside live table rows.
+                std::vector<GraphPanel::Run> runs;
+                runs.reserve(results.size());
                 for (const LoadedSavedResult& saved : results) {
-                    graph_panel_->add_run({saved.result, app::tr("{name} (saved)", {{"name", saved.label}}),
-                                           "saved:" + platform::path_text(saved.folder)});
+                    runs.push_back({saved.result, app::tr("{name} (saved)", {{"name", saved.label}}),
+                                    "saved:" + platform::path_text(saved.folder)});
                 }
-                if (!results.empty()) {
+                if (!runs.empty()) {
+                    graph_panel_->add_runs(runs);
                     tabs_->setCurrentIndex(tab_graph);
                 }
             });

@@ -58,7 +58,7 @@ public:
     Dialogs dialogs;
     // Popup checklist anchored under `anchor` for picking scored videos; invokes `add` with chosen indices.
     using ChooseVideos = std::function<void(QWidget* anchor, const QStringList& items,
-                                            const std::function<void(const std::vector<int>&)>& add)>;
+                                            std::function<void(const std::vector<int>&)> add)>;
     ChooseVideos choose_videos;
     // Copies text to the clipboard (overridden in tests).
     std::function<void(const QString& text)> copy_text;
@@ -151,10 +151,9 @@ private:
     void on_show_warnings();
     static void show_bitrate_note(Side& side, const std::vector<LeftOut>& videos, bool taken_out);
     void add_chosen_videos(Side& side, const std::vector<GraphPanel::Run>& runs, const std::vector<int>& chosen);
-    void side_changed(Side& side);
-    void refresh_side_table(Side& side);
-    void refresh_group_choices();
-    void recalculate();
+    void refresh_side_table(Side& side, const RateTable& all, const std::vector<std::string>& keys);
+    void refresh_group_choices(const RateTable& anchor_table);
+    void recalculate(Side* changed = nullptr);
     void on_name_changed();
     void show_heading();
     void fill_results();
