@@ -50,8 +50,7 @@ private:
     QPushButton* save_ = nullptr;
     QPushButton* close_ = nullptr;
     QString saving_folder_;      // Snapshot of folder_ when save() started
-    bool saving_ = false;
-    bool started_here_ = false;  // True while tracking a save started by this dialog
+    bool saving_ = false;        // True while tracking a save started by this dialog
     bool told_ = false;          // True once still_saved or still_failed wrote the outcome to status_
 };
 

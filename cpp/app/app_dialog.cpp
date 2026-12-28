@@ -2,6 +2,7 @@
 
 #include <QCheckBox>
 #include <QColorDialog>
+#include <QFontMetrics>
 #include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QIcon>
@@ -100,6 +101,12 @@ bool AppDialog::nativeEvent(const QByteArray& type, void* message, qintptr* resu
     }
 #endif
     return QDialog::nativeEvent(type, message, result);
+}
+
+void fit_button_labels(QPushButton* button, const QString& alternate) {
+    const QFontMetrics metrics(button->font());
+    const int extra = metrics.horizontalAdvance(alternate) - metrics.horizontalAdvance(button->text());
+    button->setMinimumWidth(button->sizeHint().width() + std::max(0, extra));
 }
 
 QPushButton* add_dialog_buttons(AppDialog& dialog, QBoxLayout* layout, const QString& ok_text) {

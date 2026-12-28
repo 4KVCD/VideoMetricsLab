@@ -1,7 +1,6 @@
 #include "saved_audit_dialog.h"
 
 #include <QCoreApplication>
-#include <QFontMetrics>
 #include <QDateTime>
 #include <QHBoxLayout>
 #include <QLocale>
@@ -168,7 +167,7 @@ SavedAuditDialog::SavedAuditDialog(QWidget* parent, std::vector<SavedComparison>
                                    SegmentRules segments, const Dialogs& dialogs, QuickSaves saves,
                                    ExportReport report)
     : AppDialog(parent, app::tr("Reports")),
-      list_(std::move(list)),
+      list_(std::make_shared<const std::vector<SavedComparison>>(std::move(list))),
       settings_(std::make_shared<const Settings>(settings)),
       segments_(std::move(segments)),
       dialogs_(dialogs),
@@ -181,14 +180,7 @@ SavedAuditDialog::SavedAuditDialog(QWidget* parent, std::vector<SavedComparison>
     auto* top = new QHBoxLayout;
     scan_button_ = new QPushButton(app::tr("Stop"));
     scan_button_->setObjectName(QStringLiteral("savedAuditScan"));
-    {
-        // Size to the wider of "Stop" and "Scan again" so adjacent controls do not shift on toggle.
-        const QFontMetrics metrics(scan_button_->font());
-        const int widest =
-            std::max(metrics.horizontalAdvance(app::tr("Stop")), metrics.horizontalAdvance(app::tr("Scan again")));
-        scan_button_->setMinimumWidth(scan_button_->sizeHint().width() -
-                                      metrics.horizontalAdvance(scan_button_->text()) + widest);
-    }
+    fit_button_labels(scan_button_, app::tr("Scan again"));
     connect(scan_button_, &QPushButton::clicked, this, [this] {
         if (scanning_->isRunning()) {
             cancel_.cancel();
@@ -253,7 +245,7 @@ SavedAuditDialog::SavedAuditDialog(QWidget* parent, std::vector<SavedComparison>
     ticker->setInterval(100);
     connect(ticker, &QTimer::timeout, this, [this] {
         if (scanning_->isRunning()) {
-            const int count = static_cast<int>(list_.size());
+            const int count = static_cast<int>(list_->size());
             status_->setText(app::tr("Reading saved result {done} of {count}...",
                                      {{"done", std::min(done_->load() + 1, count)}, {"count", count}}));
         }
@@ -280,8 +272,8 @@ void SavedAuditDialog::scan() {
     cancel_ = CancelToken();
     *done_ = 0;
     status_->setText(app::tr("Reading saved result {done} of {count}...",
-                             {{"done", std::min(1, static_cast<int>(list_.size()))},
-                              {"count", static_cast<int>(list_.size())}}));
+                             {{"done", std::min(1, static_cast<int>(list_->size()))},
+                              {"count", static_cast<int>(list_->size())}}));
     AuditOptions options = this->options();
     options.rule = saved_score_rule(*settings_);
     options.segments = segments_;
@@ -295,7 +287,7 @@ void SavedAuditDialog::scan() {
         VideosWouldUse would_use(*settings, vship_available);
         options.would_use = &would_use;
         scan.audit = audit_saved(
-            list, options, [&cancel] { return cancel.cancelled(); }, [&done](int read, int) { *done = read; });
+            *list, options, [&cancel] { return cancel.cancelled(); }, [&done](int read, int) { *done = read; });
         scan.machine = std::move(options.machine);
         return scan;
     }));
@@ -365,7 +357,7 @@ void SavedAuditDialog::show_audit() {
     show_summary();
     const int read = static_cast<int>(audit_.health.size());
     status_->setText(audit_.stopped ? app::tr("Stopped: {done} of {count} saved results read.",
-                                              {{"done", read}, {"count", static_cast<int>(list_.size())}})
+                                              {{"done", read}, {"count", static_cast<int>(list_->size())}})
                                     : QString());
     update_buttons();
 }

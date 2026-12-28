@@ -70,7 +70,7 @@ private:
     void fill_save_menu(QMenu& menu, AuditReport report);
     AuditOptions options() const;
 
-    std::vector<SavedComparison> list_;
+    std::shared_ptr<const std::vector<SavedComparison>> list_;
     std::shared_ptr<const Settings> settings_;  // Shared with the background scan thread
     SegmentRules segments_;
     const Dialogs& dialogs_;

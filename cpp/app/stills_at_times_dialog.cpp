@@ -13,11 +13,11 @@
 #include <QStringList>
 #include <QVBoxLayout>
 
-#include <algorithm>
 #include <optional>
 #include <set>
 #include <string>
 #include <string_view>
+#include <utility>
 
 #include "i18n.h"
 #include "quick_save.h"
@@ -136,39 +136,32 @@ StillsAtTimesDialog::StillsAtTimesDialog(FrameComparePanel& panel, FrameCompareP
     close_ = new QPushButton(app::tr("Close"));
     close_->setObjectName(QStringLiteral("stillsClose"));
     connect(close_, &QPushButton::clicked, this, [this] { reject(); });
-    // Size to the wider of "Close" and "Stop" so toggling during save doesn't shift Save.
-    {
-        const QFontMetrics metrics(close_->font());
-        const int widest =
-            std::max(metrics.horizontalAdvance(app::tr("Close")), metrics.horizontalAdvance(app::tr("Stop")));
-        close_->setMinimumWidth(close_->sizeHint().width() - metrics.horizontalAdvance(close_->text()) + widest);
-    }
+    fit_button_labels(close_, app::tr("Stop"));
     buttons->addWidget(save_);
     buttons->addWidget(close_);
     outer->addLayout(buttons);
 
     connect(&panel_, &FrameComparePanel::stills_progress, this, [this](int written, int total) {
-        if (started_here_) {
+        if (saving_) {
             status_->setText(app::tr("Saved {written} of {total} pairs...", {{"written", written}, {"total", total}}));
         }
     });
     connect(&panel_, &FrameComparePanel::still_saved, this, [this](const QStringList& files) {
-        if (started_here_) {
+        if (saving_) {
             told_ = true;
             status_->setText(ntr("Saved {count} file in {folder}.", "Saved {count} files in {folder}.",
                                  files.size(), {{"folder", saving_folder_}}));
         }
     });
     connect(&panel_, &FrameComparePanel::still_failed, this, [this](const QString& error) {
-        if (started_here_) {
+        if (saving_) {
             told_ = true;
             status_->setText(error);
         }
     });
     // Always restore editable state on stills_finished, even if stopped before any pair wrote.
     connect(&panel_, &FrameComparePanel::stills_finished, this, [this] {
-        if (started_here_) {
-            started_here_ = false;
+        if (saving_) {
             set_saving(false);
             if (!told_) {
                 status_->setText(app::tr("Stopped: no pair was saved."));
@@ -239,7 +232,6 @@ void StillsAtTimesDialog::save() {
         return;
     }
     saving_folder_ = folder_->text();
-    started_here_ = true;
     told_ = false;
     set_saving(true);
     status_->setText(app::tr("Saved {written} of {total} pairs...", {{"written", 0}, {"total", count}}));

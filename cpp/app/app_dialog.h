@@ -46,6 +46,9 @@ private:
 #endif
 };
 
+// Keep adjacent controls in place when the button switches between two labels.
+void fit_button_labels(QPushButton* button, const QString& alternate);
+
 // Appends right-aligned OK (`ok_text`, default "OK") and Cancel buttons to `layout`.
 // Returns the OK button so callers can toggle its enabled state.
 QPushButton* add_dialog_buttons(AppDialog& dialog, QBoxLayout* layout, const QString& ok_text = QString());

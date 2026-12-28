@@ -2,7 +2,6 @@
 
 #include <QComboBox>
 #include <QDir>
-#include <QFontMetrics>
 #include <QFormLayout>
 #include <QHBoxLayout>
 #include <QHeaderView>
@@ -30,6 +29,11 @@ namespace vml::app {
 namespace {
 
 enum Column { column_tick, column_result, column_files, column_found, column_count };
+
+bool checked(const QTableWidget* table, int row) {
+    const auto* tick = table->item(row, column_tick);
+    return tick && tick->checkState() == Qt::Checked;
+}
 
 QString files_text(const PlannedRelocation& planned) {
     return planned.reference.moves && planned.test.moves ? app::tr("Reference and test video")
@@ -150,14 +154,7 @@ RelocateDialog::RelocateDialog(QWidget* parent, std::filesystem::path base, cons
             preview();
         }
     });
-    // Fix minimum width to fit both "Preview" and "Stop" without shifting adjacent text.
-    {
-        const QFontMetrics metrics(preview_button_->font());
-        const int widest = std::max(metrics.horizontalAdvance(app::tr("Preview")),
-                                    metrics.horizontalAdvance(app::tr("Stop")));
-        preview_button_->setMinimumWidth(preview_button_->sizeHint().width() - metrics.horizontalAdvance(
-                                             preview_button_->text()) + widest);
-    }
+    fit_button_labels(preview_button_, app::tr("Stop"));
     preview_row->addWidget(preview_button_);
     status_ = new QLabel;
     status_->setObjectName(QStringLiteral("relocateStatus"));
@@ -193,12 +190,12 @@ RelocateDialog::RelocateDialog(QWidget* parent, std::filesystem::path base, cons
 
     planning_ = new QFutureWatcher<std::vector<PlannedRelocation>>(this);
     connect(planning_, &QFutureWatcher<std::vector<PlannedRelocation>>::finished, this, [this] {
-        plan_ = planning_->result();
+        plan_ = planning_->future().takeResult();
         show_plan();
     });
     writing_ = new QFutureWatcher<std::vector<RelocationResult>>(this);
     connect(writing_, &QFutureWatcher<std::vector<RelocationResult>>::finished, this, [this] {
-        const std::vector<RelocationResult> done = writing_->result();
+        const std::vector<RelocationResult> done = writing_->future().takeResult();
         rewritten_ += static_cast<int>(std::count(done.begin(), done.end(), RelocationResult::rewritten));
         plan_.clear();
         table_->setRowCount(0);
@@ -315,18 +312,17 @@ void RelocateDialog::show_plan() {
 std::vector<bool> RelocateDialog::ticked() const {
     std::vector<bool> chosen(plan_.size(), false);
     for (int row = 0; row < table_->rowCount() && row < static_cast<int>(plan_.size()); ++row) {
-        const QTableWidgetItem* tick = table_->item(row, column_tick);
-        chosen[static_cast<std::size_t>(row)] = tick && tick->checkState() == Qt::Checked;
+        chosen[static_cast<std::size_t>(row)] = checked(table_, row);
     }
     return chosen;
 }
 
 void RelocateDialog::rewrite() {
-    std::vector<PlannedRelocation> chosen;
+    auto chosen = plan_;
     locked_out_ = 0;
     const std::vector<bool> ticks = ticked();
-    for (std::size_t i = 0; i < plan_.size(); ++i) {
-        PlannedRelocation planned = plan_[i];
+    for (std::size_t i = 0; i < chosen.size(); ++i) {
+        auto& planned = chosen[i];
         // Re-check lock state in case a queued run started while the dialog was open.
         const bool locked = ticks[i] && locked_ && locked_(planned.folder);
         locked_out_ += locked ? 1 : 0;
@@ -334,7 +330,6 @@ void RelocateDialog::rewrite() {
             planned.reference.moves = false;  // Clearing moves makes relocate_saved() skip this entry.
             planned.test.moves = false;
         }
-        chosen.push_back(std::move(planned));
     }
     status_->setText(app::tr("Rewriting..."));
     *done_ = 0;
@@ -354,8 +349,13 @@ void RelocateDialog::update_buttons() {
     preview_button_->setText(planning ? app::tr("Stop") : app::tr("Preview"));
     preview_button_->setEnabled(!writing && (planning || (!from_->currentText().trimmed().isEmpty() &&
                                                           !to_->text().trimmed().isEmpty())));
-    const std::vector<bool> ticks = ticked();
-    rewrite_button_->setEnabled(!planning && !writing && std::find(ticks.begin(), ticks.end(), true) != ticks.end());
+    bool any = false;
+    if (!planning && !writing) {
+        for (int row = 0; !any && row < table_->rowCount(); ++row) {
+            any = checked(table_, row);
+        }
+    }
+    rewrite_button_->setEnabled(any);
     // Disable closing and checkbox edits while rewrite is running.
     close_button_->setEnabled(!writing);
     table_->setEnabled(!writing);
