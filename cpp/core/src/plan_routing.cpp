@@ -437,33 +437,6 @@ bool shares_pass(const RunFrames& run, const GpuPlan& gpu, const GpuPlan& cpu, c
     return !cpu_metrics_need_every_frame(keys, cpu_options.n_subsample);
 }
 
-// Extracts `keys` (and their metadata) out of `scores` into a separate ParsedScores.
-ParsedScores take_metrics(ParsedScores& scores, const std::vector<std::string>& keys) {
-    ParsedScores taken;
-    taken.frame = scores.frame;
-    taken.time = scores.time;
-    std::vector<std::string> kept;
-    for (const std::string& key : scores.order) {
-        if (std::find(keys.begin(), keys.end(), key) == keys.end()) {
-            kept.push_back(key);
-            continue;
-        }
-        taken.metrics[key] = std::move(scores.metrics.at(key));
-        scores.metrics.erase(key);
-        if (auto exact = scores.exact.extract(key)) {
-            taken.exact.insert(std::move(exact));
-        }
-        taken.order.push_back(key);
-        if (const auto on_gpu = std::find(scores.features_on_gpu.begin(), scores.features_on_gpu.end(), key);
-            on_gpu != scores.features_on_gpu.end()) {
-            taken.features_on_gpu.push_back(key);
-            scores.features_on_gpu.erase(on_gpu);
-        }
-    }
-    scores.order = std::move(kept);
-    return taken;
-}
-
 // Picks the Vulkan device for side CPU metrics (CIEDE2000/CAMBI/MS-SSIM), preferring `pass`'s GPU.
 std::optional<int> beside_gpu(const GpuPlan& cpu, const GpuPlan& pass) {
     if (cpu.cpu.gpu && pass.backend == PlanRoute::vulkan && pass.device >= 0) {
@@ -479,18 +452,26 @@ void put_beside(GpuPlan& pass, const GpuPlan& cpu) {
     pass.cpu.gpu = beside_gpu(cpu, pass);
 }
 
-// Runs `gpu` and `cpu` metrics together in a single GPU pass sharing one decode per video.
-RunScores score_shared(const RunFrames& run, const VmafOptions& options, const GpuPlan& gpu, const GpuPlan& cpu,
+// A shared pass has one timeline. Keep the columns in their former part order:
+// CPU companions, HDR VMAF, then the main GPU models, stable within each group.
+RunScores score_shared(const RunFrames& run, const VmafOptions& options, const GpuPlan& plan,
                        const ProgressCallback& on_progress, const StatusCallback& on_status) {
-    GpuPlan plan = gpu;
-    put_beside(plan, cpu);
     ParsedScores scored = score_pass(run, options, plan, on_progress, on_status);
     RunScores scores;
-    scores.parts.push_back(take_metrics(scored, plan.beside));
+    bool hdr = plan.backend == PlanRoute::hdr;
+    for (const auto& key : plan.beside) {
+        if (key == "vmaf_hdr") hdr = true;
+        else scores.cpu_keys.insert(key);
+    }
+    std::ranges::stable_sort(scored.order, {}, [&](const std::string& key) {
+        return scores.cpu_keys.contains(key) ? 0 : key == "vmaf_hdr" ? 1 : 2;
+    });
+    if (hdr) insert_hdr_key(scores, scored);
+    if (plan.gpu_vmaf()) {
+        insert_keys(scores.gpu_keys, plan);
+        scores.gpu_backend = plan.backend;
+    }
     scores.parts.push_back(std::move(scored));
-    insert_keys(scores.cpu_keys, cpu);
-    insert_keys(scores.gpu_keys, gpu);
-    scores.gpu_backend = gpu.backend;
     return scores;
 }
 
@@ -574,7 +555,9 @@ std::optional<RunScores> score_gpu_and_cpu(const RunFrames& run, const VmafOptio
     const std::optional<GpuPlan> cpu = cpu_plan(run, cpu_options);
     if (cpu && shares_pass(run, *gpu, *cpu, cpu_options)) {
         try {
-            return score_shared(run, options, *gpu, *cpu, on_progress, on_status);
+            GpuPlan plan = *gpu;
+            put_beside(plan, *cpu);
+            return score_shared(run, options, plan, on_progress, on_status);
         } catch (const std::exception& error) {
             if (ends_the_run(error)) {
                 throw;
@@ -716,20 +699,7 @@ std::optional<RunScores> score_hdr_beside(const RunFrames& run, const VmafOption
     }
     try {
         log_hdr_vmaf(hdr);
-        ParsedScores scored = score_pass(run, options, plan, on_progress, on_status);
-        RunScores scores;
-        if (cpu) {
-            scores.parts.push_back(take_metrics(scored, plan_keys(*cpu)));
-            insert_keys(scores.cpu_keys, *cpu);
-        }
-        insert_hdr_key(scores, scored);
-        if (gpu) {
-            scores.parts.push_back(take_metrics(scored, {"vmaf_hdr"}));
-            insert_keys(scores.gpu_keys, *gpu);
-            scores.gpu_backend = gpu->backend;
-        }
-        scores.parts.push_back(std::move(scored));
-        return scores;
+        return score_shared(run, options, plan, on_progress, on_status);
     } catch (const std::exception& error) {
         if (ends_the_run(error)) {
             throw;
