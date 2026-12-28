@@ -648,17 +648,14 @@ def shortened(lines: list[str]) -> list[str]:
     return lines[:SHOWN_LINES] + ([f"... and {len(lines) - SHOWN_LINES} more"] if len(lines) > SHOWN_LINES else [])
 
 
-def case_differences(a: Path, b: Path, digits: int | None) -> tuple[list[str], str | None]:
+def case_differences(a: Path, b: Path, first: dict, second: dict, digits: int | None) -> tuple[list[str], str | None]:
     """What to print of a case whose results in the folders `a` and `b`
     differ: every metric, transport line and saved file that does, whatever
     else does, and the first of the rest; and transport_differences' note."""
     lines = text_differences(_read(a / "exit_code.txt"), _read(b / "exit_code.txt"), "exit code")
     for name in sorted({path.name for folder in (a, b) for path in (folder / "csv").glob("*.csv")}):
         lines += csv_differences(_read(a / "csv" / name), _read(b / "csv" / name), f"csv/{name}")
-    results = []
-    if (a / "results.json").exists() or (b / "results.json").exists():
-        results = json_differences(_app_relative(_json(a / "results.json")), _app_relative(_json(b / "results.json")),
-                                   digits)
+    results = json_differences(_app_relative(first), _app_relative(second), digits)
     metrics, others = grouped(results, _METRIC_VALUE)
     transport, note = transport_differences(a, b)
     lines += metrics + transport
@@ -671,35 +668,51 @@ def case_differences(a: Path, b: Path, digits: int | None) -> tuple[list[str], s
     return lines, note
 
 
-def libraries_of(run: Path) -> list[str]:
-    """The metric libraries a run's results name, with their versions."""
-    return sorted({found[0] for path in run.glob("*/results.json") for found in _LIBRARY.finditer(_read(path))})
-
-
 def compare_runs(first: Path, second: Path, digits: int | None) -> int:
-    """Holds each case's results in `second` to those in `first`."""
-    libraries = [", ".join(libraries_of(run)) for run in (first, second)]
-    if libraries[0] != libraries[1]:
-        print(f"note: the first run has {libraries[0] or 'none'}; the second {libraries[1] or 'none'}")
+    """Compare complete runs. Matching failures or missing artifacts are not evidence of parity."""
+    libraries = (set(), set())
+    invalid = False
     cases = sorted({path.name for path in first.iterdir() if path.is_dir()}
                    | {path.name for path in second.iterdir() if path.is_dir()})
     failed = 0
     for case in cases:
-        a, b = first / case, second / case
-        if not (a.is_dir() and b.is_dir()):
-            print(f"{case}: only in {'the first' if a.is_dir() else 'the second'} run")
+        outputs = []
+        for root, versions in zip((first, second), libraries):
+            folder = root / case
+            raw = _read(folder / "results.json")
+            versions.update(found[0] for found in _LIBRARY.finditer(raw))
+            try:
+                results = json.loads(raw) if raw else {}
+                reason = incomplete_case(case, case_facts(folder, results))
+                if not reason and not any(metric.get("score") is not None for video in results["videos"]
+                                      for metric in (video.get("metrics") or {}).values()):
+                    reason = "no scores"
+            except (KeyError, TypeError, ValueError, AttributeError) as error:
+                reason = f"invalid result ({error})"
+            if reason:
+                print(f"{folder}: {reason}")
+                invalid = True
+            else:
+                outputs.append(results)
+        if len(outputs) != 2:
             failed += 1
             continue
-        lines, note = case_differences(a, b, digits)
+        lines, note = case_differences(first / case, second / case, *outputs, digits)
         failed += bool(lines)
         print(f"{case}: {'DIFFERENT' if lines else 'same'}")
         for line in lines:
             print(f"  {line}")
         if note:
             print(f"  note: {note}")
+    if not cases:
+        print("No cases to compare")
+        return 2
+    if libraries[0] != libraries[1]:
+        left, right = (", ".join(sorted(items)) or "none" for items in libraries)
+        print(f"note: the first run has {left}; the second {right}")
     print(f"{len(cases) - failed} of {len(cases)} cases the same"
           + ("" if digits is None else f" (numbers to {digits} significant digits)"))
-    return 1 if failed else 0
+    return 2 if invalid else int(bool(failed))
 
 
 #: A bundled model's path as a saved score and the results' settings
@@ -724,6 +737,34 @@ def _app_relative(value):
 
 # ------------------------------------------------------------------- parity
 
+def case_facts(folder: Path, results: dict) -> dict:
+    videos, errors = {}, {}
+    for video in results.get("videos", []):
+        routes = {key: {"status": value.get("status")}
+                  for key, value in (video.get("metric_status") or {}).items()}
+        plans = video.get("decode_plan") or []
+        for number, done in enumerate((video.get("timings") or {}).get("passes", [])):
+            decoders = (plans[number].get("decoders") if number < len(plans) else None) or {}
+            route = {"on": done.get("on"),
+                     **{f"{side} decoded on": _decoder_kind(decoders.get(side)) for side in ("source", "test")}}
+            for metric in done.get("metrics", []):
+                routes.setdefault(metric, {}).update(route)
+        key = _video_key(video)
+        if key in videos:
+            return {"exit": "", "invalid": f"duplicate video {key}"}
+        videos[key] = routes
+        # Errors before scoring (unreadable input, refused CVVDP) have no metric_status.
+        if codes := {field: video[field] for field in ("error_code", "failed_metric_codes") if field in video}:
+            errors[key] = codes
+    case = {"exit": _read(folder / "exit_code.txt").strip(), "videos": videos}
+    if folder.name in ("cpu-vmaf-options-and-an-unreadable-video", "without-a-gpu"):
+        case["errors"] = errors
+        command = (results.get("run") or {}).get("command_line") or []
+        if "-m" in command[:-1]:
+            case["requested"] = command[command.index("-m") + 1].split(",")
+    return case
+
+
 def run_facts(run: Path, label: str | None) -> dict:
     """What `parity` holds of a run: per case its exit code and, per video
     and per metric, its route: where the pass that calculated it ran ("on":
@@ -738,29 +779,7 @@ def run_facts(run: Path, label: str | None) -> dict:
     for folder in sorted(path for path in run.iterdir() if path.is_dir()):
         results = _json(folder / "results.json") or {}
         machine = machine or results.get("machine")
-        videos, errors = {}, {}
-        for video in results.get("videos", []):
-            routes = {key: {"status": value.get("status")}
-                      for key, value in (video.get("metric_status") or {}).items()}
-            plans = video.get("decode_plan") or []
-            for number, done in enumerate((video.get("timings") or {}).get("passes", [])):
-                decoders = (plans[number].get("decoders") if number < len(plans) else None) or {}
-                route = {"on": done.get("on"),
-                         **{f"{side} decoded on": _decoder_kind(decoders.get(side)) for side in ("source", "test")}}
-                for metric in done.get("metrics", []):
-                    routes.setdefault(metric, {}).update(route)
-            key = _video_key(video)
-            videos[key] = routes
-            # Errors before scoring (unreadable input, refused CVVDP) have no metric_status.
-            if codes := {field: video[field] for field in ("error_code", "failed_metric_codes") if field in video}:
-                errors[key] = codes
-        case = {"exit": _read(folder / "exit_code.txt").strip(), "videos": videos}
-        if folder.name in ("cpu-vmaf-options-and-an-unreadable-video", "without-a-gpu"):
-            case["errors"] = errors
-            command = (results.get("run") or {}).get("command_line") or []
-            if "-m" in command[:-1]:
-                case["requested"] = command[command.index("-m") + 1].split(",")
-        cases[folder.name] = case
+        cases[folder.name] = case_facts(folder, results)
     if label is None:
         gpus = (machine or {}).get("gpus") or []
         if len(gpus) != 1:
@@ -837,6 +856,8 @@ def where_matches(where: str, label: str) -> bool:
 
 def incomplete_case(case: str, result: dict) -> str | None:
     """Even the two intentional errors must leave their other metrics scored."""
+    if "invalid" in result:
+        return result["invalid"]
     code = result["exit"]
     videos = result.get("videos") or {}
     if case == "cpu-vmaf-options-and-an-unreadable-video":

@@ -12,7 +12,7 @@ from unittest.mock import Mock
 from structural_check import benchmark, compare, production
 from structural_run import capture_options, measurements
 
-parity = runpy.run_path(str(Path(__file__).parent / "golden/golden.py"))["compare_parity"]
+golden = runpy.run_path(str(Path(__file__).parent / "golden/golden.py"))
 
 
 def log(cpu=False):
@@ -182,7 +182,7 @@ class RouteParity(unittest.TestCase):
 
     def check(self, first, second, expected, required=()):
         with contextlib.redirect_stdout(io.StringIO()) as report:
-            result = parity(first, second, None, None, self.exceptions, required)
+            result = golden["compare_parity"](first, second, None, None, self.exceptions, required)
         self.assertEqual(result, expected, report.getvalue())
         return report.getvalue()
 
@@ -195,6 +195,24 @@ class RouteParity(unittest.TestCase):
         result = {"videos": videos, "run": {"command_line": command}}
         (case / "results.json").write_text(json.dumps(result), encoding="utf8")
         return run
+
+    def test_compare_requires_evidence_even_for_identical_runs(self):
+        video = {"path": "test.mkv", "metric_status": {"vmaf": {"status": "calculated"}},
+                 "metrics": {"vmaf": {"score": 0}}}
+        run = self.root / "run"
+        run.mkdir()
+
+        def compare(expected):
+            with contextlib.redirect_stdout(io.StringIO()) as report:
+                code = golden["compare_runs"](run, run, None)
+            self.assertEqual(code, expected, report.getvalue())
+
+        compare(2)  # No cases.
+        for code, videos, expected in [(0, [video], 0), (1, [video], 2), (0, [video, video], 2),
+                                       (0, [dict(video, metrics={})], 2), (0, [], 2)]:
+            with self.subTest(code=code, videos=videos):
+                self.run_folder("sample", code, *videos)
+                compare(expected)
 
     def test_run_folder_against_saved_facts(self):
         video = {"path": "test.mkv", "metric_status": {"vmaf": {"status": "calculated"}},
