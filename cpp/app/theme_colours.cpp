@@ -28,47 +28,47 @@
 
 namespace vml::app::theme {
 
-const std::map<QString, std::pair<QString, QString>> colours = {
-    {"muted", {"#666666", "#a6a6a6"}},      // hints and secondary text
-    {"faint", {"#888888", "#8c8c8c"}},      // n/a cells
-    {"dimmed", {"#999999", "#7a7a7a"}},     // unselected/inactive row cells
-    {"run_line", {"#444444", "#c8c8c8"}},   // per-video progress lines
-    {"failed", {"#a03030", "#ff8a80"}},
-    {"stale", {"#8a6d00", "#e6c35c"}},
-    {"good", {"#207020", "#81c784"}},
-    {"error_border", {"#cc3333", "#ef6a6a"}},
-    {"banner_background", {"#fff3cd", "#4d4012"}},
-    {"banner_border", {"#ffe08a", "#8f7623"}},
-    {"banner_text", {"#3d3000", "#fff0c2"}},
-    {"link", {"#2a5db0", "#8ab4f8"}},       // sortable graph table header
-    {"link_selected", {"#12327a", "#c2d7ff"}},
+const std::map<QString, ColourToken> colours = {
+    {"muted", {"#666666", "#a6a6a6", &SystemColours::window_text}},          // hints and secondary text
+    {"faint", {"#888888", "#8c8c8c", &SystemColours::gray_text}},            // n/a cells
+    {"dimmed", {"#999999", "#7a7a7a", &SystemColours::gray_text}},           // unselected/inactive row cells
+    {"run_line", {"#444444", "#c8c8c8", &SystemColours::window_text}},       // per-video progress lines
+    {"failed", {"#a03030", "#ff8a80", &SystemColours::window_text}},
+    {"stale", {"#8a6d00", "#e6c35c", &SystemColours::window_text}},
+    {"good", {"#207020", "#81c784", &SystemColours::window_text}},
+    {"error_border", {"#cc3333", "#ef6a6a", &SystemColours::window_text}},
+    {"banner_background", {"#fff3cd", "#4d4012", &SystemColours::window}},
+    {"banner_border", {"#ffe08a", "#8f7623", &SystemColours::window_text}},
+    {"banner_text", {"#3d3000", "#fff0c2", &SystemColours::window_text}},
+    {"link", {"#2a5db0", "#8ab4f8", &SystemColours::link}},                  // sortable graph table header
+    {"link_selected", {"#12327a", "#c2d7ff", &SystemColours::link}},
     // Statistics table mean column backgrounds (normal and selected metric).
-    {"mean_tint", {"#f4f6fa", "#262a31"}},
-    {"mean_selected", {"#cfe0fa", "#27406a"}},
+    {"mean_tint", {"#f4f6fa", "#262a31", &SystemColours::window}},
+    {"mean_selected", {"#cfe0fa", "#27406a", &SystemColours::window}},
     // Best/worst score cell highlights in the Videos table.
-    {"best", {"#c8e6c9", "#1e4d2b"}},
-    {"worst", {"#ffcdd2", "#5c2328"}},
+    {"best", {"#c8e6c9", "#1e4d2b", &SystemColours::window}},
+    {"worst", {"#ffcdd2", "#5c2328", &SystemColours::window}},
 };
 
-const std::map<QString, std::pair<QString, QString>> modern_colours = {
-    {"window", {"#f3f3f5", "#141416"}},         // window background behind cards
-    {"card", {"#ffffff", "#252528"}},           // group boxes, tables, menus
-    {"card_alt", {"#f6f6f8", "#29292d"}},       // alternating table rows
-    {"inset", {"#f5f5f7", "#2a2a2e"}},          // borderless inner box inside a card
-    {"raised", {"#ececf0", "#2e2e33"}},         // buttons, table headers, toolbars
-    {"hover", {"#e2e2e8", "#37373d"}},
-    {"pressed", {"#d6d6dd", "#2a2a2f"}},
-    {"field", {"#ffffff", "#1f1f22"}},          // text inputs and combo boxes
-    {"border", {"#dedee3", "#34343a"}},
-    {"border_strong", {"#c5c5cd", "#45454c"}},  // control borders
-    {"text", {"#1d1d21", "#e8e8ea"}},
-    {"text_soft", {"#3c3c44", "#c4c4cc"}},      // table headings
-    {"text_muted", {"#5f5f69", "#a9a9b0"}},     // inactive tabs
-    {"disabled", {"#9a9aa3", "#75757d"}},
-    {"scroll", {"#c0c0c8", "#4a4a52"}},
-    {"danger", {"#b3261e", "#ff9a8f"}},
-    {"danger_border", {"#e3a9a3", "#6b3530"}},
-    {"tile_edge", {"transparent", "transparent"}},  // tile border (none when contrasted by fill)
+const std::map<QString, ColourToken> modern_colours = {
+    {"window", {"#f3f3f5", "#141416", &SystemColours::window}},              // window background behind cards
+    {"card", {"#ffffff", "#252528", &SystemColours::window}},                // group boxes, tables, menus
+    {"card_alt", {"#f6f6f8", "#29292d", &SystemColours::window}},            // alternating table rows
+    {"inset", {"#f5f5f7", "#2a2a2e", &SystemColours::window}},               // borderless inner box inside a card
+    {"raised", {"#ececf0", "#2e2e33", &SystemColours::window}},              // buttons, table headers, toolbars
+    {"hover", {"#e2e2e8", "#37373d", &SystemColours::highlight}},
+    {"pressed", {"#d6d6dd", "#2a2a2f", &SystemColours::highlight}},
+    {"field", {"#ffffff", "#1f1f22", &SystemColours::window}},               // text inputs and combo boxes
+    {"border", {"#dedee3", "#34343a", &SystemColours::window_text}},
+    {"border_strong", {"#c5c5cd", "#45454c", &SystemColours::window_text}},  // control borders
+    {"text", {"#1d1d21", "#e8e8ea", &SystemColours::window_text}},
+    {"text_soft", {"#3c3c44", "#c4c4cc", &SystemColours::window_text}},      // table headings
+    {"text_muted", {"#5f5f69", "#a9a9b0", &SystemColours::window_text}},     // inactive tabs
+    {"disabled", {"#9a9aa3", "#75757d", &SystemColours::gray_text}},
+    {"scroll", {"#c0c0c8", "#4a4a52", &SystemColours::window_text}},
+    {"danger", {"#b3261e", "#ff9a8f", &SystemColours::window_text}},
+    {"danger_border", {"#e3a9a3", "#6b3530", &SystemColours::window_text}},
+    {"tile_edge", {"transparent", "transparent", &SystemColours::window_text}},  // tile border when fill matches card
 };
 
 ColourSource& colour_source() {
@@ -78,14 +78,15 @@ ColourSource& colour_source() {
 
 namespace {
 
+const std::map<QString, QString> no_overrides;
+
 // Color override pack for a light or dark look (N_ strings translated at display time).
 struct Look {
     QString id;  // Settings light_look or dark_look value
     bool dark;
     const char* name;
     const char* tip = nullptr;            // look button tooltip
-    std::map<QString, QString> modern{};  // overrides for modern_colours
-    std::map<QString, QString> window{};  // overrides for `colours`
+    const std::map<QString, QString>& overrides = no_overrides;
     std::optional<ChartColours> chart{};
     std::optional<QColor> accent{};       // default accent when user chose none
     const char* accent_tip = nullptr;     // tooltip for the look's default accent
@@ -111,10 +112,7 @@ const std::map<QString, QString> mocha_colours = {
     {"scroll", "#67564a"},
     {"danger", "#f87171"},
     {"danger_border", "#7f2d2a"},
-};
-
-// Warm-toned overrides for `colours` so graph links/stats harmonize with Mocha amber.
-const std::map<QString, QString> mocha_window_colours = {
+    // Warm graph links and statistics to match the amber accent.
     {"mean_tint", "#30241c"},
     {"mean_selected", "#6a4419"},
     {"link", "#fbbf24"},
@@ -126,8 +124,6 @@ const std::map<QString, QString> dim_colours = {
     {"window", "#d9d9db"}, {"card", "#e4e4e4"},  {"card_alt", "#dcdcde"}, {"inset", "#dbdbdd"},
     {"raised", "#d2d2d6"}, {"hover", "#c8c8ce"}, {"pressed", "#bcbcc3"},  {"field", "#e4e4e4"},
     {"border", "#c4c4c9"}, {"border_strong", "#acacb3"}, {"scroll", "#a7a7af"},
-};
-const std::map<QString, QString> dim_window_colours = {
     {"mean_tint", "#dadcdf"}, {"mean_selected", "#b5c6df"},     {"best", "#aeccb0"},
     {"worst", "#e4b3b8"},     {"banner_background", "#e4d9b3"}, {"banner_border", "#e4c670"},
 };
@@ -137,8 +133,6 @@ const std::map<QString, QString> paper_colours = {
     {"window", "#ddd8d2"}, {"card", "#e9e4dc"},  {"card_alt", "#e0dbd5"}, {"inset", "#dfdad4"},
     {"raised", "#d6d1cd"}, {"hover", "#ccc8c5"}, {"pressed", "#c0bcbb"},  {"field", "#e9e4dc"},
     {"border", "#c8c4c1"}, {"border_strong", "#b0abab"}, {"scroll", "#aba6a7"},
-};
-const std::map<QString, QString> paper_window_colours = {
     {"mean_tint", "#dedbd7"}, {"mean_selected", "#bac6d7"},     {"best", "#b3cba7"},
     {"worst", "#e8b3b0"},     {"banner_background", "#e9d8aa"}, {"banner_border", "#e8c564"},
 };
@@ -152,8 +146,6 @@ const std::map<QString, QString> desert_colours = {
     {"text_muted", "#676767"}, {"disabled", "#676767"},      {"scroll", "#808080"},   {"danger", "#a4262c"},
     {"danger_border", "#a4262c"},
     {"tile_edge", "#808080"},  // visible tile border since tiles share the card fill
-};
-const std::map<QString, QString> desert_window_colours = {
     {"muted", "#676767"},         {"faint", "#676767"},         {"dimmed", "#808080"},
     {"run_line", "#3d3d3d"},      {"link", "#1c5e75"},          {"link_selected", "#0e3442"},
     {"mean_tint", "#f7efde"},     {"mean_selected", "#f1d6c2"}, {"banner_background", "#fff0c8"},
@@ -168,8 +160,6 @@ const std::map<QString, QString> joker_colours = {
     {"border", "#362c45"},        {"border_strong", "#4d405f"}, {"text", "#f6f2fa"},  {"text_soft", "#ddd4e8"},
     {"text_muted", "#ab9fbf"},    {"disabled", "#6f6385"},   {"scroll", "#57496b"},   {"danger", "#ff6b81"},
     {"danger_border", "#73304a"},
-};
-const std::map<QString, QString> joker_window_colours = {
     {"mean_tint", "#2d2539"}, {"mean_selected", "#3f3157"}, {"link", "#bd93f9"},
     {"link_selected", "#e0ccff"}, {"muted", "#ab9fbf"},     {"faint", "#ab9fbf"},
 };
@@ -183,8 +173,6 @@ const std::map<QString, QString> nitrate_colours = {
     {"border", "#232a1e"},        {"border_strong", "#3a3f2c"}, {"text", "#f8dbaf"},  {"text_soft", "#e6c896"},
     {"text_muted", "#b39966"},    {"disabled", "#6e6448"},   {"scroll", "#474530"},   {"danger", "#e07a5f"},
     {"danger_border", "#6a3324"},
-};
-const std::map<QString, QString> nitrate_window_colours = {
     {"mean_tint", "#1b2117"}, {"mean_selected", "#3b3420"}, {"link", "#c2a269"},
     {"link_selected", "#f8dbaf"}, {"muted", "#b39966"},     {"faint", "#b39966"},
 };
@@ -194,72 +182,9 @@ const std::map<QString, QString> phosphor_colours = {
     {"border", "#584625"},        {"border_strong", "#b39966"}, {"text", "#fbe6c6"},  {"text_soft", "#f8dbaf"},
     {"text_muted", "#c2a269"},    {"disabled", "#7a6b50"},   {"scroll", "#584625"},   {"danger", "#ff8a70"},
     {"danger_border", "#8a3b2a"},
-};
-const std::map<QString, QString> phosphor_window_colours = {
     {"mean_tint", "#1a1814"}, {"mean_selected", "#3f331e"}, {"link", "#f8dbaf"},
     {"link_selected", "#ffffff"}, {"muted", "#c2a269"},     {"faint", "#c2a269"},
 };
-
-// Maps every modern_colours, colours, and stylesheet-only token to its Windows
-// contrast-theme SystemColours member. Tints collapse to `window` because
-// contrast themes omit translucent/tinted fills.
-using SystemColour = QColor SystemColours::*;
-const std::map<QString, SystemColour>& contrast_table() {
-    static const std::map<QString, SystemColour> table = {
-        // modern_colours
-        {"window", &SystemColours::window},
-        {"card", &SystemColours::window},
-        {"card_alt", &SystemColours::window},
-        {"inset", &SystemColours::window},
-        {"raised", &SystemColours::window},
-        {"hover", &SystemColours::highlight},
-        {"pressed", &SystemColours::highlight},
-        {"field", &SystemColours::window},
-        {"border", &SystemColours::window_text},
-        {"border_strong", &SystemColours::window_text},
-        {"text", &SystemColours::window_text},
-        {"text_soft", &SystemColours::window_text},
-        {"text_muted", &SystemColours::window_text},
-        {"disabled", &SystemColours::gray_text},
-        {"scroll", &SystemColours::window_text},
-        {"danger", &SystemColours::window_text},
-        {"danger_border", &SystemColours::window_text},
-        {"tile_edge", &SystemColours::window_text},
-        // colours
-        {"muted", &SystemColours::window_text},
-        {"faint", &SystemColours::gray_text},
-        {"dimmed", &SystemColours::gray_text},
-        {"run_line", &SystemColours::window_text},
-        {"failed", &SystemColours::window_text},
-        {"stale", &SystemColours::window_text},
-        {"good", &SystemColours::window_text},
-        {"error_border", &SystemColours::window_text},
-        {"banner_background", &SystemColours::window},
-        {"banner_border", &SystemColours::window_text},
-        {"banner_text", &SystemColours::window_text},
-        {"link", &SystemColours::link},
-        {"link_selected", &SystemColours::link},
-        {"mean_tint", &SystemColours::window},
-        {"mean_selected", &SystemColours::window},
-        {"best", &SystemColours::window},
-        {"worst", &SystemColours::window},
-        // stylesheet-only tokens (sheet_own_names)
-        {"accent", &SystemColours::highlight},
-        {"accent_text", &SystemColours::highlight_text},
-        {"accent_hover", &SystemColours::highlight},
-        {"accent_pressed", &SystemColours::highlight},
-        {"accent_tint", &SystemColours::highlight},
-        {"danger_tint", &SystemColours::highlight},
-        {"hover_text", &SystemColours::highlight_text},
-        {"tint_text", &SystemColours::highlight_text},
-        {"notice", &SystemColours::window},
-        {"choice_tint", &SystemColours::window},
-        {"button", &SystemColours::button},
-        {"button_text", &SystemColours::button_text},
-        {"danger_hover_text", &SystemColours::highlight_text},
-    };
-    return table;
-}
 
 // Standard light chart palette on a custom card background color.
 ChartColours light_chart_on(const QColor& card) {
@@ -276,23 +201,20 @@ const std::vector<Look>& looks() {
          .dark = false,
          .name = N_("Dim"),
          .tip = N_("Light, a step darker throughout, for less glare."),
-         .modern = dim_colours,
-         .window = dim_window_colours,
+         .overrides = dim_colours,
          .chart = light_chart_on(QColor("#e4e4e4"))},
         {.id = "paper",
          .dark = false,
          .name = N_("Paper"),
          .tip = N_("Dim, warmed a little, like unbleached paper."),
-         .modern = paper_colours,
-         .window = paper_window_colours,
+         .overrides = paper_colours,
          .chart = light_chart_on(QColor("#e9e4dc"))},
         {.id = "desert",
          .dark = false,
          .name = N_("Desert"),
          .tip = N_("Warm cream with dark text and edges and a burnt-orange accent, after Windows' Desert contrast "
                    "theme."),
-         .modern = desert_colours,
-         .window = desert_window_colours,
+         .overrides = desert_colours,
          .chart = ChartColours{QColor("#fffaef"), QColor("#3d3d3d"), QColor("#676767"), QColor(0, 0, 0, 40),
                                QColor("#676767"), QColor(120, 60, 200), QColor(144, 57, 9, 40)},
          .accent = QColor("#903909"),
@@ -302,8 +224,7 @@ const std::vector<Look>& looks() {
          .dark = true,
          .name = N_("Mocha"),
          .tip = N_("Dark chocolate browns with an amber accent."),
-         .modern = mocha_colours,
-         .window = mocha_window_colours,
+         .overrides = mocha_colours,
          // its card and cream text
          .chart = ChartColours{QColor("#251c16"), QColor("#ece0d4"), QColor("#b8a596"), QColor(255, 247, 237, 34),
                                QColor("#b8a596"), QColor(253, 186, 116), QColor(245, 158, 11, 48)},
@@ -313,8 +234,7 @@ const std::vector<Look>& looks() {
          .dark = true,
          .name = N_("Joker"),
          .tip = N_("Plum purples with a vivid green accent."),
-         .modern = joker_colours,
-         .window = joker_window_colours,
+         .overrides = joker_colours,
          .chart = ChartColours{QColor("#251e30"), QColor("#f6f2fa"), QColor("#ab9fbf"), QColor(246, 242, 250, 28),
                                QColor("#ab9fbf"), QColor("#ff79c6"), QColor(80, 250, 123, 40)},
          .accent = QColor("#50fa7b"),
@@ -323,8 +243,7 @@ const std::vector<Look>& looks() {
          .dark = true,
          .name = N_("Nitrate"),
          .tip = N_("Green-black shadows with cream text and a gold accent, like an old film print."),
-         .modern = nitrate_colours,
-         .window = nitrate_window_colours,
+         .overrides = nitrate_colours,
          .chart = ChartColours{QColor("#121810"), QColor("#f8dbaf"), QColor("#b39966"), QColor(248, 219, 175, 26),
                                QColor("#b39966"), QColor("#f8dbaf"), QColor(194, 162, 105, 44)},
          .accent = QColor("#c2a269"),
@@ -333,8 +252,7 @@ const std::vector<Look>& looks() {
          .dark = true,
          .name = N_("Phosphor"),
          .tip = N_("Near-black with umber edges, bright cream text and a gold accent, for the most contrast."),
-         .modern = phosphor_colours,
-         .window = phosphor_window_colours,
+         .overrides = phosphor_colours,
          .chart = ChartColours{QColor("#111110"), QColor("#fbe6c6"), QColor("#c2a269"), QColor(248, 219, 175, 34),
                                QColor("#c2a269"), QColor("#f8dbaf"), QColor(194, 162, 105, 50)},
          .accent = QColor("#c2a269"),
@@ -369,6 +287,13 @@ LooksAsked& looks_asked() {
 const Look& look_for(bool dark) { return *look_called(dark ? looks_asked().dark : looks_asked().light); }
 
 }  // namespace
+
+QColor ColourToken::for_look(const QString& key, bool dark_mode) const {
+    const auto& overrides = look_for(dark_mode).overrides;
+    const auto found = overrides.find(key);
+    if (found != overrides.end()) return QColor(found->second);
+    return QColor(dark_mode ? dark : light);
+}
 
 QString looks_key() { return looks_asked().light + '/' + looks_asked().dark; }
 
@@ -444,14 +369,13 @@ QString look_accent_tip(const QString& name) {
 
 QPixmap look_swatch(const QString& name, int size) {
     const Look* look = look_called(name);
-    const auto colour = [look](const char* key) {
-        if (look != nullptr) {
-            if (const auto own = look->modern.find(QString::fromLatin1(key)); own != look->modern.end()) {
-                return QColor(own->second);
-            }
+    const auto colour = [look](const QString& key) {
+        if (look) {
+            const auto own = look->overrides.find(key);
+            if (own != look->overrides.end()) return QColor(own->second);
         }
-        const auto& pair = modern_colours.at(QString::fromLatin1(key));
-        return QColor(look != nullptr && look->dark ? pair.second : pair.first);
+        const auto& token = modern_colours.at(key);
+        return QColor(look && look->dark ? token.dark : token.light);
     };
     // Draw the square card on the left, leaving a trailing gap before the label.
     const int gap = std::max(4, size / 3);
@@ -469,7 +393,7 @@ QPixmap look_swatch(const QString& name, int size) {
     painter.setBrush(colour("text"));
     const qreal bar = std::max(2.0, size / 8.0);
     painter.drawRoundedRect(QRectF(size * 0.22, size * 0.28, size * 0.56, bar), bar / 2, bar / 2);
-    const auto accent = look_accent(name);
+    const auto accent = look ? look->accent : std::nullopt;
     painter.setBrush(accent ? *accent : colour("text_muted"));
     painter.drawRoundedRect(QRectF(size * 0.22, size * 0.58, size * 0.34, bar), bar / 2, bar / 2);
     return swatch;
@@ -477,19 +401,10 @@ QPixmap look_swatch(const QString& name, int size) {
 
 QColor color(const char* name, std::optional<bool> dark) {
     const QString key = QString::fromUtf8(name);
-    if (!dark) {  // resolve using active contrast theme or look
-        if (const std::optional<SystemColours>& system = colour_source().contrast) {
-            (void)colours.at(key);  // validate key exists in `colours`
-            return contrast_colour(name, *system);
-        }
-        dark = is_dark();
-        const Look& look = look_for(*dark);
-        if (const auto found = look.window.find(key); found != look.window.end()) {
-            return QColor(found->second);
-        }
-    }
-    const auto& pair = colours.at(key);
-    return QColor(*dark ? pair.second : pair.first);
+    const auto& token = colours.at(key);
+    if (dark) return QColor(*dark ? token.dark : token.light);
+    if (const auto& system = colour_source().contrast) return (*system).*token.contrast;
+    return token.for_look(key, is_dark());
 }
 
 QColor readable(const QColor& series_colour) {
@@ -569,16 +484,21 @@ void recolour(QTableWidgetItem* item) {
         return;
     }
     const QColor current = data.canConvert<QBrush>() ? data.value<QBrush>().color() : data.value<QColor>();
-    const QString name = current.name().toLower();
-    for (const auto& [key, pair] : colours) {
-        const bool look_match = std::ranges::any_of(looks(), [&key, &name](const Look& look) {
-            const auto found = look.window.find(key);
-            return found != look.window.end() && found->second.toLower() == name;
-        });
-        if (pair.first.toLower() == name || pair.second.toLower() == name || look_match) {
-            item->setData(Qt::ForegroundRole, color(key.toUtf8().constData()));
-            return;
+    // Several tokens can share a colour. Keep the first semantic key in map order.
+    static const auto names = [] {
+        std::map<QString, QString> keys;
+        for (const auto& [key, token] : colours) {
+            keys.try_emplace(token.light.toLower(), key);
+            keys.try_emplace(token.dark.toLower(), key);
+            for (const auto& look : looks()) {
+                const auto found = look.overrides.find(key);
+                if (found != look.overrides.end()) keys.try_emplace(found->second.toLower(), key);
+            }
         }
+        return keys;
+    }();
+    if (const auto found = names.find(current.name().toLower()); found != names.end()) {
+        item->setData(Qt::ForegroundRole, color(found->second.toUtf8().constData()));
     }
 }
 
@@ -604,23 +524,12 @@ QColor text_on(const QColor& colour) {
 
 QColor modern_colour(const char* name, bool dark) {
     const QString key = QString::fromUtf8(name);
-    if (const std::optional<SystemColours>& system = colour_source().contrast) {
-        (void)modern_colours.at(key);  // validate key exists in modern_colours
-        return contrast_colour(name, *system);
-    }
-    const Look& look = look_for(dark);
-    if (const auto found = look.modern.find(key); found != look.modern.end()) {
-        return QColor(found->second);
-    }
-    const auto& pair = modern_colours.at(key);
-    return QColor(dark ? pair.second : pair.first);
+    const auto& token = modern_colours.at(key);
+    if (const auto& system = colour_source().contrast) return (*system).*token.contrast;
+    return token.for_look(key, dark);
 }
 
 bool in_contrast_theme() { return colour_source().contrast.has_value(); }
-
-QColor contrast_colour(const char* name, const SystemColours& system) {
-    return system.*contrast_table().at(QString::fromUtf8(name));
-}
 
 ChartColours contrast_chart_colours(const SystemColours& system) {
     // Faint gray grid, faint highlight range, and link color for difference bands.

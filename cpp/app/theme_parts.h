@@ -6,17 +6,24 @@
 
 #include <map>
 #include <optional>
-#include <utility>
 
 #include "theme.h"
 
 namespace vml::app::theme {
 
-// Semantic colors: name -> (light, dark).
-extern const std::map<QString, std::pair<QString, QString>> colours;
+// Every token needs a contrast role as well as its light and dark defaults.
+struct ColourToken {
+    ColourToken(const char* day, const char* night, QColor SystemColours::*role)
+        : light(day), dark(night), contrast(role) {}
 
-// VML Modern palette/stylesheet colors: name -> (light, dark).
-extern const std::map<QString, std::pair<QString, QString>> modern_colours;
+    QString light;
+    QString dark;
+    QColor SystemColours::*contrast;
+    QColor for_look(const QString& key, bool dark_mode) const;
+};
+
+extern const std::map<QString, ColourToken> colours;
+extern const std::map<QString, ColourToken> modern_colours;
 
 // Non-look color inputs: user-chosen accent, cached OS accent, and active contrast theme.
 struct ColourSource {

@@ -4,9 +4,8 @@
 #include <QColor>
 #include <QString>
 
-#include <algorithm>
-#include <functional>
 #include <optional>
+#include <stdexcept>
 #include <utility>
 #include <vector>
 
@@ -17,10 +16,21 @@ namespace vml::app::theme {
 namespace {
 
 // Stylesheet-only placeholder tokens not defined in modern_colours.
-const char* const sheet_own_names[] = {"accent",     "accent_text", "accent_hover", "accent_pressed",
-                                       "accent_tint", "danger_tint", "hover_text",   "tint_text",
-                                       "notice",      "choice_tint", "button",       "button_text",
-                                       "danger_hover_text"};
+constexpr std::pair<const char*, QColor SystemColours::*> sheet_roles[] = {
+    {"accent", &SystemColours::highlight},
+    {"accent_text", &SystemColours::highlight_text},
+    {"accent_hover", &SystemColours::highlight},
+    {"accent_pressed", &SystemColours::highlight},
+    {"accent_tint", &SystemColours::highlight},
+    {"danger_tint", &SystemColours::highlight},
+    {"hover_text", &SystemColours::highlight_text},
+    {"tint_text", &SystemColours::highlight_text},
+    {"notice", &SystemColours::window},
+    {"choice_tint", &SystemColours::window},
+    {"button", &SystemColours::button},
+    {"button_text", &SystemColours::button_text},
+    {"danger_hover_text", &SystemColours::highlight_text},
+};
 
 // Formats `colour` with `alpha` (0..1) as CSS rgba(...).
 QString rgba(const QColor& colour, double alpha) {
@@ -38,8 +48,8 @@ QString chevron_icon(bool up, const QColor& colour) {
 }
 
 // Substitutes `{token}` placeholders in the VML Modern QSS template using `values`
-// (sheet_own_names) and `colour` (modern_colours).
-QString filled_sheet(std::vector<std::pair<QString, QString>> values, const std::function<QColor(const char*)>& colour) {
+// (sheet_roles) and `colour` (modern_colours).
+QString filled_sheet(const std::vector<std::pair<QString, QString>>& values, const QColor& accent, const auto& colour) {
     QString sheet = QStringLiteral(R"(
 QGroupBox { background: {card}; border: 1px solid {border}; border-radius: 10px; margin-top: 0; padding: 36px 12px 12px 12px; font-weight: 600; }
 QGroupBox::title { subcontrol-origin: padding; subcontrol-position: top left; left: 14px; top: 11px; padding: 0; color: {text}; }
@@ -141,25 +151,20 @@ QFrame[vmlRole="separator"] { background: {border_strong}; border: 0; min-width:
 QWidget[vmlRole="tile"] { background: {raised}; border: 1px solid {tile_edge}; border-radius: 8px; }
 QWidget[vmlRole="toolbar"] { background: {raised}; border: 1px solid {border}; border-radius: 8px; }
 )");
-    const QColor accent(std::find_if(values.begin(), values.end(), [](const auto& value) {
-                            return value.first == "accent";
-                        })->second);
-    for (const bool up : {true, false}) {
-        const QString name = up ? QStringLiteral("chevron_up") : QStringLiteral("chevron_down");
-        values.emplace_back(name, chevron_icon(up, colour("text_muted")));
-        values.emplace_back(name + "_accent", chevron_icon(up, accent));
-        values.emplace_back(name + "_disabled", chevron_icon(up, colour("disabled")));
+    // Braces delimit the whole token, so similarly named colours can be replaced in any order.
+    const auto replace = [&sheet](const QString& name, const QString& value) { sheet.replace("{" + name + "}", value); };
+    for (const auto& [name, value] : values) replace(name, value);
+    for (const auto& [name, token] : modern_colours) {
+        const QColor value = colour(name, token);
+        replace(name, value.name(value.alpha() == 255 ? QColor::HexRgb : QColor::HexArgb));
+        if (name == "text_muted" || name == "disabled") {
+            const QString suffix = name == "disabled" ? QStringLiteral("_disabled") : QString();
+            replace("chevron_up" + suffix, chevron_icon(true, value));
+            replace("chevron_down" + suffix, chevron_icon(false, value));
+        }
     }
-    for (const auto& [name, pair] : modern_colours) {
-        // Emit #aarrggbb when translucent since QColor::HexRgb strips alpha.
-        const QColor value = colour(name.toUtf8().constData());
-        values.emplace_back(name, value.name(value.alpha() == 255 ? QColor::HexRgb : QColor::HexArgb));
-    }
-    // Replace longest token names first so {card_alt} is not partially matched by {card}.
-    std::sort(values.begin(), values.end(), [](const auto& a, const auto& b) { return a.first.size() > b.first.size(); });
-    for (const auto& [name, value] : values) {
-        sheet.replace("{" + name + "}", value);
-    }
+    replace("chevron_up_accent", chevron_icon(true, accent));
+    replace("chevron_down_accent", chevron_icon(false, accent));
     return sheet.trimmed();
 }
 
@@ -172,8 +177,9 @@ QString modern_style_sheet(bool dark, const QColor& accent) {
     const QColor accent_hover = dark ? accent.lighter(112) : accent.darker(108);
     const QColor accent_pressed = dark ? accent.darker(108) : accent.darker(118);
     const QString text = modern_colour("text", dark).name();
+    const QColor danger = modern_colour("danger", dark);
     const QString tint = rgba(accent, dark ? 0.26 : 0.20);
-    // Populate all sheet_own_names tokens for standard (non-contrast) light/dark themes.
+    // Populate all sheet_roles tokens for standard (non-contrast) light/dark themes.
     return filled_sheet(
         {
             {"accent", accent.name()},
@@ -181,35 +187,46 @@ QString modern_style_sheet(bool dark, const QColor& accent) {
             {"accent_hover", accent_hover.name()},
             {"accent_pressed", accent_pressed.name()},
             {"accent_tint", tint},
-            {"danger_tint", rgba(modern_colour("danger", dark), 0.12)},
+            {"danger_tint", rgba(danger, 0.12)},
             {"hover_text", text},
             {"tint_text", text},
             {"notice", tint},
             {"choice_tint", tint},
             {"button", modern_colour("raised", dark).name()},
             {"button_text", text},
-            {"danger_hover_text", modern_colour("danger", dark).name()},
+            {"danger_hover_text", danger.name()},
         },
-        [dark](const char* name) { return modern_colour(name, dark); });
+        accent, [dark](const QString& key, const ColourToken& token) { return token.for_look(key, dark); });
 }
 
 QString contrast_style_sheet(const SystemColours& system) {
     std::vector<std::pair<QString, QString>> values;
-    for (const char* name : sheet_own_names) {
-        values.emplace_back(QString::fromLatin1(name), contrast_colour(name, system).name());
+    for (const auto& [name, role] : sheet_roles) {
+        values.emplace_back(QString::fromLatin1(name), (system.*role).name());
     }
-    return filled_sheet(std::move(values), [&system](const char* name) { return contrast_colour(name, system); });
+    return filled_sheet(values, system.highlight,
+                        [&system](const QString&, const ColourToken& token) { return system.*token.contrast; });
+}
+
+QColor contrast_colour(const char* name, const SystemColours& system) {
+    const QString key = QString::fromUtf8(name);
+    if (const auto it = modern_colours.find(key); it != modern_colours.end()) return system.*it->second.contrast;
+    if (const auto it = colours.find(key); it != colours.end()) return system.*it->second.contrast;
+    for (const auto& [token, role] : sheet_roles) {
+        if (key == token) return system.*role;
+    }
+    throw std::out_of_range("Unknown theme colour");
 }
 
 std::vector<QString> contrast_names() {
     std::vector<QString> names;
-    for (const auto& [name, pair] : modern_colours) {
+    for (const auto& [name, token] : modern_colours) {
         names.push_back(name);
     }
-    for (const auto& [name, pair] : colours) {
+    for (const auto& [name, token] : colours) {
         names.push_back(name);
     }
-    for (const char* name : sheet_own_names) {
+    for (const auto& [name, role] : sheet_roles) {
         names.push_back(QString::fromLatin1(name));
     }
     return names;
