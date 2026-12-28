@@ -193,7 +193,7 @@ constexpr std::string_view cpu_metrics_variable = "VML_CPU_METRICS";
 constexpr const char* scores_file = "scores.bin";
 
 // gpu_pass.cpp helpers: score conversion, memory-watched execution, and CPU/GPU plan runners.
-ParsedScores gpu_scores(const PairScores& scored, double fps, const VmafOptions& options, const FrameRange& range);
+ParsedScores gpu_scores(PairScores scored, double fps, const VmafOptions& options, const FrameRange& range);
 std::string metric_names(const GpuPlan& plan);
 ParsedScores score_watched(const RunFrames& run, const std::vector<std::string>& keys,
                            MemoryWatch::GpuReader gpu_memory, const ProgressCallback& on_progress,

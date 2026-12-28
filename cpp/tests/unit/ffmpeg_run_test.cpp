@@ -4,6 +4,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <cmath>
 #include <exception>
 #include <filesystem>
 #include <map>
@@ -279,6 +280,33 @@ TEST(FfmpegRun, TrimsBothPrecisionsAndCountsTheLongestScoredSpan) {
     run_parts::file_gpu_metrics(scores);
     EXPECT_EQ(scores.cpu_keys, decltype(scores.cpu_keys){"ssim"});
     EXPECT_EQ(scores.gpu_keys, (decltype(scores.gpu_keys){"psnr", "vmaf_yuv_u"}));
+
+    // Repeated keys append in arrival order. Missing values follow the last available sample.
+    const PairScores sparse{{0, 9, 12, 3, 9}, {{"psnr", {10, 21}}, {"psnr", {30, 41}}},
+                            {"psnr"}, {{"psnr", {11, 22.125}}}};
+    options.switches.set("ssim", false);
+    auto trimmed = run_parts::gpu_scores(sparse, 24, options, range);
+    EXPECT_EQ(trimmed.frame, (std::vector{36, 30, 36}));
+    EXPECT_EQ(trimmed.time, (std::vector{1.5, 1.25, 1.5}));
+    const auto& rounded = trimmed.metrics.at("psnr");
+    const auto& exact = trimmed.exact.at("psnr");
+    ASSERT_EQ(rounded.size(), 3u);
+    ASSERT_EQ(exact.size(), 3u);
+    EXPECT_EQ(rounded[0], 21.f);
+    EXPECT_EQ(rounded[1], 41.f);
+    EXPECT_TRUE(std::isnan(rounded[2]));
+    EXPECT_EQ(exact[0], 22.125);
+    EXPECT_TRUE(std::isnan(exact[1]));
+    EXPECT_TRUE(std::isnan(exact[2]));
+    trimmed.failed["ssim"] = "unavailable";
+    run_parts::keep_range(trimmed, FrameRange{37, 39, 0, 40}, 24);
+    EXPECT_TRUE(trimmed.frame.empty());
+    EXPECT_TRUE(trimmed.time.empty());
+    EXPECT_TRUE(trimmed.metrics.empty());
+    EXPECT_TRUE(trimmed.exact.empty());
+    EXPECT_TRUE(trimmed.failed.empty());
+    EXPECT_EQ(trimmed.order, std::vector<std::string>{"psnr"});
+    EXPECT_EQ(trimmed.features_on_gpu, sparse.features_on_gpu);
 }
 
 const Json& runs() {

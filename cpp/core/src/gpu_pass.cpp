@@ -12,6 +12,7 @@
 #include <functional>
 #include <list>
 #include <map>
+#include <utility>
 
 #include "ffmpeg_run_parts.h"
 #include "structural_beside.h"
@@ -57,30 +58,25 @@ namespace run_parts {
 
 // Converts PairScores to ParsedScores (32-bit floats timed at `fps`, filtered to `range`).
 // Throws if no frames were scored or any requested metric is missing.
-ParsedScores gpu_scores(const PairScores& scored, double fps, const VmafOptions& options, const FrameRange& range) {
+ParsedScores gpu_scores(PairScores scored, double fps, const VmafOptions& options, const FrameRange& range) {
     if (scored.frames.empty()) {
         throw LibvmafError("GPU VMAF scored no frames");
     }
     ParsedScores scores;
     scores.frame.assign(scored.frames.begin(), scored.frames.end());
-    scores.time = times_of(scores.frame, fps);
-    scores.features_on_gpu = scored.features_on_gpu;
-    scores.exact = scored.exact;
+    scores.features_on_gpu = std::move(scored.features_on_gpu);
+    scores.exact = std::move(scored.exact);
     for (const auto& [key, values] : scored.by_metric) {
         std::vector<float>& column = scores.metrics[key];
-        for (const double value : values) {
-            column.push_back(static_cast<float>(value));
-        }
+        column.reserve(column.size() + values.size());
+        for (double value : values) column.push_back(static_cast<float>(value));
     }
     scores.order = in_column_order(scores.metrics);
-    keep_range(scores, range, fps);
-    std::vector<std::string> missing;
-    for (const std::string& key : options.requested_metrics()) {
-        // Only columns present in `order` are retained across child processes.
-        if (std::find(scores.order.begin(), scores.order.end(), key) == scores.order.end()) {
-            missing.push_back(key);
-        }
-    }
+    if (range.whole()) scores.time = times_of(scores.frame, fps);
+    else keep_range(scores, range, fps);
+    // Only columns listed in order survive transport across child processes.
+    auto missing = options.requested_metrics();
+    std::erase_if(missing, [&](const auto& key) { return std::ranges::find(scores.order, key) != scores.order.end(); });
     if (!missing.empty()) {
         throw VmafRunError("No scores for requested metrics: " + join(missing, ", "));
     }
@@ -207,7 +203,7 @@ ParsedScores execute_gpu_run(const PassRoster& roster, const RunFrames& run, con
     if (!scored) {
         throw LibvmafError("GPU VMAF scored no frames");
     }
-    ParsedScores scores = gpu_scores(*scored, distorted.fps, options, run_range(options, source));
+    ParsedScores scores = gpu_scores(std::move(*scored), distorted.fps, options, run_range(options, source));
     note_ffmpeg_gpu_decoding(scored_from, on_status);
     return scores;
 }
@@ -265,7 +261,7 @@ ParsedScores score_decoded_here(const PassRoster& roster, const RunFrames& run, 
         request.structural.push_back(
             &structural.emplace_back(StructuralWork{part.keys, part.on_gpu, plan.asked_threads, {}}));
     }
-    const PairScores scored = [&] {
+    PairScores scored = [&] {
         switch (pass_kind(plan)) {
         case PassKind::cpu:
             return score_decoded_cpu(request, plan);
@@ -287,7 +283,7 @@ ParsedScores score_decoded_here(const PassRoster& roster, const RunFrames& run, 
         run.structural->output.metrics.add_all(part.output.metrics);
         append(run.structural->output.failures, part.output.failures);
     }
-    return gpu_scores(scored, distorted.fps, options, range);
+    return gpu_scores(std::move(scored), distorted.fps, options, range);
 }
 
 // Runs `plan` using in-process decoders when available, falling back to CPU or FFmpeg pipes on error.

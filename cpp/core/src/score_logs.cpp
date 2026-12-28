@@ -220,6 +220,7 @@ std::map<int, double> parse_xpsnr_log(const std::filesystem::path& path) {
 
 std::vector<double> times_of(const std::vector<int>& frames, double fps) {
     std::vector<double> times;
+    times.reserve(frames.size());
     for (const int frame : frames) {
         times.push_back(fps > 0 ? frame / fps : 0.0);
     }
@@ -227,27 +228,29 @@ std::vector<double> times_of(const std::vector<int>& frames, double fps) {
 }
 
 void keep_range(ParsedScores& scores, const FrameRange& range, double fps) {
-    if (range.whole()) {
-        return;
+    if (range.whole()) return;
+    // Keep the original frame indices until every score column has used them.
+    const auto compact = [&](auto& values, auto missing) {
+        std::size_t kept = 0, present = 0;
+        for (std::size_t i = 0; i < scores.frame.size(); ++i) {
+            const long long frame = scores.frame[i] + range.decode_start;
+            if (frame < range.start || (range.end && frame >= *range.end)) continue;
+            if (i < values.size()) values[present++] = values[i];
+            ++kept;
+        }
+        values.resize(present);
+        values.resize(kept, missing);  // Pad a short column only for retained frames.
+    };
+    for (auto& [key, values] : scores.metrics) compact(values, std::nanf(""));
+    for (auto& [key, values] : scores.exact) compact(values, std::nan(""));
+    compact(scores.frame, 0);
+    for (int& frame : scores.frame) frame = static_cast<int>(frame + range.decode_start);
+    if (scores.frame.empty()) {
+        scores.metrics.clear();
+        scores.exact.clear();
     }
-    ParsedScores kept;
-    kept.order = scores.order;
-    kept.features_on_gpu = scores.features_on_gpu;
-    for (std::size_t i = 0; i < scores.frame.size(); ++i) {
-        const long long frame = scores.frame[i] + range.decode_start;
-        if (frame < range.start || (range.end && frame >= *range.end)) {
-            continue;
-        }
-        kept.frame.push_back(static_cast<int>(frame));
-        for (const auto& [key, values] : scores.metrics) {
-            kept.metrics[key].push_back(i < values.size() ? values[i] : std::nanf(""));
-        }
-        for (const auto& [key, values] : scores.exact) {
-            kept.exact[key].push_back(i < values.size() ? values[i] : std::nan(""));
-        }
-    }
-    kept.time = times_of(kept.frame, fps);
-    scores = std::move(kept);
+    scores.failed.clear();
+    scores.time = times_of(scores.frame, fps);
 }
 
 ParsedScores parse_log(const std::filesystem::path& log_path, double fps,
