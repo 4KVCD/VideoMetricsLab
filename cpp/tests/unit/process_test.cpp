@@ -32,6 +32,7 @@
 #include <fcntl.h>
 #include <poll.h>
 #include <signal.h>
+#include <sys/select.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -186,14 +187,19 @@ TEST(Process, KillingTheParentClosesTheGrandchildsPipe) {
     ASSERT_EQ(mkfifo(fifo.c_str(), 0600), 0);
     const int reader = open(fifo.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
     ASSERT_GE(reader, 0);
+    ASSERT_LT(reader, FD_SETSIZE);
     // Hold the write end until the grandchild writes, to avoid premature POLLHUP.
     const int writer = open(fifo.c_str(), O_WRONLY | O_NONBLOCK | O_CLOEXEC);
     ASSERT_GE(writer, 0);
     auto child = ChildProcess::start({VML_TEST_CHILD, "spawn-hold", fifo});
     const auto read_byte = [&] {
-        pollfd watch{reader, POLLIN, 0};
+        // On macOS poll can miss FIFO EOF after the last writer closes.
+        fd_set readable;
+        FD_ZERO(&readable);
+        FD_SET(reader, &readable);
+        timeval timeout{30, 0};  // Guard a broken process group.
+        if (select(reader + 1, &readable, nullptr, nullptr, &timeout) != 1) return -1;
         char byte = 0;
-        if (poll(&watch, 1, 30'000) != 1) return -1;  // Guard a broken process group.
         const auto count = read(reader, &byte, 1);
         return count == 1 ? static_cast<int>(byte) : static_cast<int>(count);
     };
