@@ -21,7 +21,7 @@ TEST(UpdateCheck, ReadsVersionsAndGitHubsAnswers) {
     EXPECT_EQ(releases_url, reference.at("url").get<std::string>());
     EXPECT_EQ(update_check_timeout_seconds, reference.at("timeout").get<double>());
 
-    for (const nlohmann::json& item : test::rows(reference, "versions", 19)) {
+    test::check_rows(reference, "versions", 19, [&](const nlohmann::json& item) {
         const std::string candidate = item.at("candidate");
         const std::string current = item.at("current");
         SCOPED_TRACE("'" + candidate + "' against '" + current + "'");
@@ -31,15 +31,15 @@ TEST(UpdateCheck, ReadsVersionsAndGitHubsAnswers) {
         if (tuple && !item.at("tuple").is_null()) {
             EXPECT_EQ(*tuple, item.at("tuple").get<std::vector<long long>>());
         }
-    }
+    });
 
-    for (const nlohmann::json& item : test::rows(reference, "answers", 17)) {
+    test::check_rows(reference, "answers", 17, [&](const nlohmann::json& item) {
         const std::string body = item.at("body");
         SCOPED_TRACE(body);
         const nlohmann::json& expected = item.at("releases");
         if (expected.is_null()) {
             EXPECT_THROW(releases_from_answer(body), UpdateCheckError);
-            continue;
+            return;
         }
         const std::vector<Release> releases = releases_from_answer(body);
         ASSERT_EQ(releases.size(), expected.size());
@@ -48,7 +48,7 @@ TEST(UpdateCheck, ReadsVersionsAndGitHubsAnswers) {
             EXPECT_EQ(releases[i].page_url, expected[i].at("page_url").get<std::string>());
             EXPECT_EQ(releases[i].notes, expected[i].at("notes").get<std::string>());
         }
-    }
+    });
 }
 
 // A release's package for this system is the file the release scripts name

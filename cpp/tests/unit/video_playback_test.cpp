@@ -28,15 +28,14 @@ TEST(VideoPlayback, SeekAndPresentationAgreeAtHalfFrameTies) {
 TEST(VideoPlayback, DecodesEachVideoAsThePythonAppDoes) {
     const Json reference = test::load_reference("playback.json");
     std::map<std::string, PreviewColorSettings> colours;
-    for (const Json& item : test::rows(reference, "colours", 3)) {
+    test::check_rows(reference, "colours", 3, [&](const Json& item) {
         colours[item.at("name")] = test::preview_colours(item);
-    }
+    });
     const std::map<std::string, PlaybackProcessing> modes{{"interop", PlaybackProcessing::interop},
                                                           {"transfer", PlaybackProcessing::transfer},
                                                           {"software", PlaybackProcessing::software},
                                                           {"cpu", PlaybackProcessing::cpu}};
-    for (const Json& item : test::rows(reference, "commands", 300)) {
-        SCOPED_TRACE(item.at("name").get<std::string>());
+    test::check_rows(reference, "commands", 300, [&](const Json& item) {
         // The source as the view plays it: native or scaled down.
         const Json& played = item.at("played");
         auto comparison = test::preview_comparison(item.at("comparison"), test::Preview::playback);
@@ -50,19 +49,18 @@ TEST(VideoPlayback, DecodesEachVideoAsThePythonAppDoes) {
                                          colours.at(item.at("colour")), plan, maximum, modes.at(item.at("processing"))),
                   test::preview_command(item.at("command"), frame_input_path(comparison, side)));
         EXPECT_EQ(playback_dimensions(comparison, maximum), item.at("size").get<Size>());
-    }
+    });
 
-    for (const Json& item : test::rows(reference, "audio", 10)) {
+    test::check_rows(reference, "audio", 10, [&](const Json& item) {
         const auto comparison = test::preview_comparison(item.at("comparison"), test::Preview::playback);
         EXPECT_EQ(build_audio_command("C:\\tools\\ffplay.exe", comparison, item.at("frame")),
                   test::preview_command(item.at("command"), frame_input_path(comparison, FrameSide::source)));
-    }
+    });
 
-    for (const Json& item : test::rows(reference, "neighbours", 64)) {
+    test::check_rows(reference, "neighbours", 64, [&](const Json& item) {
         EXPECT_EQ(neighbour_indices(item.at("count"), item.at("selected"), item.at("width")),
-                  item.at("indices").get<std::vector<int>>())
-            << item.dump();
-    }
+                  item.at("indices").get<std::vector<int>>());
+    });
 }
 
 // The source is scaled down by its decoder only when it plays smaller than

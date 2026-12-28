@@ -33,7 +33,7 @@ void expect_preset(const CvvdpPreset& preset, const Json& expected) {
 }
 
 TEST(Cvvdp, DescribesDisplaysAsThePythonApp) {
-    for (const Json& list : test::rows(cvvdp_reference(), "preset_lists", 3)) {
+    test::check_rows(cvvdp_reference(), "preset_lists", 3, [&](const Json& list) {
         const std::string saved = list["saved"].get<std::string>();
         const std::vector<CvvdpPreset> presets = cvvdp_presets(saved);
         ASSERT_EQ(presets.size(), list["presets"].size()) << saved;
@@ -47,14 +47,14 @@ TEST(Cvvdp, DescribesDisplaysAsThePythonApp) {
                 expect_preset(*preset, expected);
             }
         }
-    }
+    });
     // What a request says is scored: the identity's rounded values.
-    for (const Json& item : test::rows(cvvdp_reference(), "read_back", 18)) {
+    test::check_rows(cvvdp_reference(), "read_back", 18, [&](const Json& item) {
         const CvvdpSettings settings = CvvdpSettings::from_parameters(item["parameters"]);
         EXPECT_EQ(Json(settings.display.identity()), item["identity"]);
         EXPECT_EQ(settings.resize_to_display, item["resize_to_display"].get<bool>());
         EXPECT_EQ(vship_display_json(settings.display), item["vship_json"].get<std::string>());
-    }
+    });
 }
 
 TEST(Cvvdp, ScoringUsesTheSavedDisplayPrecision) {
@@ -83,13 +83,13 @@ TEST(Cvvdp, SavesAndDeletesTheUsersPresetsAsThePythonApp) {
     const auto written = [](const std::string& presets) {
         return python_json_dumps(nlohmann::ordered_json::parse(presets), 2);
     };
-    for (const Json& item : test::rows(cvvdp_reference(), "user_presets", 36)) {
+    test::check_rows(cvvdp_reference(), "user_presets", 36, [&](const Json& item) {
         const std::string saved = item["saved"].get<std::string>();
         if (item.contains("deleted")) {
             EXPECT_EQ(written(without_user_preset(saved, item["deleted"].get<std::string>())),
                       item["text"].get<std::string>())
                 << item["deleted"] << " from " << saved;
-            continue;
+            return;
         }
         const Json& values = item["display"];
         CvvdpDisplay display;
@@ -112,11 +112,11 @@ TEST(Cvvdp, SavesAndDeletesTheUsersPresetsAsThePythonApp) {
             ASSERT_FALSE(item["error"].is_null()) << name << ": " << error.what();
             EXPECT_EQ(error.what(), item["error"].get<std::string>()) << name;
         }
-    }
+    });
 }
 
 TEST(Cvvdp, SizesAndPoolsAsThePythonApp) {
-    for (const Json& item : test::rows(cvvdp_reference(), "sizes", 64)) {
+    test::check_rows(cvvdp_reference(), "sizes", 64, [&](const Json& item) {
         CvvdpSettings settings;
         settings.display.width = item["display"][0].get<double>();
         settings.display.height = item["display"][1].get<double>();
@@ -124,8 +124,8 @@ TEST(Cvvdp, SizesAndPoolsAsThePythonApp) {
         const auto computed = cvvdp_computed_size(item.at("size").get<std::pair<int, int>>(), settings);
         EXPECT_EQ(computed.first, item.at("computed").at(0).get<int>()) << item;
         EXPECT_EQ(computed.second, item.at("computed").at(1).get<int>()) << item;
-    }
-    for (const Json& item : test::rows(cvvdp_reference(), "pools", 61)) {
+    });
+    test::check_rows(cvvdp_reference(), "pools", 61, [&](const Json& item) {
         std::vector<CvvdpWindow> windows;
         for (const Json& window : item["windows"]) {
             windows.push_back({window[0].get<long long>(), window[1].get<long long>(),
@@ -133,7 +133,7 @@ TEST(Cvvdp, SizesAndPoolsAsThePythonApp) {
         }
         EXPECT_TRUE(test::same_number(test::reference_number(item["jod"]), pool_cvvdp_windows(windows)))
             << item;
-    }
+    });
 }
 
 // Automatic gives an HDR reference the HDR display, as Vship reads its

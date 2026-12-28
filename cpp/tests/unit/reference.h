@@ -32,6 +32,19 @@ nlohmann::json load_reference(std::string_view file_name);
 
 // A missing tail of historical examples must fail even when every remaining row agrees.
 const nlohmann::json& rows(const nlohmann::json& reference, const char* section, std::size_t count);
+
+// A fatal assertion ends just this example. Keep the section and zero-based index
+// in every diagnostic, even when the fixture has no descriptive name.
+void check_rows(const nlohmann::json& reference, const char* section, std::size_t count, const auto& check) {
+    const auto& examples = rows(reference, section, count);
+    for (std::size_t i = 0; i < examples.size(); ++i) {
+        const auto& row = examples[i];
+        const auto name = row.find("name");
+        SCOPED_TRACE(::testing::Message() << section << "[" << i << "] " << (name == row.end() ? "" : name->dump()));
+        EXPECT_NO_THROW(check(row));
+    }
+}
+
 std::optional<std::string> optional_text(const nlohmann::json& value);
 
 // A number written by float.hex() ("0x1.7ap+6", "inf", "nan"). Only optional fields can be null.

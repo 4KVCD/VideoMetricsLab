@@ -55,14 +55,14 @@ void expect_image(const Json& expected, const VshipImageFormat& image) {
 
 // Each decoded pixel format becomes vship.json's layout, with its frames' sizes, or its refusal.
 TEST(Vship, LaysFramesOutAsThePythonApp) {
-    for (const Json& expected : test::rows(vship_reference(), "formats", 37)) {
+    test::check_rows(vship_reference(), "formats", 37, [&](const Json& expected) {
         const auto format = expected.at("pix_fmt").get<std::string>();
         SCOPED_TRACE(format);
         const auto info = plain_video(format);
         if (expected.contains("error")) {
             EXPECT_EQ(test::rejection<VshipUnavailableError>([&] { vship_image_format(info); }),
                       expected.at("error").get<std::string>());
-            continue;
+            return;
         }
         const auto image = vship_image_format(info);
         expect_image(expected["image"], image);
@@ -72,15 +72,14 @@ TEST(Vship, LaysFramesOutAsThePythonApp) {
             EXPECT_EQ(Json(got.plane_bytes), layout.at("plane_bytes"));
             EXPECT_EQ(Json(got.strides), layout.at("strides"));
         }
-    }
-    for (const Json& expected : test::rows(vship_reference(), "passthrough", 13)) {
-        SCOPED_TRACE(expected.dump());
+    });
+    test::check_rows(vship_reference(), "passthrough", 13, [&](const Json& expected) {
         const VideoInfo info = plain_video(expected["pix_fmt"].get<std::string>(),
                                            expected["color_range"].get<std::string>());
         const auto passthrough = [&] { return passthrough_format(info, test::optional_text(expected.at("hwaccel"))); };
         if (expected.contains("error")) {
             EXPECT_EQ(test::rejection<VshipUnavailableError>(passthrough), expected.at("error").get<std::string>());
-            continue;
+            return;
         }
         const auto found = passthrough();
         const auto& wanted = expected.at("passthrough");
@@ -89,14 +88,13 @@ TEST(Vship, LaysFramesOutAsThePythonApp) {
             expect_image(wanted.at("image"), found->first);
             EXPECT_EQ(found->second, wanted.at("piped").get<std::string>());
         }
-    }
+    });
 }
 
 // The colour space Vship is given, from the video's tags and the layout, or
 // the same refusal.
 TEST(Vship, DescribesColoursAsThePythonApp) {
-    for (const Json& expected : test::rows(vship_reference(), "colours", 29)) {
-        SCOPED_TRACE(expected["name"].get<std::string>());
+    test::check_rows(vship_reference(), "colours", 29, [&](const Json& expected) {
         const VideoInfo info = video_from(expected["info"]);
         try {
             const vship_api::Colorspace space = vship_colorspace(info, vship_image_format(info), 1280, 720);
@@ -121,7 +119,7 @@ TEST(Vship, DescribesColoursAsThePythonApp) {
             ASSERT_TRUE(expected.contains("error")) << error.what();
             EXPECT_EQ(error.what(), expected["error"].get<std::string>());
         }
-    }
+    });
 }
 
 // A video that gives no chroma siting is read with the other's: a y4m
@@ -164,8 +162,7 @@ TEST(Vship, AResolutionTestsPictureIsScaledDownAndBack) {
 // The filters and outputs FFmpeg is given, the sizes compared at, and the
 // sizes a metric is refused at on a GPU.
 TEST(Vship, PlansFfmpegAndSizesAsThePythonApp) {
-    for (const Json& expected : test::rows(vship_reference(), "chains", 4)) {
-        SCOPED_TRACE(expected["name"].get<std::string>());
+    test::check_rows(vship_reference(), "chains", 4, [&](const Json& expected) {
         const Rational numbered_at{expected["numbered_at"][0].get<long long>(),
                                    expected["numbered_at"][1].get<long long>()};
         EXPECT_EQ(vship_filter_chain(video_from(expected["info"]), test::crop_from(expected["crop"]),
@@ -174,14 +171,13 @@ TEST(Vship, PlansFfmpegAndSizesAsThePythonApp) {
                                      expected["algorithm"].get<std::string>(), test::optional_text(expected.at("hwaccel")),
                                      numbered_at, expected.value("full_range", false)),
                   expected["chain"].get<std::string>());
-    }
+    });
     const auto& piped = vship_reference().at("piped").get_ref<const Json::object_t&>();
     ASSERT_EQ(piped.size(), 13u);
     for (const auto& [pixel_format, arguments] : piped) {
         EXPECT_EQ(vship_piped_as(pixel_format), arguments.get<std::vector<std::string>>()) << pixel_format;
     }
-    for (const Json& expected : test::rows(vship_reference(), "sizes", 8)) {
-        SCOPED_TRACE(expected.dump());
+    test::check_rows(vship_reference(), "sizes", 8, [&](const Json& expected) {
         const auto video = [&](const char* side) { return plain_video("yuv420p", "", expected.at(side).get<Size>()); };
         const auto [source_size, test_size] = vship_scaled_sizes(
             video("source"), video("test"),
@@ -189,9 +185,8 @@ TEST(Vship, PlansFfmpegAndSizesAsThePythonApp) {
             test::crop_from(expected["source_crop"]), test::crop_from(expected["test_crop"]));
         EXPECT_EQ(Json(source_size), expected.at("sizes").at(0));
         EXPECT_EQ(Json(test_size), expected.at("sizes").at(1));
-    }
-    for (const Json& expected : test::rows(vship_reference(), "refusals", 40)) {
-        SCOPED_TRACE(expected.dump());
+    });
+    test::check_rows(vship_reference(), "refusals", 40, [&](const Json& expected) {
         VshipDevice device{"vulkan", "a GPU", 0, "5.1.2", std::nullopt};
         const std::string vendor = expected["vendor"].get<std::string>();
         device.vendor = vendor == "intel"    ? std::optional(GpuVendor::intel)
@@ -204,7 +199,7 @@ TEST(Vship, PlansFfmpegAndSizesAsThePythonApp) {
         const auto size = expected.at("size").get<Size>();
         EXPECT_EQ(size_refusal(device, expected.at("key").get<std::string>(), size, computed),
                   test::optional_text(expected.at("refusal")));
-    }
+    });
 }
 
 // A driver's version as its maker numbers it, for the results file's record

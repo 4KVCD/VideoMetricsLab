@@ -217,7 +217,6 @@ const Json& runs() {
 const VideoInfo uhd = video("source.mp4", 3840, 2160, 120, "yuv420p10le");
 
 void check_commands(const Json& item) {
-    SCOPED_TRACE(item.at("name").get<std::string>());
     static const std::map<std::string, int> widths{{"1080p", 1920}, {"720p", 1280}, {"480p", 854}};
     static const std::map<std::string, HardwareDecoding> plans{
         {"software", {}}, {"cuda", {"cuda", "cuda"}}, {"cuda source", {"cuda", {}}},
@@ -280,20 +279,19 @@ void check_commands(const Json& item) {
 // 10-bit XPSNR before reaching it (TenBitFallbackKeepsPsnrAndReportsEveryRefusal).
 TEST(FfmpegRun, BuildsTheReferencePairCommands) {
     const test::ScopedVariable gpu{"VML_GPU", ""};
-    for (const auto& item : test::rows(runs(), "commands", 540)) check_commands(item);
+    test::check_rows(runs(), "commands", 540, check_commands);
 }
 
 TEST(FfmpegRun, BuildsTheReferenceGpuAndResampleCommands) {
     const test::ScopedVariable gpu{"VML_GPU", ""};
-    for (const auto& item : test::rows(runs(), "resample_commands", 324)) check_commands(item);
-    for (const auto& item : test::rows(runs(), "gpu_commands", 45)) check_commands(item);
+    test::check_rows(runs(), "resample_commands", 324, check_commands);
+    test::check_rows(runs(), "gpu_commands", 45, check_commands);
 }
 
 TEST(FfmpegRun, ReadsLibvmafsLogAsThePythonAppDoes) {
     const test::Folder files;
     const double fps = test::reference_number(runs().at("log_fps"));
-    for (const auto& item : test::rows(runs(), "logs", 10)) {
-        SCOPED_TRACE(item.at("name").get<std::string>());
+    test::check_rows(runs(), "logs", 10, [&](const nlohmann::json& item) {
         std::optional<std::filesystem::path> extra;
         if (const auto& text = item.at("xpsnr_log"); !text.is_null())
             extra = files.write("xpsnr.txt", text.get<std::string>());
@@ -306,7 +304,7 @@ TEST(FfmpegRun, ReadsLibvmafsLogAsThePythonAppDoes) {
             const auto expected = test::reference_numbers(values);
             EXPECT_TRUE(std::ranges::equal(expected, scores.metrics.at(key), test::same_number)) << key;
         }
-    }
+    });
 }
 
 TEST(FfmpegRun, MotionMetricsDecodeExtraFramesOnBothSidesOfARange) {

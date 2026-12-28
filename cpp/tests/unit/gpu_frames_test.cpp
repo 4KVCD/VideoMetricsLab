@@ -461,8 +461,7 @@ VideoInfo clip(std::string codec, std::string format = "yuv420p10le") {
 
 TEST(GpuFrames, DecodePlansPacketCommandsAndDecoderPairsMatchTheReference) {
     const auto reference = test::load_reference("decoding.json");
-    for (const auto& item : test::rows(reference, "plans", 21)) {
-        SCOPED_TRACE(item.at("name").get<std::string>());
+    test::check_rows(reference, "plans", 21, [&](const nlohmann::json& item) {
         auto info = clip(item.at("codec_name").get<std::string>(), item.at("pix_fmt").get<std::string>());
         info.width = item.at("width");
         info.height = item.at("height");
@@ -482,7 +481,7 @@ TEST(GpuFrames, DecodePlansPacketCommandsAndDecoderPairsMatchTheReference) {
             ASSERT_TRUE(item.contains("error")) << error.what();
             EXPECT_EQ(error.what(), item.at("error").get<std::string>());
         }
-    }
+    });
     const auto& commands = reference.at("packet_commands").get_ref<const Json::object_t&>();
     ASSERT_EQ(commands.size(), 7u);
     for (const auto& [codec, expected] : commands) {
@@ -493,16 +492,16 @@ TEST(GpuFrames, DecodePlansPacketCommandsAndDecoderPairsMatchTheReference) {
     const test::ScopedVariable defaults(std::string(software_decode_variable), "");
     const bool bundled = software_decoder_bundled();
     int checked = 0;
-    for (const auto& item : test::rows(reference, "decoders", 40)) {
+    test::check_rows(reference, "decoders", 40, [&](const nlohmann::json& item) {
         const test::ScopedVariable software(std::string(software_decode_variable),
                                              item.at("software_decode").get<std::string>());
-        if (software_decoder_bundled() != item.at("bundled").get<bool>()) continue;
-        if (item.at("source") == "vulkan" || item.at("test") == "vulkan") continue;  // ProRes added later.
+        if (software_decoder_bundled() != item.at("bundled").get<bool>()) return;
+        if (item.at("source") == "vulkan" || item.at("test") == "vulkan") return;  // ProRes added later.
         const HardwareDecoding decoding{test::optional_text(item.at("source")), test::optional_text(item.at("test"))};
         const auto pair = decoders_here(decoding);
         EXPECT_EQ(pair ? Json(*pair) : Json(nullptr), item.at("decoders")) << decoding.describe();
         ++checked;
-    }
+    });
     // The 16 forced FFmpeg pairs always apply. A bundled decoder also exercises the default pairs.
     EXPECT_EQ(checked, bundled ? 32 : 16);
 }
