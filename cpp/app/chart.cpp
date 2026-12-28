@@ -227,6 +227,14 @@ void ChartWidget::set_series_look(int key, const VideoLook& look) {
     }
 }
 
+void ChartWidget::set_series_marks(int key, std::span<const std::uint8_t> marks, std::span<const QColor> colors) {
+    if (auto found = series_.find(key); found != series_.end()) {
+        found->second.marks = marks;
+        found->second.mark_colors = colors;
+        invalidate();
+    }
+}
+
 void ChartWidget::remove_series(const std::vector<int>& keys) {
     bool removed = false;
     for (const int key : keys) {
@@ -288,11 +296,15 @@ void ChartWidget::set_band(std::optional<ChartBand> band) {
 void ChartWidget::clear() {
     series_.clear();
     band_.reset();
+    clear_key_cursor();
+    invalidate(true);
+}
+
+void ChartWidget::clear_key_cursor() {
     if (key_time_) {
         key_time_.reset();
         read_out_key_cursor_again();
     }
-    invalidate(true);
 }
 
 bool ChartWidget::has_data() const { return !visible_series().empty(); }

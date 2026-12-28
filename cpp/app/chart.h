@@ -78,6 +78,7 @@ public:
     void set_series(int key, ChartSeries series);
     void set_series(std::map<int, ChartSeries> series);
     void set_series_look(int key, const VideoLook& look);
+    void set_series_marks(int key, std::span<const std::uint8_t> marks, std::span<const QColor> colors);
     void restyle() { invalidate(); }
     // Overrides global line width for this chart instance (e.g. offscreen export charts).
     void set_line_width(double width) { own_line_width_ = width; }
@@ -94,6 +95,7 @@ public:
     bool has_band() const { return band_.has_value(); }
     std::pair<double, double> band_range() const { return band_range_; }
     void clear();
+    void clear_key_cursor();
     bool has_data() const;
 
     std::pair<double, double> data_x_range() const;

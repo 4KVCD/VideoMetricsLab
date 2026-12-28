@@ -148,8 +148,8 @@ private:
     // Metrics present in at least one loaded run, in display order.
     std::vector<const MetricDefinition*> scored_metrics() const;
     // Syncs metric tabs and table columns to scored_metrics() and selects the preferred
-    // (or first available) metric. Returns true if the tab set changed.
-    bool select_available_metric();
+    // (or first available) metric.
+    void select_available_metric();
     // Shows/hides metric pills and axis labels (hidden when no series has scores yet).
     void show_metric_names(bool named);
 
@@ -158,7 +158,7 @@ public:
     void set_run_active(bool active);
 
 private:
-    void set_metric_tabs(std::vector<const MetricDefinition*> shown, const MetricDefinition& current);
+    void set_metric_tabs(std::vector<const MetricDefinition*> shown, int index);
     // Sub-layout builders called from the constructor.
     QWidget* build_statistics_card();
     void build_metric_tabs();

@@ -261,6 +261,7 @@ private:
         std::shared_ptr<const BitratePlot> plot;
         std::shared_ptr<const std::vector<std::uint8_t>> frame_types;  // Frame view only
         std::shared_ptr<const BitrateData> data;
+        int series;
         double start = 0;  // Stream time corresponding to chart x = 0
     };
     static bool draw_lines(ChartWidget& chart, Entries& entries, BitrateView view, bool adjust_start,

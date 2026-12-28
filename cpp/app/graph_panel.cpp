@@ -284,10 +284,11 @@ void GraphPanel::on_tab_changed(int index) {
         return;
     }
     build_current_page();
-    if (!selecting_available_metric_) {
-        preferred_metric_ = shown_metrics_[static_cast<std::size_t>(index)]->key;
-        emit metric_changed(QString::fromStdString(preferred_metric_));
+    if (selecting_available_metric_) {
+        return;  // refresh_view updates the hint, statistics and controls after selection.
     }
+    preferred_metric_ = shown_metrics_[static_cast<std::size_t>(index)]->key;
+    emit metric_changed(QString::fromStdString(preferred_metric_));
     update_metric_hint();
     refresh_stats_table();
     refresh_page_controls();
@@ -354,7 +355,7 @@ void GraphPanel::update_metric_hint() {
     metric_hint_->set_text(parts.join(QLatin1Char(' ')));
 }
 
-bool GraphPanel::select_available_metric() {
+void GraphPanel::select_available_metric() {
     // Syncs tabs to scored_metrics() (or {preferred} if none). Selects preferred
     // if available, else the first scored metric, without overwriting preferred_metric_.
     const MetricDefinition& preferred = *find_metric(preferred_metric_);
@@ -363,22 +364,20 @@ bool GraphPanel::select_available_metric() {
     if (!scored) {
         shown.push_back(&preferred);
     }
-    const MetricDefinition& current =
-        std::find(shown.begin(), shown.end(), &preferred) != shown.end() ? preferred : *shown.front();
-    const bool changed = shown != shown_metrics_;
-    if (changed) {
-        set_metric_tabs(std::move(shown), current);
+    const auto at = std::find(shown.begin(), shown.end(), &preferred);
+    const int index = at == shown.end() ? 0 : static_cast<int>(at - shown.begin());
+    if (shown != shown_metrics_) {
+        set_metric_tabs(std::move(shown), index);
+    } else {
+        selecting_available_metric_ = true;
+        tabs_->setCurrentIndex(index);
+        selecting_available_metric_ = false;
     }
-    const auto at = std::find(shown_metrics_.begin(), shown_metrics_.end(), &current);
-    selecting_available_metric_ = true;
-    tabs_->setCurrentIndex(static_cast<int>(at - shown_metrics_.begin()));
-    selecting_available_metric_ = false;
     show_metric_names(scored);
     update_metric_hint();
-    return changed;
 }
 
-void GraphPanel::set_metric_tabs(std::vector<const MetricDefinition*> shown, const MetricDefinition& current) {
+void GraphPanel::set_metric_tabs(std::vector<const MetricDefinition*> shown, int index) {
     // Rebuilds the tab strip while retaining built pages for metrics that remain
     // and preserving keyboard focus (and focus-ring visibility) inside tabs_.
     QPointer<QWidget> focus = QApplication::focusWidget();
@@ -407,8 +406,7 @@ void GraphPanel::set_metric_tabs(std::vector<const MetricDefinition*> shown, con
         const auto page = pages_.find(std::string(metric->key));
         tabs_->addTab(page != pages_.end() ? static_cast<QWidget*>(page->second) : new QWidget, qt_text(metric->label));
     }
-    const auto at = std::find(shown_metrics_.begin(), shown_metrics_.end(), &current);
-    tabs_->setCurrentIndex(static_cast<int>(at - shown_metrics_.begin()));
+    tabs_->setCurrentIndex(index);
     tabs_->blockSignals(blocked);
     metric_pills_->rebuild();  // Rebuild synchronously rather than waiting for the next event loop tick.
     build_current_page();

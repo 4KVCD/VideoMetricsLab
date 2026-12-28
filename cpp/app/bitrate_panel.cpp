@@ -434,9 +434,18 @@ void BitratePanel::add_plot_controls(QBoxLayout* root) {
     frame_types_box = new QCheckBox(app::tr("Frame types"));
     frame_types_box->setToolTip(app::tr("Marks each frame of the Frame based graph with its type: I, P or B."));
     frame_types_legend = new QLabel(frame_types_legend_text());
-    connect(frame_types_box, &QCheckBox::toggled, this, [this](bool /*on*/) {
+    connect(frame_types_box, &QCheckBox::toggled, this, [this](bool on) {
         show_frame_types_box();
-        refresh_plot();
+        // The chart's DrawnLine owns the same frame types even while the marks are hidden.
+        for (const DrawnPlot& drawn : current_plots_) {
+            if (on && drawn.frame_types) {
+                chart->set_series_marks(drawn.series, *drawn.frame_types, frame_type_colors());
+            } else {
+                chart->set_series_marks(drawn.series, {}, {});
+            }
+        }
+        chart->clear_key_cursor();
+        on_hover_left();
     });
     connect(frame_radio, &QRadioButton::toggled, this, [this](bool /*on*/) { show_frame_types_box(); });
     auto* frame_types = new QHBoxLayout;
@@ -1161,7 +1170,7 @@ bool BitratePanel::draw_lines(ChartWidget& chart, Entries& entries, BitrateView 
         chart.set_series(entry->series, std::move(series));
         if (drawn) {
             const double start = adjust_start ? entry->data->start_time() : 0;
-            drawn->push_back({entry_name(*entry), plot, line->frame_types, entry->data, start});
+            drawn->push_back({entry_name(*entry), plot, line->frame_types, entry->data, entry->series, start});
         }
     }
     return mega;
@@ -1288,7 +1297,7 @@ void BitratePanel::on_hovered(double time) {
     chart->set_cursor_time(time);
     const bool frame_graph = view() == BitrateView::frame;
     std::vector<std::optional<ReadoutPoint>> points;
-    for (const auto& [name, plot, frame_types, packets, start] : current_plots_) {
+    for (const auto& [name, plot, frame_types, packets, series, start] : current_plots_) {
         const std::optional<std::size_t> index = nearest_point(plot->times, time);
         points.push_back(index ? std::optional(ReadoutPoint{*index, frame_shown(packets->times, start, frame_graph,
                                                                                 *index, time)})
@@ -1304,7 +1313,7 @@ void BitratePanel::on_frame_requested(int frame) {
     const bool frame_graph = view() == BitrateView::frame;
     std::vector<std::optional<ReadoutPoint>> points;
     std::optional<double> time;
-    for (const auto& [name, plot, frame_types, packets, start] : current_plots_) {
+    for (const auto& [name, plot, frame_types, packets, series, start] : current_plots_) {
         if (frame < 0 || frame >= packets->frame_count() || plot->times.empty()) {
             points.emplace_back();
             continue;
@@ -1348,7 +1357,7 @@ std::optional<int> BitratePanel::frame_at_time(double seconds, bool at_or_after)
 
 std::optional<int> BitratePanel::frame_at(double time) const {
     const bool frame_graph = view() == BitrateView::frame;
-    for (const auto& [name, plot, frame_types, packets, start] : current_plots_) {
+    for (const auto& [name, plot, frame_types, packets, series, start] : current_plots_) {
         if (const std::optional<std::size_t> index = nearest_point(plot->times, time)) {
             return static_cast<int>(frame_shown(packets->times, start, frame_graph, *index, time));
         }
