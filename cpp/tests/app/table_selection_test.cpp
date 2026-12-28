@@ -334,8 +334,12 @@ TEST(TableSelection, FrozenColumnsLetTheTableScrollWithoutRepaintingIt) {
     // cells where they were before the scroll. Left to right and right to
     // left; frozen_ and its heading stay at the leading edge.
     FillColumnTable table(40, frozen_test_columns, 1, all_but_the_file_name());
+    // Keep scroll distances integral in device pixels at quarter-step scale factors.
+    // Fractional scrolls can trigger a full repaint even without overlapping widgets.
+    table.verticalHeader()->setDefaultSectionSize(32);
     set_up_like_the_videos_table(table, QSize(600, 300));
     ASSERT_TRUE(QTest::qWaitForWindowExposed(&table));
+    table.horizontalScrollBar()->setSingleStep(72);
     auto* frozen = table.findChild<QTableView*>(QStringLiteral("frozenColumns"));
     ASSERT_NE(frozen, nullptr);
     QWidget* port = table.viewport();
