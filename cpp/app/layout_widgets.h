@@ -8,7 +8,11 @@
 #include <QScrollArea>
 #include <QWidget>
 
+class QFormLayout;
+
 namespace vml::app {
+
+void add_labelled_field(QFormLayout* form, const QString& title, QWidget* field);
 
 // Scrollable tab page wrapper that fills the tab seamlessly when space permits
 // and scrolls automatically to keep newly focused controls in view.

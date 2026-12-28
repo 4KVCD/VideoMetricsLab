@@ -3,7 +3,9 @@
 #include <QSize>
 #include <QTextDocument>
 #include <QApplication>
+#include <QFormLayout>
 #include <QFrame>
+#include <QLabel>
 #include <QResizeEvent>
 #include <QSizePolicy>
 #include <QStyle>
@@ -14,6 +16,13 @@
 #include "theme.h"
 
 namespace vml::app {
+
+void add_labelled_field(QFormLayout* form, const QString& title, QWidget* field) {
+    auto* label = new QLabel(title);
+    label->setBuddy(field);
+    label->setToolTip(field->toolTip());
+    form->addRow(label, field);
+}
 
 // ---------------------------------------------------------------- ScrollingPage
 

@@ -103,10 +103,6 @@ int index_of(const std::vector<ModelChoice>& choices, const std::string& choice)
     return found == choices.end() ? 0 : static_cast<int>(found - choices.begin());
 }
 
-}  // namespace
-
-namespace {
-
 // True if VMAF can run on a GPU (any detected GPU on Windows/Linux; always
 // possible on macOS via MoltenVK/Metal, with CPU fallback on failure).
 bool vmaf_gpu_possible(const std::vector<GpuVendor>& gpu_vendors) {
@@ -135,6 +131,14 @@ QTimeEdit* new_seconds_edit() {
     edit->setTime(QTime(0, 0));
     edit->setKeyboardTracking(false);
     return edit;
+}
+
+QSpinBox* option_spin(IntRange range) {
+    auto* spin = new QSpinBox;
+    spin->setRange(range.min, range.max);
+    spin->setValue(range.start);
+    spin->setKeyboardTracking(false);  // Commit on Enter/focus-out, not per keystroke.
+    return spin;
 }
 
 // Align form label columns across multiple QFormLayouts.
@@ -255,10 +259,7 @@ void OptionsPanel::build_preparation(QFormLayout* form) {
         show_manual_crop();
         emit field_edited(PanelField::crop_mode);
     });
-    auto* crop_label = new QLabel(app::tr("Black-bar handling:"));
-    crop_label->setBuddy(crop_combo);
-    crop_label->setToolTip(crop_combo->toolTip());
-    form->addRow(crop_label, crop_combo);
+    add_labelled_field(form, app::tr("Black-bar handling:"), crop_combo);
     build_manual_crop(form);
 
     // Compared range: Time (HH:mm:ss.zzz, 0 = end) or Frames (0-based, -1 = end).
@@ -279,14 +280,10 @@ void OptionsPanel::build_preparation(QFormLayout* form) {
         show_range_unit();
         emit field_edited(PanelField::range_end);
     });
-    range_first_spin = new QSpinBox;
-    range_first_spin->setRange(0, std::numeric_limits<int>::max());
-    range_first_spin->setKeyboardTracking(false);
-    range_last_spin = new QSpinBox;
+    range_first_spin = option_spin({0, std::numeric_limits<int>::max(), 0});
     // -1 ("End") compares through the end of the videos.
-    range_last_spin->setRange(-1, std::numeric_limits<int>::max());
+    range_last_spin = option_spin({-1, std::numeric_limits<int>::max(), 0});
     range_last_spin->setSpecialValueText(app::tr("End"));
-    range_last_spin->setKeyboardTracking(false);
     connect(range_first_spin, &QSpinBox::valueChanged, this, [this] { emit field_edited(PanelField::range_start); });
     connect(range_last_spin, &QSpinBox::valueChanged, this, [this] { emit field_edited(PanelField::range_end); });
     // On a narrow window the end goes below the start, "to" staying beside the start, so that the two boxes line up.
@@ -319,20 +316,13 @@ void OptionsPanel::build_preparation(QFormLayout* form) {
     theme::style(range_frames_note, "color: {muted};");
     form->addRow(QString(), range_frames_note);
     // Which of the range's frames are scored: it holds for every metric, so it is not in a metric's card.
-    subsample_spin = new QSpinBox;
-    subsample_spin->setRange(subsample_range.min, subsample_range.max);
-    subsample_spin->setValue(subsample_range.start);
-    subsample_spin->setKeyboardTracking(false);  // Commit on Enter/focus-out, not per keystroke.
+    subsample_spin = option_spin(subsample_range);
     connect(subsample_spin, &QSpinBox::valueChanged, this, [this] { emit field_edited(PanelField::n_subsample); });
-    const QString subsample_tip = app::tr(
+    subsample_spin->setToolTip(app::tr(
         "Scores 1 out of every N frames to speed up long videos (1 scores every frame, 5 scores every fifth). "
         "Applies to every metric except XPSNR (always scores every frame) and CVVDP (requires every frame and is "
-        "disabled above 1).");
-    auto* subsample_label = new QLabel(app::tr("Frame subsample:"));
-    subsample_label->setBuddy(subsample_spin);
-    subsample_label->setToolTip(subsample_tip);
-    subsample_spin->setToolTip(subsample_tip);
-    form->addRow(subsample_label, subsample_spin);
+        "disabled above 1)."));
+    add_labelled_field(form, app::tr("Frame subsample:"), subsample_spin);
     // Per-side lead inputs: exact frame count or approximate timestamp (for content alignment).
     source_lead_spin = new QLineEdit;
     test_lead_spin = new QLineEdit;
@@ -384,10 +374,7 @@ void OptionsPanel::build_preparation(QFormLayout* form) {
                 "tests). Bicubic is the standard default; Lanczos preserves sharper detail."));
     connect(scale_algo_combo, &QComboBox::currentIndexChanged, this,
             [this] { emit field_edited(PanelField::scale_algorithm); });
-    auto* scale_algo_label = new QLabel(app::tr("Scaling algorithm:"));
-    scale_algo_label->setBuddy(scale_algo_combo);
-    scale_algo_label->setToolTip(scale_algo_combo->toolTip());
-    form->addRow(scale_algo_label, scale_algo_combo);
+    add_labelled_field(form, app::tr("Scaling algorithm:"), scale_algo_combo);
 
     scale_direction_combo = new QComboBox;
     // Ordered by scale_direction_choices, followed by "Test both (adds a row)".
@@ -402,10 +389,7 @@ void OptionsPanel::build_preparation(QFormLayout* form) {
                 "\"Test both (adds a row)\" leaves this row unchanged and adds a second row for the same file using "
                 "the opposite scaling direction."));
     connect(scale_direction_combo, &QComboBox::currentIndexChanged, this, &OptionsPanel::scale_direction_chosen);
-    auto* scale_direction_label = new QLabel(app::tr("Resolution mismatch:"));
-    scale_direction_label->setBuddy(scale_direction_combo);
-    scale_direction_label->setToolTip(scale_direction_combo->toolTip());
-    form->addRow(scale_direction_label, scale_direction_combo);
+    add_labelled_field(form, app::tr("Resolution mismatch:"), scale_direction_combo);
 
     // Item data is bool (with/without grain); an invalid-data item at index 0
     // represents "Mixed" or disabled/empty state.
@@ -449,43 +433,29 @@ void OptionsPanel::show_film_grain(const std::vector<FilmGrainVideo>& videos) {
 }
 
 void OptionsPanel::build_metric_settings(QFormLayout* form) {
-    model_combo = new QComboBox;
-    for (const ModelChoice& choice : vmaf_model_choices()) {
-        model_combo->addItem(app::tr(choice.name));
-    }
-    connect(model_combo, &QComboBox::currentIndexChanged, this, &OptionsPanel::model_chosen);
-    model_combo->setToolTip(
+    const auto add_model = [form](const QString& title, const std::vector<ModelChoice>& choices, const QString& tip) {
+        auto* combo = new QComboBox;
+        for (const ModelChoice& choice : choices) combo->addItem(app::tr(choice.name));
+        combo->setToolTip(tip);
+        add_labelled_field(form, title, combo);
+        return combo;
+    };
+    model_combo = add_model(
+        app::tr("VMAF v0.6.1 model:"), vmaf_model_choices(),
         app::tr("Model used for VMAF v0.6.1. Auto selects the 1080p or 4K model based on the compared frame size "
                 "(after cropping and scaling)."));
-    auto* model_label = new QLabel(app::tr("VMAF v0.6.1 model:"));
-    model_label->setBuddy(model_combo);
-    model_label->setToolTip(model_combo->toolTip());
-    form->addRow(model_label, model_combo);
-    model_v1_combo = new QComboBox;
-    for (const ModelChoice& choice : v1_model_choices()) {
-        model_v1_combo->addItem(app::tr(choice.name));
-    }
-    connect(model_v1_combo, &QComboBox::currentIndexChanged, this, [this] { emit field_edited(PanelField::model_v1); });
-    model_v1_combo->setToolTip(
+    connect(model_combo, &QComboBox::currentIndexChanged, this, &OptionsPanel::model_chosen);
+    model_v1_combo = add_model(
+        app::tr("VMAF v1 model:"), v1_model_choices(),
         app::tr("Netflix bundled model used for VMAF v1. Auto selects the 1080p (3H) or 4K (1.5H) model based on "
                 "the compared frame size."));
-    auto* model_v1_label = new QLabel(app::tr("VMAF v1 model:"));
-    model_v1_label->setBuddy(model_v1_combo);
-    model_v1_label->setToolTip(model_v1_combo->toolTip());
-    form->addRow(model_v1_label, model_v1_combo);
-    model_hdr_combo = new QComboBox;
-    for (const ModelChoice& choice : hdr_model_choices()) {
-        model_hdr_combo->addItem(app::tr(choice.name));
-    }
-    connect(model_hdr_combo, &QComboBox::currentIndexChanged, this,
-            [this] { emit field_edited(PanelField::model_hdr); });
-    model_hdr_combo->setToolTip(
+    connect(model_v1_combo, &QComboBox::currentIndexChanged, this, [this] { emit field_edited(PanelField::model_v1); });
+    model_hdr_combo = add_model(
+        app::tr("HDR VMAF model:"), hdr_model_choices(),
         app::tr("Netflix bundled model used for HDR VMAF (PQ/HDR10 videos only). Auto selects the 1080p (3H) or 4K "
                 "(1.5H) model based on the compared frame size."));
-    auto* model_hdr_label = new QLabel(app::tr("HDR VMAF model:"));
-    model_hdr_label->setBuddy(model_hdr_combo);
-    model_hdr_label->setToolTip(model_hdr_combo->toolTip());
-    form->addRow(model_hdr_label, model_hdr_combo);
+    connect(model_hdr_combo, &QComboBox::currentIndexChanged, this,
+            [this] { emit field_edited(PanelField::model_hdr); });
 }
 
 void OptionsPanel::build_cvvdp(QFormLayout* form) {
@@ -495,10 +465,7 @@ void OptionsPanel::build_cvvdp(QFormLayout* form) {
                 "model, so only compare videos scored with the same preset.\n\n"
                 "New videos use the default preset from Settings; saving a custom preset updates that default."));
     connect(cvvdp_preset_combo, &QComboBox::currentIndexChanged, this, &OptionsPanel::cvvdp_preset_chosen);
-    auto* cvvdp_label = new QLabel(app::tr("CVVDP display:"));
-    cvvdp_label->setBuddy(cvvdp_preset_combo);
-    cvvdp_label->setToolTip(cvvdp_preset_combo->toolTip());
-    form->addRow(cvvdp_label, cvvdp_preset_combo);
+    add_labelled_field(form, app::tr("CVVDP display:"), cvvdp_preset_combo);
     cvvdp_display_label = new WrappingLabel;  // As range_frames_note.
     theme::style(cvvdp_display_label, "color: {muted};");
     form->addRow(QString(), cvvdp_display_label);
@@ -610,19 +577,13 @@ void OptionsPanel::build_performance(QFormLayout* form, const std::vector<GpuVen
                                                     {{"names", names.join(", ")}})));
     }
 
-    threads_spin = new QSpinBox;
-    threads_spin->setRange(threads_range.min, threads_range.max);
-    threads_spin->setValue(threads_range.start);  // 0 = Auto.
+    threads_spin = option_spin(threads_range);
     threads_spin->setSpecialValueText(app::tr("Auto"));
-    threads_spin->setKeyboardTracking(false);
     connect(threads_spin, &QSpinBox::valueChanged, this, [this] { emit field_edited(PanelField::n_threads); });
     threads_spin->setToolTip(
         app::tr("How many CPU threads calculate each metric that runs on the CPU. Video decoding is not affected, and "
                 "the scores do not change.\n\nAuto picks a suitable number for each metric."));
-    auto* threads_label = new QLabel(app::tr("CPU threads:"));
-    threads_label->setBuddy(threads_spin);
-    threads_label->setToolTip(threads_spin->toolTip());
-    form->addRow(threads_label, threads_spin);
+    add_labelled_field(form, app::tr("CPU threads:"), threads_spin);
 }
 
 void OptionsPanel::build_manual_crop(QFormLayout* form) {
@@ -637,11 +598,8 @@ void OptionsPanel::build_manual_crop(QFormLayout* form) {
     const auto add_row = [&](int row, const QString& label, std::array<QSpinBox*, 4>& spins, bool source) {
         grid->addWidget(new QLabel(label), row, 0);
         for (std::size_t column = 0; column < spins.size(); ++column) {
-            QSpinBox* spin = new QSpinBox;
-            // Step by 2 for 4:2:0 chroma alignment (odd typed values round up in read_options()).
-            spin->setRange(crop_edge_range.min, crop_edge_range.max);
-            spin->setSingleStep(2);
-            spin->setKeyboardTracking(false);
+            auto* spin = option_spin(crop_edge_range);
+            spin->setSingleStep(2);  // Round odd typed values up in read_options() for 4:2:0.
             connect(spin, &QSpinBox::valueChanged, this,
                     [this, field = manual_crop_field(source, column)] { emit field_edited(field); });
             grid->addWidget(spin, row, static_cast<int>(column) + 1);
@@ -925,10 +883,7 @@ void OptionsPanel::build_devices(QFormLayout* form, const std::vector<GpuVendor>
                       "Custom lets you pick a device for each metric individually.")
             : app::tr("No GPU was found: metrics run on the CPU, and CVVDP is unavailable."));
     connect(metrics_device_combo, &QComboBox::currentIndexChanged, this, &OptionsPanel::choose_metrics_device);
-    auto* metrics_device_label = new QLabel(app::tr("Calculate metrics on:"));
-    metrics_device_label->setBuddy(metrics_device_combo);
-    metrics_device_label->setToolTip(metrics_device_combo->toolTip());
-    form->addRow(metrics_device_label, metrics_device_combo);
+    add_labelled_field(form, app::tr("Calculate metrics on:"), metrics_device_combo);
 
     auto* rows = new QWidget;
     auto* grid = new QGridLayout(rows);

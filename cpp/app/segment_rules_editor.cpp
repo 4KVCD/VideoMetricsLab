@@ -16,6 +16,7 @@
 #include <utility>
 
 #include "i18n.h"
+#include "layout_widgets.h"
 #include "theme.h"
 #include "window_helpers.h"
 
@@ -44,10 +45,9 @@ SegmentRulesEditor::SegmentRulesEditor(std::vector<std::string> keys, bool at_le
     layout->addWidget(none_);
     // Set visibility only after parenting via addWidget() so Qt never flashes `none_` as a top-level window.
     none_->setVisible(!at_least_one_);
-    auto* add_button = new QPushButton(app::tr("Add condition"));
-    add_button_ = add_button;
-    add_button->setEnabled(!keys_.empty());
-    connect(add_button, &QPushButton::clicked, this, [this] {
+    add_button_ = new QPushButton(app::tr("Add condition"));
+    add_button_->setEnabled(!keys_.empty());
+    connect(add_button_, &QPushButton::clicked, this, [this] {
         // Default to the first metric not already used in another condition, else the first metric.
         std::string key = keys_.front();
         for (const std::string& candidate : keys_) {
@@ -61,49 +61,38 @@ SegmentRulesEditor::SegmentRulesEditor(std::vector<std::string> keys, bool at_le
         add_condition(starting_condition(key));
     });
     auto* add_row = new QHBoxLayout;
-    add_row->addWidget(add_button);
+    add_row->addWidget(add_button_);
     add_row->addStretch(1);
     layout->addLayout(add_row);
 
-    auto* form = new QFormLayout;
-    form_ = form;
-    form->setContentsMargins(0, 0, 0, 0);
+    form_ = new QFormLayout;
+    form_->setContentsMargins(0, 0, 0, 0);
     // Keep spin boxes and combos at their natural widths instead of stretching across the window.
-    form->setFieldGrowthPolicy(QFormLayout::FieldsStayAtSizeHint);
+    form_->setFieldGrowthPolicy(QFormLayout::FieldsStayAtSizeHint);
     combine_combo_ = new QComboBox;
     combine_combo_->addItem(app::tr("any condition holds"));
     combine_combo_->addItem(app::tr("every condition holds"));
     combine_combo_->setToolTip(
         app::tr("Choose whether a frame is flagged when any single condition fails (OR) or only when every condition "
                 "fails at once (AND)."));
-    connect(combine_combo_, &QComboBox::currentIndexChanged, this, [this] { edited(); });
-    auto* combine_label = new QLabel(app::tr("Flag frames where:"));
-    combine_label->setBuddy(combine_combo_);
-    combine_label->setToolTip(combine_combo_->toolTip());
-    form->addRow(combine_label, combine_combo_);
-    min_frames_spin_ = new QSpinBox;
-    min_frames_spin_->setRange(1, 1'000'000);
-    min_frames_spin_->setMinimumWidth(theme::scaled(120));
-    min_frames_spin_->setToolTip(
-        app::tr("Ignores isolated dips shorter than this many consecutive flagged frames, so only sustained quality "
-                "drops are reported as weak segments."));
-    connect(min_frames_spin_, &QSpinBox::valueChanged, this, [this] { edited(); });
-    auto* min_frames_label = new QLabel(app::tr("Shortest segment (frames):"));
-    min_frames_label->setBuddy(min_frames_spin_);
-    min_frames_label->setToolTip(min_frames_spin_->toolTip());
-    form->addRow(min_frames_label, min_frames_spin_);
-    merge_frames_spin_ = new QSpinBox;
-    merge_frames_spin_->setRange(0, 1'000'000);
-    merge_frames_spin_->setMinimumWidth(theme::scaled(120));
-    merge_frames_spin_->setToolTip(
-        app::tr("Merges two nearby weak segments into one when the gap between them is this many frames or fewer "
-                "(0 disables merging)."));
-    connect(merge_frames_spin_, &QSpinBox::valueChanged, this, [this] { edited(); });
-    auto* merge_frames_label = new QLabel(app::tr("Join segments up to this many frames apart:"));
-    merge_frames_label->setBuddy(merge_frames_spin_);
-    merge_frames_label->setToolTip(merge_frames_spin_->toolTip());
-    form->addRow(merge_frames_label, merge_frames_spin_);
-    layout->addLayout(form);
+    connect(combine_combo_, &QComboBox::currentIndexChanged, this, &SegmentRulesEditor::edited);
+    add_labelled_field(form_, app::tr("Flag frames where:"), combine_combo_);
+    const auto frames = [this](int minimum, const QString& title, const QString& tip) {
+        auto* spin = new QSpinBox;
+        spin->setRange(minimum, 1'000'000);
+        spin->setMinimumWidth(theme::scaled(120));
+        spin->setToolTip(tip);
+        connect(spin, &QSpinBox::valueChanged, this, &SegmentRulesEditor::edited);
+        add_labelled_field(form_, title, spin);
+        return spin;
+    };
+    min_frames_spin_ = frames(1, app::tr("Shortest segment (frames):"),
+                              app::tr("Ignores isolated dips shorter than this many consecutive flagged frames, so only "
+                                      "sustained quality drops are reported as weak segments."));
+    merge_frames_spin_ = frames(0, app::tr("Join segments up to this many frames apart:"),
+                                app::tr("Merges two nearby weak segments into one when the gap between them is this "
+                                        "many frames or fewer (0 disables merging)."));
+    layout->addLayout(form_);
 }
 
 void SegmentRulesEditor::add_option_row(const QString& label, QWidget* field) {
@@ -123,7 +112,7 @@ void SegmentRulesEditor::order_tabs() {
         order.push_back(tab_before_);
     }
     for (const ConditionRow& row : conditions_) {
-        order.insert(order.end(), {row.metric, row.comparison, row.threshold, row.row->findChild<QPushButton*>()});
+        order.insert(order.end(), {row.metric, row.comparison, row.threshold, row.remove});
     }
     order.insert(order.end(), {add_button_, combine_combo_, min_frames_spin_, merge_frames_spin_});
     order.insert(order.end(), option_fields_.begin(), option_fields_.end());
@@ -150,6 +139,7 @@ void SegmentRulesEditor::set_rules(const SegmentRules& rules) {
     merge_frames_spin_->setValue(rules.merge_frames);
     none_->setVisible(conditions_.empty() && !at_least_one_);
     show_removable();
+    order_tabs();
 }
 
 void SegmentRulesEditor::set_keys(std::vector<std::string> keys) {
@@ -173,6 +163,9 @@ SegmentRules SegmentRulesEditor::rules() const {
 
 void SegmentRulesEditor::add_condition(const WeakCondition& condition) {
     add_row(condition);
+    none_->setVisible(false);
+    show_removable();
+    order_tabs();
     edited();
 }
 
@@ -195,14 +188,14 @@ void SegmentRulesEditor::add_row(const WeakCondition& condition) {
     entry.threshold = new QDoubleSpinBox;
     entry.threshold->setRange(-1'000'000.0, 1'000'000.0);
     row_layout->addWidget(entry.threshold);
-    auto* remove = new QPushButton(app::tr("Remove"));
-    entry.remove = remove;
-    row_layout->addWidget(remove);
+    entry.remove = new QPushButton(app::tr("Remove"));
+    row_layout->addWidget(entry.remove);
     row_layout->addStretch(1);
     condition_layout_->addWidget(entry.row);
 
+    set_condition_metric(entry, condition);
     QWidget* row = entry.row;
-    connect(remove, &QPushButton::clicked, this, [this, row] { remove_condition(row); });
+    connect(entry.remove, &QPushButton::clicked, this, [this, row] { remove_condition(row); });
     connect(entry.metric, &QComboBox::currentIndexChanged, this, [this, row] {
         for (ConditionRow& found : conditions_) {
             if (found.row == row) {
@@ -212,13 +205,9 @@ void SegmentRulesEditor::add_row(const WeakCondition& condition) {
         }
         edited();
     });
-    connect(entry.comparison, &QComboBox::currentIndexChanged, this, [this] { edited(); });
-    connect(entry.threshold, &QDoubleSpinBox::valueChanged, this, [this] { edited(); });
-    set_condition_metric(entry, condition);
+    connect(entry.comparison, &QComboBox::currentIndexChanged, this, &SegmentRulesEditor::edited);
+    connect(entry.threshold, &QDoubleSpinBox::valueChanged, this, &SegmentRulesEditor::edited);
     conditions_.push_back(entry);
-    none_->setVisible(false);
-    show_removable();
-    order_tabs();  // Insert the newly created row into visual tab order before the options form
 }
 
 void SegmentRulesEditor::set_condition_metric(ConditionRow& row, const WeakCondition& condition) {
