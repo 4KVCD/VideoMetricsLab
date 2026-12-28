@@ -34,12 +34,27 @@ void WindowExports::open_panel() {
     export_panel_->open_under(&window_.export_button);
 }
 
-std::vector<int> WindowExports::graph_selection_rows() const {
-    std::vector<int> rows;
-    for (const std::string& identity : window_.graph.selected_identities()) {
-        if (const std::optional<int> row = row_of_graph(identity)) {
-            rows.push_back(*row);
+std::vector<int> WindowExports::graph_selection_rows(const std::vector<std::string>& identities) const {
+    if (identities.empty()) return {};
+    if (identities.size() == 1) {
+        if (const auto row = row_of_graph(identities.front())) return {*row};
+        return {};
+    }
+    // Match the first eligible row per identity, then restore the graph selection order.
+    std::map<std::string, int> matches;
+    for (const auto& identity : identities) matches.emplace(identity, -1);
+    for (std::size_t row = 0; row < window_.rows.size(); ++row) {
+        const auto& data = *window_.rows[row];
+        if (!data.completed_run) continue;
+        const auto match = matches.find(data.completed_run->graph_identity);
+        if (match != matches.end() && match->second < 0 && scored_video(data)) {
+            match->second = static_cast<int>(row);
         }
+    }
+    std::vector<int> rows;
+    for (const auto& identity : identities) {
+        const int row = matches.at(identity);
+        if (row >= 0) rows.push_back(row);
     }
     return rows;
 }
@@ -82,16 +97,6 @@ std::optional<int> WindowExports::row_of_graph(const std::string& identity) cons
     return std::nullopt;
 }
 
-std::vector<BundleVideo> WindowExports::scored_videos() const {
-    std::vector<BundleVideo> videos;
-    for (const std::shared_ptr<RowData>& row_data : window_.rows) {
-        if (std::optional<BundleVideo> video = scored_video(*row_data)) {
-            videos.push_back(std::move(*video));
-        }
-    }
-    return videos;
-}
-
 std::vector<ExportedRun> WindowExports::runs_of(const std::vector<int>& rows) const {
     std::set<const ComparisonResult*> chosen;
     for (const int row : rows) {
@@ -99,13 +104,7 @@ std::vector<ExportedRun> WindowExports::runs_of(const std::vector<int>& rows) co
             chosen.insert(&run->result);
         }
     }
-    std::vector<ExportedRun> runs;
-    for (ExportedRun& run : exported_runs()) {
-        if (chosen.contains(run.result.get())) {
-            runs.push_back(std::move(run));
-        }
-    }
-    return runs;
+    return exported_runs(&chosen);
 }
 
 PrepareDocument WindowExports::runs_document(std::vector<ExportedRun> runs) const {
@@ -146,11 +145,16 @@ BitrateLookup WindowExports::bitrate_lookup() const {
 
 bool WindowExports::rows_selected() const { return window_.table.selectionModel()->hasSelection(); }
 
-std::vector<int> WindowExports::export_menu_rows() const {
+std::set<int> WindowExports::selected_table_rows() const {
     std::set<int> selected;
     for (const QModelIndex& index : window_.table.selectionModel()->selectedIndexes()) {
         selected.insert(index.row());
     }
+    return selected;
+}
+
+std::vector<int> WindowExports::export_menu_rows() const {
+    const auto selected = selected_table_rows();
     std::vector<int> rows;
     for (std::size_t row = 0; row < window_.rows.size(); ++row) {
         const bool chosen = selected.empty() || selected.contains(static_cast<int>(row));
@@ -203,24 +207,26 @@ void WindowExports::export_rows(const std::optional<std::filesystem::path>& fold
     export_rows_of(export_menu_rows(), folder);
 }
 
-void WindowExports::export_rows_of(std::vector<int> rows, const std::optional<std::filesystem::path>& folder) {
-    // Filter to rows whose ticked metrics are all settled (scored or failed).
-    std::erase_if(rows, [this](int row) { return !scored_video(*window_.rows[static_cast<std::size_t>(row)]); });
-    if (rows.empty() || !window_.rows.reference()) {
-        return;
-    }
-    if (rows.size() == 1) {
-        export_this_video(rows.front(), folder);
-        return;
-    }
+void WindowExports::export_rows_of(const std::vector<int>& rows, const std::optional<std::filesystem::path>& folder,
+                                   bool automatic) {
     std::vector<BundleVideo> videos;
+    std::set<const ComparisonResult*> settled;
     for (const int row : rows) {
-        videos.push_back(*scored_video(*window_.rows[static_cast<std::size_t>(row)]));
+        if (auto video = scored_video(*window_.rows[static_cast<std::size_t>(row)])) {
+            settled.insert(video->result.get());
+            videos.push_back(std::move(*video));
+        }
     }
-    window_.exports.save(window_.exports.plan(std::move(videos), window_.rows.reference()->path,
-                                              runs_document(runs_of(rows)), archive_rules(), true,
-                                              text_of(window_.rows.reference()->path.stem())),
-                         folder);
+    if (videos.empty()) return;
+    auto runs = exported_runs(&settled);
+    if (runs.empty()) return;
+    const bool several = videos.size() > 1;
+    const auto& reference = window_.rows.reference()->path;
+    const QString name = several ? text_of(reference.stem()) : videos.front().label;
+    const SegmentRules rules = automatic ? saved_weak_rules() : window_.saved_results.segment_rules();
+    window_.exports.save(window_.exports.plan(std::move(videos), reference, runs_document(std::move(runs)), rules,
+                                              several, name),
+                         folder, automatic);
 }
 
 void WindowExports::export_rows_as(SavedResultsPanel::Export kind) {
@@ -229,7 +235,8 @@ void WindowExports::export_rows_as(SavedResultsPanel::Export kind) {
         return;
     }
     if (kind == SavedResultsPanel::Export::contents) {
-        export_rows();
+        if (rows_selected()) export_rows_of(rows, std::nullopt);
+        else export_all_videos();
         return;
     }
     // Include full run provenance via runs_document().
@@ -242,18 +249,11 @@ void WindowExports::export_rows_as(SavedResultsPanel::Export kind) {
 }
 
 void WindowExports::export_this_video(int row, const std::optional<std::filesystem::path>& folder) {
-    const std::optional<BundleVideo> video = scored_video(*window_.rows[static_cast<std::size_t>(row)]);
-    const std::vector<ExportedRun> runs = runs_of({row});
-    if (!video || runs.empty()) {
-        return;
-    }
-    window_.exports.save(window_.exports.plan({*video}, window_.rows.reference()->path, runs_document(runs),
-                                              archive_rules(), false, video->label),
-                         folder);
+    export_rows_of({row}, folder);
 }
 
 void WindowExports::export_all_videos(const std::optional<std::filesystem::path>& folder) {
-    const std::vector<ExportedRun> runs = exported_runs();
+    auto runs = exported_runs();
     if (runs.empty()) {
         window_.exports.report(refused_export(nothing_scored_text()));
         return;
@@ -262,8 +262,13 @@ void WindowExports::export_all_videos(const std::optional<std::filesystem::path>
         window_.rows.reference() ? window_.rows.reference()->path : std::filesystem::path();
     const QString name =
         window_.rows.reference() ? text_of(window_.rows.reference()->path.stem()) : QStringLiteral("results");
-    window_.exports.save(
-        window_.exports.plan(scored_videos(), reference, runs_document(runs), archive_rules(), true, name), folder);
+    std::vector<BundleVideo> videos;
+    for (const auto& row : window_.rows) {
+        if (auto video = scored_video(*row)) videos.push_back(std::move(*video));
+    }
+    window_.exports.save(window_.exports.plan(std::move(videos), reference, runs_document(std::move(runs)),
+                                              window_.saved_results.segment_rules(), true, name),
+                         folder);
 }
 
 void WindowExports::export_saved_contents(const std::vector<LoadedSavedResult>& results,
@@ -307,32 +312,21 @@ SegmentRules WindowExports::saved_weak_rules() const {
     return segment_profile_in_use(window_.settings).rules;
 }
 
-SegmentRules WindowExports::archive_rules() const {
-    // Uses the Export panel / Saved Results weak-segment picker choice.
-    return window_.saved_results.segment_rules();
-}
-
 void WindowExports::export_automatically(const RowData& row_data) {
     if (!window_.settings.after_run_export) {
         return;
     }
     const std::optional<int> row = window_.rows.index_of(&row_data);
-    const std::optional<BundleVideo> video = scored_video(row_data);
-    const std::vector<ExportedRun> runs = row ? runs_of({*row}) : std::vector<ExportedRun>{};
-    if (!video || runs.empty()) {
-        return;
-    }
+    if (!row) return;
     // Write to the configured export folder if requested and set, else beside the video.
     const QString chosen = export_folder_in_use(window_.settings.export_dir);
     const std::filesystem::path folder = window_.settings.after_run_place == "folder" && !chosen.isEmpty()
                                              ? path_of(chosen)
                                              : row_data.path.parent_path();
-    window_.exports.save(window_.exports.plan({*video}, window_.rows.reference()->path, runs_document(runs),
-                                              saved_weak_rules(), false, video->label),
-                         folder, true);
+    export_rows_of({*row}, folder, true);
 }
 
-std::vector<ExportedRun> WindowExports::exported_runs() const {
+std::vector<ExportedRun> WindowExports::exported_runs(const std::set<const ComparisonResult*>* chosen) const {
     // Collect completed Videos-tab runs in table order (skipping partial runs),
     // attaching companion CVVDP display rows to their parent video, followed by
     // any additional saved runs loaded onto Metric Graphs.
@@ -364,12 +358,17 @@ std::vector<ExportedRun> WindowExports::exported_runs() const {
         if (!run) {
             continue;
         }
-        listed.insert(run->graph_identity);
+        if (!chosen) listed.insert(run->graph_identity);
         if (run->partial) {
             continue;
         }
         if (row_data->cvvdp_display_of) {
             display_rows.push_back(row_data.get());
+            continue;
+        }
+        if (chosen && !chosen->contains(&run->result)) {
+            // As in a full report, the last completed parent with this path owns its displays.
+            run_of_row.erase(row_data->path);
             continue;
         }
         run_of_row[row_data->path] = runs.size();
@@ -387,9 +386,11 @@ std::vector<ExportedRun> WindowExports::exported_runs() const {
     // standalone if the parent row has no exportable scores).
     for (const RowData* row_data : display_rows) {
         const std::shared_ptr<CompletedRun>& run = row_data->completed_run;
+        const auto parent = run_of_row.find(*row_data->cvvdp_display_of);
+        if (chosen && parent == run_of_row.end()) continue;
         std::shared_ptr<const ComparisonResult> result(run, &run->result);
         const std::string display = display_of(run->result, row_data->cvvdp_preset);
-        if (const auto parent = run_of_row.find(*row_data->cvvdp_display_of); parent != run_of_row.end()) {
+        if (parent != run_of_row.end()) {
             runs[parent->second].other_displays.push_back(
                 {display, std::move(result), facts_of(*row_data, *run), run->from_saved_scores});
         } else {
@@ -404,6 +405,7 @@ std::vector<ExportedRun> WindowExports::exported_runs() const {
                             run->from_saved_scores});
         }
     }
+    if (chosen) return runs;
     for (const GraphPanel::Run& graphed : window_.graph.runs()) {
         if (!listed.contains(graphed.identity)) {
             runs.push_back({graphed.result, graphed.label, {}, display_of(*graphed.result, "")});
@@ -425,53 +427,43 @@ ExportPanel::Videos WindowExports::videos() const {
                    : app::tr("The selected videos on {tab} ({count})",
                              {{"tab", tab}, {"count", static_cast<long long>(names.size())}});
     };
-    const auto scored_names = [this](const std::vector<int>& rows) {
-        std::vector<QString> names;
-        for (const int row : rows) {
-            if (const std::optional<BundleVideo> video = scored_video(*window_.rows[static_cast<std::size_t>(row)])) {
+    const int current = window_.tabs.currentIndex();
+    std::vector<QString> names;
+    bool selected = false;
+    std::set<int> rows;
+    std::set<std::string> lines;
+    if (current == tab_videos && rows_selected()) {
+        selected = true;
+        rows = selected_table_rows();
+    } else if (current == tab_graph) {
+        const auto identities = window_.graph.selected_identities();
+        lines.insert(identities.begin(), identities.end());
+        selected = !lines.empty();
+    } else if (current == tab_saved_results) {
+        // Listing labels avoids loading saved results just to open the menu.
+        names = window_.saved_results.selected_labels();
+        selected = !names.empty();
+        if (selected && window_.saved_results.several_references()) videos.selection_mixed = one_reference_text();
+    }
+    long long all = 0;
+    for (std::size_t i = 0; i < window_.rows.size(); ++i) {
+        const auto& row = *window_.rows[i];
+        if (const auto video = scored_video(row)) {
+            ++all;
+            // Only the single-selection label is shown. Count each graph identity once.
+            const bool from_table = current == tab_videos && selected &&
+                                    (rows.empty() || rows.contains(static_cast<int>(i)));
+            if (from_table || (current == tab_graph && lines.erase(row.completed_run->graph_identity) != 0)) {
                 names.push_back(video->label);
             }
         }
-        return names;
-    };
-    switch (window_.tabs.currentIndex()) {
-    case tab_videos:
-        if (rows_selected()) {
-            const std::vector<QString> names = scored_names(export_menu_rows());
-            videos.selection = selection_text(names.empty() ? std::vector<QString>{QString()} : names);
-            if (names.empty()) {
-                videos.selection = app::tr("The selected videos on {tab}", {{"tab", tab}});
-                videos.selection_refused = nothing_scored_text();
-            }
-        }
-        break;
-    case tab_graph:
-        if (!window_.graph.selected_identities().empty()) {
-            const std::vector<QString> names = scored_names(graph_selection_rows());
-            videos.selection = names.empty() ? app::tr("The selected videos on {tab}", {{"tab", tab}})
-                                             : selection_text(names);
-            if (names.empty()) {
-                // Saved runs graphed from disk must be exported from Saved Results.
-                videos.selection_refused = nothing_scored_text();
-            }
-        }
-        break;
-    case tab_saved_results: {
-        // Use listed labels directly; loading hundreds of saved results here would stall UI.
-        const std::vector<QString> names = window_.saved_results.selected_labels();
-        if (!names.empty()) {
-            videos.selection = selection_text(names);
-            // ExportPanel disables graph/weak-segment exports across mixed references.
-            if (window_.saved_results.several_references()) {
-                videos.selection_mixed = one_reference_text();
-            }
-        }
-        break;
     }
-    default:
-        break;
+    if (selected && names.empty()) {
+        videos.selection = app::tr("The selected videos on {tab}", {{"tab", tab}});
+        videos.selection_refused = nothing_scored_text();
+    } else if (selected) {
+        videos.selection = selection_text(names);
     }
-    const auto all = static_cast<long long>(scored_videos().size());
     videos.all = app::tr("All scored videos ({count})", {{"count", all}});
     if (all == 0) {
         videos.all_refused = nothing_scored_text();
@@ -517,7 +509,7 @@ void WindowExports::export_videos(bool selection) {
         export_rows(folder);
         return;
     case tab_graph:
-        export_rows_of(graph_selection_rows(), folder);
+        export_rows_of(graph_selection_rows(window_.graph.selected_identities()), folder);
         return;
     case tab_saved_results:
         window_.saved_results.load_selected(

@@ -12,6 +12,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -106,26 +107,24 @@ public:
     void export_videos(bool selection) override;
 
 private:
-    std::vector<BundleVideo> scored_videos() const;
     // Videos-tab rows corresponding to selected lines on Metric Graphs.
-    std::vector<int> graph_selection_rows() const;
+    std::vector<int> graph_selection_rows(const std::vector<std::string>& identities) const;
     // Weak-segment rules from the active Settings profile.
     SegmentRules saved_weak_rules() const;
-    // Weak-segment rules selected in the Export panel / Saved Results picker.
-    SegmentRules archive_rules() const;
     // Builds a BundleVideo for a finished (non-partial, non-companion-display) row.
     std::optional<BundleVideo> exportable_video(const RowData& row_data) const;
     bool rows_selected() const;
+    std::set<int> selected_table_rows() const;
     // Exports an archive for the settled subset of `rows`.
-    void export_rows_of(std::vector<int> rows, const std::optional<std::filesystem::path>& folder);
+    void export_rows_of(const std::vector<int>& rows, const std::optional<std::filesystem::path>& folder,
+                        bool automatic = false);
     // Exports an archive of all scored videos in the current session.
     void export_all_videos(const std::optional<std::filesystem::path>& folder = std::nullopt);
     // Exports an archive of selected Saved Results comparisons.
     void export_saved_contents(const std::vector<LoadedSavedResult>& results,
                                const std::optional<std::filesystem::path>& folder = std::nullopt);
-    // Collects all completed Videos-tab runs (plus any extra graphed saved runs).
-    std::vector<ExportedRun> exported_runs() const;
-    // Filters exported_runs() to the specified Videos-tab `rows`.
+    // Only full-session reports include graph-only results and orphan display rows.
+    std::vector<ExportedRun> exported_runs(const std::set<const ComparisonResult*>* chosen = nullptr) const;
     std::vector<ExportedRun> runs_of(const std::vector<int>& rows) const;
     // Prepares a results document for `runs` off the UI thread.
     PrepareDocument runs_document(std::vector<ExportedRun> runs) const;
