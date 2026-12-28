@@ -1020,7 +1020,7 @@ NVF_API void *nvf_open(const Params *params, char *error, int error_size) {
 // Blocks while the slot pool is full. Returns 0, NVF_ERROR, or NVF_ABORTED.
 NVF_API int nvf_push(void *handle, const unsigned char *data, int size, long long pts) {
     Decoder *d = static_cast<Decoder *>(handle);
-    if (d->stopped()) return d->aborted ? NVF_ABORTED : NVF_ERROR;
+    if (const int reason = d->status()) return reason;
     if (d->shared_output && !d->borrowed[0]) return NVF_ERROR;
     CUVIDSOURCEDATAPACKET packet{};
     packet.flags = CUVID_PKT_TIMESTAMP | CUVID_PKT_ENDOFPICTURE;
@@ -1033,8 +1033,7 @@ NVF_API int nvf_push(void *handle, const unsigned char *data, int size, long lon
         result = g_driver.cuvidParseVideoData(d->parser, &packet);
     }
     if (result != CUDA_SUCCESS) d->check(result, "Parsing the video");
-    std::lock_guard<std::mutex> guard(d->mutex);
-    return d->aborted ? NVF_ABORTED : d->failed ? NVF_ERROR : 0;
+    return d->status();
 }
 
 // Signals end of stream to flush buffered display frames, then marks EOF for nvf_pop.
@@ -1050,10 +1049,7 @@ NVF_API int nvf_finish(void *handle) {
         }
         if (result != CUDA_SUCCESS) d->check(result, "Finishing the video");
     }
-    std::lock_guard<std::mutex> guard(d->mutex);
-    d->ended = true;
-    d->changed.notify_all();
-    return d->aborted ? NVF_ABORTED : d->failed ? NVF_ERROR : 0;
+    return d->finish();
 }
 
 // Pops the next decoded frame: returns NVF_FRAME, NVF_END, NVF_ERROR, NVF_ABORTED, or NVF_TIMEOUT.

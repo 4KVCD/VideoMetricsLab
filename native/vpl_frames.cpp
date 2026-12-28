@@ -709,7 +709,7 @@ NVF_API void *nvf_open(const Params *params, char *error, int error_size) {
 
 NVF_API int nvf_push(void *handle, const unsigned char *data, int size, long long pts) {
     Decoder *d = static_cast<Decoder *>(handle);
-    if (d->stopped()) return d->aborted ? NVF_ABORTED : NVF_ERROR;
+    if (const int reason = d->status()) return reason;
     // Compact any unconsumed bytes, prepend extradata (e.g. AV1 sequence header) once, then append packet.
     mfxBitstream &bs = d->bitstream;
     size_t left = bs.DataLength;
@@ -730,8 +730,7 @@ NVF_API int nvf_push(void *handle, const unsigned char *data, int size, long lon
     bs.DataFlag = MFX_BITSTREAM_COMPLETE_FRAME;
     if (!d->initialized && (!start_decoder(d) || !d->initialized)) return d->stopped() ? NVF_ERROR : 0;
     decode(d, &bs);
-    std::lock_guard<std::mutex> guard(d->mutex);
-    return d->aborted ? NVF_ABORTED : d->failed ? NVF_ERROR : 0;
+    return d->status();
 }
 
 NVF_API int nvf_finish(void *handle) {
@@ -741,10 +740,7 @@ NVF_API int nvf_finish(void *handle) {
             if (!deliver_oldest(d)) break;
         }
     }
-    std::lock_guard<std::mutex> guard(d->mutex);
-    d->ended = true;
-    d->changed.notify_all();
-    return d->aborted ? NVF_ABORTED : d->failed ? NVF_ERROR : 0;
+    return d->finish();
 }
 
 NVF_API int nvf_pop(void *handle, int timeout_ms, int *slot, long long *pts) {

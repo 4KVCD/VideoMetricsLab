@@ -52,9 +52,20 @@ struct FrameQueue {
     }
     void fail(const std::string &text) { fail(Failure{FAILURE_OTHER, text}); }
 
-    bool stopped() {
+    // Return the cause in the same critical section as the stop check.
+    int status() {
         std::lock_guard<std::mutex> guard(mutex);
-        return failed || aborted;
+        return status_locked();
+    }
+
+    bool stopped() { return status() != 0; }
+
+    // Backend-specific draining is complete. Queued pictures still precede EOF.
+    int finish() {
+        std::lock_guard<std::mutex> guard(mutex);
+        ended = true;
+        changed.notify_all();
+        return status_locked();
     }
 
     // Implements `nvf_pop`: pops the next ready frame (`NVF_FRAME`), or returns status; negative `timeout_ms` waits indefinitely.
@@ -69,8 +80,7 @@ struct FrameQueue {
             in_time = changed.wait_for(guard, std::chrono::milliseconds(timeout_ms), settled);
         waiting = false;
         if (!in_time) return NVF_TIMEOUT;
-        if (aborted) return NVF_ABORTED;
-        if (failed) return NVF_ERROR;
+        if (const int reason = status_locked()) return reason;
         if (ready.empty()) return NVF_END;
         *slot = ready.front().slot;
         *pts = ready.front().pts;
@@ -98,6 +108,9 @@ struct FrameQueue {
         std::lock_guard<std::mutex> guard(mutex);
         return failure_kind;
     }
+
+private:
+    int status_locked() const { return aborted ? NVF_ABORTED : failed ? NVF_ERROR : 0; }
 };
 
 // Watchdog for stalled GPU decoders: fails the queue after 10 s of cumulative time spent waiting

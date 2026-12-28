@@ -415,18 +415,13 @@ NVF_API void *nvf_open_videotoolbox_stream(const Params *params, const StreamFor
 
 // Returns 0 if the decoder can take a packet of `size` bytes, else the status `nvf_push` returns.
 static int refuses_packet(Decoder *d, int size) {
-    if (d->stopped()) return d->aborted ? NVF_ABORTED : NVF_ERROR;
+    if (const int reason = d->status()) return reason;
     if (size <= 0) {
         // Reject empty packets because libavcodec treats them as EOF flush signals.
         d->fail("the video has an empty packet");
         return NVF_ERROR;
     }
     return 0;
-}
-
-static int push_status(Decoder *d) {
-    std::lock_guard<std::mutex> guard(d->mutex);
-    return d->aborted ? NVF_ABORTED : d->failed ? NVF_ERROR : 0;
 }
 
 NVF_API int nvf_push(void *handle, const unsigned char *data, int size, long long pts) {
@@ -454,7 +449,7 @@ NVF_API int nvf_push(void *handle, const unsigned char *data, int size, long lon
         send_packet(d, d->packet);
         g_av.av_packet_unref(d->packet);
     }
-    return push_status(d);
+    return d->status();
 }
 
 NVF_API int nvf_push_packet(void *handle, const AVPacket *packet, long long pts) {
@@ -475,7 +470,7 @@ NVF_API int nvf_push_packet(void *handle, const AVPacket *packet, long long pts)
     d->packet->duration = 0;
     send_packet(d, d->packet);
     g_av.av_packet_unref(d->packet);
-    return push_status(d);
+    return d->status();
 }
 
 NVF_API int nvf_finish(void *handle) {
@@ -489,10 +484,7 @@ NVF_API int nvf_finish(void *handle) {
             send_packet(d, nullptr);
         }
     }
-    std::lock_guard<std::mutex> guard(d->mutex);
-    d->ended = true;
-    d->changed.notify_all();
-    return d->aborted ? NVF_ABORTED : d->failed ? NVF_ERROR : 0;
+    return d->finish();
 }
 
 NVF_API int nvf_pop(void *handle, int timeout_ms, int *slot, long long *pts) {

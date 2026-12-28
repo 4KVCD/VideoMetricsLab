@@ -582,7 +582,7 @@ NVF_API void *nvf_open(const Params *params, char *error, int error_size) {
 
 NVF_API int nvf_push(void *handle, const unsigned char *data, int size, long long pts) {
     Decoder *d = static_cast<Decoder *>(handle);
-    if (d->stopped()) return d->aborted ? NVF_ABORTED : NVF_ERROR;
+    if (const int reason = d->status()) return reason;
     sweep(d);
     const size_t before = d->first_packet ? d->extradata.size() : 0;
     d->first_packet = false;
@@ -620,8 +620,7 @@ NVF_API int nvf_push(void *handle, const unsigned char *data, int size, long lon
     }
     sample->Release();
     if (!d->stopped()) pull(d);
-    std::lock_guard<std::mutex> guard(d->mutex);
-    return d->aborted ? NVF_ABORTED : d->failed ? NVF_ERROR : 0;
+    return d->status();
 }
 
 NVF_API int nvf_finish(void *handle) {
@@ -634,10 +633,7 @@ NVF_API int nvf_finish(void *handle) {
         else if (pull(d))
             d->hand_over->confirm(true);
     }
-    std::lock_guard<std::mutex> guard(d->mutex);
-    d->ended = true;
-    d->changed.notify_all();
-    return d->aborted ? NVF_ABORTED : d->failed ? NVF_ERROR : 0;
+    return d->finish();
 }
 
 NVF_API int nvf_pop(void *handle, int timeout_ms, int *slot, long long *pts) {
