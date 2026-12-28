@@ -137,8 +137,12 @@ QWidget* GraphPanel::build_statistics_card() {
     stats_save_ = new SaveButton(app::tr("Save statistics"), SaveKind::data);
     exports_.describe_data_save(*stats_save_, app::tr("the statistics shown"), [this] { return shown_graph(); });
     stats_save_->save = [this] {
-        exports_.save_data(statistics_stem(),
-                           [this](const std::string& format) { return statistics_text(format == "json"); });
+        // save_data formats each requested file here, before queuing the writes.
+        auto render = [this, lines = std::optional<std::vector<LineStatistics>>{}](const std::string& format) mutable {
+            if (!lines) lines = shown_stats();
+            return statistics_text(*lines, format == "json");
+        };
+        exports_.save_data(statistics_stem(), std::move(render));
     };
     stats_save_->save_as = [this](QMenu& menu) { add_statistics_items(menu); };
     auto* hint_row = new QHBoxLayout;
@@ -846,6 +850,7 @@ void GraphPanel::refresh_stats_table() {
 std::vector<LineStatistics> GraphPanel::shown_stats() {
     const MetricDefinition& metric = current_metric();
     const MetricPage* page = current_page();
+    const auto frames = highlighted_frames();
     std::vector<LineStatistics> shown;
     for (const auto& [id, curve] : page->curves()) {
         const auto found = entries_.find(id);
@@ -853,7 +858,7 @@ std::vector<LineStatistics> GraphPanel::shown_stats() {
             continue;
         }
         const SeriesEntry& entry = found->second;
-        shown.push_back(line_statistics(curve, *entry.result, metric, highlighted_frames(), entry.label,
+        shown.push_back(line_statistics(curve, *entry.result, metric, frames, entry.label,
                                         {.color = entry.color, .dash = entry.dash}));
     }
     return shown;
@@ -926,7 +931,7 @@ QString GraphPanel::statistics_stem() const {
     return export_stem() + "_" + QString::fromStdString(std::string(current_metric().key)) + "_statistics";
 }
 
-std::string GraphPanel::statistics_text(bool json) {
+std::string GraphPanel::statistics_text(const std::vector<LineStatistics>& lines, bool json) const {
     const MetricDefinition& metric = current_metric();
     const std::string key(metric.key);
     std::string text;
@@ -943,7 +948,7 @@ std::string GraphPanel::statistics_text(bool json) {
             columns.push_back(threshold_label(threshold).toStdString());
         }
         Json list = Json::array();
-        for (const LineStatistics& line : shown_stats()) {
+        for (const LineStatistics& line : lines) {
             const bool scored = line.stats.count > 0;
             const std::optional<double> first = per_video ? line.whole
                                                 : scored  ? std::optional<double>(line.stats.mean)
@@ -968,7 +973,7 @@ std::string GraphPanel::statistics_text(bool json) {
                    {"metric", key}, {"frames", frames}, {"columns", columns}, {"rows", list}}) +
                "\n";
     } else {
-        const auto [headers, rows] = export_table();
+        const auto [headers, rows] = app::export_table(lines, metric);
         const auto line = [](const std::vector<QString>& shown) {
             std::vector<std::string> cells;
             for (const QString& cell : shown) {
@@ -991,7 +996,7 @@ void GraphPanel::export_statistics(bool json) {
         return;
     }
     exports_.save_data_as(dialogs, app::tr("Export statistics"), statistics_stem(), json ? "json" : "csv",
-                          [text = statistics_text(json)] { return text; });
+                          [text = statistics_text(shown_stats(), json)] { return text; });
 }
 
 bool GraphPanel::shown_graph() const {

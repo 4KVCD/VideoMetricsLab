@@ -207,7 +207,7 @@ private:
     void fill_graph_menu(QMenu& menu, MetricPage& page, const QPoint& position);
     void show_graph_menu(MetricPage& page, const QPoint& position);
     QString statistics_stem() const;
-    std::string statistics_text(bool json);
+    std::string statistics_text(const std::vector<LineStatistics>& lines, bool json) const;
     std::function<QPixmap(const QString& title)> graph_picture();
     bool shown_graph() const;
     QString png_name() const;

@@ -181,8 +181,6 @@ private:
     std::function<QPixmap(const QString& title)> graph_picture() const;
     QString worst_stem() const;
     std::string worst_text(const std::string& format) const;
-    QString segments_stem() const;
-    std::function<std::string()> segments_text(const std::string& format) const;
     void save_graph_as();
     void save_worst_as(const std::string& format);
     void save_segments_as(const std::string& format);

@@ -582,7 +582,18 @@ QWidget* WorstFramesTab::build_lists() {
     exports_.describe_data_save(*segments_save, app::tr("the weak segments listed"),
                                 [this] { return segments_shown(); });
     segments_save->save = [this] {
-        exports_.save_data(segments_stem(), [this](const std::string& format) { return segments_text(format)(); });
+        const auto* video = chosen_video();
+        if (!video || !editor_) return;
+        const auto saves = exports_.quick_saves();
+        const auto formats = saves.data_formats();
+        if (formats.empty()) return;
+        // Report rules can omit unscored conditions. Scan once for all requested formats.
+        auto file = video_segments_file(*video->result, rules(), std::ranges::find(formats, "json") != formats.end(),
+                                        std::ranges::find(formats, "csv") != formats.end());
+        auto files = data_files(video->label + "." + qt_text(file.suffix), formats, [&file](const auto& format) {
+            return std::move(format == "json" ? file.json : file.csv);
+        });
+        saves.save_in_export_folder(std::move(files), exports_.reporter());
     };
     segments_save->save_as = [this](QMenu& menu) { fill_segments_menu(menu); };
     saves_.push_back(segments_save);
@@ -1619,19 +1630,6 @@ void WorstFramesTab::open_selected() {
     }
 }
 
-QString WorstFramesTab::segments_stem() const {
-    return chosen_video()->label + "." +
-           qt_text(video_segments_file(*chosen_video()->result, rules(), false, false).suffix);
-}
-
-std::function<std::string()> WorstFramesTab::segments_text(const std::string& format) const {
-    // Defer serialization until export runs (JSON can take ~250 ms for 14k segments).
-    return [result = chosen_video()->result, shown = rules(), json = format == "json"] {
-        const VideoSegmentsFile file = video_segments_file(*result, shown, json, !json);
-        return json ? file.json : file.csv;
-    };
-}
-
 QString WorstFramesTab::worst_stem() const {
     return chosen_video()->label + "." + qt_text(worst_frames_file_suffix(std::string(metric_->key)));
 }
@@ -1678,10 +1676,17 @@ bool WorstFramesTab::worst_shown() const { return chosen_video() != nullptr && m
 bool WorstFramesTab::segments_shown() const { return chosen_video() != nullptr && editor_ != nullptr; }
 
 void WorstFramesTab::save_segments_as(const std::string& format) {
-    if (segments_shown()) {
-        exports_.save_data_as(dialogs_, app::tr("Export weak segments"), segments_stem(), format,
-                              segments_text(format));
-    }
+    const auto* video = chosen_video();
+    if (!video || !editor_) return;
+    auto shown = rules();
+    const auto suffix = video_segments_file(*video->result, shown, false, false).suffix;
+    // Snapshot before opening the dialog, but serialize only after the user chooses a destination.
+    auto render = [result = video->result, shown = std::move(shown), json = format == "json"] {
+        auto file = video_segments_file(*result, shown, json, !json);
+        return std::move(json ? file.json : file.csv);
+    };
+    exports_.save_data_as(dialogs_, app::tr("Export weak segments"), video->label + "." + qt_text(suffix),
+                          format, render);
 }
 
 void WorstFramesTab::save_worst_as(const std::string& format) {
