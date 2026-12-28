@@ -70,11 +70,26 @@ TEST(ExportCsv, JsonHoldsTheCsvsTable) {
               "}\n");
     EXPECT_TRUE(per_frame_json(ComparisonResult{}).ends_with("\"rows\": []\n}\n"));
 
+    result.model_choice = "__builtin:vmaf_v1_3d0h";
+    const auto legacy = per_frame_texts(result, true, true);
+    EXPECT_EQ(legacy.csv, columns + "\r\n0,0.000000,,,inf,,,95.5,,\r\n1,0.041667,,,,,,80.25,,\r\n");
+    EXPECT_EQ(legacy.json, per_frame_json(result));
+    result.model_choice.reset();
+
     // HDR VMAF's column is in the exports that have its scores only, after VMAF v1's.
     result.metric_results.add(FrameMetricResult{"vmaf_hdr", {0, 1}, vmaf.time, {92, 74}, {}});
     EXPECT_EQ(per_frame_texts(result, true, false).csv,
               "frame,time_s,vmaf,vmaf_neg,psnr,ssim,xpsnr,vmaf_v1,vmaf_hdr,ssimulacra2,butteraugli\r\n"
               "0,0.000000,95.5,,inf,,,,92.0,,\r\n1,0.041667,80.25,,,,,,74.0,,\r\n");
+}
+
+TEST(ExportCsv, DuplicateFramesKeepFirstKnownTimeAndLastScore) {
+    ComparisonResult result;
+    result.metric_results.add(FrameMetricResult{"vmaf", {3, 1, 3}, {0.3, NAN, 0.4}, {90, 80, 70}, {}});
+    result.metric_results.add(FrameMetricResult{"psnr", {1, 2, 3}, {0.1, 0.2, 0.5}, {41, 42, 43}, {}});
+    EXPECT_EQ(per_frame_texts(result, true, false).csv,
+              columns + "\r\n1,0.100000,80.0,,41.0,,,,,\r\n2,0.200000,,,42.0,,,,,\r\n"
+                        "3,0.300000,70.0,,43.0,,,,,\r\n");
 }
 
 // Two labels that name one file on this system, still to be written, get two
