@@ -101,8 +101,8 @@ std::vector<MetricTask> arranged_tasks(const VmafJob& job, bool gpu_metrics_toge
     std::pair<int, int> size{job.source_info.width, job.source_info.height};
     bool share_structural = false;
     try {
-        size = planned_size(job.source_info, job.distorted_info, job.options)
-                   .value_or(analysis_dimensions(job.source_info, job.distorted_info, job.options));
+        const auto planned = planned_size(job.source_info, job.distorted_info, job.options);
+        size = planned ? *planned : analysis_dimensions(job.source_info, job.distorted_info, job.options);
         share_structural = job.share_decode && structural_can_share(job.metric_keys, job.source_info,
                                                                     job.distorted_info, job.options);
     } catch (const std::exception&) {

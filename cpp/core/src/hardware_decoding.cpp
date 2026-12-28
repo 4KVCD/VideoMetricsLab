@@ -736,7 +736,8 @@ std::optional<std::string> software_decoding_rule(const VideoInfo& info, bool gp
 }
 
 std::string software_decoding_reason(const VideoInfo& info, bool gpu_decode) {
-    return software_decoding_rule(info, gpu_decode).value_or(no_decoder_here(info));
+    if (auto reason = software_decoding_rule(info, gpu_decode)) return std::move(*reason);
+    return no_decoder_here(info);
 }
 
 SoftwareDecodingWhy software_decoding_why(const std::optional<HardwareDecoding>& plan, const VideoInfo& source,
