@@ -125,6 +125,23 @@ void change_time(const fs::path& file, std::chrono::seconds delta) {
     fs::last_write_time(file, fs::last_write_time(file) + delta);
 }
 
+// Repeated edits by an outside writer. Read once and publish each revision with a distinct timestamp,
+// even on filesystems where two quick writes land in the same tick. Only use when the app is a reader.
+struct JsonEdits {
+    fs::path file;
+    json data = test::read_json(file);
+    fs::file_time_type stamp = fs::last_write_time(file);
+
+    void publish(const json& patch) {
+        data.merge_patch(patch);
+        std::ofstream out(file, std::ios::binary);
+        out << data.dump();
+        out.close();
+        if (!out) throw std::runtime_error("Cannot write " + platform::path_text(file));
+        fs::last_write_time(file, stamp += 1s);
+    }
+};
+
 void change_score_times(const fs::path& directory, std::chrono::seconds delta) {
     for (const auto& file : fs::directory_iterator(directory)) change_time(file.path(), delta);
 }
@@ -2380,14 +2397,15 @@ TEST(MetricCache, ADamagedSavedFieldReadsAsSavedOrNotAtAll) {
     scores.result.leads.source = 36;
     scores.result.scale_direction = ScaleDirection::distorted_to_source;
     const auto saved = scores.store();
-    const auto context = test::read_json(saved / "context.json");
-    ASSERT_TRUE(context.at("recipe").contains("lead_frames"));
+    JsonEdits context{saved / "context.json"};
+    const auto original = context.data;
+    ASSERT_TRUE(original.at("recipe").contains("lead_frames"));
     const auto check = [&](const json& patch, bool expected) {
         SCOPED_TRACE(patch.dump());
-        test::edit_json(saved / "context.json", [&](json& changed) {
-            changed = context;
-            changed.merge_patch(patch);
-        });
+        if (!patch.empty()) {
+            context.data = original;
+            context.publish(patch);
+        }
         saved_index::changed(saved);
         const auto list = scores.list();
         const optional<CachedComparison> listed = list.empty() ? nullopt : load_saved_comparison(list.at(0));
@@ -2574,19 +2592,18 @@ TEST(MetricCache, PossibleCoverArtCannotConfirmAnAlternatePath) {
     const fs::path folder = saved.save("a.mp4", "s.mkv");
     const fs::path other = saved.folder / "b.mp4";
     touch(other, string(3000, 'b'));
+    JsonEdits context{folder / "context.json"}, identity{folder / "identity.json"};
+    const auto confirmed = json::array({file_identity(other)});
     const auto finds_other = [&](const string& codec, const string& stream) {
-        test::edit_json(folder / "context.json",
-                        [&codec](json& context) { context["distorted_info"]["codec_name"] = codec; });
-        test::edit_json(folder / "identity.json", [&](json& identity) {
-            identity["distorted"].update({{"stream", stream},
-                                          {"stream_head", stream},
-                                          {"stream_format", stream_fingerprint_format},
-                                          {"confirmed", {file_identity(other)}}});
-        });
-        cache_parts::recorded_changed(folder);  // read again
+        if (context.data.at("distorted_info").at("codec_name") != codec)
+            context.publish({{"distorted_info", {{"codec_name", codec}}}});
+        if (identity.data.at("distorted").value("stream", "") != stream)
+            identity.publish({{"distorted", {{"stream", stream}, {"stream_head", stream},
+                                              {"stream_format", stream_fingerprint_format}, {"confirmed", confirmed}}}});
+        cache_parts::recorded_changed(folder);
         return recipe_directory(saved.cache, saved.folder / "s.mkv", other, saved.request.recipe) == folder;
     };
-    VideoInfo info = video_info_from_dict(test::read_json(folder / "context.json")["distorted_info"]);
+    VideoInfo info = video_info_from_dict(context.data.at("distorted_info"));
     info.codec_name = "av1";
     EXPECT_FALSE(finds_other("av1", stream_fingerprint_of(string(digest_of_nothing), info, 0)));
     EXPECT_TRUE(finds_other("av1", "a stream of its own"));
@@ -2814,12 +2831,9 @@ TEST(MetricCache, DecoderChangesInvalidateOnlyIncompatibleLegacyScores) {
     video.profile = "High";
     const string lossless = "High 4:4:4 Predictive";
     const auto saved = scores.store();
-    const auto edit = [&](const char* field, optional<string> value) {
-        test::edit_json(saved / "context.json", [&](json& data) {
-            auto& info = data.at("distorted_info");
-            if (value) info[field] = *value;
-            else info.erase(field);
-        });
+    JsonEdits context{saved / "context.json"};
+    const auto edit = [&](const char* field, const json& value) {
+        context.publish({{"distorted_info", {{field, value}}}});
     };
     auto& current = scores.request.recipe.distorted_profile;
     EXPECT_EQ(metric_count(scores.lookup()), 2U);
@@ -2827,7 +2841,7 @@ TEST(MetricCache, DecoderChangesInvalidateOnlyIncompatibleLegacyScores) {
     EXPECT_FALSE(scores.lookup());
     current = "High 10";
     EXPECT_FALSE(scores.lookup()) << "a known saved profile takes precedence";
-    edit("profile", nullopt);
+    edit("profile", nullptr);
     EXPECT_EQ(metric_count(scores.lookup()), 2U);
     current = lossless;
     EXPECT_FALSE(scores.lookup());
@@ -2859,13 +2873,10 @@ TEST(MetricCache, BlackBarRuleChangesKeepScoresUntilTheActualCropChanges) {
     scores.result.source_crop = CropBox{width, height - 40, 0, 20};
     scores.result.source = scores.source;
     scores.result.distorted = scores.distorted;
-    const auto context = scores.store() / "context.json";
+    JsonEdits context{scores.store() / "context.json"};
     for (const int rule : {1, 2}) {
         SCOPED_TRACE(rule);
-        test::edit_json(context, [&](json& data) {
-            if (rule == 1) data.erase("black_bars_rule");
-            else data["black_bars_rule"] = rule;
-        });
+        context.publish({{"black_bars_rule", rule == 1 ? json(nullptr) : json(rule)}});
         EXPECT_EQ(metric_count(scores.lookup()), 2U);
         EXPECT_EQ(scores.displays(scores.request.recipe).value().size(), 1U);
     }
@@ -2985,13 +2996,14 @@ TEST_F(Av1GrainMark, UnmarkedImportsReplaceOnlyObsoleteFiles) {
 
 TEST_F(Av1GrainMark, LegacyContextAndRunReuseRespectPlatformGrainRules) {
     const auto directory = store(marked_result("hevc", nullopt, false, nullopt));
-    const auto edit = [&](const auto& change, std::size_t expected) {
-        test::edit_json(directory / "context.json", [&](json& context) { change(context["distorted_info"]); });
+    JsonEdits context{directory / "context.json"};
+    const auto check = [&](const json& patch, std::size_t expected) {
+        context.publish({{"distorted_info", patch}});
         EXPECT_EQ(metric_count(lookup()), expected);
     };
-    edit([](json& info) { info["codec_name"] = "av1"; }, unmarked_count);
-    edit([](json& info) { info["film_grain"] = "av1"; }, unmarked_count);
-    edit([](json& info) { info.erase("codec_name"); }, 0);
+    check({{"codec_name", "av1"}}, unmarked_count);
+    check({{"film_grain", "av1"}}, unmarked_count);
+    check({{"codec_name", nullptr}}, 0);
 
     const auto kept = [&](const ComparisonResult& scored) {
         return reusable_keys(scored, request.metrics, request.metric_backends,
