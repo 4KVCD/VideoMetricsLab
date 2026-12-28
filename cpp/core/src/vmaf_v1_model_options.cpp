@@ -11,6 +11,7 @@
 #include <fstream>
 #include <functional>
 #include <ios>
+#include <limits>
 #include <map>
 #include <optional>
 #include <set>
@@ -101,14 +102,33 @@ ModelOptions model_options(const std::filesystem::path& model) {
     return options;
 }
 
-// Returns true if the video is too small for even one 5x5 SpEED block (chroma * prescale / 16).
-// libvmaf reads past its buffers on such sizes, so reject them upfront.
+// SpEED needs five 16-sample blocks after rounding the scaled chroma size.
+// Keep the extractor's rounding order even at fractional scale factors.
+static std::optional<int> minimum_speed_dimension(const Options& speed) {
+    if (speed.contains("ps") && speed.contains("speed_prescale")) return std::nullopt;
+    double scale;
+    try {
+        scale = option_number(option_or(speed, "speed_prescale", option_or(speed, "ps", 1.0)));
+    } catch (const VmafV1Error&) {
+        return std::nullopt;
+    }
+    if (!std::isfinite(scale) || scale <= 0) return std::nullopt;
+    const auto fits = [scale](int chroma) { return chroma * scale + 0.5 >= 80; };
+    // A custom model can specify a scale so small that no int-sized picture fits.
+    int low = 1;
+    int high = std::numeric_limits<int>::max() / 2;
+    if (!fits(high)) return std::nullopt;
+    while (low < high) {
+        const int mid = low + (high - low) / 2;
+        if (fits(mid)) high = mid;
+        else low = mid + 1;
+    }
+    return 2 * low;
+}
+
 bool speed_too_small(const Options& speed, int width, int height) {
-    const double prescale = option_number(option_or(speed, "speed_prescale", 1.0));
-    const auto blocks = [prescale](int size) {
-        return static_cast<long long>(static_cast<double>(size / 2) * prescale + 0.5) >> 4;
-    };
-    return std::min(blocks(width), blocks(height)) < 5;
+    const auto least = minimum_speed_dimension(speed);
+    return !least || std::min(width, height) < *least;
 }
 
 }  // namespace v1_parts
@@ -222,16 +242,11 @@ std::optional<std::string> vmaf_v1_size_refusal(const std::string& model, int wi
     } catch (const VmafV1Error&) {
         return std::nullopt;  // Not a VMAF v1 model; reported later when loading the model.
     }
-    if (!speed_too_small(speed, width, height)) {
-        return std::nullopt;
-    }
-    // Find the smallest even 4:2:0 dimension that satisfies speed_too_small().
-    int least = 2;
-    while (speed_too_small(speed, least, least)) {
-        least += 2;
-    }
+    const auto least = minimum_speed_dimension(speed);
+    if (!least) return "VMAF v1 cannot score with this model's invalid SpEED prescale";
+    if (std::min(width, height) >= *least) return std::nullopt;
     return "VMAF v1 cannot score a " + std::to_string(width) + "x" + std::to_string(height) +
-           " picture: with this model its SpEED feature needs at least " + std::to_string(least) +
+           " picture: with this model its SpEED feature needs at least " + std::to_string(*least) +
            " pixels in width and height";
 }
 

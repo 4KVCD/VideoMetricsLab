@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <limits>
 #include <map>
@@ -106,7 +107,14 @@ std::optional<double> keyframe_interval_from_listing(std::string_view listing) {
     const ListedTimes listed = listed_times(listing);
     std::optional<long long> previous;
     std::optional<long long> last;
-    long long longest = 0;
+    std::uint64_t longest = 0;
+    const auto include_interval = [&](long long start, long long end) {
+        // Timestamps may cross zero and the distance may exceed INT64_MAX.
+        if (end > start) {
+            const auto ticks = static_cast<std::uint64_t>(end) - static_cast<std::uint64_t>(start);
+            longest = std::max(longest, ticks);
+        }
+    };
     int keyframes = 0;
     for (const auto& [dts, pts, keyframe] : listed.packets) {
         // Prefer DTS (what MPEG-TS/PS seeks index by), falling back to PTS.
@@ -119,7 +127,7 @@ std::optional<double> keyframe_interval_from_listing(std::string_view listing) {
             continue;
         }
         if (previous) {
-            longest = std::max(longest, *time - *previous);
+            include_interval(*previous, *time);
         }
         previous = time;
         ++keyframes;
@@ -128,7 +136,7 @@ std::optional<double> keyframe_interval_from_listing(std::string_view listing) {
         return std::nullopt;
     }
     // Include the trailing partial interval after the last keyframe in the listing.
-    longest = std::max(longest, *last - *previous);
+    include_interval(*previous, *last);
     return static_cast<double>(longest) * listed.time_base;
 }
 

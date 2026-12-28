@@ -412,6 +412,7 @@ private:
             if (!test->is_object()) {
                 refuse(where + ": \"resolution_test\" must be an object");
             }
+            keys_known(*test, {"width", "scaler"}, where + ": resolution_test");
             ResampleTarget target = resample_target_of_width(static_cast<int>(number(*test, "width", where)));
             target.scaler = text(*test, "scaler", where);
             if (!is_scaler(target.scaler)) {
@@ -471,6 +472,7 @@ private:
         if (found == json.end() || !found->is_object()) {
             refuse(where + ": \"range\" must be given, as an object");
         }
+        keys_known(*found, {"unit", "start", "end"}, where + ": range");
         ComparedRange range;
         range.start = number(*found, "start", where + ": range");
         range.end = number(*found, "end", where + ": range");
@@ -503,9 +505,11 @@ private:
         entry.cvvdp_preset.clear();
         entry.cvvdp_automatic = found->value("automatic", false);
         if (entry.cvvdp_automatic) {
+            keys_known(*found, {"automatic", "fill"}, where + ": cvvdp");
             entry.cvvdp.resize_to_display = found->value("fill", false);
             return;
         }
+        keys_known(*found, {"preset", "settings"}, where + ": cvvdp");
         entry.cvvdp_preset = text(*found, "preset", where + ": cvvdp");
         const auto settings = found->find("settings");
         if (settings == found->end()) {

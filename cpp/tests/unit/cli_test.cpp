@@ -443,6 +443,52 @@ TEST(CommandLine, SavedAlignmentChangesTheQueuedFramesButKeepsTheRequestedList) 
     }
 }
 
+TEST(CommandLine, StructuralMetricNotesIdentifyWhichSideBorrowedColourTags) {
+    for (int tagged = 0; tagged < 4; ++tagged) {
+        SCOPED_TRACE(tagged);
+        ComparisonCase context;
+        auto& planner = context.reset_plan({"3ssim"});
+        auto& source = context.group.source;
+        auto copy = source;
+        copy.path = "copy.mkv";
+        const auto tag = [](VideoInfo& info) {
+            info.color_transfer = "bt709";
+            info.color_primaries = "bt709";
+        };
+        if (tagged & 1) tag(source);
+        if (tagged & 2) tag(copy);
+        planner.plan(copy.path, [&] { return CommandRead{copy, {}}; }, "");
+        ASSERT_EQ(planner.videos.size(), 1u);
+        const auto& video = planner.videos.front();
+        ASSERT_EQ(planner.jobs.size(), 1u) << video.error;
+        const auto& codes = video.note_codes;
+        EXPECT_EQ(std::count(codes.begin(), codes.end(), "colours_guessed"), tagged == 0 ? 2 : 0);
+        EXPECT_EQ(std::count(codes.begin(), codes.end(), "colours_taken"), tagged == 1 || tagged == 2 ? 1 : 0);
+        if (tagged == 1) { EXPECT_EQ(video.colours_taken, "the test video"); }
+        if (tagged == 2) { EXPECT_EQ(video.colours_taken, "the reference"); }
+        ASSERT_TRUE(video.info);
+        EXPECT_EQ(video.info->color_transfer, copy.color_transfer);
+        EXPECT_EQ(video.source.color_transfer, source.color_transfer);
+    }
+}
+
+TEST(CommandLine, LongCpuWarningUsesTheRequestedRange) {
+    for (bool restricted : {false, true}) {
+        SCOPED_TRACE(restricted);
+        ComparisonCase run;
+        if (restricted) run.args.duration_ms = 60'000;
+        run.group.source.duration = 900;
+        run.group.source.nb_frames = 21600;
+        auto copy = run.group.source;
+        copy.path = "copy.mkv";
+        auto& planner = run.reset_plan({"ssimulacra2", "butteraugli"});
+        planner.plan(copy.path, [&] { return CommandRead{copy, {}}; }, "");
+        ASSERT_EQ(planner.jobs.size(), 1u);
+        const auto& notes = planner.videos.at(0).note_codes;
+        EXPECT_EQ(std::count(notes.begin(), notes.end(), "long_cpu_run"), restricted ? 0 : 1);
+    }
+}
+
 TEST(CommandLine, ResolutionTestsCollapseClampedWidthsAndKeepApplicableMetrics) {
     ComparisonCase run(compare_args({"--resolution-test", "1280", "--resolution-test", "1920", "--fps", "24"}));
     VideoInfo sdr = with_assumed_colour(run.group.source, "bt709");
@@ -1722,8 +1768,10 @@ TEST(CommandLine, AnOutputCannotReplaceAnInput) {
     folder.write("b.csv", "reference,test\nref.mkv,a.mkv\n");
     ComparisonList list{folder / "ref.mkv", std::nullopt, false, {}};
     list.entries.emplace_back().path = folder / "a.mkv";
-    list.entries.back().metrics = {"psnr"};
-    folder.write("l.json", comparison_list_json(list).dump());
+    list.entries.back().metrics = {"vmaf"};
+    auto recipe = comparison_list_json(list);
+    recipe["entries"][0]["model"] = "look.json";
+    folder.write("l.json", recipe.dump());
     CompareArguments direct, batch, listed;
     direct.reference = path_text(folder / "ref.mkv");
     direct.tests = {path_text(folder / "a.mkv")};
@@ -1747,7 +1795,26 @@ TEST(CommandLine, AnOutputCannotReplaceAnInput) {
     write_error_json(direct, "--settings: s.json: it could not be read", "settings_unreadable");
     EXPECT_EQ(test::read_json(folder / "error.json")["error_code"], "settings_unreadable");
 
-    // Unreadable lists hide their inputs. Replace only a prior JSON document.
+    // Protect the list's relative model path in normal validation and in early error reporting.
+    const std::string model = R"model({
+        "param_dict":{"C":4,"score_clip":[0,100]},
+        "model_dict":{"model_type":"LIBSVMNUSVR","feature_names":["VMAF_integer_feature_adm2_score"],
+                      "norm_type":"linear_rescale","slopes":[1,1],"intercepts":[0,0],
+                      "model":"svm_type nu_svr\nkernel_type rbf\ngamma 0.1\nnr_class 2\ntotal_sv 1\nrho 0\nSV\n1 1:0\n"}
+    })model";
+    const auto model_path = path_text(folder.write("look.json", model));
+    std::vector<BatchGroup> groups;
+    const auto requested = comparisons_asked(listed, Settings{}, groups);
+    listed.log_file.reset();
+    listed.json_path = model_path;
+    EXPECT_EQ(compare_outputs_refusal(listed, requested), "--json names a comparison list model: " + model_path);
+    write_error_json(listed, "cannot read settings", "settings_unreadable");
+    EXPECT_EQ(read_whole_file(folder / "look.json"), model);
+    listed.json_path.reset();
+    listed.log_file = model_path;
+    EXPECT_EQ(compare_outputs_refusal(listed, requested), "--log-file names a comparison list model: " + model_path);
+
+    // Unreadable lists hide their inputs. Only recognizable previous reports may be replaced.
     Words said;
     struct PrintedAgain {  // the errors, however the test ends: later tests' went into `said`, gone by then
         ~PrintedAgain() { print_errors_to({}); }
@@ -1767,16 +1834,28 @@ TEST(CommandLine, AnOutputCannotReplaceAnInput) {
         write_error_json(*unreadable, "it cannot be read", code);
         EXPECT_EQ(read_whole_file(folder / "a.mkv"), "video");
         ASSERT_EQ(said.size(), 1U);
-        EXPECT_NE(said[0].find("the error document was not written: the file there is not a JSON document"),
-                  std::string::npos)
-            << said[0];
-        folder.write("old.json", "\xEF\xBB\xBF \r\n{\"error_code\": \"an earlier run's\"}");
+        EXPECT_NE(said[0].find("kept the existing file"), std::string::npos) << said[0];
+        folder.write("old.json", "\xEF\xBB\xBF \r\n" + read_whole_file(folder / "error.json"));
         std::filesystem::remove(folder / "new.json");
         for (const auto* name : {"old.json", "new.json"}) {
             unreadable->json_path = path_text(folder / name);
             write_error_json(*unreadable, "it cannot be read", code);
             EXPECT_EQ(test::read_json(folder / name)["error_code"], code) << name;
         }
+    }
+    recipe["entries"][0]["subsample"] = 0;
+    folder.write("bad.json", recipe.dump());
+    unreadable_list.json_path = model_path;
+    write_error_json(unreadable_list, "it cannot be read", "list_unreadable");
+    EXPECT_EQ(read_whole_file(folder / "look.json"), model);
+
+    const auto complete = test::read_json(folder / "new.json").dump();
+    unreadable_list.json_path = path_text(folder / "damaged.json");
+    for (const auto& bytes : {std::string(R"({"error_code":"an earlier run's"})"),
+                              complete.substr(0, complete.size() - 1), complete + "garbage", complete + '\0' + "tail"}) {
+        folder.write("damaged.json", bytes);
+        write_error_json(unreadable_list, "another error", "list_unreadable");
+        EXPECT_EQ(read_whole_file(folder / "damaged.json"), bytes);
     }
 }
 

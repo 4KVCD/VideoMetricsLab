@@ -99,7 +99,7 @@ std::unique_ptr<PacketSource> direct_packets(const VideoInfo& info, const std::o
 
 // Helpers implemented in packet_reader.cpp (extradata and Annex B parameter-set handling).
 std::vector<unsigned char> extradata(const std::string& ffprobe, const std::filesystem::path& video);
-bool is_annex_b(const std::vector<unsigned char>& extradata);
+bool is_annex_b(std::span<const std::uint8_t> extradata);
 bool has_parameter_sets(std::string_view codec, std::span<const std::uint8_t> packet);
 std::vector<unsigned char> annex_b_parameter_sets(std::string_view codec, const std::vector<unsigned char>& extradata);
 std::vector<unsigned char> configuration(const std::string& ffprobe, const std::filesystem::path& video,

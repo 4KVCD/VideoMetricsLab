@@ -2,10 +2,13 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <fstream>
 #include <initializer_list>
+#include <stdexcept>
 #include <vector>
 
 #include "vml/raw_keyframes.h"
+#include "vml/temp_files.h"
 
 using namespace vml;
 using Bytes = std::vector<std::uint8_t>;
@@ -92,6 +95,24 @@ TEST(RawKeyframesTest, HevcDropsRaslAtStreamStartAfterEosAndAtBla) {
     group(5, {21, 9, 1});
     group(7, {16, 8, 1});      // BLA_W_LP
     check_fragments(stream, RawCodec::hevc, expected, {3, stream.size()});
+
+    // A cancelled disk lookup must leave the index usable. The RASL
+    // immediately before picture 3 still needs the preceding access point.
+    auto file = TempFile::make<std::runtime_error>(std::filesystem::temp_directory_path(),
+                                                   "vml-index-", ".bin", "index input");
+    ASSERT_TRUE(std::ofstream(file.path(), std::ios::binary).write(
+        reinterpret_cast<const char*>(stream.data()), static_cast<std::streamsize>(stream.size())));
+    RawKeyframes disk(file.path(), RawCodec::hevc);
+    EXPECT_FALSE(disk.start_for(3, [] { return true; }));
+    const auto seek = [&](int frame) { return disk.start_for(frame, [] { return false; }); };
+    const auto at = seek(3);
+    ASSERT_TRUE(at);
+    EXPECT_EQ(at->first_output, 3);
+    EXPECT_EQ(at->offset, expected[1].first);
+    const auto before = seek(2);
+    ASSERT_TRUE(before);
+    EXPECT_EQ(before->offset, 0);
+    EXPECT_FALSE(seek(-1));
 }
 
 TEST(RawKeyframesTest, NeedsACompleteHeaderAndTheFirstSliceFlag) {

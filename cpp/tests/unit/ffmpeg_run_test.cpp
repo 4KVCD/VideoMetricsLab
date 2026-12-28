@@ -69,6 +69,78 @@ protected:
     void SetUp() override { input.timed_raw = true; }
 };
 
+TEST_F(ScorePass, ChildCancellationSuppressesLateProgressAndConvertsToGpuShortage) {
+    std::vector<long long> progress;
+    std::vector<Restart> notifications;
+    int probes = 0;
+    auto memory = [&] {
+        ++probes;
+        return GpuMemory{7, 8, 1};
+    };
+    auto score = [&](const run_parts::RunFrames& active, const ProgressCallback& report) {
+        report(1, 8);
+        EXPECT_FALSE(active.cancel.cancelled());
+        report(2, 8);
+        EXPECT_TRUE(active.cancel.cancelled_itself());
+        report(3, 8);
+        active.cancel.throw_if_cancelled();
+        return ParsedScores{};
+    };
+    try {
+        score_watched(run, {"vmaf", "psnr"}, memory, [&](auto done, auto) { progress.push_back(done); },
+                      [&](const RunStatus& event) { notifications.push_back(event.restart); }, score);
+        FAIL() << "child cancellation was swallowed";
+    } catch (const MemoryShort& error) {
+        EXPECT_TRUE(error.gpu());
+    }
+    EXPECT_EQ(probes, 1);
+    EXPECT_EQ(progress, std::vector<long long>{1});
+    EXPECT_EQ(notifications, std::vector<Restart>{Restart::low_memory});
+    EXPECT_FALSE(cancel.cancelled());
+}
+
+TEST_F(ScorePass, QueryFailureDoesNotDiscardScoresOrCancelTheParent) {
+    int reads = 0;
+    auto memory = [&]() -> std::optional<GpuMemory> {
+        ++reads;
+        throw std::runtime_error("counter gone");
+    };
+    std::vector<long long> progress;
+    auto score = [](const run_parts::RunFrames& active, const ProgressCallback& report) {
+        report(1, 8);
+        report(8, 8);
+        active.cancel.throw_if_cancelled();
+        ParsedScores out;
+        out.frame = {0, 7};
+        return out;
+    };
+    auto record = [&](auto done, auto) { progress.push_back(done); };
+    EXPECT_EQ(score_watched(run, {"vmaf", "psnr"}, memory, record, {}, score).frame, (std::vector<int>{0, 7}));
+    EXPECT_EQ(reads, 1);
+    EXPECT_EQ(score_watched(run, {"vmaf"}, memory, record, {}, score).frame, (std::vector<int>{0, 7}));
+    EXPECT_EQ(reads, 1);
+    EXPECT_EQ(progress, (std::vector<long long>{1, 8, 1, 8}));
+}
+
+TEST_F(ScorePass, SplitOnlyRecoverableErrorsAndPreserveMoreSpecificFailures) {
+    const auto fail = [&](auto error) {
+        score_watched(run, {"vmaf", "psnr"}, {}, {}, {}, [&](const auto&, const auto&) -> ParsedScores { throw error; });
+    };
+    try {
+        fail(std::bad_alloc{});
+        FAIL();
+    } catch (const MemoryShort& error) {
+        EXPECT_FALSE(error.gpu());
+    }
+    EXPECT_THROW(fail(std::runtime_error("out of GPU memory")), MemoryShort);
+    EXPECT_THROW(fail(GpuMetricsFailed("out of GPU memory")), GpuMetricsFailed);
+    EXPECT_THROW(fail(GpuDecodingWrong("out of GPU memory")), GpuDecodingWrong);
+    EXPECT_THROW(fail(std::logic_error("shape mismatch")), std::logic_error);
+    auto parent = cancel;
+    parent.cancel();
+    EXPECT_THROW(fail(std::bad_alloc{}), std::bad_alloc);
+}
+
 TEST_F(ScorePass, ShortMemorySplitsOnceAndCancellationStopsThePrimaryRetry) {
     run_parts::SideWish side{{"3ssim"}, {}};
     run.structural = &side;

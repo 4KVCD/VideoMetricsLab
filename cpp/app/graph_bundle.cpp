@@ -68,12 +68,26 @@ std::vector<QString> bundle_names(const std::vector<BundleVideo>& videos) {
             names[i] += QStringLiteral(" (") + name_of(videos[i].path.parent_path()) + QStringLiteral(")");
         }
     }
-    // Append numeric suffixes (2, 3, ...) if folder-qualified names still collide.
-    std::map<std::string, int> seen;
+    // Reserve every original name before assigning suffixes. Another video may
+    // already be called "clip (folder) 2", even if it appears later.
+    uses.clear();
+    for (const auto& name : names) {
+        uses.emplace(key(name), 0);
+    }
+    if (names.size() > 1) {
+        uses[key(all_videos())] = 1;
+    }
     for (QString& name : names) {
-        const int count = ++seen[key(name)];
-        if (count > 1) {
-            name += QStringLiteral(" ") + QString::number(count);
+        int& count = uses.at(key(name));
+        if (++count == 1) {
+            continue;
+        }
+        const QString base = name + QStringLiteral(" ");
+        for (;; ++count) {
+            name = base + QString::number(count);
+            if (uses.emplace(key(name), 1).second) {
+                break;
+            }
         }
     }
     return names;

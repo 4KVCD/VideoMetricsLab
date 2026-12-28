@@ -82,7 +82,7 @@ std::optional<std::string> short_comparison(long long expected, long long compar
     }
     return "Only " + std::to_string(compared) + " of the " + std::to_string(expected) +
            " frames expected could be compared: one of the videos ends after " +
-           format_hms(static_cast<double>(first_frame + compared) / std::max(fps, 1.0), 1) +
+           format_hms(static_cast<double>(first_frame + compared) / frame_rate_or_one(fps), 1) +
            ", though its file says it is longer. It may have been cut short: an encode that stopped early, or a "
            "copy that did not finish.";
 }
@@ -112,7 +112,7 @@ bool runs_to_its_length(std::optional<double> last_end, double stated_end, doubl
     if (!last_end || stated_end <= 0.0) {
         return false;
     }
-    const double slack = std::max(0.5, 2.0 / std::max(fps, 1.0));
+    const double slack = std::max(0.5, 2.0 / frame_rate_or_one(fps));
     return *last_end >= stated_end - slack;
 }
 

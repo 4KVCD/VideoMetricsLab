@@ -41,8 +41,8 @@ TEST(CliNotify, ReportsDeliveryAndRedactsWebhookSecrets) {
     expect_line(true, "No notification sent to Pushover: it has no keys yet; enter them in the app's Settings > "
                       "Notifications");
     EXPECT_TRUE(posted.empty());
-    settings.pushover_user = "user";
-    settings.pushover_token = "token";
+    settings.pushover_user = "sampleUser548";
+    settings.pushover_token = "sampleToken877";
     expect_line(false, "Notification sent to Pushover");
     ASSERT_EQ(posted.size(), 1u);
     EXPECT_NE(posted[0].body.find("title=VideoMetricsLab%202.7%3A%20Finished"), std::string::npos);
@@ -58,6 +58,9 @@ TEST(CliNotify, ReportsDeliveryAndRedactsWebhookSecrets) {
 
     answer = {400, R"({"errors":["application token is invalid"],"status":0})", ""};
     expect_line(true, "The notification to Pushover could not be sent: HTTP 400: application token is invalid");
+
+    answer = {400, R"({"errors":["bad sampleToken877 for sampleUser548"]})", ""};
+    expect_line(true, "The notification to Pushover could not be sent: HTTP 400: bad Pushover for Pushover");
 
     settings.pushover_enabled = false;
     settings.discord_enabled = true;

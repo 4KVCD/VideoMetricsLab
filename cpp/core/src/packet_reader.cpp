@@ -30,7 +30,7 @@ namespace frames_parts {
 
 // Returns true if extradata is already Annex B (start-code delimited, as in raw
 // or MPEG-TS streams) rather than an MP4/MKV config record (avcC, hvcC, vvcC).
-bool is_annex_b(const std::vector<unsigned char>& extradata) {
+bool is_annex_b(std::span<const std::uint8_t> extradata) {
     return extradata.size() >= 4 && extradata[0] == 0 && extradata[1] == 0 &&
            (extradata[2] == 1 || (extradata[2] == 0 && extradata[3] == 1));
 }

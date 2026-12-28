@@ -128,11 +128,11 @@ std::string format_general(double value, int digits) {
 }
 
 std::string with_thousands(long long number) {
-    std::string digits = std::to_string(number < 0 ? -number : number);
-    for (int at = static_cast<int>(digits.size()) - 3; at > 0; at -= 3) {
+    std::string digits = std::to_string(number);
+    for (int at = static_cast<int>(digits.size()) - 3; at > (number < 0 ? 1 : 0); at -= 3) {
         digits.insert(static_cast<std::size_t>(at), ",");
     }
-    return (number < 0 ? "-" : "") + digits;
+    return digits;
 }
 
 ShownSize shown_size(std::uintmax_t bytes) {

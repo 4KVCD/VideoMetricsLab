@@ -19,6 +19,9 @@
 #include "vml/chroma_vmaf.h"
 #include "vml/gpu_cpu_metrics.h"
 #include "vml/libvmaf_cpu.h"
+#include "vml/model_select.h"
+#include "vml/vmaf_v1_features.h"
+#include "vml/vmaf_v1_model_options.h"
 #include "vml/pair_scorer.h"
 #include "vml/platform/machine.h"
 #include "vml/platform/system.h"
@@ -46,6 +49,32 @@ class BundledLibvmaf : public ::testing::Test {
         }
     }
 };
+
+TEST_F(BundledLibvmaf, ExtractedModelFeaturesPredictTheSameSampledScoresAfterDetailLoss) {
+    constexpr int width = 320, height = 180;
+    using Frame = std::vector<std::uint8_t>;
+    Frame image(width * height * 3 / 2, 128);
+    for (int y = 0; y < height; ++y) {
+        for (int x = 0; x < width; ++x) {
+            image[y * width + x] = static_cast<std::uint8_t>(32 + ((x * 13 + y * 7) % 192));
+        }
+    }
+    const std::vector<Frame> source(3, image);
+    auto copy = source;
+    std::fill_n(copy.back().begin(), width * height, 128);
+    const auto model = resource_folder() / "models/vmaf_v1.0.16/vmaf_v1.0.16_3d0h.json";
+    auto result = v1_cpu_reference(model, width, height, 8, source, copy, 2, 1);
+    ASSERT_EQ(result.features.frames, (std::vector<unsigned>{0, 2}));
+    ASSERT_EQ(result.scores.size(), 2u);
+    EXPECT_GT(result.scores.front(), result.scores.back());
+    ASSERT_FALSE(result.features.values.empty());
+    for (const auto& [key, values] : result.features.values) {
+        EXPECT_EQ(values.size(), 2u) << key;
+    }
+    EXPECT_EQ(predict_v1(model, result.features), result.scores);
+    result.features.values.erase(result.features.values.begin());
+    EXPECT_THROW(predict_v1(model, result.features), VmafV1Error);
+}
 
 // Write a packed 10-bit 4:2:0 picture in FFmpeg's little-endian order.
 std::vector<std::uint8_t> picture10(int width, int height, const auto& sample_at) {

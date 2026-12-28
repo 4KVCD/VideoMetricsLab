@@ -66,7 +66,15 @@ NotificationRequest pushover_request(std::string_view user, std::string_view tok
     if (!cut_title.empty()) {
         body += "&title=" + percent_encoded(cut_title);
     }
-    return {"Pushover", "https://api.pushover.net/1/messages.json", "application/x-www-form-urlencoded", body};
+    NotificationRequest request{"Pushover", "https://api.pushover.net/1/messages.json",
+                                "application/x-www-form-urlencoded", std::move(body)};
+    for (const auto value : {token, user}) {
+        if (value.empty()) continue;
+        const auto encoded = percent_encoded(value);
+        if (encoded != value) request.secrets.push_back(encoded);
+        request.secrets.emplace_back(value);
+    }
+    return request;
 }
 
 bool is_discord_webhook(std::string_view url) {
@@ -297,6 +305,7 @@ NotificationRequest ntfy_request(std::string_view server, std::string_view topic
         request.headers = {{"Authorization", "Bearer " + one_line(token)}};
         request.secrets.emplace_back(token);
     }
+    if (!topic.empty()) request.secrets.emplace_back(topic);
     request.plain_http = true;  // Topic stays in the JSON body rather than URL path.
     return request;
 }
@@ -402,7 +411,9 @@ NotificationRequest webhook_request(std::string_view url, std::string_view heade
         name.erase(name.find_last_not_of(" \t") + 1);
         value.erase(0, value.find_first_not_of(" \t"));
         request.headers = {{name, value}};
-        if (!value.empty()) {
+        // Arbitrary webhook headers often carry ordinary values like "1".
+        // Keep their prior key-length rule separate from actual service credentials.
+        if (value.size() >= 6) {
             request.secrets = {value};
         }
     }

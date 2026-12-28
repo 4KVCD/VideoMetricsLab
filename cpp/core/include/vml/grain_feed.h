@@ -91,9 +91,8 @@ public:
     Take take(long long pts) const;
 
 private:
-    Rational time_base_;
-    long long length_ms_ = 0;
-    long long skip_pts_ = 0;
+    unsigned long long end_pts_;
+    unsigned long long skip_pts_;
 };
 
 // Returns the exact tick offset between two FeedWindow starts when `to - from`

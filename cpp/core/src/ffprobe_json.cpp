@@ -7,9 +7,11 @@
 #include <cstddef>
 #include <filesystem>
 #include <initializer_list>
+#include <limits>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 
 #include "ffprobe_parts.h"
 #include "vml/python_text.h"
@@ -67,13 +69,19 @@ std::optional<double> float_of(const Json* value) {
     return std::nullopt;
 }
 
-// A number read as a whole number, or 0.
+long long bounded_whole(double number) {
+    // The upper limit is exclusive: LLONG_MAX rounds to 2^63 in double.
+    return number >= -0x1p63 && number < 0x1p63 ? static_cast<long long>(number) : 0;
+}
+
 long long whole(const Json* value) {
-    const std::optional<double> number = float_of(value);
-    if (!number || !std::isfinite(*number)) {
-        return 0;
+    if (value && value->is_number_unsigned()) {
+        const auto number = value->get<unsigned long long>();
+        return number <= static_cast<unsigned long long>(std::numeric_limits<long long>::max())
+                   ? static_cast<long long>(number) : 0;
     }
-    return static_cast<long long>(std::trunc(*number));
+    if (value && value->is_number_integer()) return value->get<long long>();
+    return bounded_whole(float_of(value).value_or(0.0));
 }
 
 // Whether a stream is cover art or a thumbnail: a picture or a few, which
@@ -135,7 +143,7 @@ std::optional<double> clock_seconds(const Json* value) {
     if (!hours || !minutes || !seconds) {
         return std::nullopt;
     }
-    return static_cast<double>(*hours * 3600 + *minutes * 60) + *seconds;
+    return static_cast<double>(*hours) * 3600 + static_cast<double>(*minutes) * 60 + *seconds;
 }
 
 // Returns stream duration, falling back to Matroska DURATION tag (ignored if
@@ -170,7 +178,7 @@ long long stream_bit_rate(const Json& stream, double duration, long long file_si
     long long tagged = whole(tag(stream, "BPS"));
     if (tagged == 0) {
         tagged = size > 0 && duration > 0
-                     ? static_cast<long long>(std::nearbyint(static_cast<double>(size * 8) / duration))
+                     ? bounded_whole(std::nearbyint(static_cast<double>(size) * 8 / duration))
                      : 0;
     }
     if (tagged <= 0 || file_size <= 0 || size > file_size ||
@@ -211,13 +219,14 @@ bool statistics_are_true(const Json& streams, const Json& format, const Json& vi
         }
         const long long size = std::max(0LL, whole(bytes));
         if (type != "subtitle") {
+            if (size > file_size - stored_as_is) return false;
             stored_as_is += size;
         }
         if (&stream == &video) {
             video_bytes = size;
         }
     }
-    return stored_as_is <= file_size && stored_as_is * 1000 >= file_size * 995 && video_bytes * 2 >= file_size;
+    return stored_as_is >= file_size - file_size / 200 && video_bytes >= file_size - file_size / 2;
 }
 
 // What the video's display matrix says a player turns it by: 0, 90, 180 or 270
@@ -262,7 +271,9 @@ std::optional<long long> rate_less_the_rest(const Json& video, const Json& strea
             continue;
         }
         if (string_member(stream, "codec_type") == "attachment") {
-            attachment_bytes += std::max(0LL, whole(member(stream, "extradata_size")));
+            const auto bytes = std::max(0LL, whole(member(stream, "extradata_size")));
+            if (bytes > std::numeric_limits<long long>::max() - attachment_bytes) return std::nullopt;
+            attachment_bytes += bytes;
             continue;
         }
         if (is_picture(stream)) {
@@ -271,14 +282,15 @@ std::optional<long long> rate_less_the_rest(const Json& video, const Json& strea
         long long rate = stream_bit_rate(stream, stream_duration(stream, container), file_size, statistics);
         if (const auto sampled = sample.bytes.find(static_cast<int>(whole(member(stream, "index"))));
             rate == 0 && sampled != sample.bytes.end()) {
-            rate = std::llround(static_cast<double>(sampled->second) * 8 / sample_length);
+            rate = bounded_whole(std::round(static_cast<double>(sampled->second) * 8 / sample_length));
         }
+        if (rate < 0 || rate >= total - other_rates) return std::nullopt;
         other_rates += rate;
     }
     const double packets_rate =
         (static_cast<double>(total) - static_cast<double>(attachment_bytes) * 8 / container) * (1 - sample.overhead);
-    const long long rate = std::llround(packets_rate) - other_rates;
-    return rate > 0 ? std::optional(rate) : std::nullopt;
+    const long long rate = bounded_whole(std::round(packets_rate));
+    return rate > other_rates ? std::optional(rate - other_rates) : std::nullopt;
 }
 
 // Resolves video stream bitrate: stated stream rate -> raw stream total ->
@@ -317,6 +329,7 @@ VideoRate video_bit_rate(const Json& video, const Json& streams, const Json& for
             }
             const long long rate = stream_bit_rate(stream, stream_duration(stream, container), file_size, statistics);
             every_rate_known = every_rate_known && rate != 0;
+            if (rate >= total - audio_rates) return {total, true, false};
             audio_rates += rate;
         }
     }
@@ -404,10 +417,9 @@ int integer_member(const Json& object, const char* key) {
     if (value == nullptr) {
         return 0;
     }
-    if (value->is_string()) {
-        return static_cast<int>(python_int(value->get_ref<const std::string&>()).value_or(0));
-    }
-    return value->is_number() ? static_cast<int>(value->get<double>()) : 0;
+    const auto number = value->is_string() ? python_int(value->get_ref<const std::string&>()).value_or(0)
+                                           : value->is_number() ? whole(value) : 0;
+    return std::in_range<int>(number) ? static_cast<int>(number) : 0;
 }
 
 }  // namespace ffprobe_parts
@@ -449,7 +461,7 @@ VideoInfo video_info_from_probe(const std::filesystem::path& path, std::string_v
 
     if (const Json* frames = member(*video, "nb_frames"); truthy(frames)) {
         info.nb_frames = frames->is_string() ? python_int(frames->get_ref<const std::string&>()).value_or(0)
-                                             : static_cast<long long>(frames->get<double>());
+                                             : whole(frames);
     }
     info.format_name = string_member(format, "format_name");
     const bool statistics = statistics_are_true(streams, format, *video, writing_app);
@@ -469,7 +481,9 @@ VideoInfo video_info_from_probe(const std::filesystem::path& path, std::string_v
     info.level = integer_member(*video, "level");
     info.field_order = string_member(*video, "field_order");
     if (statistics) {
-        info.stream_bytes = std::max(0LL, whole(tag(*video, "NUMBER_OF_BYTES")));
+        const auto bytes = whole(tag(*video, "NUMBER_OF_BYTES"));
+        const auto size = whole(member(format, "size"));
+        if (bytes > 0 && (size <= 0 || bytes <= size)) info.stream_bytes = bytes;
     }
     info.writing_library = tag_text(format, "ENCODER");
     info.encoder = tag_text(*video, "ENCODER");

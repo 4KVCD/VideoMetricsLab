@@ -8,6 +8,7 @@
 #include <exception>
 #include <functional>
 #include <future>
+#include <limits>
 #include <mutex>
 #include <numeric>
 #include <set>
@@ -196,37 +197,58 @@ namespace {
 // Parses `seconds` to microseconds the same way FFmpeg parses seek_timing.cpp's trim filter.
 long long trim_microseconds(double seconds) { return microseconds_of(format_fixed(seconds, 9)).value(); }
 
-// Converts microseconds to `time_base` ticks (nearest, halves away from zero), matching av_rescale_q.
-long long ticks_of(long long microseconds, Rational time_base) {
-    const long long scaled = microseconds * time_base.denominator;
-    const long long per_tick = 1'000'000LL * time_base.numerator;
-    return (scaled + per_tick / 2) / per_tick;
+enum class TickRounding { exact, nearest, up };
+using Ticks = unsigned long long;
+constexpr Ticks unreachable = 1ULL << 63;
+
+// Convert once per cut. Even a three-hour offset overflows a signed product
+// on a nanosecond clock. FFmpeg time bases have positive 32-bit components.
+Ticks ticks_of(Ticks units, Rational base, Ticks units_per_second, TickRounding rounding) {
+    if (base.numerator <= 0 || base.denominator <= 0 ||
+        base.numerator > std::numeric_limits<int>::max() || base.denominator > std::numeric_limits<int>::max()) {
+        return unreachable;
+    }
+    const Ticks divisor = units_per_second * static_cast<Ticks>(base.numerator);
+    const Ticks factor = static_cast<Ticks>(base.denominator);
+    if (units / divisor > (unreachable - 1) / factor) {
+        return unreachable;
+    }
+    Ticks result = units / divisor * factor;
+    // Multiply the fractional remainder by the clock rate a bit at a time.
+    // Each intermediate is below 3 * divisor, even with INT_MAX as the time base numerator.
+    const Ticks fraction = units % divisor;
+    Ticks remainder = 0;
+    Ticks extra = 0;
+    for (Ticks bit = 1ULL << 30; bit; bit >>= 1) {
+        remainder = 2 * remainder + ((factor & bit) ? fraction : 0);
+        extra = 2 * extra + remainder / divisor;
+        remainder %= divisor;
+    }
+    result += extra;
+    if (rounding == TickRounding::exact && remainder) return unreachable;
+    if (rounding == TickRounding::nearest) return result + (2 * remainder >= divisor);
+    return result + (remainder != 0);
 }
 
 }  // namespace
 
 WindowCut::WindowCut(Rational time_base, double length, double skip)
-    : time_base_(time_base),
-      length_ms_(std::llround(length * 1000)),
-      skip_pts_(skip > 0 ? ticks_of(trim_microseconds(skip), time_base) : 0) {}
+    : end_pts_(length > 0 ? ticks_of(static_cast<Ticks>(std::llround(length * 1000)), time_base, 1000, TickRounding::up) : 0),
+      skip_pts_(skip > 0 ? ticks_of(static_cast<Ticks>(trim_microseconds(skip)), time_base, 1'000'000, TickRounding::nearest) : 0) {}
 
 WindowCut::Take WindowCut::take(long long pts) const {
-    if (pts < 0 || pts < skip_pts_) {
+    if (pts < 0 || static_cast<Ticks>(pts) < skip_pts_) {
         return Take::skip;
     }
-    // Exact integer comparison of (pts * num / den) >= (length_ms_ / 1000).
-    const bool past_the_end = pts * time_base_.numerator * 1000 >= length_ms_ * time_base_.denominator;
-    return past_the_end ? Take::feed_and_end : Take::feed;
+    return static_cast<Ticks>(pts) >= end_pts_ ? Take::feed_and_end : Take::feed;
 }
 
 std::optional<long long> ticks_between_starts(Rational time_base, double from, double to) {
-    // Exact integer conversion of (to - from) microseconds to ticks; 3 h at 1/1200000 fits in < 2^54.
-    const long long scaled = (trim_microseconds(to) - trim_microseconds(from)) * time_base.denominator;
-    const long long per_tick = 1'000'000LL * time_base.numerator;
-    if (per_tick <= 0 || scaled % per_tick != 0) {
-        return std::nullopt;
-    }
-    return scaled / per_tick;
+    const auto delta = trim_microseconds(to) - trim_microseconds(from);
+    const auto ticks = ticks_of(static_cast<Ticks>(std::abs(delta)), time_base, 1'000'000, TickRounding::exact);
+    if (ticks >= unreachable) return std::nullopt;
+    const auto magnitude = static_cast<long long>(ticks);
+    return delta < 0 ? -magnitude : magnitude;
 }
 
 std::optional<std::vector<std::string>> feed_input_options(const VideoInfo& info) {

@@ -66,7 +66,7 @@ SequenceMetricResult cvvdp_result(const DirectMetricRequest& request, const Pass
     }
     for (const CvvdpWindow& window : windows) {
         result.frame.push_back(static_cast<int>(window.first));
-        result.time.push_back(static_cast<double>(static_cast<int>(window.first)) / std::max(request.source.fps, 1.0));
+        result.time.push_back(static_cast<double>(static_cast<int>(window.first)) / frame_rate_or_one(request.source.fps));
         result.values.push_back(static_cast<float>(window.jod));
     }
     return result;
@@ -179,7 +179,7 @@ MetricResultSet pass_results(const DirectMetricRequest& request, const PassPlan&
     for (long long index = first; index < last; ++index) {
         const auto number = static_cast<int>(frames.range.decode_start + index * frames.step);
         frame_numbers.push_back(number);
-        times.push_back(static_cast<double>(number) / std::max(request.source.fps, 1.0));
+        times.push_back(static_cast<double>(number) / frame_rate_or_one(request.source.fps));
     }
     // Provenance metadata describing frame transport and color tag handling (JSON-encoded values).
     const std::map<std::string, std::string> parameters{

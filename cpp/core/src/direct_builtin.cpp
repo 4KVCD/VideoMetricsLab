@@ -816,7 +816,7 @@ MetricResultSet cpu_results(const std::vector<std::string>& keys, const std::vec
             continue;  // pre-range frame decoded only to align the subsampling grid
         }
         frames.push_back(static_cast<int>(frame));
-        times.push_back(static_cast<double>(frame) / std::max(fps, 1.0));
+        times.push_back(static_cast<double>(frame) / frame_rate_or_one(fps));
         kept.push_back(static_cast<std::size_t>(index));
     }
     MetricResultSet results;

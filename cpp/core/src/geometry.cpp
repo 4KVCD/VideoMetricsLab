@@ -11,7 +11,7 @@
 namespace vml {
 
 bool durations_match(const VideoInfo& source, const VideoInfo& distorted) {
-    const double frame_duration = 1.0 / std::max({source.fps, distorted.fps, 1.0});
+    const double frame_duration = 1.0 / frame_rate_or_one(std::max(source.fps, distorted.fps));
     return std::abs(source.length_seconds() - distorted.length_seconds()) <= std::max(0.1, 2 * frame_duration);
 }
 
@@ -86,7 +86,7 @@ std::optional<std::string> timeline_problem(const VideoInfo& source, const Video
         if (range_end <= 0) {
             // With leads, the frames each has after its lead, to within
             // durations_match's tolerance.
-            const double fps = std::max({source.fps, distorted.fps, 1.0});
+            const double fps = frame_rate_or_one(std::max(source.fps, distorted.fps));
             if (leads.any() && std::abs(source_frames - test_frames) > std::max(2.0, 0.1 * fps)) {
                 return "Durations after the start offsets do not match (" +
                        format_fixed(static_cast<double>(source_frames) / fps, 3) + " vs " +
@@ -110,7 +110,7 @@ std::optional<ComparedRange> lead_common_range(const VideoInfo& source, const Vi
     const long long source_frames = source.estimated_frame_count() - leads.source;
     const long long test_frames = distorted.estimated_frame_count() - leads.test;
     // As pair_problem's tolerance: within it, they are paired to the end.
-    const double fps = std::max({source.fps, distorted.fps, 1.0});
+    const double fps = frame_rate_or_one(std::max(source.fps, distorted.fps));
     if (source_frames <= 0 || test_frames <= 0 ||
         std::abs(source_frames - test_frames) <= std::max(2.0, 0.1 * fps)) {
         return std::nullopt;

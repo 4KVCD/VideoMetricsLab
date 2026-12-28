@@ -2,6 +2,8 @@
 // compared and how, read back as written; where it runs, the reader's.
 
 #include <gtest/gtest.h>
+#include "vml/stored_file.h"
+#include "test_scopes.h"
 
 #include <filesystem>
 #include <string>
@@ -130,6 +132,12 @@ TEST(ComparisonListFile, RefusesWhatItCannotCompare) {
     duplicate["entries"].push_back(good.at("entries").front());
     expect_refusal(duplicate, "another entry's");
     reject_entry(good, {{"colour", "bt709"}}, "field \"colour\"");
+    for (const auto* field : {"range", "cvvdp"}) {
+        SCOPED_TRACE(field);
+        auto nested = good.at("entries").at(0).at(field);
+        nested["unexpected_option"] = true;
+        reject_entry(good, {{field, nested}}, "field \"unexpected_option\"");
+    }
     reject_entry(good, {{"metrics", {"psnr", "nonsense"}}}, "is not a metric");
     reject_entry(good, {{"cvvdp_display_of", 1}}, "names no entry before it");
     reject_entry(good, {{"subsample", 0}}, "\"subsample\" is from");
@@ -187,6 +195,9 @@ TEST(ComparisonListFile, AResolutionTestWithALeadIsRefused) {
     auto scaled = resolution_test_entry(entry_for(ref, {}), ref, 1280, "bicubic").entry;
     scaled.options.set_compared_range({});
     const Json good = document_for({ref.path, std::nullopt, false, {scaled}});
+    auto resolution = good.at("entries").at(0).at("resolution_test");
+    resolution["unexpected_option"] = true;
+    reject_entry(good, {{"resolution_test", resolution}}, "field \"unexpected_option\"");
     Json zero = good;
     zero["entries"][0]["lead_frames"] = {{"source", 0}, {"test", 0}};
     ASSERT_NO_THROW(comparison_list_from(zero, folder, {}));
@@ -196,3 +207,11 @@ TEST(ComparisonListFile, AResolutionTestWithALeadIsRefused) {
 
 }  // namespace
 }  // namespace vml
+
+TEST(StoredJson, AnEscapedNulIsDataButARawNulCannotHideTrailingBytes) {
+    vml::test::Folder folder;
+    const auto file = folder.write("record.json", R"({"key":"a\u0000b"})");
+    EXPECT_EQ(vml::read_stored_json(file).state, vml::StoredState::read);
+    folder.write("record.json", std::string("{}\0extra", 8));
+    EXPECT_EQ(vml::read_stored_json(file).state, vml::StoredState::damaged);
+}

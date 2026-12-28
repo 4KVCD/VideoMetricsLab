@@ -27,6 +27,7 @@
 #include <QWheelEvent>
 
 #include <algorithm>
+#include <limits>
 #include <array>
 #include <cmath>
 #include <cstdlib>
@@ -879,7 +880,8 @@ long long FrameComparePanel::tab_last_frame(const FrameComparisonEntry* shown) c
             shortest = shortest ? std::min(*shortest, count) : count;
         }
     }
-    return shortest.value_or(1) - 1;
+    // Both Qt seek controls take int. Use their common limit for open_at and loop bounds too.
+    return std::min<long long>(shortest.value_or(1) - 1, std::numeric_limits<int>::max());
 }
 
 void FrameComparePanel::apply_last_frame() {

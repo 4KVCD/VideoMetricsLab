@@ -62,6 +62,10 @@ StoredJson read_stored_json(const std::filesystem::path& path) {
     if (file.state != StoredState::read) {
         return {file.state, {}};
     }
+    // A raw NUL ends the JSON lexer early and can conceal trailing damage.
+    if (file.text.find('\0') != std::string::npos) {
+        return {StoredState::damaged, {}};
+    }
     nlohmann::json content = nlohmann::json::parse(python_json_readable(std::move(file.text)), nullptr, false);
     if (content.is_discarded()) {
         return {StoredState::damaged, {}};

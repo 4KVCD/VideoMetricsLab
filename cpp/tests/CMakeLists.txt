@@ -6,6 +6,11 @@ target_compile_features(vml_structural_bench PRIVATE cxx_std_20)
 
 add_executable(vml_tests
     unit/main.cpp
+    unit/frame_clock_limits.cpp
+    unit/cli_reports_test.cpp
+    unit/media_limits.cpp
+    unit/sampled_metrics_test.cpp
+    unit/preview_reader_test.cpp
     unit/adding_a_metric_test.cpp
     unit/app_log_test.cpp
     unit/av2_stream_test.cpp
@@ -177,6 +182,31 @@ set(gpu_suites "GpuFrames.*:VmafVulkan.*:Vship.*")
 vml_add_test_shards(vml_tests vml_tests 8 "-${gpu_suites}")
 vml_add_test_shards(vml_tests_gpu vml_tests 1 "${gpu_suites}" RESOURCE_LOCK gpu)
 
+# Generated pictures and packet timestamps for the pipe readers.
+add_executable(vml_picture_source unit/picture_source.cpp)
+target_compile_features(vml_picture_source PRIVATE cxx_std_20)
+add_dependencies(vml_tests vml_picture_source)
+set_property(SOURCE unit/seek_reader_test.cpp unit/preview_reader_test.cpp unit/score_pipe_test.cpp unit/perceptual_pipe_test.cpp APPEND PROPERTY COMPILE_DEFINITIONS VML_REPLY_TOOL="$<TARGET_FILE:vml_picture_source>")
+if(WIN32)
+    target_sources(vml_tests PRIVATE unit/raw_packets_test.cpp unit/seek_reader_test.cpp
+                   unit/perceptual_pipe_test.cpp unit/score_pipe_test.cpp)
+    # The loader caches the first decoder for the process lifetime. Give the
+    # simulated ABI its own resource folder and test process.
+    add_library(vml_sim_decoder SHARED unit/simulated_decoder.cpp)
+    target_compile_features(vml_sim_decoder PRIVATE cxx_std_20)
+    set_target_properties(vml_sim_decoder PROPERTIES OUTPUT_NAME vpl_frames PREFIX ""
+        WINDOWS_EXPORT_ALL_SYMBOLS ON
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/sim/$<CONFIG>/native")
+    add_executable(vml_decoder_tests unit/decoder_stream_test.cpp)
+    target_link_libraries(vml_decoder_tests PRIVATE vml_core vml_compile_options gtest_main)
+    target_compile_definitions(vml_decoder_tests PRIVATE
+        VML_REPLY_TOOL="$<TARGET_FILE:vml_picture_source>"
+        VML_SIM_ROOT="${CMAKE_CURRENT_BINARY_DIR}/sim/$<CONFIG>")
+    add_dependencies(vml_decoder_tests vml_sim_decoder vml_picture_source)
+    add_test(NAME decoder_stream COMMAND vml_decoder_tests)
+    set_tests_properties(decoder_stream PROPERTIES TIMEOUT 30 LABELS unit)
+endif()
+
 # The bundled libraries are those docs/THIRD_PARTY.md names.
 add_test(NAME bundled_dlls COMMAND ${CMAKE_COMMAND} -DREPOSITORY=${CMAKE_CURRENT_SOURCE_DIR}/../.. -P
                                    ${CMAKE_CURRENT_SOURCE_DIR}/check_bundled_dlls.cmake)
@@ -187,6 +217,9 @@ set_tests_properties(bundled_dlls PROPERTIES LABELS unit)
 if(TARGET vml_app)
     find_package(Qt6 REQUIRED COMPONENTS Test)
     add_executable(vml_app_tests
+        app/editor_limits.cpp
+        app/export_actions_test.cpp
+        app/compare_workflows.cpp
         app/background_tasks_test.cpp
         app/bd_rate_panel_test.cpp
         app/bitrate_panel_test.cpp

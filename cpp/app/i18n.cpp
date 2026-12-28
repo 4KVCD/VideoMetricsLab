@@ -676,7 +676,9 @@ const std::vector<Language>& languages() { return all_languages; }
 bool right_to_left(const QString& code) { return code == "ar"; }
 
 int plural_index(const QString& code, long long count) {
-    const long long n = count < 0 ? -count : count;
+    // Negating the smallest signed count overflows before the plural rule can inspect its digits.
+    const auto magnitude = static_cast<unsigned long long>(count);
+    const auto n = count < 0 ? 0ULL - magnitude : magnitude;
     if (code == "zh_CN" || code == "zh_TW" || code == "ja" || code == "ko" || code == "th" || code == "vi" ||
         code == "id") {
         return 0;

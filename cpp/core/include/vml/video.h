@@ -12,6 +12,9 @@
 
 namespace vml {
 
+// A valid frame may last several seconds. Only an unknown rate needs a fallback.
+inline double frame_rate_or_one(double fps) { return fps > 0 ? fps : 1.0; }
+
 // Black-bar cropping policy: detect and crop both (`automatic`), crop neither
 // (`none`), detect/crop source only (`source_only`, for pre-cropped encodes),
 // or apply user-entered edges (`manual`). Append new values only at the end

@@ -27,13 +27,13 @@ struct NotificationRequest {
     std::vector<std::string> secrets{};
 };
 
-// Redacts `request.url`, its path, and any `request.secrets` (>= 6 chars) from
+// Redacts `request.url`, its path, and any `request.secrets` from
 // `text`, replacing them with `request.service`.
 std::string without_secrets(std::string text, const NotificationRequest& request);
 
 // Extracts a concise error message from a service's HTTP error response body
 // (Pushover, Telegram, Gotify, ntfy, Pushbullet, Discord, or first-line fallback).
-std::string service_answer(std::string_view body);
+std::string service_answer(std::string_view body, const NotificationRequest& request = {});
 
 // Parses retry delay in seconds from an HTTP 429 response (e.g., Discord's
 // `retry_after`), or std::nullopt.

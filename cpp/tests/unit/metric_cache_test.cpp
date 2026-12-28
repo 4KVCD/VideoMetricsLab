@@ -924,6 +924,42 @@ TEST(MetricCache, QueuedWithdrawalPreservesRetry) {
     EXPECT_TRUE(retried.has("psnr"));
 }
 
+TEST(MetricCache, AFailedWithdrawalWarnsAtCompletionUnlessTheScoreWasRepaired) {
+    for (bool repaired : {false, true}) {
+        SCOPED_TRACE(repaired);
+        LegacyPair scores;
+        scores.result.source = scores.source;
+        scores.result.distorted = scores.distorted;
+        const auto original = std::make_shared<ComparisonResult>(scores.result);
+        const auto psnr = scores.spec("psnr");
+        const SaveTarget target{scores.cache, scores.distorted, scores.request.recipe, "t", {psnr}};
+        WriteQueue queue;
+        std::vector<RunEvent> events;
+        const RunEventSink sink = [&](RunEvent event) { events.push_back(std::move(event)); };
+        RunSaves run(queue, sink);
+        run.save(3, target, original);
+        queue.wait_until_idle();
+        const auto file = metric_path(scores.directory("t.mp4"), psnr);
+        ASSERT_TRUE(fs::is_regular_file(file));
+        touch(file, "short write");
+        run.take_back(3, only_metric(scores.frame("psnr")));
+        queue.wait_until_idle();
+        ASSERT_EQ(events.size(), 1u);
+        if (repaired) run.save(3, target, original);
+        run.end();
+        ASSERT_EQ(events.size(), 2u);
+        if (repaired) {
+            EXPECT_EQ(std::get<run_events::ScoresSaved>(events.back()).job, 3u);
+            EXPECT_TRUE(scores.found().has("psnr"));
+        } else {
+            const auto& failed = std::get<run_events::SaveFailed>(events.back());
+            EXPECT_TRUE(failed.deleting);
+            EXPECT_EQ(failed.job, 3u);
+            EXPECT_NE(failed.error.find("PSNR"), string::npos);
+        }
+    }
+}
+
 // Y aliases an earlier plain score, even if this run also saved the plain key.
 TEST(MetricCache, AYuvMetricsWithdrawnYLeavesThePlainMetricSavedBefore) {
     for (const string plain : {"vmaf", "ms_ssim"}) {

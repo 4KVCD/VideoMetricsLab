@@ -744,10 +744,14 @@ void OptionsPanel::show_options(const VmafOptions& options, const std::vector<Vm
         range_end_edit->setTime(QTime(0, 0).addMSecs(static_cast<int>(time_end)));
     }
     if (can_show(range_first_spin)) {
-        range_first_spin->setValue(in_frames ? static_cast<int>(options.range_start) : 0);
+        const long long first = in_frames ? options.range_start : 0;
+        const long long limit = range_first_spin->maximum();
+        range_first_spin->setValue(static_cast<int>(std::clamp(first, 0LL, limit)));
     }
     if (can_show(range_last_spin)) {
-        range_last_spin->setValue(in_frames ? static_cast<int>(options.range_end) - 1 : -1);
+        const long long end = in_frames ? options.range_end : 0;
+        const long long limit = range_last_spin->maximum() + 1LL;
+        range_last_spin->setValue(static_cast<int>(std::clamp(end, 0LL, limit) - 1));
     }
     show_range_unit();  // Refresh CVVDP whole-second note for sub-second times.
     // Show approximate timestamp if set; otherwise exact frame count.
@@ -1102,7 +1106,7 @@ VmafOptions OptionsPanel::read_options() const {
     if (range_unit_combo->currentIndex() == 1) {
         options.range_unit = RangeUnit::frames;
         options.range_start = range_first_spin->value();
-        options.range_end = range_last_spin->value() + 1;  // Exclusive end; -1 ("End") maps to 0.
+        options.range_end = range_last_spin->value() + 1LL;  // Exclusive end; -1 ("End") maps to 0.
     } else {
         options.set_time_range(QTime(0, 0).msecsTo(range_start_edit->time()),
                                QTime(0, 0).msecsTo(range_end_edit->time()));

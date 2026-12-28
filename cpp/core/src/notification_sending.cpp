@@ -48,15 +48,12 @@ std::string without_secret_url(std::string text, const std::string& url, const s
 std::string without_secrets(std::string text, const NotificationRequest& request) {
     text = without_secret_url(std::move(text), request.url, request.service);
     for (const std::string& secret : request.secrets) {
-        // Skip very short values (< 6 chars) to avoid mangling unrelated text like HTTP status codes.
-        if (secret.size() >= 6) {
-            text = replaced(std::move(text), secret, request.service);
-        }
+        text = replaced(std::move(text), secret, request.service);
     }
     return text;
 }
 
-std::string service_answer(std::string_view body) {
+std::string service_answer(std::string_view body, const NotificationRequest& request) {
     const nlohmann::json answer = nlohmann::json::parse(body, nullptr, false);
     if (answer.is_object()) {
         const auto text_at = [&answer](const char* key) -> std::string {
@@ -71,21 +68,23 @@ std::string service_answer(std::string_view body) {
                 }
             }
             if (!joined.empty()) {
-                return joined;  // Pushover
+                return without_secrets(std::move(joined), request);  // Pushover
             }
         }
         if (const auto error = answer.find("error"); error != answer.end() && error->is_object()) {
             if (const auto message = error->find("message"); message != error->end() && message->is_string()) {
-                return message->get<std::string>();  // Pushbullet
+                return without_secrets(message->get<std::string>(), request);  // Pushbullet
             }
         }
         for (const char* key : {"description", "errorDescription", "error", "message"}) {
             if (std::string text = text_at(key); !text.empty()) {
-                return text;  // Telegram; Gotify; ntfy (and Gotify's short form); Discord
+                return without_secrets(std::move(text), request);  // Telegram; Gotify; ntfy (and Gotify's short form); Discord
             }
         }
     }
-    std::string start(body.substr(0, 200));  // Plain-text responses (e.g. Slack "invalid_payload" or proxy HTML).
+    // Filter before clipping so an echoed credential cannot straddle the display limit.
+    auto start = without_secrets(std::string(body), request);
+    if (start.size() > 200) start.resize(200);
     std::replace(start.begin(), start.end(), '\n', ' ');
     std::replace(start.begin(), start.end(), '\r', ' ');
     return start;
@@ -144,12 +143,13 @@ NotificationAnswer send_notification(const NotificationRequest& request, const s
     result.refused_url = answer.refused_url;
     result.stopped = answer.stopped;
     if (!result.sent) {
-        const std::string why = answer.status == 0
-                                    ? answer.error
-                                    : "HTTP " + std::to_string(answer.status) +
-                                          (answer.body.empty() ? std::string() : ": " + service_answer(answer.body));
-        // Redact webhook URLs, path tokens, and auth secrets before surfacing the error.
-        result.error = without_secrets(why, request);
+        // Sanitize only untrusted response text. A topic can itself be "403".
+        if (answer.status == 0) {
+            result.error = without_secrets(answer.error, request);
+        } else {
+            result.error = "HTTP " + std::to_string(answer.status);
+            if (!answer.body.empty()) result.error += ": " + service_answer(answer.body, request);
+        }
     }
     return result;
 }

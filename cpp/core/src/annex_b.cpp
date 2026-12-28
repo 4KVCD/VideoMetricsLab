@@ -201,7 +201,7 @@ int nal_length_size(std::string_view codec, std::span<const std::uint8_t> extrad
         }
         length_bytes = (extradata[21] & 3) + 1;
     } else if (codec == "vvc") {
-        if (extradata.size() < 5) {
+        if (extradata.size() < 5 || is_annex_b(extradata)) {
             return 0;
         }
         length_bytes = ((extradata[0] >> 1) & 3) + 1;
@@ -230,7 +230,7 @@ bool length_prefixed_to_annex_b(std::span<const std::uint8_t> packet, int length
         if (length == 0 || length > packet.size() - at) {
             return false;
         }
-        if (length > max_output_size || out.size() > max_output_size - length ||
+        if (max_output_size < 4 || length > max_output_size || out.size() > max_output_size - length ||
             out.size() + length > max_output_size - 4) {
             return false;
         }

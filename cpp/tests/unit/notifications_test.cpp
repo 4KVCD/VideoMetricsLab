@@ -317,6 +317,30 @@ TEST(Notifications, EachServicesRequest) {
 // Discord: each test video a field where the message lists them and they
 // fit, the mention notifying only whom it names, silence without one, and
 // the User-Agent Discord asks for.
+TEST(Notifications, ServiceLimitsRespectUtf8AndMentionBoundaries) {
+    EXPECT_EQ(cut_to_characters("é漢🎲z", 3), "é漢…");
+    EXPECT_EQ(cut_to_characters("é漢🎲", 3), "é漢🎲");
+    EXPECT_TRUE(cut_to_characters("x", 0).empty());
+    const auto large = std::string(4092, 'x') + "🎲rest";
+    const auto request = ntfy_request("https://example.invalid", "work", "", 20, RunOutcome::cancelled, "", large, "");
+    const auto body = Json::parse(request.body);
+    EXPECT_EQ(body.at("message"), std::string(4092, 'x') + "…");
+    EXPECT_EQ(body.at("priority"), 5);
+    EXPECT_EQ(body.at("tags")[0], "no_entry_sign");
+    const auto slack = Json::parse(slack_request("https://hooks.slack.com/none", "", std::string(30001, 'x'), "F").body);
+    EXPECT_EQ(slack.at("blocks").size(), 11u);
+    EXPECT_TRUE(slack.at("blocks").back().at("text").at("text").get<std::string>().ends_with("…"));
+    const auto discord = [](const std::string& mention) {
+        DiscordOptions options;
+        options.mention = mention;
+        return Json::parse(discord_request("https://discord.com/api/webhooks/a", "", "text",
+            RunOutcome::finished, "", "", "", options).body).at("allowed_mentions");
+    };
+    EXPECT_EQ(discord("<@!912>").at("users")[0], "912");
+    EXPECT_TRUE(discord("<@!x>").at("parse").empty());
+    EXPECT_EQ(discord("@here").at("parse")[0], "everyone");
+}
+
 TEST(Notifications, DiscordFieldsMentionsAndSilence) {
     Settings settings;
     settings.discord_enabled = true;
@@ -371,6 +395,8 @@ TEST(Notifications, ErrorsLoseEveryKey) {
     // A header value too short to be a key, and to be told from other words.
     const NotificationRequest webhook = webhook_request("https://h.lan/x", "X-Key: 1", sample_run(), "t", "m", "");
     EXPECT_EQ(without_secrets("HTTP 401", webhook), "HTTP 401");
+    const auto keyed = webhook_request("https://h.lan/x", "X-Key: abc123", sample_run(), "t", "m", "");
+    EXPECT_EQ(without_secrets("refused abc123", keyed), "refused Webhook");
     EXPECT_EQ(service_answer(R"({"ok":false,"error_code":400,"description":"Bad Request: chat not found"})"),
               "Bad Request: chat not found");
     EXPECT_EQ(service_answer(R"({"error":{"type":"invalid_request","message":"Access token is missing"}})"),
@@ -383,6 +409,29 @@ TEST(Notifications, ErrorsLoseEveryKey) {
               0.5);
     EXPECT_EQ(retry_after(400, R"({"retry_after":0.5})"), std::nullopt);
     EXPECT_EQ(retry_after(429, "slow down"), std::nullopt);
+}
+
+TEST(Notifications, ErrorsKeepStatusButHideEchoedTopicsAndEncodedKeys) {
+    for (const std::string topic : {"privateTopic668", "q7z", "403"}) {
+        SCOPED_TRACE(topic);
+        const auto request = ntfy_request("https://push.invalid", topic, "bearerKey179", 3,
+                                          RunOutcome::finished, "Ready", "Done", "");
+        const auto denied = send_notification(request, {}, [&](const auto&, const auto&) {
+            return platform::HttpResponse{403, Json{{"error", topic + " denied bearerKey179"}}.dump(), ""};
+        });
+        EXPECT_EQ(denied.error, "HTTP 403: ntfy denied ntfy");
+    }
+
+    const auto form = pushover_request("key+user", "tok&42", 0, "Ready", "Done", "");
+    const auto rejected = send_notification(form, {}, [](const auto& sent, const auto&) {
+        EXPECT_NE(sent.body.find("key%2Buser"), std::string::npos);
+        EXPECT_NE(sent.body.find("tok%2642"), std::string::npos);
+        return platform::HttpResponse{400, R"({"errors":["bad tok%2642 for key%2Buser"]})", ""};
+    });
+    EXPECT_EQ(rejected.error, "HTTP 400: bad Pushover for Pushover");
+
+    // Clipping the reply first would leave a prefix of the encoded token visible.
+    EXPECT_EQ(service_answer(std::string(195, 'x') + "tok%2642", form), std::string(195, 'x') + "Pusho");
 }
 
 // A secret kept as it is, or encrypted where the system can, and read back

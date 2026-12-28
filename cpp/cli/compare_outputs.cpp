@@ -1,7 +1,6 @@
 #include "compare_parts.h"
 
 #include <algorithm>
-#include <array>
 #include <chrono>
 #include <ctime>
 #include <cstdio>
@@ -36,6 +35,7 @@
 #include "vml/metrics.h"
 #include "vml/model_select.h"
 #include "vml/number_format.h"
+#include "vml/results_summary.h"
 #include "vml/platform/system.h"
 #include "vml/settings.h"
 #include "vml/time_format.h"
@@ -67,16 +67,23 @@ std::vector<InputFile> files_read(const CompareArguments& arguments) {
     return inputs;
 }
 
+static void add_comparison_inputs(std::vector<InputFile>& inputs, const Comparisons& comparisons) {
+    for (const auto& comparison : comparisons) {
+        inputs.emplace_back(comparison->reference, "one of the videos");
+        for (const auto& path : comparison->tests) inputs.emplace_back(path, "one of the videos");
+        if (!comparison->list) continue;
+        for (const auto& entry : comparison->list->entries) {
+            const auto& model = entry.options.custom_model_path;
+            if (!model.empty()) inputs.emplace_back(platform::path_from_text(model), "a comparison list model");
+        }
+    }
+}
+
 // Checks whether any output file collides with an input file, video, or another output.
 std::optional<std::string> compare_outputs_refusal(const CompareArguments& arguments,
                                                     const Comparisons& comparisons) {
     std::vector<InputFile> inputs = files_read(arguments);
-    for (const std::unique_ptr<Comparison>& comparison : comparisons) {
-        inputs.emplace_back(comparison->reference, "one of the videos");
-        for (const std::filesystem::path& test : comparison->tests) {
-            inputs.emplace_back(test, "one of the videos");
-        }
-    }
+    add_comparison_inputs(inputs, comparisons);
     return output_files_refusal(output_files(arguments), inputs);
 }
 
@@ -392,19 +399,25 @@ bool save_list(const std::filesystem::path& file, const Comparison& comparison) 
 
 namespace {
 
-// Heuristic check: returns true if the first non-whitespace byte (after optional
-// UTF-8 BOM) is `{`. Used to avoid overwriting a video file with an error JSON
-// when the input list could not be parsed.
-bool looks_like_a_json_document(const std::filesystem::path& path) {
+// A malformed list can still name a model or another JSON input. Only
+// replace a recognizable comparison report when we cannot enumerate inputs.
+bool previous_report(const std::filesystem::path& path) {
+    std::error_code error;
+    constexpr auto limit = 1024 * 1024;
+    const auto size = std::filesystem::file_size(path, error);
+    if (error || size > limit) return false;
     std::ifstream file(path, std::ios::binary);
-    std::array<char, 4096> bytes{};
-    file.read(bytes.data(), bytes.size());
-    std::string_view text(bytes.data(), static_cast<std::size_t>(std::max<std::streamsize>(file.gcount(), 0)));
-    if (text.starts_with("\xEF\xBB\xBF")) {
-        text.remove_prefix(3);
+    std::string bytes(static_cast<std::size_t>(size), '\0');
+    if (!file.read(bytes.data(), static_cast<std::streamsize>(size)) || file.peek() != EOF) return false;
+    if (bytes.find('\0') != std::string::npos) return false;
+    const auto doc = nlohmann::json::parse(bytes, nullptr, false);
+    if (!doc.is_object() || !doc.contains("app") || doc.at("app") != "VideoMetricsLab" ||
+        !doc.contains("format") || doc.at("format") != results_format ||
+        !doc.contains("cancelled") || !doc.at("cancelled").is_boolean()) {
+        return false;
     }
-    const std::size_t first = text.find_first_not_of(" \t\r\n");
-    return first != std::string_view::npos && text[first] == '{';
+    return (doc.contains("videos") && doc.at("videos").is_array()) ||
+           (doc.contains("batch") && doc.at("batch").is_array());
 }
 
 }  // namespace
@@ -417,7 +430,7 @@ void write_error_json(const CompareArguments& given, const std::string& error, c
     }
     // Guard against overwriting any input file (settings, batch/list, or video).
     // If `--json` points to an existing file and the batch/list could not be read
-    // to enumerate videos, refuse to overwrite unless the file already looks like JSON.
+    // to enumerate videos, refuse to overwrite unless the file is a previous report.
     std::vector<InputFile> inputs = files_read(arguments);
     std::error_code missing;
     const bool there = *arguments.json_path != "-" &&
@@ -427,13 +440,7 @@ void write_error_json(const CompareArguments& given, const std::string& error, c
     if (there && (arguments.batch || arguments.list || arguments.reference)) {
         try {
             std::vector<BatchGroup> groups;
-            for (const std::unique_ptr<Comparison>& comparison :
-                 comparisons_asked(arguments, Settings::defaults(), groups)) {
-                inputs.emplace_back(comparison->reference, "one of the videos");
-                for (const std::filesystem::path& test : comparison->tests) {
-                    inputs.emplace_back(test, "one of the videos");
-                }
-            }
+            add_comparison_inputs(inputs, comparisons_asked(arguments, Settings::defaults(), groups));
         } catch (const std::exception&) {
             unchecked = arguments.list    ? "the --list file could not be read"
                         : arguments.batch ? "the --batch list could not be read"
@@ -444,9 +451,9 @@ void write_error_json(const CompareArguments& given, const std::string& error, c
         print_error(*wrong + "; the error document was not written");
         return;
     }
-    if (unchecked && !looks_like_a_json_document(python_path(*arguments.json_path))) {
-        print_error("--json " + *arguments.json_path + ": the error document was not written: the file there is not "
-                    "a JSON document, and " + *unchecked + " to make sure it is not one of the videos");
+    if (unchecked && !previous_report(python_path(*arguments.json_path))) {
+        print_error("--json " + *arguments.json_path + ": kept the existing file because " + *unchecked +
+                    " and the file could not be identified as a previous comparison report.");
         return;
     }
     const std::optional<std::string> reference =

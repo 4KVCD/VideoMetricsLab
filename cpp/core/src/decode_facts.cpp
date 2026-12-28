@@ -183,14 +183,17 @@ bool times_repeat_beside_a_gap(std::vector<long long> times) {
     if (times.size() == packets || times.size() < 3) {
         return false;
     }
-    std::vector<long long> gaps;
+    std::vector<unsigned long long> gaps;
     for (std::size_t i = 1; i < times.size(); ++i) {
-        gaps.push_back(times[i] - times[i - 1]);
+        gaps.push_back(static_cast<unsigned long long>(times[i]) - static_cast<unsigned long long>(times[i - 1]));
     }
     const auto middle = gaps.begin() + static_cast<std::ptrdiff_t>(gaps.size() / 2);
     std::ranges::nth_element(gaps, middle);
-    const long long usual = *middle;
-    return usual > 0 && std::ranges::any_of(gaps, [usual](long long gap) { return 2 * gap >= 3 * usual; });
+    const unsigned long long usual = *middle;
+    // Distinct sorted timestamps have a positive gap, possibly wider than signed 64 bits.
+    return std::ranges::any_of(gaps, [usual](auto gap) {
+        return gap >= usual && gap - usual >= usual / 2 + usual % 2;
+    });
 }
 
 bool packets_repeat_timestamps(const std::string& ffprobe, const VideoInfo& source, const VideoInfo& distorted) {

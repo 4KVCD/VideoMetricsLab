@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cmath>
 #include <filesystem>
 #include <optional>
 #include <regex>
@@ -75,7 +76,7 @@ long long counted_frames(const VideoInfo& info, const std::string& ffprobe, cons
 
 std::optional<double> stored_frame_rate(std::string_view codec_name, double reported) {
     const StoredRate* rate = stored_rate_of(codec_name);
-    if (rate == nullptr || reported <= 0 || reported > highest_reported_frame_rate) {
+    if (rate == nullptr || !std::isfinite(reported) || reported <= 0 || reported > highest_reported_frame_rate) {
         return std::nullopt;
     }
     return reported / rate->reports_per_frame;
