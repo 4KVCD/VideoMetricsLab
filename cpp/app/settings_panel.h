@@ -129,8 +129,6 @@ public:
     // Applies preset `key` (segment_presets.h) to the active weak-segment profile.
     void load_weak_preset(std::string_view key);
     void rename_weak_profile();
-    // Deletes the active weak-segment profile (second click of the armed Delete button).
-    void delete_weak_profile();
     // Settings & profile import/export helpers (settings_panel_transfer.cpp).
     QGroupBox* build_transfer_box();
     QPushButton* build_profile_transfer_button();

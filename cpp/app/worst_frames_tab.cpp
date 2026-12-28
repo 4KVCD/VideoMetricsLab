@@ -395,13 +395,7 @@ QWidget* WorstFramesTab::build_conditions() {
     connect(save_new_button_, &QPushButton::clicked, this, [this] {
         profile_name_->ask(
             QString(),
-            [this](const QString& name) -> std::optional<QString> {
-                if (segment_profile_name_free(profiles_, name.toStdString())) {
-                    return std::nullopt;
-                }
-                return app::tr("A profile needs a name of its own, without commas, and not Default or another "
-                               "profile's.");
-            },
+            [this](const QString& name) { return profile_name_problem(profiles_, name); },
             [this](const QString& name) {
                 const std::string text = name.toStdString();
                 saved_ = rules_to_save();

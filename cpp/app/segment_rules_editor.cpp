@@ -22,6 +22,12 @@
 
 namespace vml::app {
 
+std::optional<QString> profile_name_problem(const std::vector<SegmentProfile>& others, const QString& name) {
+    if (segment_profile_name_free(others, name.toStdString())) return std::nullopt;
+    return app::tr("A profile needs a name of its own, without commas, and not Default or another "
+                   "profile's.");
+}
+
 int threshold_decimals(double value, int usual) {
     constexpr int most = 6;
     for (int decimals = std::max(usual, 0); decimals < most; ++decimals) {

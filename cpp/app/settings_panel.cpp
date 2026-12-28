@@ -901,20 +901,6 @@ void SettingsPanel::fill_weak_profiles() {
     weak_segments->set_rules(in_use.rules);
 }
 
-namespace {
-
-// Validates a candidate weak-segment profile name against `others`; returns nullopt if valid.
-std::optional<QString> profile_name_problem(const std::vector<SegmentProfile>& others,
-                                                           const QString& name) {
-    if (segment_profile_name_free(others, name.toStdString())) {
-        return std::nullopt;
-    }
-    return app::tr("A profile needs a name of its own, without commas, and not Default or another "
-                               "profile's.");
-}
-
-}  // namespace
-
 std::string SettingsPanel::selected_weak_profile() const {
     return weak_profile->currentData().toString().toStdString();
 }
@@ -970,14 +956,6 @@ void SettingsPanel::on_weak_profile_delete_clicked() {
                                     app::tr("Click Delete again to delete the profile {name}. Default is used in "
                                             "its place.",
                                             {{"name", text_of(current)}}))) {
-        return;
-    }
-    delete_weak_profile();
-}
-
-void SettingsPanel::delete_weak_profile() {
-    const std::string current = selected_weak_profile();
-    if (current.empty()) {
         return;
     }
     delete_segment_profile(settings_, current);

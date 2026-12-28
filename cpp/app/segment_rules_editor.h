@@ -6,9 +6,11 @@
 #include <QPointer>
 #include <QWidget>
 
+#include <optional>
 #include <string>
 #include <vector>
 
+#include "vml/segment_profiles.h"
 #include "vml/weak_frames.h"
 
 class QComboBox;
@@ -20,6 +22,8 @@ class QSpinBox;
 class QVBoxLayout;
 
 namespace vml::app {
+
+std::optional<QString> profile_name_problem(const std::vector<SegmentProfile>& others, const QString& name);
 
 // Returns the decimal precision needed to display `value` without rounding away significant
 // digits: at least `usual`, expanded up to 6 decimals when needed (e.g. vmaf<80.125 -> 3).

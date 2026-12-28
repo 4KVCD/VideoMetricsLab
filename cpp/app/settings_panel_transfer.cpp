@@ -11,12 +11,13 @@
 #include <exception>
 #include <optional>
 #include <string>
+#include <utility>
 
 #include "app_dialog.h"
 #include "dialogs.h"
 #include "i18n.h"
+#include "label_widgets.h"
 #include "settings_panel.h"
-#include "theme.h"
 #include "window_helpers.h"
 #include "vml/python_json.h"
 #include "vml/settings_transfer.h"
@@ -27,6 +28,15 @@ namespace vml::app {
 namespace {
 
 QString json_filter() { return app::tr("JSON files (*.json)"); }
+
+void transfer_failed(const Dialogs& dialogs, const QString& title, const QString& headline, const QString& text) {
+    Message message;
+    message.kind = MessageKind::failure;
+    message.title = title;
+    message.headline = headline;
+    message.text = text;
+    dialogs.message(message);
+}
 
 // Localized display label for a folder setting key.
 QString folder_name(const std::string& key) {
@@ -40,13 +50,10 @@ QString folder_name(const std::string& key) {
 QGroupBox* SettingsPanel::build_transfer_box() {
     auto* box = new QGroupBox(app::tr("Settings file"));
     auto* layout = new QVBoxLayout(box);
-    auto* note = new QLabel(app::tr("Export or import settings between PCs or profiles. Portable omits PC-specific "
-                                    "paths, GPU selection, and window geometry. Full includes them for PCs with "
-                                    "matching folder layouts. Notification keys, webhooks, and tokens are never "
-                                    "exported."));
-    note->setWordWrap(true);
-    theme::style(note, "color: {muted};");
-    layout->addWidget(note);
+    layout->addWidget(muted_note(app::tr("Export or import settings between PCs or profiles. Portable omits PC-specific "
+                                         "paths, GPU selection, and window geometry. Full includes them for PCs with "
+                                         "matching folder layouts. Notification keys, webhooks, and tokens are never "
+                                         "exported.")));
     auto* row = new QHBoxLayout;
     auto* export_button = new QPushButton(app::tr("Export settings"));
     export_button->setObjectName(QStringLiteral("exportSettingsButton"));
@@ -95,12 +102,8 @@ bool SettingsPanel::write_transfer_file(const QString& file, const nlohmann::ord
         write_file_whole(path_of(file), python_json_dumps(document) + "\n");
         return true;
     } catch (const std::exception& error) {
-        Message message;
-        message.kind = MessageKind::failure;
-        message.title = app::tr("Export");
-        message.headline = app::tr("The file could not be written.");
-        message.text = QString::fromStdString(error.what());
-        dialogs_.message(message);
+        transfer_failed(dialogs_, app::tr("Export"), app::tr("The file could not be written."),
+                        QString::fromStdString(error.what()));
         return false;
     }
 }
@@ -138,20 +141,16 @@ void SettingsPanel::export_profiles_file(bool all) {
 }
 
 void SettingsPanel::import_file(bool profiles_only) {
+    const QString title = profiles_only ? app::tr("Import profiles") : app::tr("Import settings");
     if (!settings_.unopened.empty()) {
         // Refuse import if settings.json failed to load at startup: Settings::save_to
         // blocks writes to avoid overwriting a corrupted file with defaults.
-        Message refused;
-        refused.kind = MessageKind::failure;
-        refused.title = profiles_only ? app::tr("Import profiles") : app::tr("Import settings");
-        refused.headline =
-            profiles_only ? app::tr("Profiles can't be imported now.") : app::tr("Settings can't be imported now.");
-        refused.text = tr_message(QString::fromStdString(settings_.unopened));
-        dialogs_.message(refused);
+        transfer_failed(dialogs_, title,
+                        profiles_only ? app::tr("Profiles can't be imported now.") : app::tr("Settings can't be imported now."),
+                        tr_message(QString::fromStdString(settings_.unopened)));
         return;
     }
-    const QString file = dialogs_.open_file(profiles_only ? app::tr("Import profiles") : app::tr("Import settings"),
-                                            json_filter());
+    const QString file = dialogs_.open_file(title, json_filter());
     if (file.isEmpty()) {
         return;
     }
@@ -159,12 +158,7 @@ void SettingsPanel::import_file(bool profiles_only) {
     try {
         incoming = read_settings_import(path_of(file));
     } catch (const std::exception& error) {
-        Message message;
-        message.kind = MessageKind::failure;
-        message.title = profiles_only ? app::tr("Import profiles") : app::tr("Import settings");
-        message.headline = app::tr("This file can't be imported.");
-        message.text = QString::fromStdString(error.what());
-        dialogs_.message(message);
+        transfer_failed(dialogs_, title, app::tr("This file can't be imported."), QString::fromStdString(error.what()));
         return;
     }
     const bool whole = !profiles_only && incoming.kind.has_value();
@@ -176,7 +170,7 @@ void SettingsPanel::import_file(bool profiles_only) {
     if (whole) {
         Message confirm;
         confirm.kind = MessageKind::question;
-        confirm.title = app::tr("Import settings");
+        confirm.title = title;
         confirm.headline = app::tr("Replace these settings with the file's?");
         confirm.text =
             (*incoming.kind == SettingsExport::complete
@@ -201,7 +195,7 @@ void SettingsPanel::import_file(bool profiles_only) {
         }
         Message message;
         message.kind = MessageKind::question;
-        message.title = profiles_only ? app::tr("Import profiles") : app::tr("Import settings");
+        message.title = title;
         message.headline = app::tr("A profile named {name} is already here.", {{"name", text_of(name)}});
         message.text = app::tr("Its rules differ from the file's. Replace it, keep both (the file's named {name} "
                                "(2)), or skip the file's?",
@@ -223,7 +217,7 @@ void SettingsPanel::import_file(bool profiles_only) {
         }
         return chosen;
     };
-    const SettingsImported imported = apply_settings_import(settings_, incoming, ask);
+    SettingsImported imported = apply_settings_import(settings_, incoming, ask);
     if (whole && run_active_) {
         // Re-check run lock in case a run started while the confirmation dialogs were open.
         say(not_during_a_run_text(), ExportIndicator::Note::info);
@@ -242,33 +236,28 @@ void SettingsPanel::import_file(bool profiles_only) {
         said << app::tr("Not on this PC: {setting}, {folder}.",
                         {{"setting", folder_name(key)}, {"folder", text_of(folder)}});
     }
-    if (!whole) {
-        // Profiles-only import: update weak-segment profiles in place and persist.
+    Message done;
+    if (whole) {
+        // Keep the previous settings for rollback until the synchronous save succeeds.
+        std::swap(settings_, imported.settings);
+        if (!host_.save_now(imported.taken)) {
+            std::swap(settings_, imported.settings);
+            host_.save();
+            return;
+        }
+        done.title = title;
+        done.headline = app::tr("Settings imported. VideoMetricsLab restarts to apply them.");
+        done.buttons = {{app::tr("Restart now"), MessageButton::Role::primary}};
+    } else {
         store_segment_profiles(settings_, segment_profiles(imported.settings));
         fill_weak_profiles();
         on_edited();
-        Message done;
         done.title = app::tr("Import profiles");
         done.headline = app::tr("Profiles imported.");
-        done.text = said.join(QStringLiteral("\n"));
-        dialogs_.message(done);
-        return;
     }
-    // Persist imported settings synchronously before restarting; roll back on save failure.
-    const Settings before = settings_;
-    settings_ = imported.settings;
-    if (!host_.save_now(imported.taken)) {
-        settings_ = before;
-        host_.save();
-        return;
-    }
-    Message done;
-    done.title = app::tr("Import settings");
-    done.headline = app::tr("Settings imported. VideoMetricsLab restarts to apply them.");
     done.text = said.join(QStringLiteral("\n"));
-    done.buttons = {{app::tr("Restart now"), MessageButton::Role::primary}};
     dialogs_.message(done);
-    emit import_restart_requested();
+    if (whole) emit import_restart_requested();
 }
 
 }  // namespace vml::app
