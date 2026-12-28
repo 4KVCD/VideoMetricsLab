@@ -170,18 +170,22 @@ TEST(TableSelection, ASelectedRowKeepsItsBestAndWorstColours) {
     QCoreApplication::processEvents();
     const QRect cell = table.visualRect(marked);
     const QPoint middle_at(cell.right() - 3, cell.center().y());
-    const QColor unselected = table.viewport()->grab().toImage().pixelColor(middle_at);
+    // Cell rectangles are logical, while image pixels use the display's physical coordinates.
+    const auto sample = [](const QImage& image, QPoint point) {
+        return image.pixelColor(point * image.devicePixelRatio());
+    };
+    const QColor unselected = sample(table.viewport()->grab().toImage(), middle_at);
     table.selectRow(0);
     QCoreApplication::processEvents();
     const QImage shot = table.viewport()->grab().toImage();
-    const QColor selected = shot.pixelColor(table.visualRect(table.model()->index(0, 1)).center());
+    const QColor selected = sample(shot, table.visualRect(table.model()->index(0, 1)).center());
     // The marked cell's middle is as it is unselected (the style's own
     // drawing of its green and its focus frame); its top edge is the
     // selection's colour, as the plain selected cell shows it.
-    const QColor middle = shot.pixelColor(middle_at);
+    const QColor middle = sample(shot, middle_at);
     EXPECT_EQ(middle.rgb(), unselected.rgb()) << middle.name().toStdString() << " " << unselected.name().toStdString();
     EXPECT_GT(middle.green(), std::max(middle.red(), middle.blue()) + 100) << middle.name().toStdString();
-    const QColor edge = shot.pixelColor(cell.right() - 3, cell.top());
+    const QColor edge = sample(shot, {cell.right() - 3, cell.top()});
     EXPECT_EQ(edge.rgb(), selected.rgb()) << edge.name().toStdString() << " " << selected.name().toStdString();
 }
 
