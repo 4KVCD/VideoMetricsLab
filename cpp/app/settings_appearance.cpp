@@ -266,11 +266,10 @@ QGroupBox* SettingsPanel::build_readout_box() {
                                      },
                                      false, app::tr("The readout's corner")),
                             1, 1);
-    readout_flip = new QCheckBox(app::tr("Move away from mouse cursor"));
+    readout_flip = checkbox(&Settings::graph_readout_flip, app::tr("Move away from mouse cursor"),
+        app::tr("Automatically shifts the readout to the opposite side of the graph when you "
+                "hover over it so it never blocks the plotted lines."));
     readout_flip->setObjectName("readoutFlip");
-    readout_flip->setToolTip(app::tr("Automatically shifts the readout to the opposite side of the graph when you "
-                                     "hover over it so it never blocks the plotted lines."));
-    bind(readout_flip, &Settings::graph_readout_flip);
     readout_grid->addWidget(readout_flip, 2, 1);
     // Readout text color mode (Default / Accent / Custom) plus a swatch picker button.
     readout_grid->addWidget(row_name(app::tr("Text color")), 3, 0);

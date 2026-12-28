@@ -113,12 +113,9 @@ QWidget* SettingsPanel::build_notifications_page() {
 QGroupBox* SettingsPanel::build_notify_when_box() {
     auto* box = new QGroupBox(app::tr("When a run ends"));
     auto* layout = new QVBoxLayout(box);
-    notify_finished = new QCheckBox(app::tr("Finished"));
-    notify_with_failures = new QCheckBox(app::tr("Finished with failures"));
-    notify_cancelled = new QCheckBox(app::tr("Canceled"));
-    bind(notify_finished, &Settings::notify_finished);
-    bind(notify_with_failures, &Settings::notify_with_failures);
-    bind(notify_cancelled, &Settings::notify_cancelled);
+    notify_finished = checkbox(&Settings::notify_finished, app::tr("Finished"));
+    notify_with_failures = checkbox(&Settings::notify_with_failures, app::tr("Finished with failures"));
+    notify_cancelled = checkbox(&Settings::notify_cancelled, app::tr("Canceled"));
     auto* outcomes = new QHBoxLayout;
     for (QCheckBox* check : {notify_finished, notify_with_failures, notify_cancelled}) {
         outcomes->addWidget(check);
@@ -157,8 +154,7 @@ QWidget* SettingsPanel::service_page(const QString& service, QCheckBox*& enabled
     auto* page = new QWidget;
     auto* form = new QFormLayout(page);
     form->setContentsMargins(0, 0, 0, 0);
-    enabled = new QCheckBox(app::tr("Send to {service}", {{"service", service}}));
-    bind(enabled, on);
+    enabled = checkbox(on, app::tr("Send to {service}", {{"service", service}}));
     form->addRow(enabled);
     for (const auto& [label, widget] : rows) {
         if (label.isEmpty()) {
@@ -178,16 +174,6 @@ QWidget* SettingsPanel::service_page(const QString& service, QCheckBox*& enabled
     row->addWidget(note, 1);
     row->addWidget(test, 0, Qt::AlignTop);
     form->addRow(row);
-    // Keep the service list checkbox synchronized with the page's "Send to ..." checkbox.
-    QCheckBox* const box = enabled;
-    connect(box, &QCheckBox::toggled, this, [this, service](bool checked) {
-        for (int at = 0; at < notify_services->count(); ++at) {
-            if (QListWidgetItem* item = notify_services->item(at); item->data(Qt::UserRole).toString() == service) {
-                const QSignalBlocker blocker(notify_services);
-                item->setCheckState(checked ? Qt::Checked : Qt::Unchecked);
-            }
-        }
-    });
     return page;
 }
 
@@ -208,15 +194,20 @@ QGroupBox* SettingsPanel::build_services_box() {
         return html;
     };
 
+    const auto service_edit = [this](std::string& stored, const QString& placeholder) {
+        auto* edit = new QLineEdit(text_of(stored));
+        edit->setPlaceholderText(placeholder);
+        connect(edit, &QLineEdit::editingFinished, this, [this] { on_edited(); });
+        service_edits_.emplace_back(&stored, edit);
+        return edit;
+    };
+
     // Pushover
     pushover_user = secret_edit(settings_.pushover_user);
     pushover_token = secret_edit(settings_.pushover_token);
-    pushover_priority = new QComboBox;
-    pushover_priority->addItem(app::tr("Lowest"), -2);
-    pushover_priority->addItem(app::tr("Low"), -1);
-    pushover_priority->addItem(app::tr("Normal"), 0);
-    pushover_priority->addItem(app::tr("High"), 1);
-    bind(pushover_priority, &Settings::pushover_priority);
+    pushover_priority = combo(&Settings::pushover_priority,
+                              {{app::tr("Lowest"), -2}, {app::tr("Low"), -1},
+                               {app::tr("Normal"), 0}, {app::tr("High"), 1}});
     QWidget* pushover = service_page(
         "Pushover", pushover_enabled, &Settings::pushover_enabled,
         {{app::tr("User key:"), pushover_user},
@@ -226,18 +217,15 @@ QGroupBox* SettingsPanel::build_services_box() {
 
     // Discord
     discord_webhook = secret_edit(settings_.discord_webhook);
-    discord_mention = new QLineEdit(text_of(settings_.discord_mention));
-    discord_mention->setPlaceholderText(app::tr("No one"));
+    auto* discord_mention = service_edit(settings_.discord_mention, app::tr("No one"));
     discord_mention->setToolTip(app::tr("Who to ping in the notification: <@&role_ID> for a role, <@user_ID> for a "
                                         "user (enable Discord Developer Mode and right-click > Copy ID), @here, or "
                                         "@everyone. Leave blank for no ping."));
-    connect(discord_mention, &QLineEdit::editingFinished, this, [this] { on_edited(); });
-    discord_mention_when = new QComboBox;
-    discord_mention_when->addItem(app::tr("When a run has failures or is canceled"), "problems");
-    discord_mention_when->addItem(app::tr("Every run"), "always");
-    bind(discord_mention_when, &Settings::discord_mention_when);
-    discord_silent = new QCheckBox(app::tr("Send without a push or a sound when no one is mentioned"));
-    bind(discord_silent, &Settings::discord_silent);
+    discord_mention_when = combo(&Settings::discord_mention_when,
+                                 {{app::tr("When a run has failures or is canceled"), "problems"},
+                                  {app::tr("Every run"), "always"}});
+    discord_silent = checkbox(&Settings::discord_silent,
+                              app::tr("Send without a push or a sound when no one is mentioned"));
     QWidget* discord = service_page(
         "Discord", discord_enabled, &Settings::discord_enabled,
         {{app::tr("Webhook URL:"), discord_webhook},
@@ -248,9 +236,7 @@ QGroupBox* SettingsPanel::build_services_box() {
                 "Each test video is formatted as its own embed field.")));
 
     // Gotify
-    gotify_url = new QLineEdit(text_of(settings_.gotify_url));
-    gotify_url->setPlaceholderText("https://gotify.example.org");
-    connect(gotify_url, &QLineEdit::editingFinished, this, [this] { on_edited(); });
+    gotify_url = service_edit(settings_.gotify_url, "https://gotify.example.org");
     gotify_token = secret_edit(settings_.gotify_token);
     gotify_priority = new QSpinBox;
     gotify_priority->setRange(0, 10);
@@ -264,9 +250,7 @@ QGroupBox* SettingsPanel::build_services_box() {
                 "Plain http:// sends tokens unencrypted—use it only on a trusted local network.")));
 
     // ntfy
-    ntfy_url = new QLineEdit(text_of(settings_.ntfy_url));
-    ntfy_url->setPlaceholderText("https://ntfy.sh");
-    connect(ntfy_url, &QLineEdit::editingFinished, this, [this] { on_edited(); });
+    auto* ntfy_url = service_edit(settings_.ntfy_url, "https://ntfy.sh");
     ntfy_topic = secret_edit(settings_.ntfy_topic);
     ntfy_topic->setToolTip(app::tr("Anyone who knows a topic name on a public server can read its messages, so "
                                    "choose a hard-to-guess name (up to 64 letters, digits, - or _)."));
@@ -274,13 +258,9 @@ QGroupBox* SettingsPanel::build_services_box() {
     if (secret_of(settings_.ntfy_token)) {  // Preserve unreadable-secret placeholder if decryption failed
         ntfy_token->setPlaceholderText(app::tr("Only for a topic that needs one"));
     }
-    ntfy_priority = new QComboBox;
-    ntfy_priority->addItem(app::tr("Lowest"), 1);
-    ntfy_priority->addItem(app::tr("Low"), 2);
-    ntfy_priority->addItem(app::tr("Normal"), 3);
-    ntfy_priority->addItem(app::tr("High"), 4);
-    ntfy_priority->addItem(app::tr("Highest"), 5);
-    bind(ntfy_priority, &Settings::ntfy_priority);
+    ntfy_priority = combo(&Settings::ntfy_priority,
+                          {{app::tr("Lowest"), 1}, {app::tr("Low"), 2}, {app::tr("Normal"), 3},
+                           {app::tr("High"), 4}, {app::tr("Highest"), 5}});
     QWidget* ntfy = service_page(
         "ntfy", ntfy_enabled, &Settings::ntfy_enabled,
         {{app::tr("Server:"), ntfy_url},
@@ -292,9 +272,7 @@ QGroupBox* SettingsPanel::build_services_box() {
 
     // Pushbullet
     pushbullet_token = secret_edit(settings_.pushbullet_token);
-    pushbullet_device = new QLineEdit(text_of(settings_.pushbullet_device));
-    pushbullet_device->setPlaceholderText(app::tr("Every device"));
-    connect(pushbullet_device, &QLineEdit::editingFinished, this, [this] { on_edited(); });
+    auto* pushbullet_device = service_edit(settings_.pushbullet_device, app::tr("Every device"));
     QWidget* pushbullet = service_page(
         "Pushbullet", pushbullet_enabled, &Settings::pushbullet_enabled,
         {{app::tr("Access token:"), pushbullet_token}, {app::tr("Device iden:"), pushbullet_device}},
@@ -309,11 +287,8 @@ QGroupBox* SettingsPanel::build_services_box() {
 
     // Telegram
     telegram_token = secret_edit(settings_.telegram_token);
-    telegram_chat = new QLineEdit(text_of(settings_.telegram_chat));
-    telegram_chat->setPlaceholderText(app::tr("A chat's ID, or @channelname"));
-    connect(telegram_chat, &QLineEdit::editingFinished, this, [this] { on_edited(); });
-    telegram_silent = new QCheckBox(app::tr("Send without a sound"));
-    bind(telegram_silent, &Settings::telegram_silent);
+    auto* telegram_chat = service_edit(settings_.telegram_chat, app::tr("A chat's ID, or @channelname"));
+    telegram_silent = checkbox(&Settings::telegram_silent, app::tr("Send without a sound"));
     QWidget* telegram = service_page(
         "Telegram", telegram_enabled, &Settings::telegram_enabled,
         {{app::tr("Bot token:"), telegram_token}, {app::tr("Chat:"), telegram_chat}, {QString(), telegram_silent}},
@@ -345,9 +320,14 @@ QGroupBox* SettingsPanel::build_services_box() {
         service_pages->addWidget(page);
         boxes.push_back(enabled);
         auto* item = new QListWidgetItem(text_of(std::string(name)), notify_services);
-        item->setData(Qt::UserRole, text_of(std::string(name)));
+        item->setData(Qt::UserRole, item->text());
         item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
-        item->setCheckState(service_enabled(settings_, name) ? Qt::Checked : Qt::Unchecked);
+        item->setCheckState(enabled->isChecked() ? Qt::Checked : Qt::Unchecked);
+        // Each item belongs to the fixed service list for its entire lifetime.
+        connect(enabled, &QCheckBox::toggled, notify_services, [list = notify_services, item](bool checked) {
+            const QSignalBlocker blocker(list);
+            item->setCheckState(checked ? Qt::Checked : Qt::Unchecked);
+        });
     }
     connect(notify_services, &QListWidget::itemChanged, this, [this, boxes](QListWidgetItem* item) {
         boxes[static_cast<std::size_t>(notify_services->row(item))]->setChecked(item->checkState() == Qt::Checked);
@@ -428,7 +408,7 @@ QGroupBox* SettingsPanel::build_message_box() {
         });
     }
     notify_presets->setMenu(presets);
-    insert_field = new QPushButton(app::tr("Insert field"));
+    auto* insert_field = new QPushButton(app::tr("Insert field"));
     insert_field->setToolTip(fields_help());
     auto* fields = new QMenu(insert_field);
     QMenu* run_fields = fields->addMenu(app::tr("The run"));
@@ -517,11 +497,9 @@ void SettingsPanel::read_notification_texts() {
     settings_.notify_title = notify_title->text().toStdString();
     settings_.notify_message = notify_message->toPlainText().toStdString();
     settings_.notify_video_line = notify_video_line->toPlainText().toStdString();
-    settings_.discord_mention = discord_mention->text().trimmed().toStdString();
-    settings_.gotify_url = gotify_url->text().trimmed().toStdString();
-    settings_.ntfy_url = ntfy_url->text().trimmed().toStdString();
-    settings_.pushbullet_device = pushbullet_device->text().trimmed().toStdString();
-    settings_.telegram_chat = telegram_chat->text().trimmed().toStdString();
+    for (const auto& [stored, edit] : service_edits_) {
+        *stored = edit->text().trimmed().toStdString();
+    }
     const bool encrypted = secret_storage->currentData().toBool();
     // Persist the effective storage mode (a Windows settings.json copied to macOS/Linux
     // cannot encrypt, so any newly typed key must be marked plain text).

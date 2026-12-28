@@ -280,14 +280,12 @@ QGroupBox* SettingsPanel::build_storage_box() {
         app::tr("Colors used for exported PNG graphs (Metric Graphs, Bitrate Viewer, Worst Frames, and BD-rate). "
                 "Custom Background or Text colors override the selected theme; use Reset color in the picker to "
                 "revert. Line styles follow Settings > Appearance > Graphs.");
-    export_graph_theme = new QComboBox;
-    export_graph_theme->addItem(app::tr("Same as the window"), "window");
-    export_graph_theme->addItem(app::tr("Light"), "light");
-    export_graph_theme->addItem(app::tr("Dark"), "dark");
+    export_graph_theme = combo(&Settings::export_graph_theme,
+                               {{app::tr("Same as the window"), "window"}, {app::tr("Light"), "light"},
+                                {app::tr("Dark"), "dark"}});
     export_graph_theme->setSizeAdjustPolicy(QComboBox::AdjustToContents);
     export_graph_theme->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
     export_graph_theme->setToolTip(colors_tip);
-    bind(export_graph_theme, &Settings::export_graph_theme);
     export_background_button = new QPushButton;
     export_background_button->setToolTip(colors_tip);
     connect(export_background_button, &QPushButton::clicked, this, [this] {
@@ -319,11 +317,11 @@ QGroupBox* SettingsPanel::build_storage_box() {
                 "Include these files when reporting a bug."));
     auto* open_logs = new QPushButton(app::tr("Open"));
     connect(open_logs, &QPushButton::clicked, this, [] { open_folder(app_log::log_dir()); });
-    export_log_button = new QPushButton(app::tr("Export log"));
+    auto* export_log_button = new QPushButton(app::tr("Export log"));
     export_log_button->setToolTip(
         app::tr("Saves all log files into a single ZIP archive for bug reports."));
     connect(export_log_button, &QPushButton::clicked, this, [this] { on_export_log(); });
-    copy_log_button = new QPushButton(app::tr("Copy log"));
+    auto* copy_log_button = new QPushButton(app::tr("Copy log"));
     copy_log_button->setToolTip(app::tr(
         "Copies the most recent scoring session log to the clipboard."));
     connect(copy_log_button, &QPushButton::clicked, this, [this] { on_copy_log(); });
@@ -439,16 +437,6 @@ QGroupBox* SettingsPanel::build_saved_scores_box() {
     auto* versions = new QLabel(app::tr("When a metric has several saved scores:"));
     versions->setWordWrap(true);
     layout->addWidget(versions);
-    // Helper for bound string-valued combo boxes (pick rule, device priority, engine priority).
-    const auto combo = [this](std::string Settings::*setting,
-                              const std::vector<std::pair<QString, QString>>& choices) {
-        auto* box = new QComboBox;
-        for (const auto& [text, value] : choices) {
-            box->addItem(text, value);
-        }
-        bind(box, setting);
-        return box;
-    };
     saved_pick = combo(&Settings::saved_score_pick,
                        {{app::tr("Match Videos tab settings"), QStringLiteral("videos")},
                         {app::tr("Newest score"), QStringLiteral("newest")},
@@ -488,7 +476,7 @@ QGroupBox* SettingsPanel::build_saved_scores_box() {
     saved_versions_used->setToolTip(
         app::tr("Shows the active score on each card. Open the details panel to view and switch between all saved "
                 "versions."));
-    saved_versions_each = new QRadioButton(app::tr("Separate card for each saved version"));
+    auto* saved_versions_each = new QRadioButton(app::tr("Separate card for each saved version"));
     saved_versions_each->setToolTip(
         app::tr("Shows a separate card with its save date for each version; click the radio button on a card to "
                 "select it."));
@@ -641,11 +629,10 @@ QGroupBox* SettingsPanel::build_saved_results_box() {
     show_delete_scope();
     run_locked_.insert(run_locked_.end(), {delete_scope, delete_days, delete_from, delete_to, delete_button});
 
-    use_cache = new QCheckBox(app::tr("Reuse a saved result when a video is added again"));
-    use_cache->setToolTip(
+    use_cache = checkbox(
+        &Settings::use_cache, app::tr("Reuse a saved result when a video is added again"),
         app::tr("Automatically loads previously saved scores when you add the same reference and test video again, "
                 "skipping recalculation."));
-    bind(use_cache, &Settings::use_cache);
     saved_form->addRow("", use_cache);
     // Pointer to the remux-recognition checkbox now grouped under Storage > Extra video scans.
     saved_form->addRow(
@@ -710,9 +697,7 @@ QWidget* SettingsPanel::build_export_choices() {
     }
     bind(export_format_boxes, export_format_keys(), &Settings::export_formats);
     row->addSpacing(12);
-    export_form = new QComboBox;
-    export_form->addItem(app::tr("ZIP archive"), true);
-    export_form->addItem(app::tr("Individual files"), false);
+    export_form = combo(&Settings::export_zip, {{app::tr("ZIP archive"), true}, {app::tr("Individual files"), false}});
     export_form->setToolTip(Qt::convertFromPlainText(
         app::tr("ZIP archive: packages each video into <video> - VideoMetricsLab.zip, or all videos into one archive "
                 "named after the reference. Individual files: writes each file directly to the export folder (with "
@@ -720,7 +705,6 @@ QWidget* SettingsPanel::build_export_choices() {
         Qt::WhiteSpaceNormal));
     export_form->setSizeAdjustPolicy(QComboBox::AdjustToContents);
     export_form->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
-    bind(export_form, &Settings::export_zip);
     row->addWidget(new QLabel(app::tr("As:")));
     row->addWidget(export_form);
     row->addStretch(1);
@@ -763,12 +747,14 @@ QWidget* SettingsPanel::build_after_run_export() {
     auto* after_run = new QWidget;
     auto* row = new QHBoxLayout(after_run);
     row->setContentsMargins(0, 0, 0, 0);
-    after_run_box = new QCheckBox(app::tr("Export for each video"));
-    after_run_box->setToolTip(Qt::convertFromPlainText(
-        app::tr("Automatically exports the items checked under Exports include when each video finishes."), Qt::WhiteSpaceNormal));
-    after_run_place = new QComboBox;
-    after_run_place->addItem(app::tr("Next to each test video"), QStringLiteral("beside"));
-    after_run_place->addItem(app::tr("In the export folder"), QStringLiteral("folder"));
+    after_run_box = checkbox(
+        &Settings::after_run_export, app::tr("Export for each video"),
+        Qt::convertFromPlainText(
+            app::tr("Automatically exports the items checked under Exports include when each video finishes."),
+            Qt::WhiteSpaceNormal));
+    after_run_place = combo(&Settings::after_run_place,
+                            {{app::tr("Next to each test video"), QStringLiteral("beside")},
+                             {app::tr("In the export folder"), QStringLiteral("folder")}});
     after_run_place->setEnabled(settings_.after_run_export);
     after_run_place->setToolTip(Qt::convertFromPlainText(
         app::tr("Uses the export folder (or saves next to the video if no export folder is set). Existing files are "
@@ -776,9 +762,7 @@ QWidget* SettingsPanel::build_after_run_export() {
         Qt::WhiteSpaceNormal));
     after_run_place->setSizeAdjustPolicy(QComboBox::AdjustToContents);
     after_run_place->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
-    bind(after_run_box, &Settings::after_run_export);
     connect(after_run_box, &QCheckBox::toggled, after_run_place, &QWidget::setEnabled);
-    bind(after_run_place, &Settings::after_run_place);
     row->addWidget(after_run_box);
     row->addSpacing(12);
     row->addWidget(new QLabel(app::tr("Save to:")));
@@ -1009,11 +993,10 @@ QGroupBox* SettingsPanel::build_defaults_box() {
                                     "Videos tab."));
     theme::style(hint, "color: {muted};");
     defaults_layout->addWidget(hint);
-    default_gpu = new QCheckBox(app::tr("Use GPU decoding"));
-    default_gpu->setToolTip(
+    default_gpu = checkbox(
+        &Settings::default_gpu_decode, app::tr("Use GPU decoding"),
         app::tr("Enables hardware video decoding by default for newly added videos. Unsupported formats fall back to "
                 "CPU decoding automatically."));
-    bind(default_gpu, &Settings::default_gpu_decode);
     defaults_layout->addWidget(default_gpu);
 
     // Two-column MetricList (General-purpose and Specialized) for default checked metrics.
@@ -1108,13 +1091,13 @@ QGroupBox* SettingsPanel::build_gpu_box() {
         choice_row->addStretch(1);
         gpu_layout->addLayout(choice_row);
     }
-    more_gpu_at_once = new QCheckBox(app::tr("Calculate more GPU metrics at the same time"));
-    more_gpu_at_once->setToolTip(app::tr(
-        "Allows twice as many GPU metrics to run simultaneously. Only faster on high-end GPUs with plenty of VRAM; "
-        "on most GPUs, concurrent metrics compete and slow each other down. Any metric that runs out of VRAM "
-        "automatically retries alone. Integrated GPUs always run one metric at a time.\n\n"
-        "Scores are identical either way. Takes effect on the next run."));
-    bind(more_gpu_at_once, &Settings::more_gpu_metrics_at_once);
+    more_gpu_at_once = checkbox(
+        &Settings::more_gpu_metrics_at_once, app::tr("Calculate more GPU metrics at the same time"),
+        app::tr(
+            "Allows twice as many GPU metrics to run simultaneously. Only faster on high-end GPUs with plenty of VRAM; "
+            "on most GPUs, concurrent metrics compete and slow each other down. Any metric that runs out of VRAM "
+            "automatically retries alone. Integrated GPUs always run one metric at a time.\n\n"
+            "Scores are identical either way. Takes effect on the next run."));
     gpu_layout->addWidget(more_gpu_at_once);
     gpu_layout->addWidget(
         muted_note(app::tr("When unchecked, GPU concurrency stays within typical GPU memory and compute limits.")));
@@ -1128,17 +1111,15 @@ QHBoxLayout* SettingsPanel::build_vvc_decoder_row() {
     // Item data stores Settings::vvc_decode_on_gpu ("CPU" stays untranslated).
     auto* row = new QHBoxLayout;
     row->addWidget(new QLabel(app::tr("VVC decoder:")));
-    vvc_decoder = new QComboBox;
+    vvc_decoder = combo(&Settings::vvc_decode_on_gpu,
+                        {{app::tr("GPU (experimental)"), true}, {QStringLiteral("CPU"), false}});
     vvc_decoder->setSizeAdjustPolicy(QComboBox::AdjustToContents);
-    vvc_decoder->addItem(app::tr("GPU (experimental)"), true);
-    vvc_decoder->addItem(QStringLiteral("CPU"), false);
     vvc_decoder->setToolTip(app::tr(
         "Choose how VVC videos are decoded during scoring. GPU (experimental) offloads decoding to the GPU, saving "
         "CPU usage (though it can be slower than a fast CPU). CPU uses VVdeC.\n\n"
         "CPU decoding is still used when scaling, applying AFGS1 film grain, using CUDA VMAF, detecting black bars, "
         "playing in Video Compare, or if the GPU decoder cannot start. Scores are identical. Takes effect on the "
         "next run."));
-    bind(vvc_decoder, &Settings::vvc_decode_on_gpu);
     row->addWidget(vvc_decoder);
     row->addStretch(1);
     return row;
@@ -1222,17 +1203,15 @@ QGroupBox* SettingsPanel::build_window_box() {
     language_row->addStretch(1);
     window_layout->addLayout(language_row);
     // Video name shortening mode for Metric Graphs, Video Compare, and Worst Frames.
-    video_names = new QComboBox;
-    video_names->addItem(app::tr("Unique part only"), "differs");
-    video_names->addItem(app::tr("First and last characters"), "ends");
-    video_names->addItem(app::tr("Whole names"), "full");
+    video_names = combo(&Settings::video_names,
+                        {{app::tr("Unique part only"), "differs"}, {app::tr("First and last characters"), "ends"},
+                         {app::tr("Whole names"), "full"}});
     video_names->setSizeAdjustPolicy(QComboBox::AdjustToContents);
     video_names->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
     video_names->setToolTip(
         app::tr("Controls how test video names are shortened in Metric Graphs, Video Compare, and Worst Frames. "
                 "\"Unique part only\" trims the common prefix and suffix (e.g., \"…CRF 20\", \"…CRF 22\"). "
                 "Tooltips, exports, and filenames always keep the full name."));
-    bind(video_names, &Settings::video_names);
     video_name_start = new QSpinBox;
     video_name_start->setRange(0, 200);
     video_name_start->setToolTip(app::tr("Number of characters to keep from the beginning of each video filename."));
@@ -1259,13 +1238,11 @@ QGroupBox* SettingsPanel::build_window_box() {
     names_row->addWidget(video_name_ends);
     names_row->addStretch(1);
     window_layout->addLayout(names_row);
-    remember_position = new QCheckBox(app::tr("Remember last window position"));
-    remember_position->setToolTip(app::tr("The window opens on the screen and in the place where it was last closed."));
-    bind(remember_position, &Settings::remember_window_position);
+    remember_position = checkbox(&Settings::remember_window_position, app::tr("Remember last window position"),
+        app::tr("The window opens on the screen and in the place where it was last closed."));
     window_layout->addWidget(remember_position);
-    remember_size = new QCheckBox(app::tr("Remember last window size"));
-    remember_size->setToolTip(app::tr("The window opens at the size it was when last closed, including maximized."));
-    bind(remember_size, &Settings::remember_window_size);
+    remember_size = checkbox(&Settings::remember_window_size, app::tr("Remember last window size"),
+        app::tr("The window opens at the size it was when last closed, including maximized."));
     window_layout->addWidget(remember_size);
     remember_videos = new QCheckBox(app::tr("Remember last open reference and test videos"));
     remember_videos->setToolTip(
@@ -1280,29 +1257,27 @@ QGroupBox* SettingsPanel::build_window_box() {
     });
     bind(remember_videos, &Settings::remember_videos);
     window_layout->addWidget(remember_videos);
-    check_updates = new QCheckBox(app::tr("Check GitHub for a newer version at startup"));
-    check_updates->setToolTip(app::tr("Checks GitHub's public releases once at startup and notifies you only if a "
-                                      "newer version is available. No personal data is sent."));
-    bind(check_updates, &Settings::check_for_updates);
+    check_updates = checkbox(
+        &Settings::check_for_updates, app::tr("Check GitHub for a newer version at startup"),
+        app::tr("Checks GitHub's public releases once at startup and notifies you only if a "
+                "newer version is available. No personal data is sent."));
     window_layout->addWidget(check_updates);
-    confirm_close = new QCheckBox(app::tr("Ask before closing the window during a run"));
-    confirm_close->setToolTip(app::tr("Asks for confirmation before closing the window while a scoring run is in progress."));
-    bind(confirm_close, &Settings::confirm_close_during_run);
+    confirm_close = checkbox(
+        &Settings::confirm_close_during_run, app::tr("Ask before closing the window during a run"),
+        app::tr("Asks for confirmation before closing the window while a scoring run is in progress."));
     window_layout->addWidget(confirm_close);
-    sync_metric = new QCheckBox(app::tr("Synchronize metric focus across tabs"));
+    sync_metric = checkbox(&Settings::sync_metric_across_tabs, app::tr("Synchronize metric focus across tabs"),
+        app::tr("When checked, selecting a metric in Metric Graphs, Worst Frames, or Video "
+                "Compare switches the other two tabs to the same metric (when available). When "
+                "unchecked, each tab keeps its own metric selection."));
     sync_metric->setObjectName("syncMetricAcrossTabs");
-    sync_metric->setToolTip(app::tr("When checked, selecting a metric in Metric Graphs, Worst Frames, or Video "
-                                    "Compare switches the other two tabs to the same metric (when available). When "
-                                    "unchecked, each tab keeps its own metric selection."));
-    bind(sync_metric, &Settings::sync_metric_across_tabs);
     window_layout->addWidget(sync_metric);
     // Keyboard shortcut enable toggle and reference-dialog button (placed atop ShortcutsPage).
-    keyboard_shortcuts = new QCheckBox(app::tr("Enable keyboard shortcuts"));
+    keyboard_shortcuts = checkbox(&Settings::keyboard_shortcuts, app::tr("Enable keyboard shortcuts"),
+        keyboard_shortcuts_tip());
     keyboard_shortcuts->setObjectName("useKeyboardShortcuts");
-    keyboard_shortcuts->setToolTip(keyboard_shortcuts_tip());
     connect(key_bindings_signal(), &KeyBindingsSignal::changed, keyboard_shortcuts,
             [box = keyboard_shortcuts] { box->setToolTip(keyboard_shortcuts_tip()); });  // Refresh tooltip on rebind
-    bind(keyboard_shortcuts, &Settings::keyboard_shortcuts);
     shortcuts_list_button = new QPushButton(app::tr("Keyboard shortcuts"));
     shortcuts_list_button->setObjectName("keyboardShortcuts");
     connect(shortcuts_list_button, &QPushButton::clicked, this, &SettingsPanel::shortcuts_requested);
@@ -1599,6 +1574,13 @@ void SettingsPanel::on_file_writes_idle() {
     }  // On write failure, MainWindow reports it via FileWrites::write_failed
     refresh_status();
     emit saved_results_cleared();
+}
+
+QCheckBox* SettingsPanel::checkbox(bool Settings::*setting, const QString& label, const QString& tip) {
+    auto* box = new QCheckBox(label);
+    box->setToolTip(tip);
+    bind(box, setting);
+    return box;
 }
 
 void SettingsPanel::bind(QCheckBox* box, bool Settings::*setting) {

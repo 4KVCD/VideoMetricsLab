@@ -3,11 +3,14 @@
 // state (new-row defaults, Video Compare decoder count, FFmpeg folder, shortcuts, etc.).
 #pragma once
 
+#include <QComboBox>
 #include <QString>
+#include <QVariant>
 #include <QWidget>
 
 #include <filesystem>
 #include <functional>
+#include <initializer_list>
 #include <map>
 #include <memory>
 #include <optional>
@@ -28,7 +31,6 @@
 class QButtonGroup;
 class QCheckBox;
 class QRadioButton;
-class QComboBox;
 class QDateEdit;
 class QGroupBox;
 class QHBoxLayout;
@@ -157,7 +159,6 @@ public:
     QComboBox* saved_device = nullptr;  // Settings::saved_score_device
     QComboBox* saved_engine = nullptr;  // Settings::saved_score_engine
     QRadioButton* saved_versions_used = nullptr;
-    QRadioButton* saved_versions_each = nullptr;
     std::map<std::string, QCheckBox*> saved_details_boxes;
     // Saved Results > Delete row controls.
     enum class DeleteScope { all, older, between };
@@ -185,8 +186,6 @@ public:
     QCheckBox* align_by_content = nullptr;
     QCheckBox* align_whole_video = nullptr;
     QLabel* log_label = nullptr;
-    QPushButton* copy_log_button = nullptr;
-    QPushButton* export_log_button = nullptr;
     QCheckBox* default_gpu = nullptr;
     MetricList* default_metrics = nullptr;  // Default metrics checked on newly added videos
     QComboBox* cvvdp_default = nullptr;
@@ -252,7 +251,6 @@ public:
     QComboBox* pushover_priority = nullptr;
     QCheckBox* discord_enabled = nullptr;
     QLineEdit* discord_webhook = nullptr;
-    QLineEdit* discord_mention = nullptr;
     QComboBox* discord_mention_when = nullptr;  // Item data: "problems", "always"
     QCheckBox* discord_silent = nullptr;
     QCheckBox* gotify_enabled = nullptr;
@@ -260,18 +258,15 @@ public:
     QLineEdit* gotify_token = nullptr;
     QSpinBox* gotify_priority = nullptr;
     QCheckBox* ntfy_enabled = nullptr;
-    QLineEdit* ntfy_url = nullptr;
     QLineEdit* ntfy_topic = nullptr;
     QLineEdit* ntfy_token = nullptr;
     QComboBox* ntfy_priority = nullptr;
     QCheckBox* pushbullet_enabled = nullptr;
     QLineEdit* pushbullet_token = nullptr;
-    QLineEdit* pushbullet_device = nullptr;
     QCheckBox* slack_enabled = nullptr;
     QLineEdit* slack_webhook = nullptr;
     QCheckBox* telegram_enabled = nullptr;
     QLineEdit* telegram_token = nullptr;
-    QLineEdit* telegram_chat = nullptr;
     QCheckBox* telegram_silent = nullptr;
     QCheckBox* webhook_enabled = nullptr;
     QLineEdit* webhook_url = nullptr;
@@ -284,7 +279,6 @@ public:
     QPlainTextEdit* notify_message = nullptr;
     QPlainTextEdit* notify_video_line = nullptr;
     QPushButton* notify_presets = nullptr;
-    QPushButton* insert_field = nullptr;
     QLabel* notify_preview = nullptr;
 
 signals:
@@ -358,6 +352,16 @@ private:
     void show_cache_summary();
     void on_file_writes_idle();
     // Two-way bindings that populate a control from `settings_` and persist only that field on edit.
+    QCheckBox* checkbox(bool Settings::*setting, const QString& label, const QString& tip = {});
+    template <typename Value>
+    QComboBox* combo(Value Settings::*setting, std::initializer_list<std::pair<QString, QVariant>> choices) {
+        auto* box = new QComboBox;
+        for (const auto& [text, value] : choices) {
+            box->addItem(text, value);
+        }
+        bind(box, setting);
+        return box;
+    }
     void bind(QCheckBox* box, bool Settings::*setting);
     void bind(QSpinBox* box, int Settings::*setting);
     void bind(QButtonGroup* group, std::string Settings::*setting);
@@ -426,6 +430,8 @@ private:
     ClickTwice* weak_profile_guard_ = nullptr;  // Two-click confirmation guard for profile Delete
     bool filling_profiles_ = false;             // Suppresses edits during fill_weak_profiles()
     Notifier* test_notifier_ = nullptr;
+    // Trim service addresses and mentions on every save, even before focus leaves the field.
+    std::vector<std::pair<std::string*, QLineEdit*>> service_edits_;
     // Pairs of (Settings secret member, QLineEdit) toggled by Show keys.
     std::vector<std::pair<std::string*, QLineEdit*>> secret_edits_;
     QTimer* template_typing_ = nullptr;
