@@ -874,14 +874,21 @@ void SettingsPanel::show_settings(const std::set<std::string>& changed) {
         changed_any(changed, readout_text_keys)) {
         show_readout_settings();
     }
+    // Keep pending edits to defaults outside this change and refresh the list once.
+    std::optional<std::set<std::string>> ticks;
     for (const std::string& key : changed) {
-        if (key.starts_with(default_compute_prefix)) {
-            const std::string metric = key.substr(default_compute_prefix.size());
-            if (const bool* ticked = settings_.default_compute(metric)) {
-                default_metrics->set_ticked(metric, *ticked);
-            }
+        if (!key.starts_with(default_compute_prefix)) continue;
+        const std::string metric = key.substr(default_compute_prefix.size());
+        const bool* ticked = settings_.default_compute(metric);
+        if (!ticked) continue;
+        if (!ticks) ticks = default_metrics->ticked();
+        if (*ticked) {
+            ticks->insert(metric);
+        } else {
+            ticks->erase(metric);
         }
     }
+    if (ticks) default_metrics->set_ticked(*ticks);
 }
 
 void SettingsPanel::fill_weak_profiles() {

@@ -53,9 +53,6 @@ public:
     std::set<std::string> ticked() const;
     // Set checked metrics without emitting ticks_changed().
     void set_ticked(const std::set<std::string>& keys);
-    // Set one metric's checked state without emitting ticks_changed().
-    void set_ticked(const std::string& key, bool ticked);
-
     // Whether the Specialized section is expanded.
     bool specialized_open() const;
     void set_specialized_open(bool open);

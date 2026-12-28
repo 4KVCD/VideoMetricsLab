@@ -142,7 +142,6 @@ MetricList::MetricList(Place place, QWidget* parent) : QWidget(parent), place_(p
     }
     // Start expanded in both places so specialized metrics are discoverable (#251).
     set_specialized_open(true);
-    refresh();
 }
 
 QWidget* MetricList::build_section(MetricSection section) {
@@ -249,14 +248,6 @@ void MetricList::set_ticked(const std::set<std::string>& keys) {
         box->setChecked(keys.contains(key));
     }
     refresh();
-}
-
-void MetricList::set_ticked(const std::string& key, bool ticked) {
-    if (QCheckBox* found = box(key)) {
-        const QSignalBlocker quiet(found);
-        found->setChecked(ticked);
-        refresh();
-    }
 }
 
 bool MetricList::specialized_open() const { return specialized_body_->isVisibleTo(this); }
