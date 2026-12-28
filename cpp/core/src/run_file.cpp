@@ -57,8 +57,6 @@ double float_from_json(const nlohmann::json& value) {
     return value.get<double>();
 }
 
-Json optional_text(const std::optional<std::string>& text) { return text ? Json(*text) : Json(nullptr); }
-
 // Serializes parallel frame, time, and score arrays for a metric or sequence timeline.
 Json timeline_arrays(const std::vector<int>& frame, const std::vector<double>& time, const std::vector<float>& values) {
     Json frames = Json::array();
@@ -231,32 +229,8 @@ std::string run_file_text(const ComparisonResult& result, const std::string& lab
             metrics.push_back(metric_to_dict(*sequence));
         }
     }
-    Json payload{{"format_version", format_version},
-                 {"label", label.empty() ? platform::path_text(result.distorted.stem()) : label},
-                 {"source", python_path_text(result.source)},
-                 {"distorted", python_path_text(result.distorted)},
-                 {"fps", result.fps},
-                 {"model", result.model},
-                 {"model_choice", optional_text(result.model_choice)},
-                 {"model_v1", result.model_v1},
-                 {"model_choice_v1", optional_text(result.model_choice_v1)}};
-    if (result.model_choice_hdr) {
-        // Omit HDR model fields unless HDR VMAF was configured (preserves legacy format).
-        payload["model_hdr"] = result.model_hdr;
-        payload["model_choice_hdr"] = *result.model_choice_hdr;
-    }
-    payload["source_crop"] = crop_to_dict(result.source_crop);
-    payload["distorted_crop"] = crop_to_dict(result.distorted_crop);
-    payload["source_info"] = video_info_to_dict(result.source_info);
-    payload["distorted_info"] = video_info_to_dict(result.distorted_info);
-    payload["scale_direction"] = scale_direction_value(result.scale_direction);
-    payload["scale_algorithm"] = result.scale_algorithm;
-    payload["resample_target"] = resample_target_to_dict(result.resample_target);
-    payload["compared_frame_count"] = result.compared_frame_count;
-    if (result.scored_bit_rate) {
-        // Present only for partial-video runs whose video packets were measured (KI-31).
-        payload["scored_bit_rate"] = *result.scored_bit_rate;
-    }
+    Json payload = result_metadata<Json>(result, format_version,
+                                         label.empty() ? platform::path_text(result.distorted.stem()) : label);
     if (result.source_bitrate || result.distorted_bitrate) {
         // Omit bitrate stats unless measured for a report (preserves legacy format).
         payload["bitrate"] = {{"source", bitrate_stats_json(result.source_bitrate)},

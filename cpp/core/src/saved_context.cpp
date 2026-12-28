@@ -75,10 +75,6 @@ ScaleDirection saved_scale_direction(const nlohmann::json& context, std::optiona
 
 namespace {
 
-nlohmann::json optional_text(const std::optional<std::string>& text) {
-    return text ? nlohmann::json(*text) : nlohmann::json(nullptr);
-}
-
 // Serializes an optional FramesShort verdict for context.json (null if absent).
 nlohmann::json frames_short_json(const std::optional<FramesShort>& short_of) {
     if (!short_of) {
@@ -105,37 +101,12 @@ nlohmann::json frames_short_json(const std::optional<FramesShort>& short_of) {
 // Builds a comparison's context.json (omitting optional fields when unset to stay
 // compatible with earlier saves).
 nlohmann::json context_json(const ComparisonResult& result, const std::string& label, const ComparisonRecipe& recipe) {
-    nlohmann::json context = {{"format_version", metric_cache_format_version},
-            {"label", label},
-            {"source", python_path_text(result.source)},
-            {"distorted", python_path_text(result.distorted)},
-            {"fps", result.fps},
-            {"source_crop", nlohmann::json(crop_to_dict(result.source_crop))},
-            {"distorted_crop", nlohmann::json(crop_to_dict(result.distorted_crop))},
-            {"source_info", nlohmann::json(video_info_to_dict(result.source_info))},
-            {"distorted_info", nlohmann::json(video_info_to_dict(result.distorted_info))},
-            {"scale_direction", scale_direction_value(result.scale_direction)},
-            {"scale_algorithm", result.scale_algorithm},
-            {"resample_target", nlohmann::json(resample_target_to_dict(result.resample_target))},
-            {"compared_frame_count", result.compared_frame_count},
-            {"model", result.model},
-            {"model_choice", optional_text(result.model_choice)},
-            {"model_v1", result.model_v1},
-            {"model_choice_v1", optional_text(result.model_choice_v1)},
-            {"recipe", recipe.identity()},
-            {"black_bars_rule", black_bars_rule_version},
-            {"saved_by", build_stamp()}};
-    if (result.model_choice_hdr) {
-        // Omit HDR model fields unless HDR VMAF was configured.
-        context["model_hdr"] = result.model_hdr;
-        context["model_choice_hdr"] = *result.model_choice_hdr;
-    }
+    auto context = result_metadata<nlohmann::json>(result, metric_cache_format_version, label);
+    context["recipe"] = recipe.identity();
+    context["black_bars_rule"] = black_bars_rule_version;
+    context["saved_by"] = build_stamp();
     if (result.frames_short) {
         context["frames_short"] = frames_short_json(result.frames_short);
-    }
-    if (result.scored_bit_rate) {
-        // Present only for partial-video runs whose video packets were measured (KI-31).
-        context["scored_bit_rate"] = *result.scored_bit_rate;
     }
     return context;
 }

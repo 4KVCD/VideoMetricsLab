@@ -39,6 +39,36 @@ ResampleTarget resample_target_from_dict(const nlohmann::json& data);
 const char* scale_direction_value(ScaleDirection direction);
 ScaleDirection scale_direction_from(const std::string& value);
 
+// Keep run-file insertion order while building cache context directly in its own JSON type.
+template <class Json>
+Json result_metadata(const ComparisonResult& result, int version, const std::string& label) {
+    Json data{{"format_version", version},
+              {"label", label},
+              {"source", python_path_text(result.source)},
+              {"distorted", python_path_text(result.distorted)},
+              {"fps", result.fps},
+              {"model", result.model},
+              {"model_choice", result.model_choice ? Json(*result.model_choice) : Json(nullptr)},
+              {"model_v1", result.model_v1},
+              {"model_choice_v1", result.model_choice_v1 ? Json(*result.model_choice_v1) : Json(nullptr)}};
+    if (result.model_choice_hdr) {
+        data["model_hdr"] = result.model_hdr;
+        data["model_choice_hdr"] = *result.model_choice_hdr;
+    }
+    data["source_crop"] = Json(crop_to_dict(result.source_crop));
+    data["distorted_crop"] = Json(crop_to_dict(result.distorted_crop));
+    data["source_info"] = Json(video_info_to_dict(result.source_info));
+    data["distorted_info"] = Json(video_info_to_dict(result.distorted_info));
+    data["scale_direction"] = scale_direction_value(result.scale_direction);
+    data["scale_algorithm"] = result.scale_algorithm;
+    data["resample_target"] = Json(resample_target_to_dict(result.resample_target));
+    data["compared_frame_count"] = result.compared_frame_count;
+    if (result.scored_bit_rate) {
+        data["scored_bit_rate"] = *result.scored_bit_rate;  // Partial runs with measured video packets (KI-31).
+    }
+    return data;
+}
+
 // Reads optional `"lead_frames": {"source": N, "distorted": M}` from `parent`
 // into `result.leads` (throws std::invalid_argument if present but malformed).
 void read_lead_frames(const nlohmann::json& parent, ComparisonResult& result);
