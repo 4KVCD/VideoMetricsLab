@@ -11,7 +11,6 @@
 #include "i18n.h"
 #include "metric_graph.h"
 #include "metric_order.h"
-#include "panel_exports.h"
 #include "vml/metrics.h"
 #include "vml/platform/system.h"
 #include "window_helpers.h"
@@ -30,24 +29,6 @@ std::string png_name(const QString& stem, const QString& what) {
 
 // Stem used for combined multi-video graphs in an archive.
 QString all_videos() { return app::tr("All test videos"); }
-
-// Minimal stub host for an off-screen BitratePanel used during export:
-// supplies only the export chart colors and ignores all UI/IO callbacks.
-class OffScreenWindow final : public PanelExports, public BitratePanel::Host {
-public:
-    explicit OffScreenWindow(theme::ChartColours colours) : colours_(std::move(colours)) {}
-
-    theme::ChartColours export_colours() const override { return colours_; }
-    void report_export(const ExportOutcome& /*outcome*/) override {}
-    QuickSaves quick_saves() const override { return {}; }
-    void notify_failed(const QString& /*line*/, const QString& /*details*/) override {}
-
-    std::string ffprobe() const override { return {}; }
-    std::filesystem::path store_folder() const override { return {}; }
-
-private:
-    theme::ChartColours colours_;
-};
 
 }  // namespace
 
@@ -203,15 +184,11 @@ std::vector<BundlePicture> bitrate_graphs(const BitratePanel& read, const std::f
     }
     if (available.empty() && (!has_reference || videos.size() == 1)) return pictures;
     const auto files = read.files_to_draw(all, std::move(saved));
-    // Renders `paths` (reference first) in a dedicated off-screen BitratePanel.
     const QString bitrate = app::tr("Bitrate");
     const auto add = [&](const QString& stem, std::vector<std::filesystem::path> paths) {
-        pictures.push_back({png_name(stem, bitrate), [files, paths = std::move(paths), style, &pool = read.pool()] {
-                                OffScreenWindow window(style.colours);
-                                BitratePanel panel(style.colors, pool, window, window);
-                                panel.chart->set_line_width(style.line_width);
-                                panel.show_files(files, paths);
-                                return png_bytes(panel.render_export_image(style.size));
+        pictures.push_back({png_name(stem, bitrate), [files, paths = std::move(paths), style] {
+                                return png_bytes(BitratePanel::render_files(files, paths, style.colours, style.size,
+                                                                            style.line_width));
                             }});
     };
     if (videos.size() > 1) {

@@ -123,11 +123,9 @@ public:
     // them avoids re-scanning. If `everything` is true (Start over), clears all entries and cache.
     void follow_videos(const std::vector<std::filesystem::path>& listed, bool everything = false);
     bool busy() const { return tasks_.busy(); }
-    TaskPool& pool() const { return pool_; }
     void cancel();
     // Renders the export PNG: title, chart, and summary table of plotted lines.
     QPixmap render_export_image();
-    QPixmap render_export_image(QSize size);
 
     std::optional<BitrateState> state_of(const std::filesystem::path& path) const;
     std::shared_ptr<const BitrateData> data_of(const std::filesystem::path& path) const;
@@ -137,8 +135,9 @@ public:
     using DrawFiles = QHash<QString, BitrateEntry>;
     DrawFiles files_to_draw(const std::vector<std::filesystem::path>& paths,
                             std::map<std::filesystem::path, std::optional<SavedBitrate>> saved = {}) const;
-    // Populate an offscreen panel in request order, with each series shown once.
-    void show_files(const DrawFiles& files, const std::vector<std::filesystem::path>& paths);
+    // Draw a snapshot without creating a panel, table or background workers.
+    static QPixmap render_files(const DrawFiles& files, const std::vector<std::filesystem::path>& paths,
+                                const theme::ChartColours& colours, QSize size, double line_width);
 
     // Dialog hooks (overridden in tests).
     Dialogs dialogs;
@@ -209,16 +208,16 @@ private:
     void refresh_table_rows(const std::vector<int>& rows);
     QTableWidgetItem* cell(int row, int column);
     void set_table_row(int row, const BitrateEntry& entry);
-    std::optional<BitrateSummary> shown_summary(const BitrateEntry& entry) const;
     QString export_title() const;
-    ExportTable export_table() const;
+    using Entries = std::vector<std::pair<QString, BitrateEntry>>;
+    static Entries ordered_files(const DrawFiles& files, const std::vector<std::filesystem::path>& paths);
+    static ExportTable export_table(const Entries& entries, bool selected);
     std::function<QPixmap(const QString& title)> graph_picture() const;
     void on_table_item_changed(QTableWidgetItem* item);
     void choose_video_color(int row);
     void on_video_looks_changed();
     void update_buttons();
     BitrateView view() const;
-    std::shared_ptr<const BitratePlot> entry_plot(BitrateEntry& entry) const;
     void refresh_plot();
     void refresh_difference();
     void show_frame_types_box();
@@ -250,7 +249,7 @@ private:
     PanelExports& exports_;
     Host& host_;
     QHash<QString, int> row_index_;
-    std::vector<std::pair<QString, BitrateEntry>> entries_;  // Normalized keys, in insertion order
+    Entries entries_;  // Normalized keys, in insertion order
     std::map<QString, BitrateEntry> set_aside_; // Stashed entries from follow_videos() for fast re-add
     BitrateQueue queue_;
     TaskPool& pool_;
@@ -264,6 +263,8 @@ private:
         std::shared_ptr<const BitrateData> data;
         double start = 0;  // Stream time corresponding to chart x = 0
     };
+    static bool draw_lines(ChartWidget& chart, Entries& entries, BitrateView view, bool adjust_start,
+                           bool mark_types, std::vector<DrawnPlot>* drawn = nullptr);
     std::vector<DrawnPlot> current_plots_;
     bool range_chosen() const;
     double value_scale_ = 1;  // Display divisor matching `value_unit_`

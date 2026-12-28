@@ -3,7 +3,11 @@
 #include "bitrate_panel.h"
 
 #include <QCheckBox>
+#include <QFile>
 #include <QImage>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QTemporaryDir>
 #include <QItemSelectionModel>
 #include <QLabel>
 #include <QLineEdit>
@@ -27,6 +31,7 @@
 #include "fake_hosts.h"
 #include "frame_controls.h"
 #include "frame_types.h"
+#include "quick_save.h"
 #include "series_colors.h"
 #include "test_scopes.h"
 #include "test_session.h"
@@ -121,7 +126,12 @@ protected:
     QStringList rates(int row) const {
         return {cell(row, col_average), cell(row, col_minimum), cell(row, col_maximum)};
     }
-    static const BitrateEntry& exported(const BitratePanel& view, std::size_t row) { return view.entries_.at(row).second; }
+    static auto ordered(const BitratePanel::DrawFiles& files, const std::vector<Path>& paths) {
+        return BitratePanel::ordered_files(files, paths);
+    }
+    static QString exported_name(const BitratePanel::Entries& entries, int i) {
+        return std::get<0>(BitratePanel::export_table(entries, false).second.at(i));
+    }
     const ChartSeries& line(std::size_t row) { return chart.series_.at(entry(row).series); }
     void zoom() { chart.view_ = ChartWidget::View{0.5, 1.0}; }
     QString cell(int row, int column) const { return table.item(row, column)->text(); }
@@ -135,7 +145,7 @@ protected:
     }
     QString band_label() const { return chart.band_.value().label; }
     QString title() const { return panel.export_title(); }
-    ExportTable legend() const { return panel.export_table(); }
+    ExportTable legend() const { return panel.export_table(panel.entries_, panel.range_chosen()); }
 };
 
 TEST_F(BitratePanelTest, ReadingAndSavingTheSelectedGraph) {
@@ -392,25 +402,73 @@ TEST_F(BitratePanelTest, ImageLegendUsesTheVisibleRangeAndExportColours) {
     EXPECT_EQ(std::get<2>(selected[0]).at(2), "20 kb/s");
 }
 
+TEST_F(BitratePanelTest, DecliningRereadKeepsThePlotAndDataExportRetainsTheClickedSeries) {
+    host.ffprobe_path.clear();
+    const Path path = "alley.mp4";
+    panel.add_files({path});
+    analyzed(packets(path, {500, 400, 700, 600}));
+    const auto before = panel.data_of(path);
+    ASSERT_TRUE(before);
+    int prompts = 0;
+    panel.dialogs.ask_no_default = [&](const QString&, const QString&) { ++prompts; return false; };
+    panel.analyze_button->click();
+    EXPECT_EQ(prompts, 1);
+    EXPECT_EQ(panel.data_of(path), before);
+    EXPECT_FALSE(panel.busy());
+    panel.frame_radio->click();
+    panel.chart->range_dragged(1.5, .5, true);
+    EXPECT_EQ(panel.frame_controls->selected_frames(), std::make_pair(1, 3));
+
+    QTemporaryDir destination;
+    ASSERT_TRUE(destination.isValid());
+    panel.adjust_start_checkbox->setChecked(true);
+    bool remove = false;
+    panel.dialogs.choose_folder = [&](const QString&, const QString&) {
+        if (remove) {
+            panel.adjust_start_checkbox->setChecked(false);
+            panel.table->selectRow(0);
+            panel.remove_button->click();
+        }
+        return destination.path();
+    };
+    QMenu menu;
+    panel.graph_save->save_as(menu);
+    ASSERT_EQ(menu.actions().size(), 3);
+    menu.actions()[2]->trigger();
+    for (const auto* part : {"frames", "seconds", "gops"}) {
+        QFile file(destination.filePath(QString("alley_bitrate_%1.csv").arg(part)));
+        ASSERT_TRUE(file.open(QIODevice::ReadOnly));
+        EXPECT_GT(file.readAll().count('\n'), 1);
+    }
+    remove = true;
+    menu.actions()[1]->trigger();
+    EXPECT_EQ(panel.table->rowCount(), 0);
+    QFile file(destination.filePath("alley_bitrate.json"));
+    ASSERT_TRUE(file.open(QIODevice::ReadOnly));
+    const auto json = QJsonDocument::fromJson(file.readAll()).object();
+    EXPECT_EQ(json.value("path").toString(), "alley.mp4");
+    EXPECT_TRUE(json.value("adjust_start").toBool());
+    EXPECT_EQ(json.value("fps").toDouble(), 2.);
+}
+
 TEST_F(BitratePanelTest, ExportsKeepOldAndNewVersionsOfOneFileDistinct) {
     load({first, encode, second});
     SavedBitrate saved;
     saved.info.path = encode;
     saved.data = packets(encode, {7000, 3000});
-    BitratePanel view(&colors, panel.pool(), exports, host);
-    const auto row = [&](int i) -> const BitrateEntry& { return exported(view, i); };
-    const auto name = [&](int i) { return view.table->item(i, col_file)->text(); };
     std::vector<Path> paths{first, encode, second, encode};
-    view.show_files(panel.files_to_draw(paths, {{encode, saved}, {second, std::nullopt}}), paths);
-    ASSERT_EQ(view.table->rowCount(), 2);
+    auto entries = ordered(panel.files_to_draw(paths, {{encode, saved}, {second, std::nullopt}}), paths);
+    const auto row = [&](int i) -> const BitrateEntry& { return entries.at(i).second; };
+    const auto name = [&](int i) { return exported_name(entries, i); };
+    ASSERT_EQ(entries.size(), 2);
     EXPECT_TRUE(row(0).reference);
     EXPECT_EQ(row(0).data, entry(0).data);
     EXPECT_EQ(name(1), "encode.mkv");
     EXPECT_FALSE(row(1).reference);
     ASSERT_TRUE(row(1).data);
     EXPECT_EQ(row(1).data->sizes, saved.data.sizes);
-    view.show_files(panel.files_to_draw(paths, {{first, std::nullopt}}), paths);
-    ASSERT_EQ(view.table->rowCount(), 2);
+    entries = ordered(panel.files_to_draw(paths, {{first, std::nullopt}}), paths);
+    ASSERT_EQ(entries.size(), 2);
     EXPECT_FALSE(row(0).reference);
     EXPECT_EQ(row(0).data, entry(1).data);
 
@@ -418,8 +476,8 @@ TEST_F(BitratePanelTest, ExportsKeepOldAndNewVersionsOfOneFileDistinct) {
     key += "|older";
     paths = {first, encode, key};
     const auto files = panel.files_to_draw(paths, {{key, saved}});
-    view.show_files(files, paths);
-    ASSERT_EQ(view.table->rowCount(), 3);
+    entries = ordered(files, paths);
+    ASSERT_EQ(entries.size(), 3);
     EXPECT_EQ(name(1), "encode.mkv");
     EXPECT_EQ(name(2), "encode.mkv (2)");
     EXPECT_EQ(row(2).path, encode);
@@ -427,8 +485,8 @@ TEST_F(BitratePanelTest, ExportsKeepOldAndNewVersionsOfOneFileDistinct) {
     EXPECT_EQ(row(2).data->sizes, saved.data.sizes);
     EXPECT_EQ(row(2).look.color, colors.for_path(key));
     EXPECT_NE(row(2).look.color, row(1).look.color);
-    view.show_files(files, {first, key});
-    ASSERT_EQ(view.table->rowCount(), 2);
+    entries = ordered(files, {first, key});
+    ASSERT_EQ(entries.size(), 2);
     EXPECT_EQ(name(1), "encode.mkv");
 }
 

@@ -63,6 +63,33 @@ QString entry_name(const BitrateEntry& entry) {
     return entry.label.isEmpty() ? name_of(entry.path) : entry.label;
 }
 
+std::optional<BitrateSummary> shown_summary(const BitrateEntry& entry, bool selected) {
+    // The frame range's figures while one is chosen (none for a video with
+    // none of its frames), else the whole video's.
+    return !entry.data                          ? std::nullopt
+           : selected                          ? entry.range_summary
+                                                : std::optional<BitrateSummary>(entry.data->summary);
+}
+
+std::shared_ptr<const BitratePlot> entry_plot(BitrateEntry& entry, BitrateView shown, bool adjust_start) {
+    // A file's line for the graph chosen, worked out once.
+    if (!entry.data) {
+        return nullptr;
+    }
+    auto& plot = entry.plots[{shown, adjust_start}];
+    if (!plot) {
+        plot = std::make_shared<const BitratePlot>(shown == BitrateView::frame ? frame_plot(*entry.data, adjust_start)
+                                                   : shown == BitrateView::gop ? gop_plot(*entry.data, adjust_start)
+                                                                               : second_plot(*entry.data, adjust_start));
+    }
+    return plot;
+}
+
+QString chart_title(const QString& label) {
+    return app::tr("{label} vs time", {{"label", app::tr("Video bitrate")}}) + QStringLiteral(" — ") +
+                    label;
+}
+
 enum Column { col_use, col_file, col_media, col_duration, col_frames, col_average, col_minimum, col_maximum, col_status };
 
 const char* const hover_hint =
@@ -1009,7 +1036,7 @@ void BitratePanel::set_table_row(int row, const BitrateEntry& entry) {
                        QString(),
                        QString(),
                        status_text(entry)};
-    if (const std::optional<BitrateSummary> summary = shown_summary(entry)) {
+    if (const std::optional<BitrateSummary> summary = shown_summary(entry, range_chosen())) {
         values[4] = rate_text(summary->average_kbps);
         values[5] = rate_text(summary->minimum_kbps);
         values[6] = rate_text(summary->maximum_kbps);
@@ -1021,14 +1048,6 @@ void BitratePanel::set_table_row(int row, const BitrateEntry& entry) {
     // Why the file failed, on its own row: kept with the file, so that a row
     // that moves up as another is removed shows its own.
     cell(row, col_status)->setToolTip(entry.state == BitrateState::failed ? entry.error : QString());
-}
-
-std::optional<BitrateSummary> BitratePanel::shown_summary(const BitrateEntry& entry) const {
-    // The frame range's figures while one is chosen (none for a video with
-    // none of its frames), else the whole video's.
-    return !entry.data                          ? std::nullopt
-           : range_chosen()                    ? entry.range_summary
-                                                : std::optional<BitrateSummary>(entry.data->summary);
 }
 
 void BitratePanel::on_table_item_changed(QTableWidgetItem* item) {
@@ -1085,38 +1104,20 @@ BitrateView BitratePanel::view() const {
                                     : BitrateView::second;
 }
 
-std::shared_ptr<const BitratePlot> BitratePanel::entry_plot(BitrateEntry& entry) const {
-    // A file's line for the graph chosen, worked out once.
-    if (!entry.data) {
-        return nullptr;
-    }
-    const BitrateView shown = view();
-    const bool adjust_start = adjust_start_checkbox->isChecked();
-    auto& plot = entry.plots[{shown, adjust_start}];
-    if (!plot) {
-        plot = std::make_shared<const BitratePlot>(shown == BitrateView::frame ? frame_plot(*entry.data, adjust_start)
-                                                   : shown == BitrateView::gop ? gop_plot(*entry.data, adjust_start)
-                                                                               : second_plot(*entry.data, adjust_start));
-    }
-    return plot;
-}
-
 void BitratePanel::show_frame_types_box() {
     frame_types_box->setEnabled(frame_radio->isChecked());
     frame_types_legend->setVisible(frame_radio->isChecked() && frame_types_box->isChecked());
 }
 
-void BitratePanel::refresh_plot() {
-    // Every ticked file's line, for the graph chosen. The zoom is kept, as in Metric Graphs: a line ticked, read or
-    // removed leaves the time range in view; another graph or Adjust start resets it.
-    chart->clear();
-    current_plots_.clear();
+// Returns whether the chart uses megabits. Only the interactive chart needs hover data.
+bool BitratePanel::draw_lines(ChartWidget& chart, Entries& entries, BitrateView shown, bool adjust_start,
+                              bool mark_types, std::vector<DrawnPlot>* drawn) {
     std::vector<std::pair<const BitrateEntry*, std::shared_ptr<const BitratePlot>>> plots;
-    for (auto& [key, entry] : entries_) {
+    for (auto& [key, entry] : entries) {
         if (!entry.enabled) {
             continue;
         }
-        if (std::shared_ptr<const BitratePlot> plot = entry_plot(entry)) {
+        if (std::shared_ptr<const BitratePlot> plot = entry_plot(entry, shown, adjust_start)) {
             plots.emplace_back(&entry, std::move(plot));
         }
     }
@@ -1125,18 +1126,14 @@ void BitratePanel::refresh_plot() {
         const std::vector<float>& values = item.second->values;
         return !values.empty() && *std::ranges::max_element(values) >= 1000;
     });
-    value_scale_ = mega ? 1000 : 1;
-    const BitrateView shown = view();
     if (shown == BitrateView::frame) {
-        chart->set_y_axis_label(mega ? app::tr("Frame size (Mbit)") : app::tr("Frame size (kbit)"));
-        value_unit_ = mega ? app::tr("Mbit") : app::tr("kbit");
+        chart.set_y_axis_label(mega ? app::tr("Frame size (Mbit)") : app::tr("Frame size (kbit)"));
     } else {
         if (shown == BitrateView::gop) {
-            chart->set_y_axis_label(mega ? app::tr("GOP bitrate (Mb/s)") : app::tr("GOP bitrate (kb/s)"));
+            chart.set_y_axis_label(mega ? app::tr("GOP bitrate (Mb/s)") : app::tr("GOP bitrate (kb/s)"));
         } else {
-            chart->set_y_axis_label(mega ? app::tr("Video bitrate (Mb/s)") : app::tr("Video bitrate (kb/s)"));
+            chart.set_y_axis_label(mega ? app::tr("Video bitrate (Mb/s)") : app::tr("Video bitrate (kb/s)"));
         }
-        value_unit_ = mega ? app::tr("Mb/s") : app::tr("kb/s");
     }
     for (const auto& [entry, plot] : plots) {
         // Keep backing buffers alive for ChartSeries spans until replaced.
@@ -1157,14 +1154,30 @@ void BitratePanel::refresh_plot() {
         const std::vector<float>& values = mega ? line->mega_values : plot->values;
         ChartSeries series{std::span(plot->times), std::span(values), line, entry->look.color, true};
         series.dash = entry->look.dash;
-        if (line->frame_types && frame_types_box->isChecked()) {
+        if (line->frame_types && mark_types) {
             series.marks = *line->frame_types;
             series.mark_colors = frame_type_colors();
         }
-        chart->set_series(entry->series, std::move(series));
-        const double start = adjust_start_checkbox->isChecked() ? entry->data->start_time() : 0;
-        current_plots_.push_back({entry_name(*entry), plot, line->frame_types, entry->data, start});
+        chart.set_series(entry->series, std::move(series));
+        if (drawn) {
+            const double start = adjust_start ? entry->data->start_time() : 0;
+            drawn->push_back({entry_name(*entry), plot, line->frame_types, entry->data, start});
+        }
     }
+    return mega;
+}
+
+void BitratePanel::refresh_plot() {
+    // Every ticked file's line, for the graph chosen. The zoom is kept, as in Metric Graphs: a line ticked, read or
+    // removed leaves the time range in view; another graph or Adjust start resets it.
+    chart->clear();
+    current_plots_.clear();
+    const BitrateView shown = view();
+    const bool mega = draw_lines(*chart, entries_, shown, adjust_start_checkbox->isChecked(),
+                                 frame_types_box->isChecked(), &current_plots_);
+    value_scale_ = mega ? 1000 : 1;
+    value_unit_ = shown == BitrateView::frame ? (mega ? app::tr("Mbit") : app::tr("kbit"))
+                                              : (mega ? app::tr("Mb/s") : app::tr("kb/s"));
     // Go to frame and the range boxes reach the longest video's last frame.
     long long frames = 0;
     for (const DrawnPlot& drawn : current_plots_) {
@@ -1443,8 +1456,7 @@ QString BitratePanel::export_title() const {
     // The graph chosen (the axis gives only the unit), then the range the
     // table's figures are of.
     const QRadioButton* view = frame_radio->isChecked() ? frame_radio : gop_radio->isChecked() ? gop_radio : second_radio;
-    QString title = app::tr("{label} vs time", {{"label", app::tr("Video bitrate")}}) + QStringLiteral(" — ") +
-                    view->text();
+    QString title = chart_title(view->text());
     if (const std::optional<std::pair<int, int>> frames = frame_controls->selected_frames()) {
         title += app::tr(" — frames {first} to {last}", {{"first", frames->first}, {"last", frames->second}});
     } else if (const std::optional<std::pair<double, double>> seconds = frame_controls->selected_seconds()) {
@@ -1454,17 +1466,17 @@ QString BitratePanel::export_title() const {
     return title;
 }
 
-ExportTable BitratePanel::export_table() const {
+ExportTable BitratePanel::export_table(const Entries& entries, bool selected) {
     // The lines drawn (refresh_plot's), in the table's order, with its
     // columns' figures.
     ExportTable exported{{app::tr("Series"), app::tr("Duration"), app::tr("Frames"), app::tr("Average"),
                           app::tr("Minimum"), app::tr("Maximum")},
                          {}};
-    for (const auto& [key, entry] : entries_) {
+    for (const auto& [key, entry] : entries) {
         if (!entry.enabled || !entry.data) {
             continue;
         }
-        const std::optional<BitrateSummary> summary = shown_summary(entry);
+        const std::optional<BitrateSummary> summary = shown_summary(entry, selected);
         const QString name = entry_name(entry);
         exported.second.emplace_back(
             entry.reference ? app::tr("{name} (the reference)", {{"name", name}}) : name,
@@ -1490,20 +1502,13 @@ std::function<QPixmap(const QString& title)> BitratePanel::graph_picture() const
                 {QStringLiteral("B"), colors[frame_type_b]}};
     }
     const theme::ChartColours colours = exports_.export_colours();
-    return [graph = chart->render(colours), table = export_table(), font = font(), colours, keys](const QString& title) {
+    return [graph = chart->render(colours), table = export_table(entries_, range_chosen()),
+            font = font(), colours, keys](const QString& title) {
         return export_image(graph, title, table, font, colours, keys);
     };
 }
 
 QPixmap BitratePanel::render_export_image() { return graph_picture()(export_title()); }
-
-QPixmap BitratePanel::render_export_image(QSize size) {
-    const QSize own = chart->size();
-    chart->resize(size);
-    QPixmap image = render_export_image();
-    chart->resize(own);
-    return image;
-}
 
 std::optional<BitrateState> BitratePanel::state_of(const std::filesystem::path& path) const {
     const BitrateEntry* entry = listed(path_key(path));
@@ -1570,25 +1575,35 @@ BitratePanel::DrawFiles BitratePanel::files_to_draw(
     return files;
 }
 
-void BitratePanel::show_files(const DrawFiles& files, const std::vector<std::filesystem::path>& paths) {
-    entries_.clear();
-    row_index_.clear();
+BitratePanel::Entries BitratePanel::ordered_files(const DrawFiles& files, const std::vector<std::filesystem::path>& paths) {
+    Entries entries;
+    std::set<QString> seen;
     std::map<QString, int> uses;
     for (const auto& path : paths) {
         const QString key = path_key(path);
         const auto found = files.constFind(key);
-        if (found == files.cend() || row_index_.contains(key)) continue;
-        row_index_.insert(key, static_cast<int>(entries_.size()));
-        auto& entry = entries_.emplace_back(key, *found).second;
-        entry.series = next_series_++;
+        if (found == files.cend() || !seen.insert(key).second) continue;
+        auto& entry = entries.emplace_back(key, *found).second;
+        entry.series = static_cast<int>(entries.size() - 1);
         // Different saved versions of the same filename get distinct labels.
         const QString name = name_of(entry.path);
         if (const int use = ++uses[name]; use > 1) {
             entry.label = name + QStringLiteral(" (%1)").arg(use);
         }
     }
-    rebuild_table();
-    refresh_plot();
+    return entries;
+}
+
+QPixmap BitratePanel::render_files(const DrawFiles& files, const std::vector<std::filesystem::path>& paths,
+                                   const theme::ChartColours& colours, QSize size, double line_width) {
+    Entries entries = ordered_files(files, paths);
+    ChartWidget graph(app::tr("Video bitrate (kb/s)"));
+    graph.resize(size);
+    graph.set_value_margin(0.05);
+    graph.set_line_width(line_width);
+    draw_lines(graph, entries, BitrateView::second, true, false);
+    return export_image(graph.render(colours), chart_title(app::tr("Second based")), export_table(entries, false),
+                        graph.font(), colours);
 }
 
 QString BitratePanel::png_name() const {

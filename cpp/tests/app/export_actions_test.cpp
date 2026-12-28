@@ -32,63 +32,6 @@
 namespace vml::app {
 namespace {
 
-TEST(BitrateExports, DecliningRereadKeepsThePlotAndDataExportRetainsTheClickedSeries) {
-    VideoColors colors;
-    FakeExports exports;
-    FakeBitrateHost host;
-    host.ffprobe_path.clear();
-    BitratePanel panel(&colors, test_session().work(), exports, host);
-    auto info = test::video(640, 360, "alley.mp4");
-    info.fps = 2;
-    info.nb_frames = 4;
-    const auto data = bitrate_data(info.path, {0, .5, 1., 1.5}, {.5, .5, .5, .5},
-                                   {500, 400, 700, 600}, {true, false, true, false});
-    const auto series = panel.files_to_draw({info.path}, {{info.path, SavedBitrate{info, data, {}}}});
-    panel.show_files(series, {info.path});
-    const auto before = panel.data_of(info.path);
-    ASSERT_TRUE(before);
-    int prompts = 0;
-    panel.dialogs.ask_no_default = [&](const QString&, const QString&) { ++prompts; return false; };
-    panel.analyze_button->click();
-    EXPECT_EQ(prompts, 1);
-    EXPECT_EQ(panel.data_of(info.path), before);
-    EXPECT_FALSE(panel.busy());
-    panel.frame_radio->click();
-    panel.chart->range_dragged(1.5, .5, true);
-    EXPECT_EQ(panel.frame_controls->selected_frames(), std::make_pair(1, 3));
-
-    QTemporaryDir folder;
-    ASSERT_TRUE(folder.isValid());
-    panel.adjust_start_checkbox->setChecked(true);
-    bool remove = false;
-    panel.dialogs.choose_folder = [&](const QString&, const QString&) {
-        if (remove) {
-            panel.adjust_start_checkbox->setChecked(false);
-            panel.table->selectRow(0);
-            panel.remove_button->click();
-        }
-        return folder.path();
-    };
-    QMenu menu;
-    panel.graph_save->save_as(menu);
-    ASSERT_EQ(menu.actions().size(), 3);
-    menu.actions()[2]->trigger();
-    for (const auto* part : {"frames", "seconds", "gops"}) {
-        QFile file(folder.filePath(QString("alley_bitrate_%1.csv").arg(part)));
-        ASSERT_TRUE(file.open(QIODevice::ReadOnly));
-        EXPECT_GT(file.readAll().count('\n'), 1);
-    }
-    remove = true;
-    menu.actions()[1]->trigger();
-    EXPECT_EQ(panel.table->rowCount(), 0);
-    QFile file(folder.filePath("alley_bitrate.json"));
-    ASSERT_TRUE(file.open(QIODevice::ReadOnly));
-    const auto json = QJsonDocument::fromJson(file.readAll()).object();
-    EXPECT_EQ(json.value("path").toString(), "alley.mp4");
-    EXPECT_TRUE(json.value("adjust_start").toBool());
-    EXPECT_EQ(json.value("fps").toDouble(), 2.);
-}
-
 TEST(SettingsTransfers, PortableExportIncludesPendingTextAndReportsUnwritableDestinations) {
     QTemporaryDir dir;
     ASSERT_TRUE(dir.isValid());
