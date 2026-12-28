@@ -214,25 +214,6 @@ MetricFailures JobRun::metric_failures() const {
     return failed_metrics;
 }
 
-std::optional<ComparisonResult> JobRun::result_of(bool cancelled, const std::optional<FramesShort>& frames_short,
-                                                  std::optional<long long> part_rate) const {
-    // If cancelled before any task produced scores, treat the job as cancelled even if cached scores existed.
-    const bool calculated =
-        std::any_of(tasks_.begin(), tasks_.end(), [](const TaskState& state) { return state.result.has_value(); });
-    if (cancelled && !calculated) {
-        return std::nullopt;
-    }
-    std::optional<ComparisonResult> result = merged();
-    if (result) {
-        result->frames_short = frames_short;  // Replaces any cached verdict (preserved when cancelled).
-        result->scored_bit_rate = part_rate;
-        if (frames_short) {
-            log_pairing(*frames_short);
-        }
-    }
-    return result;
-}
-
 void JobRun::log_pairing(const FramesShort& frames_short) const {
     if (!frames_short.in_step()) {
         logger.warning(name() + ": " + frames_short_text(frames_short));

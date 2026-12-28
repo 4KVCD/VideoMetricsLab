@@ -353,6 +353,10 @@ bool JobRun::finalized() const {
 
 bool JobRun::has_results() const {
     const std::lock_guard lock(mutex_);
+    return has_task_result();
+}
+
+bool JobRun::has_task_result() const {
     return std::any_of(tasks_.begin(), tasks_.end(), [](const TaskState& state) { return state.result.has_value(); });
 }
 
@@ -746,39 +750,30 @@ MetricEnd JobRun::metric_end(std::size_t task, const std::string& key) const {
     return {MetricPhase::failed, why.empty() ? "its scorer gave no score of it" : why};
 }
 
-std::optional<FramesShort> JobRun::check_frame_pairing() {
-    FramesShort short_of;
-    {
-        const std::lock_guard lock(mutex_);
-        if (scheduler_.cancel.cancelled()) {
-            // Skip frame-count verification on cancel; preserve any cached verdict.
-            return job_.cached_result ? job_.cached_result->frames_short : std::nullopt;
-        }
-        const std::optional<ComparisonResult> result = merged();
-        if (!result) {
-            return std::nullopt;
-        }
-        const std::optional<FramesShort> seen = frames_short_of_lengths(
-            *result, compares_to_the_end(options_, job_.source_info, job_.distorted_info), options_.n_subsample);
-        if (!seen) {
-            return std::nullopt;
-        }
-        short_of = *seen;
-        // Reuse cached frame counts if they were already counted for the same scored pair count.
-        if (job_.cached_result) {
-            const std::optional<FramesShort>& saved = job_.cached_result->frames_short;
-            if (saved && !saved->to_count() && saved->scored_pairs == short_of.scored_pairs) {
-                short_of.source_frames = saved->source_frames;
-                short_of.test_frames = saved->test_frames;
-                short_of.counts_refused = saved->counts_refused;  // Do not re-attempt a previously refused count.
-                return short_of;  // Keeps newly computed length fields that older cached verdicts lacked.
-            }
+std::optional<FramesShort> JobRun::check_frame_pairing(const std::optional<ComparisonResult>& result) {
+    if (scheduler_.cancel.cancelled()) {
+        return job_.cached_result ? job_.cached_result->frames_short : std::nullopt;
+    }
+    if (!result) return std::nullopt;
+    const auto seen = frames_short_of_lengths(
+        *result, compares_to_the_end(options_, job_.source_info, job_.distorted_info), options_.n_subsample);
+    if (!seen) return std::nullopt;
+    FramesShort short_of = *seen;
+    // Reuse cached counts for the same pair count, keeping newly computed length fields.
+    if (job_.cached_result) {
+        const auto& saved = job_.cached_result->frames_short;
+        if (saved && !saved->to_count() && saved->scored_pairs == short_of.scored_pairs) {
+            short_of.source_frames = saved->source_frames;
+            short_of.test_frames = saved->test_frames;
+            short_of.counts_refused = saved->counts_refused;
+            return short_of;
         }
     }
     if (!scheduler_.events.count_frames) {
         return short_of;
     }
     does(VideoStep::counting_frames);
+    if (scheduler_.cancel.cancelled()) return short_of;
     logger.info(name() + ": " + std::to_string(short_of.scored_pairs) + " frame pairs scored where the videos' " +
                 "lengths hold " + std::to_string(short_of.length_frames) + "; counting each video's frames");
     try {
@@ -790,18 +785,11 @@ std::optional<FramesShort> JobRun::check_frame_pairing() {
 }
 
 // Returns the bitrate of the scored sub-range (from cache if matching, otherwise read from packets).
-std::optional<long long> JobRun::rate_of_the_part() {
-    std::optional<ComparisonResult> result;
-    {
-        const std::lock_guard lock(mutex_);
-        if (scheduler_.cancel.cancelled()) {
-            return job_.cached_result ? job_.cached_result->scored_bit_rate : std::nullopt;
-        }
-        result = merged();
+std::optional<long long> JobRun::rate_of_the_part(const std::optional<ComparisonResult>& result) {
+    if (scheduler_.cancel.cancelled()) {
+        return job_.cached_result ? job_.cached_result->scored_bit_rate : std::nullopt;
     }
-    if (!result) {
-        return std::nullopt;
-    }
+    if (!result) return std::nullopt;
     const std::optional<std::pair<long long, long long>> part = scored_test_frames(*result);
     if (!part) {
         return std::nullopt;
@@ -813,6 +801,7 @@ std::optional<long long> JobRun::rate_of_the_part() {
         return std::nullopt;
     }
     does(VideoStep::reading_bitrate);
+    if (scheduler_.cancel.cancelled()) return std::nullopt;
     try {
         const std::optional<long long> rate =
             scheduler_.events.part_bit_rate(job_.distorted_info, part->first, part->second, scheduler_.cancel);
@@ -849,19 +838,30 @@ void JobRun::does(VideoStep step) {
 
 void JobRun::finish() {
     does(VideoStep::putting_scores_together);
-    const std::optional<FramesShort> frames_short = check_frame_pairing();
-    const std::optional<long long> part_rate = rate_of_the_part();
+    std::optional<ComparisonResult> result;
+    {
+        const std::lock_guard lock(mutex_);
+        if (!scheduler_.cancel.cancelled()) result = merged();
+    }
+    const auto frames_short = check_frame_pairing(result);
+    const auto part_rate = rate_of_the_part(result);
     const std::lock_guard lock(mutex_);
     finalized_ = true;
-    if (cancel_.cancelled()) {
-        retire_suspect_results(std::nullopt);
-    }
+    const bool stopped = cancel_.cancelled();
+    if (stopped) retire_suspect_results(std::nullopt);
     const bool cancelled = scheduler_.cancel.cancelled();
-    const std::vector<std::size_t> failed = failures_to_report(cancelled);
+    const auto failed = failures_to_report(cancelled);
     MetricFailures failed_metrics = metric_failures();
-    const std::optional<ComparisonResult> result = result_of(cancelled, frames_short, part_rate);
-    if (result && !cancelled) {
-        add_unmade_yuv_failures(*result, failed, failed_metrics);
+    if (cancelled && !has_task_result()) {
+        result.reset();  // Cached scores alone do not count as progress on a cancelled run.
+    } else if (stopped) {
+        result = merged();  // Retirement can withdraw scores without queuing a retry.
+    }
+    if (result) {
+        result->frames_short = frames_short;
+        result->scored_bit_rate = part_rate;
+        if (frames_short) log_pairing(*frames_short);
+        if (!cancelled) add_unmade_yuv_failures(*result, failed, failed_metrics);
     }
     // Emit per-metric facts once, deduplicated across task and per-metric failures.
     send_facts(result, failures_by_metric(failed_metrics, failed, FailureOrder::metrics_first));

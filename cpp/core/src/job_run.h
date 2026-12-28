@@ -110,8 +110,8 @@ private:
     // Splits a task's metrics into primary metrics and co-scheduled CPU metrics for logging.
     std::pair<std::vector<std::string>, std::vector<std::string>> shown_keys(std::size_t task) const;
     // Checks for frame-pairing shortfalls without holding `mutex_` (skipped when cancelled).
-    std::optional<FramesShort> check_frame_pairing();
-    std::optional<long long> rate_of_the_part();
+    std::optional<FramesShort> check_frame_pairing(const std::optional<ComparisonResult>& result);
+    std::optional<long long> rate_of_the_part(const std::optional<ComparisonResult>& result);
     ComparisonResult execute_task(std::size_t task);
     // Returns an earlier perceptual task's ComparisonCutShortError so sibling perceptual tasks fail fast.
     std::exception_ptr cut_short_before(std::size_t task) const;
@@ -174,9 +174,7 @@ private:
     std::vector<std::size_t> failures_to_report(bool cancelled) const;
     // Collects per-metric failures from completed/partial tasks and mismatched cached scores.
     MetricFailures metric_failures() const;
-    // Builds the final ComparisonResult with pairing and part-bitrate metadata, or nullopt if cancelled with no scores.
-    std::optional<ComparisonResult> result_of(bool cancelled, const std::optional<FramesShort>& frames_short,
-                                              std::optional<long long> part_rate) const;
+    bool has_task_result() const;
     void log_pairing(const FramesShort& frames_short) const;
     // Records failures for YUV metrics that could not be combined due to mismatched frame sets.
     void add_unmade_yuv_failures(const ComparisonResult& result, const std::vector<std::size_t>& failed,

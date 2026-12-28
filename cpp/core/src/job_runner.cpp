@@ -239,25 +239,25 @@ TaskWait Scheduler::wait_of(const JobRun& run, std::size_t task) const {
     return wait;
 }
 
-// Recomputes wait states for started videos and returns only those that changed (mutex_ held).
+// Recomputes wait states for active videos and returns only those that changed (mutex_ held).
 std::vector<Scheduler::WaitsToSend> Scheduler::changed_waits() {
     std::vector<WaitsToSend> changed;
     ++waits_asked_;
-    for (const std::unique_ptr<JobRun>& run : runs_) {
-        Admission& admission = admission_[run->index()];
-        if (!admission.started) {
-            continue;
-        }
-        std::vector<std::optional<TaskWait>> waits(run->task_count());
+    for (const std::size_t index : in_flight_) {
+        const auto& run = runs_[index];
+        Admission& admission = admission_[index];
+        auto& waits = admission.waits;
+        bool dirty = waits.size() != run->task_count();
+        if (dirty) waits.resize(run->task_count());
         for (std::size_t task = 0; task < waits.size(); ++task) {
-            if (!admission.taken[task]) {
-                waits[task] = wait_of(*run, task);
+            std::optional<TaskWait> next;
+            if (!admission.taken[task]) next = wait_of(*run, task);
+            if (waits[task] != next) {
+                waits[task] = std::move(next);
+                dirty = true;
             }
         }
-        if (waits != admission.waits) {
-            admission.waits = waits;
-            changed.push_back({run.get(), {waits_asked_, std::move(waits)}});
-        }
+        if (dirty) changed.push_back({run.get(), {waits_asked_, waits}});
     }
     return changed;
 }
