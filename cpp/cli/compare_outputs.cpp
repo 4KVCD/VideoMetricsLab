@@ -380,12 +380,12 @@ bool start_log_file(const std::filesystem::path& file, const std::vector<std::st
 
 // Writes `--save-list` with absolute paths before scoring starts so cancellation
 // still leaves a reusable list. Prints error and returns false on failure.
-bool save_list(const std::filesystem::path& file, const Comparison& comparison) {
+bool save_list(const std::filesystem::path& file, Comparison& comparison) {
     if (!comparison.planner) {
         print_error("--save-list: no list was written: " + comparison.error);
         return false;
     }
-    ComparisonList list = comparison.planner->list;
+    ComparisonList list = std::move(comparison.planner->list);
     make_paths_absolute(list);
     try {
         write_comparison_list(file, list);

@@ -32,14 +32,20 @@ ComparisonList comparison_list_from(const nlohmann::json& json, const std::files
 // links) to absolute paths via platform::absolute_path.
 void make_paths_absolute(ComparisonList& list);
 
+struct PreparedList {
+    LeftOutOfList omitted;
+    std::string text;  // Exact validated document, empty if no entry survived.
+};
+
 // Normalizes `list` (via place_variants_after_entries) and verifies each entry
 // round-trips through JSON identically, excluding entries that do not (such as
 // incompatible imported run rows) along with their variants. Expects absolute
 // paths. Throws ComparisonListError if the list cannot be validated.
-LeftOutOfList prepare_list_for_saving(ComparisonList& list);
+PreparedList prepare_list_for_saving(ComparisonList& list);
 
 // Writes `list` atomically (write_file_whole) or reads it via
 // comparison_list_from. Both throw ComparisonListError on failure.
+void write_comparison_list(const std::filesystem::path& file, const std::string& text);
 void write_comparison_list(const std::filesystem::path& file, const ComparisonList& list);
 ComparisonList read_comparison_list(const std::filesystem::path& file, const VmafOptions& run_options);
 

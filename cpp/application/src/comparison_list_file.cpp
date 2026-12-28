@@ -91,7 +91,7 @@ void write_measure(Json& json, const ComparisonEntry& entry) {
         // Omit when zero to keep non-offset lists compact and backward-compatible.
         json["start_offset_frames"] = {{"source", options.leads.source}, {"test", options.leads.test}};
     } else if ((options.source_lead_near > 0 || options.test_lead_near > 0) && !options.resample_test &&
-               options.compared_range().whole()) {
+               range.whole()) {
         // Store an unresolved time-based offset only when exact frame offsets have
         // not yet been resolved by alignment.
         json["start_offset_seconds"] = options.source_lead_near > 0 ? Json{{"source", options.source_lead_near}}
@@ -124,48 +124,50 @@ bool reads_as_written(const ComparisonEntry& written, const ComparisonEntry& rea
 }  // namespace
 
 void make_paths_absolute(ComparisonList& list) {
-    const auto absolute = [](std::filesystem::path& path) { path = platform::absolute_path(path); };
+    const auto absolute = [](std::filesystem::path& path) {
+        if (!path.is_absolute()) path = platform::absolute_path(path);
+    };
     absolute(list.reference);
     for (ComparisonEntry& entry : list.entries) {
         absolute(entry.path);
-        if (entry.media_path) {
-            absolute(*entry.media_path);
-        }
-        for (std::optional<std::filesystem::path>* link : {&entry.film_grain_twin_of, &entry.cvvdp_display_of}) {
-            if (*link) {
-                absolute(**link);
-            }
+        for (auto* link : {&entry.media_path, &entry.film_grain_twin_of, &entry.cvvdp_display_of}) {
+            if (*link) absolute(**link);
         }
     }
 }
 
-LeftOutOfList prepare_list_for_saving(ComparisonList& list) {
+static std::string list_text(const ComparisonList& list) {
+    auto text = comparison_list_json(list).dump(2);
+    text.push_back('\n');
+    return text;
+}
+
+PreparedList prepare_list_for_saving(ComparisonList& list) {
     LeftOutOfList left_out = place_variants_after_entries(list);
     while (!list.entries.empty()) {
-        const ComparisonList read = comparison_list_from(nlohmann::json::parse(comparison_list_json(list).dump()),
-                                                         list.reference.parent_path(), VmafOptions{});
+        auto text = list_text(list);
+        const auto read = comparison_list_from(nlohmann::json::parse(text), list.reference.parent_path(), VmafOptions{});
         if (read.entries.size() != list.entries.size()) {
             throw std::logic_error("a comparison list read back with another number of entries");
         }
-        std::vector<ComparisonEntry> kept;
-        for (std::size_t index = 0; index < list.entries.size(); ++index) {
-            if (reads_as_written(list.entries[index], read.entries[index])) {
-                kept.push_back(std::move(list.entries[index]));
-            } else {
-                left_out.read_otherwise.push_back(list.entries[index].path);
+        auto& entries = list.entries;
+        std::size_t kept = 0;
+        for (std::size_t index = 0; index < entries.size(); ++index) {
+            if (!reads_as_written(entries[index], read.entries[index])) {
+                left_out.read_otherwise.push_back(std::move(entries[index].path));
+                continue;
             }
+            if (kept != index) entries[kept] = std::move(entries[index]);
+            ++kept;
         }
-        const bool all_kept = kept.size() == list.entries.size();
-        list.entries = std::move(kept);
-        if (all_kept) {
-            break;
-        }
+        if (kept == entries.size()) return {std::move(left_out), std::move(text)};
+        entries.resize(kept);
         // Drop variants orphaned by entries removed above.
         const LeftOutOfList variants = place_variants_after_entries(list);
         left_out.without_original.insert(left_out.without_original.end(), variants.without_original.begin(),
                                          variants.without_original.end());
     }
-    return left_out;
+    return {std::move(left_out), {}};
 }
 
 Json comparison_list_json(const ComparisonList& list) {
@@ -176,7 +178,11 @@ Json comparison_list_json(const ComparisonList& list) {
     }
     json["metrics_named"] = list.metrics_named;
     std::map<std::filesystem::path, int> ids;  // Entry path -> 1-based JSON id.
+    const bool linked = std::ranges::any_of(list.entries, [](const auto& entry) {
+        return entry.film_grain_twin_of || entry.cvvdp_display_of;
+    });
     Json entries = Json::array();
+    entries.get_ref<Json::array_t&>().reserve(list.entries.size());
     for (const ComparisonEntry& entry : list.entries) {
         const int id = static_cast<int>(entries.size()) + 1;
         const auto id_of = [&ids](const std::filesystem::path& path) {
@@ -197,7 +203,7 @@ Json comparison_list_json(const ComparisonList& list) {
             written["cvvdp_display_of"] = id_of(*entry.cvvdp_display_of);
         }
         write_measure(written, entry);
-        ids.emplace(entry.path, id);
+        if (linked) ids.emplace(entry.path, id);
         entries.push_back(std::move(written));
     }
     json["entries"] = std::move(entries);
@@ -540,7 +546,10 @@ ComparisonList comparison_list_from(const nlohmann::json& json, const std::files
 }
 
 void write_comparison_list(const std::filesystem::path& file, const ComparisonList& list) {
-    const std::string text = comparison_list_json(list).dump(2) + "\n";
+    write_comparison_list(file, list_text(list));
+}
+
+void write_comparison_list(const std::filesystem::path& file, const std::string& text) {
     try {
         write_file_whole(file, [&text](std::ostream& out) { out << text; });
     } catch (const std::runtime_error& error) {

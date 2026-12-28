@@ -83,7 +83,8 @@ TEST(ComparisonListFile, SavedEntriesReadBackAsTheSameComparison) {
     imported.cvvdp.display.diagonal_inches = 6;
     list.entries.push_back(imported);
 
-    const LeftOutOfList left_out = prepare_list_for_saving(list);
+    const auto [left_out, text] = prepare_list_for_saving(list);
+    EXPECT_EQ(text, comparison_list_json(list).dump(2) + "\n");
     EXPECT_EQ(left_out.read_otherwise, std::vector<std::filesystem::path>{imported.path});
     ASSERT_EQ(list.entries.size(), 2U);
     EXPECT_EQ(list.entries[1].cvvdp_preset, "TV");

@@ -127,15 +127,15 @@ void MainWindow::on_save_comparison() {
         return;
     }
     ComparisonList list = list_of_rows();
-    LeftOutOfList left_out;
+    PreparedList prepared;
     try {
-        left_out = prepare_list_for_saving(list);
+        prepared = prepare_list_for_saving(list);
     } catch (const ComparisonListError& error) {
         notify_failed(app::tr("The comparison was not saved"), tr_message(QString::fromStdString(error.what())));
         return;
     }
     if (list.entries.empty()) {
-        dialogs_.inform(app::tr("Nothing to save"), left_out_note(left_out));
+        dialogs_.inform(app::tr("Nothing to save"), left_out_note(prepared.omitted));
         return;
     }
     const QString chosen = dialogs_.save_file(
@@ -146,13 +146,13 @@ void MainWindow::on_save_comparison() {
         return;
     }
     try {
-        write_comparison_list(path_of(chosen), list);
+        write_comparison_list(path_of(chosen), prepared.text);
     } catch (const ComparisonListError& error) {
         notify_failed(app::tr("Not saved: {file}", {{"file", name_of(path_of(chosen))}}),
                       tr_message(QString::fromStdString(error.what())));
         return;
     }
-    if (const QString note = left_out_note(left_out); !note.isEmpty()) {
+    if (const QString note = left_out_note(prepared.omitted); !note.isEmpty()) {
         dialogs_.inform(app::tr("Saved without some videos"), note);
     }
 }

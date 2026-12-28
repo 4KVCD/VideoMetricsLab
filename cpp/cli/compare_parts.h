@@ -245,7 +245,8 @@ std::optional<std::string> name_paths(CompareArguments& arguments, const Compari
                                       NameFields fields);
 bool start_log_file(const std::filesystem::path& file, const std::vector<std::string>& command_line,
                     Progress& progress);
-bool save_list(const std::filesystem::path& file, const Comparison& comparison);
+// Consumes the planned list before scoring, even if writing fails.
+bool save_list(const std::filesystem::path& file, Comparison& comparison);
 
 // compare_outputs.cpp: post-run bitrate statistics and stream fingerprint persistence.
 void read_bitrate_stats(const std::vector<std::unique_ptr<Comparison>>& comparisons, const std::string& ffprobe,
