@@ -1441,13 +1441,13 @@ TEST(MetricCache, CancelledCountAndListingCanRetry) {
     scores.save("a.mp4");
     scores.save("b.mp4");
     const auto stopped = cache_summary(scores.cache, [] { return true; });
-    EXPECT_EQ(stopped.comparisons, 0);
+    EXPECT_EQ(stopped.saved.size(), 0);
     EXPECT_TRUE(stopped.saved.empty());
     int asked = 0;
     const auto cancel = [&] { return ++asked > 1; };
     EXPECT_TRUE(list_saved_comparisons(scores.cache, cancel).empty());
     EXPECT_EQ(scores.list().size(), 2U);
-    EXPECT_EQ(cache_summary(scores.cache).comparisons, 2);
+    EXPECT_EQ(cache_summary(scores.cache).saved.size(), 2);
     asked = 0;
     EXPECT_EQ(list_saved_comparisons(scores.cache, cancel, ReferenceCheck::later).size(), 2U);
     EXPECT_EQ(asked, 0);
@@ -1577,7 +1577,7 @@ TEST(MetricCache, ManualScoreDeletionRequiresAnIndexRebuild) {
     EXPECT_TRUE(cleared.failed.empty());
     EXPECT_FALSE(fs::exists(stray));
     EXPECT_TRUE(scores.list().empty());
-    EXPECT_EQ(cache_summary(scores.cache).comparisons, 0);
+    EXPECT_EQ(cache_summary(scores.cache).saved.size(), 0);
     EXPECT_FALSE(fs::exists(saved));
 }
 
@@ -1651,7 +1651,7 @@ void check_index_damage(std::streamoff offset) {
     ASSERT_NO_FATAL_FAILURE(damage());
     EXPECT_EQ(scores.index().size(), 2U);
     ASSERT_NO_FATAL_FAILURE(damage());
-    EXPECT_EQ(cache_summary(scores.cache).comparisons, 2);
+    EXPECT_EQ(cache_summary(scores.cache).saved.size(), 2);
     ASSERT_NO_FATAL_FAILURE(damage());
     EXPECT_EQ(saved_index::rebuild(scores.cache), 2);
     EXPECT_EQ(scores.index().size(), 2U);

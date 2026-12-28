@@ -49,7 +49,6 @@
 #include <cmath>
 #include <exception>
 #include <initializer_list>
-#include <iterator>
 #include <optional>
 #include <set>
 #include <stdexcept>
@@ -190,7 +189,7 @@ SettingsPanel::SettingsPanel(Settings& settings, FileWrites& file_writes, const 
     connect(counting_, &QFutureWatcher<CacheSummary>::finished, this, [this] { show_cache_summary(); });
     connect(rebuilding_, &QFutureWatcher<std::optional<int>>::finished, this, [this] { show_index_rebuilt(); });
     connect(deletion_listing_, &QFutureWatcher<std::vector<SavedComparison>>::finished, this,
-            [this] { ask_and_delete(deletion_listing_->result()); });
+            [this] { ask_and_delete(deletion_listing_->future().takeResult()); });
     connect(&file_writes_, &FileWrites::became_idle, this, [this] { on_file_writes_idle(); });
     auto* layout = new QVBoxLayout(this);
     // Banner shown at the top while a scoring run locks folder/deletion controls.
@@ -1308,6 +1307,7 @@ void SettingsPanel::refresh_status() {
     show_tools_status();
 
     // Count saved results off the UI thread, cancelling any earlier in-flight count.
+    counted_.reset();
     counted_folder_ = cache_folder();
     counting_cancel_.cancel();
     counting_cancel_ = CancelToken();
@@ -1390,25 +1390,22 @@ void SettingsPanel::show_delete_preview() {
         deleted_note_.clear();
         return;
     }
-    // Derive preview counts from the already-loaded CacheSummary.
-    const bool counted = counting_->isFinished() && counting_->future().resultCount() > 0 &&
-                         counted_folder_ == cache_folder();
-    if (!counted) {
+    if (!counted_ || counted_folder_ != cache_folder()) {
         delete_preview->setText(app::tr("Counting the saved results..."));
         return;
     }
-    const CacheSummary summary = counting_->result();
-    const SavedPeriod period = deletion_period();
-    int count = 0;
-    std::uintmax_t bytes = 0;
-    for (const CacheSummary::Comparison& saved : summary.saved) {
-        if (period.holds(saved.saved)) {
-            ++count;
-            bytes += saved.bytes;
+    int count = static_cast<int>(counted_->saved.size());
+    std::uintmax_t bytes = counted_->bytes;  // Includes bitrate readings only when deleting everything
+    if (deletion_scope() != DeleteScope::all) {
+        const SavedPeriod period = deletion_period();
+        count = 0;
+        bytes = 0;
+        for (const auto& saved : counted_->saved) {
+            if (period.holds(saved.saved)) {
+                ++count;
+                bytes += saved.bytes;
+            }
         }
-    }
-    if (deletion_scope() == DeleteScope::all) {
-        bytes = summary.bytes;  // Include cached bitrate readings when deleting everything
     }
     delete_preview->setText(count == 0 ? app::tr("No saved results in that range.")
                                        : ntr("Would delete {count} saved result, {size}.",
@@ -1443,25 +1440,26 @@ void SettingsPanel::wait_for_count() {
     QCoreApplication::sendPostedEvents(counting_);
 }
 
-void SettingsPanel::ask_and_delete(const std::vector<SavedComparison>& listed) {
+void SettingsPanel::ask_and_delete(std::vector<SavedComparison> chosen) {
     delete_button->setEnabled(!run_active_);
     show_delete_preview();
     const std::filesystem::path directory = deletion_folder_;
     const bool everything = deletion_scope() == DeleteScope::all;
-    std::vector<SavedComparison> chosen;
-    std::ranges::copy_if(listed, std::back_inserter(chosen),
-                         [period = deletion_period()](const SavedComparison& saved) { return period.holds(saved.saved); });
-    if (chosen.empty() && !(everything && counting_->isFinished() && counting_->future().resultCount() > 0 &&
-                            counting_->result().bytes > 0)) {
+    if (!everything) {
+        std::erase_if(chosen, [period = deletion_period()](const SavedComparison& saved) {
+            return !period.holds(saved.saved);
+        });
+    }
+    const bool include_bitrates = everything && counted_ && counted_folder_ == directory;
+    if (chosen.empty() && !(include_bitrates && counted_->bytes > 0)) {
         delete_preview->setText(app::tr("No saved results in that range: nothing deleted."));
         pulse_delete_preview();
         return;
     }
     SavedDeletion deletion = saved_deletion(chosen, directory);
     deletion.everything = everything;
-    if (everything && counting_->isFinished() && counting_->future().resultCount() > 0 &&
-        counted_folder_ == directory) {
-        deletion.bytes = counting_->result().bytes;  // Include cached bitrate readings
+    if (include_bitrates) {
+        deletion.bytes = counted_->bytes;
     }
     // Abort if cancelled or if a run/deletion started while the confirmation dialog was open.
     if (dialogs_.message(saved_deletion_message(deletion)).button != 0 || run_active_ || cleared_) {
@@ -1485,9 +1483,10 @@ void SettingsPanel::ask_and_delete(const std::vector<SavedComparison>& listed) {
         });
     } else {
         // Delete only the exact comparisons shown in the confirmation prompt.
-        file_writes_.submit(app::tr("delete saved results"), [directory, chosen, cleared = cleared_] {
-            *cleared = vml::delete_and_count(directory, chosen);
-        });
+        file_writes_.submit(app::tr("delete saved results"),
+                            [directory, chosen = std::move(chosen), cleared = cleared_] {
+                                *cleared = vml::delete_and_count(directory, chosen);
+                            });
     }
     delete_preview->setText(app::tr("Deleting saved results..."));
 }
@@ -1519,7 +1518,8 @@ void SettingsPanel::show_index_rebuilt() {
 
 void SettingsPanel::show_cache_summary() {
     // Display comparison count, total size, and date span (initializing date pickers until edited).
-    const CacheSummary summary = counting_->result();
+    counted_ = std::make_unique<const CacheSummary>(counting_->future().takeResult());
+    const auto& summary = *counted_;
     if (summary.saved.empty()) {
         cache_summary->setText(
             app::tr("No saved results in {directory}", {{"directory", text_of(counted_folder_)}}));
@@ -1533,10 +1533,10 @@ void SettingsPanel::show_cache_summary() {
         cache_summary->setText(first == last
                                    ? ntr("{count} saved result, {size}, saved {first}, in {directory}",
                                          "{count} saved results, {size}, saved {first}, in {directory}",
-                                         summary.comparisons, values)
+                                         static_cast<int>(summary.saved.size()), values)
                                    : ntr("{count} saved result, {size}, saved {first} to {last}, in {directory}",
                                          "{count} saved results, {size}, saved {first} to {last}, in {directory}",
-                                         summary.comparisons, values));
+                                         static_cast<int>(summary.saved.size()), values));
         if (!dates_chosen_) {  // Default date-range pickers to the full saved span until edited
             const QSignalBlocker from_blocker(delete_from);
             const QSignalBlocker to_blocker(delete_to);

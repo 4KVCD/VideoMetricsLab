@@ -107,8 +107,7 @@ public:
     SaveKind kind() const { return kind_; }
     // Re-evaluate `why_not` / `describe` to update enabled state and tooltip.
     void refresh();
-    // First line of current tooltip (plain text) for accessibility.
-    QString summary() const;
+    void set_description(const QString& text);
     void open_menu();
     QRect arrow_rect() const;
     // True when wide enough to display label text beside the glyph.

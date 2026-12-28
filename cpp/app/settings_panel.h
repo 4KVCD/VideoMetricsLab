@@ -390,6 +390,7 @@ private:
     // Background cache summary counter (cancelled on refresh or destruction).
     QFutureWatcher<CacheSummary>* counting_ = nullptr;
     CancelToken counting_cancel_;
+    std::unique_ptr<const CacheSummary> counted_;
     std::filesystem::path counted_folder_;
     // Background index rebuild task (Rebuild index button).
     QFutureWatcher<std::optional<int>>* rebuilding_ = nullptr;
@@ -419,7 +420,7 @@ private:
     QLabel* delete_to_label_ = nullptr;
     void show_delete_preview();
     void show_delete_scope();
-    void ask_and_delete(const std::vector<SavedComparison>& listed);
+    void ask_and_delete(std::vector<SavedComparison> chosen);
     ClickTwice* weak_profile_guard_ = nullptr;  // Two-click confirmation guard for profile Delete
     bool filling_profiles_ = false;             // Suppresses edits during fill_weak_profiles()
     Notifier* test_notifier_ = nullptr;

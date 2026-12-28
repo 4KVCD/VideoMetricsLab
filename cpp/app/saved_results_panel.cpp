@@ -38,7 +38,6 @@
 
 #include <algorithm>
 #include <chrono>
-#include <set>
 #include <utility>
 #include <variant>
 
@@ -163,24 +162,12 @@ SavedResultsPanel::SavedResultsPanel(const Settings& settings, const Dialogs& di
     top->addWidget(refresh_button);
     // Top-right quick-save button for the selected results.
     save_button_ = new SaveButton(app::tr("Save results"), SaveKind::data);
-    save_button_->why_not = [this] {
-        return selected().empty()              ? app::tr("Select the results to save.")
-               : host_.quick_formats().empty() ? no_format_text()
-                                               : QString();
-    };
-    save_button_->describe = [this] {
-        const std::vector<const SavedComparison*> chosen = selected();
-        const QString what = chosen.size() == 1
-                                 ? app::tr("the selected result ({name})",
-                                           {{"name", text_of(chosen.front()->distorted.filename())}})
-                                 : app::tr("the selected results ({count})",
-                                           {{"count", static_cast<long long>(chosen.size())}});
-        return quick_save_tooltip(what, host_.quick_formats());
-    };
+    save_button_->why_not = [this] { return save_issue(visible_rows().empty()); };
+    save_button_->describe = [this] { return save_description(visible_rows()); };
     save_button_->save = [this] {
         load_selected([this](const std::vector<LoadedSavedResult>& results) { host_.save_results(results); });
     };
-    save_button_->save_as = [this](QMenu& menu) { add_quick_items(menu); };
+    save_button_->save_as = [this](QMenu& menu) { add_quick_items(menu, export_selection()); };
     top->addWidget(save_button_);
     layout->addLayout(top);
 
@@ -225,10 +212,7 @@ SavedResultsPanel::SavedResultsPanel(const Settings& settings, const Dialogs& di
         menu->popup(header->viewport()->mapToGlobal(position));
     });
     table_->setMinimumHeight(theme::scaled(200));
-    connect(table_, &QTableWidget::itemSelectionChanged, this, [this] {
-        show_details();
-        update_buttons();
-    });
+    connect(table_, &QTableWidget::itemSelectionChanged, this, [this] { selection_changed(); });
     connect(table_, &QTableWidget::cellDoubleClicked, this, [this] { emit open_requested(selected_results()); });
     table_->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(table_, &QWidget::customContextMenuRequested, this, [this](const QPoint& position) {
@@ -321,8 +305,7 @@ SavedResultsPanel::SavedResultsPanel(const Settings& settings, const Dialogs& di
         QWidget::setTabOrder(order[i - 1], order[i]);
     }
 
-    show_details();
-    update_buttons();
+    selection_changed();
 }
 
 SavedResultsPanel::~SavedResultsPanel() {
@@ -471,8 +454,7 @@ void SavedResultsPanel::show_list(std::vector<SavedComparison> list) {
     table_->setSortingEnabled(true);
     fit_columns();
     apply_filter();
-    show_details();
-    update_buttons();
+    selection_changed();
     // Check reference file existence asynchronously after populating the table so slow shares don't block display.
     check_references();
 }
@@ -607,40 +589,46 @@ void SavedResultsPanel::apply_filter() {
     }
 }
 
-std::vector<const SavedComparison*> SavedResultsPanel::selected() const {
-    std::set<int> rows;
-    for (const QModelIndex& index : table_->selectionModel()->selectedRows()) {
-        if (!table_->isRowHidden(index.row())) {
-            rows.insert(index.row());
-        }
-    }
-    std::vector<const SavedComparison*> chosen;
-    for (const int row : rows) {
-        const int place = table_->item(row, col_test)->data(Qt::UserRole).toInt();
-        chosen.push_back(&list_[static_cast<std::size_t>(place)]);
-    }
-    return chosen;
+QModelIndexList SavedResultsPanel::visible_rows() const {
+    auto rows = table_->selectionModel()->selectedRows(col_test);
+    rows.removeIf([this](const QModelIndex& index) { return table_->isRowHidden(index.row()); });
+    return rows;
 }
 
-void SavedResultsPanel::show_details() {
+const SavedComparison& SavedResultsPanel::comparison(const QModelIndex& row) const {
+    return list_[row.data(Qt::UserRole).toUInt()];
+}
+
+QModelIndexList SavedResultsPanel::ordered_rows() const {
+    auto rows = visible_rows();
+    std::ranges::sort(rows, {}, &QModelIndex::row);
+    return rows;
+}
+
+void SavedResultsPanel::selection_changed() {
+    const auto rows = visible_rows();
+    const auto listing = listing_;
+    show_details(rows);
+    if (listing == listing_) update_buttons(rows);
+}
+
+void SavedResultsPanel::show_details(const QModelIndexList& rows) {
     clear_layout(details_grid_);
     // Equal column widths across the score card grid.
     for (int column = 0; column < tiles_a_row; ++column) {
         details_grid_->setColumnStretch(column, 1);
     }
-    const std::vector<const SavedComparison*> chosen = selected();
-    const bool one = chosen.size() == 1;
     details_name_->clear_text();
     details_button_->setEnabled(false);  // Enabled once background score read completes
-    if (!one) {
-        auto* none = new QLabel(chosen.empty() ? app::tr("Select a result to see its saved scores.")
-                                               : app::tr("Select one result to see its saved scores."));
+    if (rows.size() != 1) {
+        auto* none = new QLabel(rows.empty() ? app::tr("Select a result to see its saved scores.")
+                                             : app::tr("Select one result to see its saved scores."));
         none->setWordWrap(true);
         // Span all columns without alignment so the wrapped placeholder fills the column width.
         details_grid_->addWidget(none, 0, 0, 1, -1);
         return;
     }
-    const SavedComparison& saved = *chosen.front();
+    const SavedComparison& saved = comparison(rows.front());
     details_name_->set_text(qt_text(saved.label), qt_text(saved.label));
     if (details_read_ && details_read_->folder == saved.folder) {
         details_button_->setEnabled(true);
@@ -719,20 +707,20 @@ std::optional<std::filesystem::path> SavedResultsPanel::used_file(const SavedCom
 }
 
 std::optional<std::filesystem::path> SavedResultsPanel::used_score(const std::string& key) const {
-    const std::vector<const SavedComparison*> chosen = selected();
-    if (chosen.size() != 1 || !details_read_ || details_read_->folder != chosen.front()->folder) {
+    const auto rows = visible_rows();
+    if (rows.size() != 1 || !details_read_ || details_read_->folder != comparison(rows.front()).folder) {
         return std::nullopt;
     }
-    return used_file(*chosen.front(), key);
+    return used_file(comparison(rows.front()), key);
 }
 
 void SavedResultsPanel::pick_score(const std::string& key, const std::filesystem::path& file) {
-    const std::vector<const SavedComparison*> chosen = selected();
-    if (chosen.size() != 1) {
+    const auto rows = visible_rows();
+    if (rows.size() != 1) {
         return;
     }
-    picked_[chosen.front()->folder][key] = file;
-    show_details();
+    picked_[comparison(rows.front()).folder][key] = file;
+    show_details(rows);
 }
 
 void SavedResultsPanel::fill_provenance(SavedScoreRow& row, const MetricResult& score) const {
@@ -780,11 +768,11 @@ std::vector<SavedScoreRow> SavedResultsPanel::detail_rows(const SavedComparison&
 }
 
 SavedScoresPanel* SavedResultsPanel::open_details() {
-    const std::vector<const SavedComparison*> chosen = selected();
-    if (chosen.size() != 1 || !details_read_ || details_read_->folder != chosen.front()->folder) {
+    const auto rows = visible_rows();
+    if (rows.size() != 1 || !details_read_ || details_read_->folder != comparison(rows.front()).folder) {
         return nullptr;
     }
-    const SavedComparison& saved = *chosen.front();
+    const SavedComparison& saved = comparison(rows.front());
     auto* panel = new SavedScoresPanel(app::tr("Score summary of {name}", {{"name", qt_text(saved.label)}}),
                                        detail_rows(saved), settings_.saved_details_columns, this);
     panel->setAttribute(Qt::WA_DeleteOnClose);
@@ -973,12 +961,13 @@ void SavedResultsPanel::changeEvent(QEvent* event) {
 
 SavedResultsPanel::LoadJob SavedResultsPanel::load_job() const {
     LoadJob job;
-    for (const SavedComparison* saved : selected()) {
-        job.comparisons.push_back(*saved);
-        if (const auto picked = picked_.find(saved->folder); picked != picked_.end()) {
+    for (const QModelIndex& row : ordered_rows()) {
+        const auto& saved = comparison(row);
+        job.comparisons.push_back(saved);
+        if (const auto picked = picked_.find(saved.folder); picked != picked_.end()) {
             job.picks.insert(*picked);
         }
-        if (details_read_ && details_read_->folder == saved->folder) {
+        if (details_read_ && details_read_->folder == saved.folder) {
             job.shown = details_read_;
         }
     }
@@ -1069,8 +1058,8 @@ void SavedResultsPanel::load_selected(std::function<void(std::vector<LoadedSaved
 
 std::vector<QString> SavedResultsPanel::selected_labels() const {
     std::vector<QString> labels;
-    for (const SavedComparison* saved : selected()) {
-        labels.push_back(qt_text(saved->label));
+    for (const QModelIndex& row : ordered_rows()) {
+        labels.push_back(qt_text(comparison(row).label));
     }
     return labels;
 }
@@ -1212,14 +1201,30 @@ void SavedResultsPanel::relocate_files() {
     }
 }
 
-void SavedResultsPanel::update_buttons() {
-    const std::vector<const SavedComparison*> chosen = selected();
-    open_button_->setEnabled(!chosen.empty());
-    save_button_->refresh();
-    // Disable Delete when any selected comparison is locked by an active run or a deletion is queued.
-    const bool locked = std::any_of(chosen.begin(), chosen.end(),
-                                    [this](const SavedComparison* saved) { return locked_by_run(*saved); });
-    delete_button_->setEnabled(!chosen.empty() && !locked && !deleting_);
+QString SavedResultsPanel::save_issue(bool empty) const {
+    if (empty) return app::tr("Select the results to save.");
+    return host_.quick_formats().empty() ? no_format_text() : QString();
+}
+
+QString SavedResultsPanel::save_description(const QModelIndexList& rows) const {
+    const QString what = rows.size() == 1
+                             ? app::tr("the selected result ({name})",
+                                       {{"name", text_of(comparison(rows.front()).distorted.filename())}})
+                             : app::tr("the selected results ({count})",
+                                       {{"count", static_cast<long long>(rows.size())}});
+    return quick_save_tooltip(what, host_.quick_formats());
+}
+
+void SavedResultsPanel::update_buttons(const QModelIndexList& rows) {
+    const bool locked = run_active_ && std::any_of(rows.begin(), rows.end(), [this](const QModelIndex& row) {
+        return locked_by_run(comparison(row));
+    });
+    const QString issue = save_issue(rows.empty());
+    const QString tip = issue.isEmpty() ? save_description(rows) : issue;
+    open_button_->setEnabled(!rows.empty());
+    save_button_->setEnabled(issue.isEmpty());
+    save_button_->set_description(tip);
+    delete_button_->setEnabled(!rows.empty() && !locked && !deleting_);
     delete_button_->setToolTip(locked ? app::tr("Locked while metrics are calculated: the run saves its "
                                                 "scores there.")
                                       : QString());
@@ -1254,31 +1259,20 @@ void SavedResultsPanel::add_quick_grabs(QMenu& menu, bool enabled, const std::fu
     add(app::tr("Run file (.metrics.json)..."), Export::run_file);
 }
 
-void SavedResultsPanel::add_quick_items(QMenu& menu) {
+void SavedResultsPanel::add_quick_items(QMenu& menu, ExportSelection selection) {
     // Add quick-grab items, disabling multi-reference-incompatible exports with an explanation.
     std::map<Export, QString> refused;
-    if (several_references()) {
+    if (selection.mixed) {
         refused[Export::graphs] = one_reference_text();
         refused[Export::segments] = one_reference_text();
     }
-    add_quick_grabs(menu, !selected().empty(),
+    add_quick_grabs(menu, selection.count != 0,
                     [this](Export kind) { export_selected(kind); }, refused);
 }
 
 void SavedResultsPanel::export_selected(Export kind) {
     load_selected(
         [this, kind](const std::vector<LoadedSavedResult>& results) { emit export_requested(kind, results); });
-}
-
-void SavedResultsPanel::add_export_items(QMenu& menu) {
-    // Primary archive export first, followed by individual quick-grab items.
-    const QAction* contents = fill_menu(menu);
-    if (contents == nullptr) {
-        return;
-    }
-    connect(contents, &QAction::triggered, this, [this] { export_selected(Export::contents); });
-    menu.addSeparator();
-    add_quick_items(menu);
 }
 
 QString SavedResultsPanel::segment_rule_choice() const {
@@ -1290,41 +1284,46 @@ QString SavedResultsPanel::segment_rule_choice() const {
     return QStringLiteral("in-use");  // Fall back if the previously chosen profile was deleted
 }
 
-QAction* SavedResultsPanel::fill_menu(QMenu& menu) const {
-    const std::size_t count = selected().size();
-    if (count == 0) {
-        return nullptr;
+void SavedResultsPanel::add_export_items(QMenu& menu, ExportSelection selection) {
+    if (!selection.count) {
+        return;
     }
     const std::vector<std::string> items = exported_items(settings_);
-    QAction* contents =
-        menu.addAction(export_action_text(count == 1 ? ExportScope::this_video : ExportScope::selected_videos, items));
+    const ExportScope scope = selection.count == 1 ? ExportScope::this_video : ExportScope::selected_videos;
+    QAction* contents = menu.addAction(export_action_text(scope, items));
     const bool needs_one_reference = std::find(items.begin(), items.end(), "graphs") != items.end() ||
                                      std::find(items.begin(), items.end(), "weak_segments") != items.end();
-    const bool refused = needs_one_reference && several_references();
+    const bool refused = needs_one_reference && selection.mixed;
     contents->setEnabled(!export_contents(items).isEmpty() && !refused);
     if (refused) {
         menu.setToolTipsVisible(true);
         contents->setToolTip(one_reference_text());
     }
-    return contents;
+    connect(contents, &QAction::triggered, this, [this] { export_selected(Export::contents); });
+    menu.addSeparator();
+    add_quick_items(menu, selection);
 }
 
-bool SavedResultsPanel::several_references() const {
-    const std::vector<const SavedComparison*> chosen = selected();
-    return std::any_of(chosen.begin(), chosen.end(), [&chosen](const SavedComparison* saved) {
-        return !same_path(saved->source, chosen.front()->source);
+SavedResultsPanel::ExportSelection SavedResultsPanel::export_selection() const {
+    const auto rows = visible_rows();
+    if (rows.size() < 2) return {rows.size(), false};
+    const auto& source = comparison(rows.front()).source;
+    const bool mixed = std::any_of(rows.begin() + 1, rows.end(), [this, &source](const QModelIndex& row) {
+        return !same_path(comparison(row).source, source);
     });
+    return {rows.size(), mixed};
 }
 
 void SavedResultsPanel::fill_context_menu(QMenu& menu) {
     // Mirror the main actions in context: Open in Metric Graphs, Export items, and Delete.
-    if (selected().empty()) {
+    const auto selection = export_selection();
+    if (!selection.count) {
         return;
     }
     connect(menu.addAction(app::tr("Open in Metric Graphs")), &QAction::triggered, this,
             [this] { emit open_requested(selected_results()); });
     menu.addSeparator();
-    add_export_items(menu);
+    add_export_items(menu, selection);
     menu.addSeparator();
     QAction* remove = menu.addAction(app::tr("Delete..."));
     remove->setEnabled(delete_button_->isEnabled());
@@ -1337,8 +1336,8 @@ void SavedResultsPanel::delete_selected() {
     // Copy selected entries because the confirmation dialog runs a nested event loop
     // during which a background refresh may replace list_.
     std::vector<SavedComparison> chosen;
-    for (const SavedComparison* saved : selected()) {
-        chosen.push_back(*saved);
+    for (const QModelIndex& row : ordered_rows()) {
+        chosen.push_back(comparison(row));
     }
     // Re-check lock status after the modal dialog in case a run started while it was open.
     const auto locked = [this, &chosen] {

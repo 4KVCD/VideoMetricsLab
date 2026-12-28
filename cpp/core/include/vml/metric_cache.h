@@ -239,7 +239,6 @@ struct CacheSummary {
         std::chrono::system_clock::time_point saved;
         std::uintmax_t bytes = 0;
     };
-    int comparisons = 0;
     std::uintmax_t bytes = 0;
     std::vector<Comparison> saved;  // newest first
 };

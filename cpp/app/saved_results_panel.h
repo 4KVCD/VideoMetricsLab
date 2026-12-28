@@ -4,6 +4,7 @@
 // Column widths and visibility are persisted in Settings.
 #pragma once
 
+#include <QModelIndex>
 #include <QPointer>
 #include <QSet>
 #include <QString>
@@ -32,7 +33,6 @@
 #include "vml/settings.h"
 #include "vml/weak_frames.h"
 
-class QAction;
 class QComboBox;
 class QGridLayout;
 class QGroupBox;
@@ -133,7 +133,7 @@ public:
     void load_selected(std::function<void(std::vector<LoadedSavedResult>)> then);
     // Lightweight metadata for the Export panel without reading score files from disk.
     std::vector<QString> selected_labels() const;
-    bool several_references() const;
+    bool several_references() const { return export_selection().mixed; }
     // Returns (choice_id, display_label) pairs for weak-segment rule selection in the Export panel.
     std::vector<std::pair<QString, QString>> segment_rule_choices() const;
     // Sets or queries the active weak-segment rule choice (defaults to "in-use").
@@ -162,14 +162,10 @@ public:
     void delete_selected();
     // Opens RelocateDialog to rewrite saved paths for moved files.
     void relocate_files();
-    // Adds the primary "Export..." action for the current selection to `menu` (returns nullptr if none selected).
-    QAction* fill_menu(QMenu& menu) const;
     // Populates the table's context menu (Open, Export items, Delete).
     void fill_context_menu(QMenu& menu);
     // Appends the primary export archive action followed by quick-grab items to `menu`.
-    void add_export_items(QMenu& menu);
-    // Appends quick-grab export actions to `menu` (used by SaveButton's Save As dropdown).
-    void add_quick_items(QMenu& menu);
+    void add_export_items(QMenu& menu) { add_export_items(menu, export_selection()); }
     // Populates the column-visibility and "Reset column widths" header context menu.
     void fill_column_menu(QMenu& menu);
     // Returns persisted column widths (empty when auto-fitting) and hidden column keys.
@@ -203,7 +199,8 @@ private:
     void keep_widths();
     void show_column(int column, bool shown);
     void apply_filter();
-    void show_details();
+    void show_details() { show_details(visible_rows()); }
+    void show_details(const QModelIndexList& rows);
     // Recursively deletes all child widgets and nested layouts from `layout`.
     static void clear_layout(QLayout* layout);
     // Creates one score card with title/radio widget, optional version count badge, value, and subtitle.
@@ -228,9 +225,22 @@ private:
     void draw_details_icon();
     // Fixed width of the Saved Scores column (sized to fit `tiles_a_row` cards).
     int scores_column_width() const;
-    std::vector<const SavedComparison*> selected() const;
+    QModelIndexList visible_rows() const;
+    const SavedComparison& comparison(const QModelIndex& row) const;
+    QModelIndexList ordered_rows() const;
+    void selection_changed();
+    QString save_issue(bool empty) const;
+    QString save_description(const QModelIndexList& rows) const;
+    struct ExportSelection {
+        qsizetype count;
+        bool mixed;
+    };
+    ExportSelection export_selection() const;
+    void add_export_items(QMenu& menu, ExportSelection selection);
+    void add_quick_items(QMenu& menu, ExportSelection selection);
     SaveButton* save_button_ = nullptr;
-    void update_buttons();
+    void update_buttons() { update_buttons(visible_rows()); }
+    void update_buttons(const QModelIndexList& rows);
     // Loads the selection off-thread and emits export_requested(kind, results).
     void export_selected(Export kind);
     struct ReadScores;

@@ -278,14 +278,12 @@ SaveButton::SaveButton(const QString& label, SaveKind kind, QWidget* parent) : Q
 void SaveButton::refresh() {
     const QString why = why_not ? why_not() : QString();
     setEnabled(why.isEmpty());
-    setToolTip(!why.isEmpty() ? why : describe ? describe() : QString());
-    setAccessibleDescription(summary());
+    set_description(!why.isEmpty() ? why : describe ? describe() : QString());
 }
 
-QString SaveButton::summary() const {
-    const QString why = why_not ? why_not() : QString();
-    const QString text = !why.isEmpty() ? why : describe ? describe() : QString();
-    return text.section(QLatin1Char('\n'), 0, 0);
+void SaveButton::set_description(const QString& text) {
+    setToolTip(text);
+    setAccessibleDescription(text.section(QLatin1Char('\n'), 0, 0));
 }
 
 int SaveButton::arrow_width() const { return save_as ? fontMetrics().height() + 4 : 0; }

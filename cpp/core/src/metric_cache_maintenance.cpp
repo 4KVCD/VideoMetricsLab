@@ -53,7 +53,6 @@ CacheSummary cache_summary(const std::filesystem::path& base, const std::functio
     // Fast path: read counts and sizes from the SQLite/JSON index (saved_index.h).
     if (const std::optional<std::vector<IndexedComparison>> indexed = saved_index::comparisons(base, stopped)) {
         for (const IndexedComparison& comparison : *indexed) {
-            ++summary.comparisons;
             summary.bytes += comparison.bytes;
             summary.saved.push_back({base / format_folder / platform::path_from_text(comparison.name),
                                      comparison.saved, comparison.bytes});
@@ -94,7 +93,6 @@ CacheSummary cache_summary(const std::filesystem::path& base, const std::functio
                 comparison.saved = std::max(comparison.saved, platform::system_time(when));
             }
             if (walk->path().filename() == "context.json") {
-                ++summary.comparisons;
                 comparison.folder = walk->path().parent_path();  // Confirm this is a complete comparison folder.
             }
         }

@@ -211,7 +211,7 @@ TEST_F(SettingsPanelTest, DeletePreviewsTheSelectionAndRechecksTheRunAfterConfir
     last.saved = first.saved + std::chrono::days(3);
     last.bytes = 1024;
     // The extra KB of bitrate readings is removed only when clearing everything.
-    count(panel, {2, 4096, {{"b", last.saved, last.bytes}, {"a", first.saved, first.bytes}}});
+    count(panel, {4096, {{"b", last.saved, last.bytes}, {"a", first.saved, first.bytes}}});
     EXPECT_TRUE(panel.cache_summary->text().startsWith("2 saved results, 4 KB"));
     for (auto date : {first.saved, last.saved}) {
         EXPECT_TRUE(panel.cache_summary->text().contains(saved_date_text(date)));
