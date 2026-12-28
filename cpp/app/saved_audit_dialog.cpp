@@ -19,6 +19,8 @@
 #include <chrono>
 #include <cmath>
 #include <optional>
+#include <set>
+#include <string_view>
 #include <utility>
 
 #include "dialogs.h"
@@ -30,6 +32,7 @@
 #include "vml/metrics.h"
 #include "vml/number_format.h"
 #include "vml/python_json.h"
+#include "vml/python_text.h"
 #include "vml/time_format.h"
 
 namespace vml::app {
@@ -76,30 +79,19 @@ QString metric_names(const std::vector<std::string>& keys) {
     return names.join(QStringLiteral(", "));
 }
 
-QString file_name(const std::filesystem::path& path) { return text_of(path.filename()); }
-
 QString file_state(AuditFile file) {
     return file == AuditFile::here ? app::tr("Here") : file == AuditFile::stale ? app::tr("Stale") : app::tr("Gone");
 }
 
-QString estimate_shown(const AuditEstimate& estimate) {
-    if (estimate.nothing()) {
-        return {};
-    }
-    if (!estimate.seconds) {
-        return app::tr("Unknown");
-    }
-    const QString time = qt_text(format_hms(std::ceil(*estimate.seconds)));  // Round sub-second estimates up to 1s
-    return estimate.unknown.empty()
-               ? time
-               : app::tr("{time} + unknown ({metrics})", {{"time", time}, {"metrics", metric_names(estimate.unknown)}});
-}
-
-std::optional<double> estimate_key(const AuditEstimate& estimate) {
-    if (estimate.nothing()) {
-        return std::nullopt;
-    }
-    return estimate.seconds.value_or(0.0) + (estimate.unknown.empty() ? 0.0 : 1e12);  // Sort estimates with unknown parts last
+QTableWidgetItem* estimate_cell(const AuditEstimate& estimate) {
+    if (estimate.nothing()) return cell(QString());
+    // Sort estimates with unknown parts last.
+    const double key = estimate.seconds.value_or(0.0) + (estimate.unknown.empty() ? 0.0 : 1e12);
+    if (!estimate.seconds) return cell(app::tr("Unknown"), key);
+    const QString time = qt_text(format_hms(std::ceil(*estimate.seconds)));
+    if (estimate.unknown.empty()) return cell(time, key);
+    return cell(app::tr("{time} + unknown ({metrics})", {{"time", time}, {"metrics", metric_names(estimate.unknown)}}),
+                key);
 }
 
 QTableWidget* make_table(const QString& name) {
@@ -129,11 +121,43 @@ std::string report_text(const SavedAudit& audit, AuditReport report, const std::
                             : saved_audit_csv(audit, report);
 }
 
-// Fits columns to contents while capping each column at one third of the table width.
-void fit_columns(QTableWidget* table) {
-    table->resizeColumnsToContents();
+void start_table(QTableWidget* table, const QStringList& headings, std::size_t count) {
+    table->setSortingEnabled(false);
+    table->clear();
+    table->setColumnCount(static_cast<int>(headings.size()));
+    table->setHorizontalHeaderLabels(headings);
+    table->setRowCount(static_cast<int>(count));
+}
+
+constexpr int source_row = Qt::UserRole + 1;
+
+void start_row(QTableWidget* table, int row, const auto& record,
+               std::optional<std::chrono::system_clock::time_point> when) {
+    auto* id = cell(qt_text(record.id.substr(0, 12)));
+    id->setData(source_row, row);
+    id->setToolTip(qt_text(record.id));
+    table->setItem(row, 0, id);
+    table->setItem(row, 1, cell(name_of(record.test)));
+    table->setItem(row, 2, cell(name_of(record.reference)));
+    table->item(row, 1)->setToolTip(text_of(record.test));
+    table->item(row, 2)->setToolTip(text_of(record.reference));
+    table->setItem(row, 3, when ? cell(local_time_text(*when),
+                                       std::chrono::duration<double>(when->time_since_epoch()).count())
+                                : cell(QString()));
+}
+
+void set_gaps(QTableWidget* table, int row, const CardRow& card) {
+    const int last = table->columnCount() - 1;
+    table->setItem(row, last - 1, cell(metric_names(card.missing), static_cast<double>(card.missing.size())));
+    table->setItem(row, last, estimate_cell(card.fill));
+}
+
+// Fit only the refreshed columns, capping widths at a third of the table.
+void fit_columns(QTableWidget* table, int first = 0) {
+    if (first == 0) table->resizeColumnsToContents();
     const int widest = std::max(theme::scaled(120), table->width() / 3);
-    for (int column = 0; column < table->columnCount(); ++column) {
+    for (int column = first; column < table->columnCount(); ++column) {
+        if (first != 0) table->resizeColumnToContents(column);
         table->setColumnWidth(column, std::min(table->columnWidth(column), widest));
     }
 }
@@ -218,7 +242,7 @@ SavedAuditDialog::SavedAuditDialog(QWidget* parent, std::vector<SavedComparison>
 
     scanning_ = new QFutureWatcher<Scan>(this);
     connect(scanning_, &QFutureWatcher<Scan>::finished, this, [this] {
-        Scan scan = scanning_->result();
+        Scan scan = scanning_->future().takeResult();
         audit_ = std::move(scan.audit);
         speeds_ = std::move(scan.speeds);
         machine_ = std::move(scan.machine);
@@ -295,7 +319,14 @@ void SavedAuditDialog::update_gaps() {
     options.speeds = &speeds_;
     options.machine = machine_;
     audit_gaps(audit_, options);
-    fill_card();
+    // Sorting may have moved a card away from its original position in audit_.card.
+    card_->setSortingEnabled(false);
+    for (int row = 0; row < card_->rowCount(); ++row) {
+        const int index = card_->item(row, 0)->data(source_row).toInt();
+        set_gaps(card_, row, audit_.card[static_cast<std::size_t>(index)]);
+    }
+    card_->setSortingEnabled(true);
+    fit_columns(card_, card_->columnCount() - 2);
     show_summary();
 }
 
@@ -346,11 +377,7 @@ void SavedAuditDialog::fill_health() {
                                app::tr("Test file"),    app::tr("Lost"),            app::tr("Duplicate of"),
                                app::tr("Scored by"),    app::tr("Implementation"),  app::tr("VMAF model"),
                                app::tr("Device"),       app::tr("Partial"),         app::tr("Time to rescore")};
-    health_->setSortingEnabled(false);
-    health_->clear();
-    health_->setColumnCount(static_cast<int>(headings.size()));
-    health_->setHorizontalHeaderLabels(headings);
-    health_->setRowCount(static_cast<int>(audit_.health.size()));
+    start_table(health_, headings, audit_.health.size());
     const QString stale_tip =
         app::tr("The file at this path has changed since it was scored (replaced or overwritten).");
     const QString lost_tip = app::tr("Both files are gone: relocate them if they moved, or delete this saved result.");
@@ -372,120 +399,71 @@ void SavedAuditDialog::fill_health() {
             partial = app::tr("{done} of {count} frames", {{"done", health.compared_frames},
                                                            {"count", health.reference_frames}});
         }
-        const auto saved = std::chrono::duration<double>(health.saved.time_since_epoch()).count();
-        std::vector<QTableWidgetItem*> items{
-            cell(qt_text(health.id.substr(0, 12))),
-            cell(file_name(health.test)),
-            cell(file_name(health.reference)),
-            cell(local_time_text(health.saved), saved),
-            cell(qt_text(file_size_text(health.bytes)), static_cast<double>(health.bytes)),
-            cell(QString::number(health.format_version), health.format_version),
-            cell(metric_names(health.older_format)),
-            cell(metric_names(health.outdated)),
-            cell(file_state(health.reference_file)),
-            cell(file_state(health.test_file)),
-            cell(health.lost() ? app::tr("Yes") : QString()),
-            cell(duplicates.join(QStringLiteral(", "))),
-            cell(QString()),
-            cell(QString()),
-            cell(QString()),
-            cell(devices.join(QStringLiteral(", "))),
-            cell(partial),
-            cell(estimate_shown(health.rescore), estimate_key(health.rescore)),
-        };
-        QStringList builds;
-        for (const std::string& build : health.builds) {
-            builds << qt_text(build);
-        }
-        QStringList implementations;
-        for (const std::string& implementation : health.implementations) {
-            implementations << qt_text(implementation);
-        }
-        QStringList models;
-        for (const std::string& model : health.models) {
-            models << qt_text(model);
-        }
-        items[12]->setText(builds.join(QStringLiteral("; ")));
-        items[13]->setText(implementations.join(QStringLiteral("; ")));
-        items[14]->setText(models.join(QStringLiteral(", ")));
-        items[0]->setToolTip(qt_text(health.id));
-        items[1]->setToolTip(text_of(health.test));
-        items[2]->setToolTip(text_of(health.reference));
+        start_row(health_, row, health, health.saved);
+        health_->setItem(row, 4, cell(qt_text(file_size_text(health.bytes)), static_cast<double>(health.bytes)));
+        health_->setItem(row, 5, cell(QString::number(health.format_version), health.format_version));
+        health_->setItem(row, 6, cell(metric_names(health.older_format)));
+        health_->setItem(row, 7, cell(metric_names(health.outdated)));
         for (const int column : {8, 9}) {
             const AuditFile state = column == 8 ? health.reference_file : health.test_file;
+            auto* item = cell(file_state(state));
             if (state != AuditFile::here) {
-                items[static_cast<std::size_t>(column)]->setIcon(warning_icon());
-                items[static_cast<std::size_t>(column)]->setToolTip(state == AuditFile::stale ? stale_tip
-                                                                                               : QString());
+                item->setIcon(warning_icon());
+                if (state == AuditFile::stale) item->setToolTip(stale_tip);
             }
+            health_->setItem(row, column, item);
         }
-        if (health.lost()) {
-            items[10]->setToolTip(lost_tip);
-        }
-        for (int column = 0; column < static_cast<int>(items.size()); ++column) {
-            health_->setItem(row, column, items[static_cast<std::size_t>(column)]);
-        }
+        auto* lost = cell(health.lost() ? app::tr("Yes") : QString());
+        if (health.lost()) lost->setToolTip(lost_tip);
+        health_->setItem(row, 10, lost);
+        health_->setItem(row, 11, cell(duplicates.join(QStringLiteral(", "))));
+        health_->setItem(row, 12, cell(qt_text(join(health.builds, "; "))));
+        health_->setItem(row, 13, cell(qt_text(join(health.implementations, "; "))));
+        health_->setItem(row, 14, cell(qt_text(join(health.models, ", "))));
+        health_->setItem(row, 15, cell(devices.join(QStringLiteral(", "))));
+        health_->setItem(row, 16, cell(partial));
+        health_->setItem(row, 17, estimate_cell(health.rescore));
     }
     health_->setSortingEnabled(true);
     fit_columns(health_);
 }
 
 void SavedAuditDialog::fill_card() {
-    std::vector<std::string> keys;
+    std::set<std::string_view> present;
     for (const CardRow& row : audit_.card) {
-        for (const CardScore& score : row.scores) {
-            if (std::find(keys.begin(), keys.end(), score.key) == keys.end()) {
-                keys.push_back(score.key);
-            }
-        }
-    }
-    std::vector<std::string> ordered;
-    for (const MetricDefinition& metric : metrics()) {
-        if (std::find(keys.begin(), keys.end(), metric.key) != keys.end()) {
-            ordered.emplace_back(metric.key);
-        }
+        for (const CardScore& score : row.scores) present.insert(score.key);
     }
     QStringList headings{app::tr("ID"), app::tr("Test video"), app::tr("Reference"), app::tr("Scored")};
-    for (const std::string& key : ordered) {
-        headings << qt_text(metric_definition(key).short_label);
+    std::vector<const MetricDefinition*> columns;
+    for (const MetricDefinition& metric : metrics()) {
+        if (present.contains(metric.key)) {
+            columns.push_back(&metric);
+            headings << qt_text(metric.short_label);
+        }
     }
     headings << app::tr("VMAF worst 1%") << app::tr("Weak segments") << app::tr("Range") << app::tr("Missing")
              << app::tr("Time to fill");
     const int sort_column = card_->horizontalHeader()->sortIndicatorSection();
     const Qt::SortOrder sort_order = card_->horizontalHeader()->sortIndicatorOrder();
-    card_->setSortingEnabled(false);
-    card_->clear();
-    card_->setColumnCount(static_cast<int>(headings.size()));
-    card_->setHorizontalHeaderLabels(headings);
-    card_->setRowCount(static_cast<int>(audit_.card.size()));
+    start_table(card_, headings, audit_.card.size());
     for (int row = 0; row < static_cast<int>(audit_.card.size()); ++row) {
         const CardRow& card = audit_.card[static_cast<std::size_t>(row)];
-        std::vector<QTableWidgetItem*> items{cell(qt_text(card.id.substr(0, 12))), cell(file_name(card.test)),
-                                             cell(file_name(card.reference))};
-        items[0]->setToolTip(qt_text(card.id));
-        items[1]->setToolTip(text_of(card.test));
-        items[2]->setToolTip(text_of(card.reference));
-        if (card.scored) {
-            items.push_back(cell(local_time_text(*card.scored),
-                                 std::chrono::duration<double>(card.scored->time_since_epoch()).count()));
-        } else {
-            items.push_back(cell(QString()));
-        }
+        start_row(card_, row, card, card.scored);
+        // The audit emits scores in registry order, with any unrecognized keys last.
+        auto score = card.scores.begin();
+        int column = 4;
         std::optional<double> vmaf_worst;
-        for (const std::string& key : ordered) {
-            const auto found = std::find_if(card.scores.begin(), card.scores.end(),
-                                            [&key](const CardScore& score) { return score.key == key; });
-            if (found != card.scores.end() && found->score) {
-                items.push_back(cell(qt_text(metric_definition(key).format_value(found->score)), *found->score));
-            } else {
-                items.push_back(cell(QString()));
+        for (const auto* metric : columns) {
+            std::optional<double> value;
+            if (score != card.scores.end() && score->key == metric->key) {
+                value = score->score;
+                if (metric->key == "vmaf") vmaf_worst = score->worst_1_percent;
+                ++score;
             }
-            if (key == "vmaf" && found != card.scores.end()) {
-                vmaf_worst = found->worst_1_percent;
-            }
+            card_->setItem(row, column++, cell(value ? qt_text(metric->format_value(value)) : QString(), value));
         }
-        items.push_back(vmaf_worst ? cell(qt_text(metric_definition("vmaf").format_value(vmaf_worst)), *vmaf_worst)
-                                   : cell(QString()));
+        const QString worst = vmaf_worst ? qt_text(metric_definition("vmaf").format_value(vmaf_worst)) : QString();
+        card_->setItem(row, column++, cell(worst, vmaf_worst));
         QString weak;
         if (card.weak_segments) {
             const QString rules = qt_text(card.weak_rules);
@@ -495,16 +473,13 @@ void SavedAuditDialog::fill_card() {
                              "{count} segments, {frames} frames ({rules})", *card.weak_segments,
                              {{"frames", card.weak_frames}, {"rules", rules}});
         }
-        items.push_back(card.weak_segments ? cell(weak, static_cast<double>(card.weak_frames)) : cell(weak));
-        items.push_back(cell(qt_text(card.range)));
-        items.push_back(cell(metric_names(card.missing), static_cast<double>(card.missing.size())));
-        items.push_back(cell(estimate_shown(card.fill), estimate_key(card.fill)));
-        for (int column = 0; column < static_cast<int>(items.size()); ++column) {
-            card_->setItem(row, column, items[static_cast<std::size_t>(column)]);
-        }
+        card_->setItem(row, column++,
+                       card.weak_segments ? cell(weak, static_cast<double>(card.weak_frames)) : cell(weak));
+        card_->setItem(row, column, cell(qt_text(card.range)));
+        set_gaps(card_, row, card);
     }
     card_->setSortingEnabled(true);
-    card_->sortByColumn(sort_column, sort_order);  // Restore sort order after rebuilding for new wanted metrics
+    card_->sortByColumn(sort_column, sort_order);
     fit_columns(card_);
 }
 

@@ -665,7 +665,11 @@ TEST(SavedAuditDialogTest, ReportsShowHealthAndNewestScores) {
     QuickSaves saves{[&] { return QString::fromStdWString(output.wstring()); },
                      [] { return std::vector<std::string>{"json", "csv"}; }, {}};
     std::vector<ExportOutcome> told;
-    SavedAuditDialog reports(nullptr, versions(folder), Settings{}, {}, dialogs, saves,
+    auto list = versions(folder);
+    const auto other = folder / "other";
+    test::save(other, test::comparison(folder / "s.mkv", folder / "a.mkv", {test::scores("vmaf", {90, 80})}), "a");
+    list.push_back(list_saved_comparisons(other).at(0));
+    SavedAuditDialog reports(nullptr, std::move(list), Settings{}, {}, dialogs, saves,
                              [&](const ExportOutcome& outcome) { told.push_back(outcome); });
     reports.wait_for_scan();
     auto* save = reports.save_button(AuditReport::health);
@@ -682,16 +686,24 @@ TEST(SavedAuditDialogTest, ReportsShowHealthAndNewestScores) {
     EXPECT_EQ(labels(menu), (QStringList{"Health Report as JSON...", "Health Report as CSV...",
                                          "Both reports as JSON...", "Both reports as CSV..."}));
     auto* card = reports.card_table();
-    ASSERT_EQ(reports.health_table()->rowCount(), 1);
-    ASSERT_EQ(card->rowCount(), 1);
+    ASSERT_EQ(reports.health_table()->rowCount(), 2);
+    ASSERT_EQ(card->rowCount(), 2);
     EXPECT_EQ(reports.health_table()->item(0, 8)->text(), "Here");
     const int vmaf = static_cast<int>(headings(*card).indexOf("VMAF v0.6.1"));
     ASSERT_GE(vmaf, 0);
     EXPECT_EQ(card->item(0, vmaf)->text(), "65.00");
-    EXPECT_TRUE(reports.summary()->text().startsWith("1 saved result: "));
+    EXPECT_TRUE(reports.summary()->text().startsWith("2 saved results: "));
     EXPECT_FALSE(reports.audit().card.at(0).missing.empty());
+    card->sortByColumn(1, Qt::AscendingOrder);  // a.mkv now precedes t.mkv
     reports.set_wanted({"vmaf", "psnr"});
     EXPECT_TRUE(reports.audit().card.at(0).missing.empty());
+    const int missing = card->columnCount() - 2;
+    EXPECT_EQ(card->item(0, 1)->text(), "a.mkv");
+    EXPECT_EQ(card->item(0, missing)->text(), "PSNR");
+    EXPECT_TRUE(card->item(1, missing)->text().isEmpty());
+    card->sortByColumn(missing + 1, Qt::AscendingOrder);
+    EXPECT_EQ(card->item(0, 1)->text(), "t.mkv");
+    reports.set_wanted({"vmaf"});
     EXPECT_TRUE(reports.summary()->text().contains("0 missing metrics"));
 }
 
