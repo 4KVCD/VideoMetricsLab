@@ -108,8 +108,7 @@ private:
         std::optional<LineDash> dash;
         long long order = 0;  // Monotonic sequence for LRU eviction in trim_picked()
     };
-    // Returns the lowest unused slot index (ignoring unlisted videos when `listed_only` is true).
-    std::size_t free_slot(bool listed_only = false) const;
+    std::size_t free_slot() const;
     void trim_picked();
     GraphPalette palette_ = GraphPalette::standard;
     std::map<QString, std::size_t> slots_;

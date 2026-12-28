@@ -142,8 +142,7 @@ void ResultTabs::sync_worst_frames() {
     for (const GraphPanel::Run& run : graph.runs()) {
         videos.push_back({run.identity, run.label, run.result, run.shown, graph.look_of(*run.result)});
     }
-    window_.worst.set_videos(std::move(videos));
-    window_.worst.set_range(graph.highlighted_frames());
+    window_.worst.set_videos(std::move(videos), graph.highlighted_frames());
 }
 
 void ResultTabs::sync_graph() {

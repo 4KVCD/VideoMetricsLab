@@ -810,10 +810,8 @@ void FrameComparePanel::set_runs(std::vector<FrameComparisonEntry> entries) {
     const auto was_shown = [&](const FrameComparisonEntry& entry) {
         return old_row ? entry.row == *old_row : old_identity && entry.identity == *old_identity;
     };
-    entries_.clear();
-    for (const FrameComparisonEntry& entry : entries) {
-        entries_.push_back(apply_auto_crop(entry));
-    }
+    entries_ = std::move(entries);
+    for (auto& entry : entries_) apply_auto_crop(entry);
     ++generation_;
     cancel_frame_extracts();
     // Clear previous frame-extraction errors so files that returned are retried.
@@ -2144,20 +2142,13 @@ void FrameComparePanel::request_current_frames() {
 
 // ------------------------------------------------------------------ Black-bar detection
 
-FrameComparisonEntry FrameComparePanel::apply_auto_crop(const FrameComparisonEntry& entry) const {
-    // Applies cached auto-crop boxes to entry if available.
-    if (!entry.comparison.auto_crop_pending) {
-        return entry;
+void FrameComparePanel::apply_auto_crop(FrameComparisonEntry& entry) const {
+    if (!entry.comparison.auto_crop_pending) return;
+    if (const DetectedCrops* crops = black_bars_.compared(pair_key(entry))) {
+        entry.comparison.source_crop = crops->source;
+        entry.comparison.distorted_crop = crops->distorted;
+        entry.comparison.auto_crop_pending = false;
     }
-    const DetectedCrops* crops = black_bars_.compared(pair_key(entry));
-    if (crops == nullptr) {
-        return entry;
-    }
-    FrameComparisonEntry cropped = entry;
-    cropped.comparison.source_crop = crops->source;
-    cropped.comparison.distorted_crop = crops->distorted;
-    cropped.comparison.auto_crop_pending = false;
-    return cropped;
 }
 
 void FrameComparePanel::ensure_auto_crop(const FrameComparisonEntry* entry) {
@@ -2178,7 +2169,7 @@ void FrameComparePanel::ensure_auto_crop(const FrameComparisonEntry* entry) {
         // Normally applied in set_runs(), but the entry may have been replaced while a result arrived.
         for (FrameComparisonEntry& current : entries_) {
             if (current.identity == identity) {
-                current = apply_auto_crop(current);
+                apply_auto_crop(current);
                 break;
             }
         }
@@ -2201,7 +2192,7 @@ void FrameComparePanel::ensure_auto_crop(const FrameComparisonEntry* entry) {
         black_bars_.set_compared(
             key, compared_crops(source, distorted, {*source_crop, *distorted_crop}, key.test_full_frame));
         for (FrameComparisonEntry& current : entries_) {
-            current = apply_auto_crop(current);
+            apply_auto_crop(current);
         }
         update_labels();
         return;
@@ -2302,7 +2293,7 @@ void FrameComparePanel::on_auto_crop_ready(const PairKey& key, const VideoInfo& 
     for (FrameComparisonEntry& entry : entries_) {
         if (pair_key(entry) == key) {
             previous = entry.comparison;
-            entry = apply_auto_crop(entry);
+            apply_auto_crop(entry);
             break;
         }
     }

@@ -125,12 +125,10 @@ QString VideoColors::path_key(const std::filesystem::path& path) {
     return key;
 }
 
-std::size_t VideoColors::free_slot(bool listed_only) const {
+std::size_t VideoColors::free_slot() const {
     std::set<std::size_t> taken;
     for (const auto& [key, slot] : slots_) {
-        if (!listed_only || listed_.contains(key)) {
-            taken.insert(slot);
-        }
+        taken.insert(slot);
     }
     std::size_t slot = 0;
     while (taken.contains(slot)) {
@@ -172,30 +170,23 @@ void VideoColors::set_list(const std::optional<std::filesystem::path>& reference
     bool changed = reference_key != reference_;
     reference_ = reference_key;
     slots_.erase(reference_key);  // Reference uses fixed gray rather than a palette slot
-    // Release slots held by videos removed from the Videos list.
-    for (auto listed = listed_.begin(); listed != listed_.end();) {
-        if (!in_list.contains(*listed)) {
-            changed = slots_.erase(*listed) > 0 || changed;
-            listed = listed_.erase(listed);
-        } else {
-            ++listed;
-        }
-    }
-    // Assign newly listed videos the lowest slots not held by other listed videos,
-    // overriding any prior unlisted assignment so list order stays deterministic.
-    for (const QString& key : keys) {
-        if (listed_.insert(key).second) {
-            slots_.erase(key);
-            slots_.emplace(key, free_slot(true));
-            changed = true;
-        }
-    }
-    // Evict any unlisted video whose slot was claimed by a listed video (it will get
-    // a new free slot on next look_for() call).
+    // Retained videos keep their slots. Unlisted videos cannot reserve a slot.
     std::set<std::size_t> listed_slots;
     for (const QString& key : listed_) {
-        listed_slots.insert(slots_.at(key));
+        if (in_list.contains(key)) listed_slots.insert(slots_.at(key));
+        else changed = slots_.erase(key) > 0 || changed;
     }
+    // Fill gaps in list order, overriding any prior unlisted assignment.
+    std::size_t next = 0;
+    for (const QString& key : keys) {
+        if (listed_.contains(key)) continue;
+        while (listed_slots.contains(next)) ++next;
+        slots_[key] = next;
+        listed_slots.insert(next++);
+        changed = true;
+    }
+    listed_ = std::move(in_list);
+    // Evict unlisted videos whose slot was claimed by a listed video.
     for (auto slot = slots_.begin(); slot != slots_.end();) {
         if (!listed_.contains(slot->first) && listed_slots.contains(slot->second)) {
             slot = slots_.erase(slot);

@@ -625,7 +625,7 @@ WorstFramesTab::VideoRef WorstFramesTab::ref_of(const WeakFramesVideo& video) {
     return {video.identity, video.result->distorted, video.result->source};
 }
 
-void WorstFramesTab::set_videos(std::vector<WeakFramesVideo> videos) {
+void WorstFramesTab::set_videos(std::vector<WeakFramesVideo> videos, std::optional<std::pair<int, int>> range) {
     // Keep only videos with at least one scored metric.
     std::erase_if(videos, [](const WeakFramesVideo& video) {
         return video.result == nullptr || std::none_of(metrics().begin(), metrics().end(), [&](const MetricDefinition& m) {
@@ -642,8 +642,10 @@ void WorstFramesTab::set_videos(std::vector<WeakFramesVideo> videos) {
             videos_[index].look = videos[index].look;
         }
         chart_->set_series_look(0, line_look());
+        set_range(range);
         return;
     }
+    range_ = range;  // Rebuilding the lists below already refreshes the chart and both tables.
     std::set<std::string> listed;  // previously listed identities
     for (const WeakFramesVideo& video : videos_) {
         listed.insert(video.identity);

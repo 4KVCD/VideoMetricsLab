@@ -407,7 +407,7 @@ private:
     void request_current_frames();
     bool show_kept_frame(const StillKey& key);
     void show_chosen_video();
-    FrameComparisonEntry apply_auto_crop(const FrameComparisonEntry& entry) const;
+    void apply_auto_crop(FrameComparisonEntry& entry) const;
     void ensure_auto_crop(const FrameComparisonEntry* entry);
     // `compared`: the pair's compared boxes as the task found them; none:
     // from the files' boxes alone.

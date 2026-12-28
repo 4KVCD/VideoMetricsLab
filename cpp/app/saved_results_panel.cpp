@@ -132,14 +132,14 @@ SavedResultsPanel::SavedResultsPanel(const Settings& settings, const Dialogs& di
     connect(&file_writes_, &FileWrites::became_idle, this, [this] { on_writes_idle(); });
     details_reading_ = new QFutureWatcher<ReadScores>(this);
     connect(details_reading_, &QFutureWatcher<ReadScores>::finished, this, [this] {
-        ReadScores read = details_reading_->result();
+        ReadScores read = details_reading_->future().takeResult();
         if (read.complete && read.listing == listing_) {
             details_read_ = std::move(read);
         }
         show_details();  // Refresh if still selected; otherwise starts a new read
     });
     connect(reading_, &QFutureWatcher<std::vector<SavedComparison>>::finished, this,
-            [this] { show_list(reading_->result()); });
+            [this] { show_list(reading_->future().takeResult()); });
     checking_ = new QFutureWatcher<std::vector<bool>>(this);
     connect(checking_, &QFutureWatcher<std::vector<bool>>::finished, this, [this] { show_references(); });
     connect(&metric_order_signal(), &MetricOrderSignal::changed, this, [this] { reorder_metrics(); });

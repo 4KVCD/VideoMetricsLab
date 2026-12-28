@@ -73,7 +73,8 @@ public:
     WorstFramesTab(Dialogs dialogs, PanelExports& exports, QWidget* parent = nullptr);
 
     // Updates available videos (preserving the current selection if still present).
-    void set_videos(std::vector<WeakFramesVideo> videos);
+    void set_videos(std::vector<WeakFramesVideo> videos) { set_videos(std::move(videos), range_); }
+    void set_videos(std::vector<WeakFramesVideo> videos, std::optional<std::pair<int, int>> range);
     // Restricts analysis to frames inside `range` (nullopt = entire video).
     void set_range(std::optional<std::pair<int, int>> range);
     // Updates weak-segment profiles from Settings while preserving unsaved edits.
