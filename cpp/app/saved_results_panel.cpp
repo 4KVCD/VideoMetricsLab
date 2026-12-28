@@ -645,13 +645,14 @@ void SavedResultsPanel::show_details(const QModelIndexList& rows) {
     details_reading_folder_ = saved.folder;
     details_reading_->setFuture(QtConcurrent::run([saved, listing = listing_, cancel = details_cancel_] {
         ReadScores read{saved.folder, {}, {}, listing};
+        const auto reader = saved_score_reader();
         for (const SavedScoreFile& file : saved.scores) {
             if (cancel.cancelled()) {
                 return read;  // Incomplete read is discarded by finished handler
             }
             const auto [entry, added] = read.scores.try_emplace(file.file);
             if (!added) continue;  // A Y plane can share the plain metric's file.
-            entry->second = read_saved_score(file.file);
+            entry->second = reader(file.file);
             if (const auto& score = entry->second) {
                 if (const MetricDefinition* metric = find_metric(file.key)) {
                     const std::vector<float>& values = std::visit(
@@ -973,9 +974,10 @@ std::vector<LoadedSavedResult> SavedResultsPanel::load(const LoadJob& job) {
         // A cached failure is a completed read. Only absent files need a worker-local read.
         const auto& shown = job.shown && job.shown->folder == saved.folder ? job.shown->scores : empty;
         SavedScoreReads reads;
+        const auto reader = saved_score_reader();
         const auto score_of = [&](const std::filesystem::path& file) -> const SavedScore* {
             const auto found = shown.find(file);
-            if (found == shown.end()) return read_once(reads, file);
+            if (found == shown.end()) return read_once(reads, file, reader);
             return found->second ? &*found->second : nullptr;
         };
         auto chosen = saved_scores_by_rule(saved, rule, score_of, &would_use);
@@ -990,7 +992,7 @@ std::vector<LoadedSavedResult> SavedResultsPanel::load(const LoadJob& job) {
         // Copy only usable scores requested by the loader, leaving the displayed histories intact.
         const auto read = [&](const std::filesystem::path& file) -> std::optional<SavedScore> {
             const auto found = shown.find(file);
-            if (found == shown.end()) return take_read(reads, file);
+            if (found == shown.end()) return take_read(reads, file, reader);
             const auto& score = found->second;
             return score && !score->outdated ? score : std::nullopt;
         };

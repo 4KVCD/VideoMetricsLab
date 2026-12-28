@@ -80,7 +80,7 @@ std::vector<bool> references_found(const std::vector<SavedComparison>& list,
 // Returns nullopt if context.json cannot be read.
 std::optional<std::pair<ComparisonResult, std::string>> load_saved_comparison(
     const SavedComparison& comparison, const std::map<std::string, std::filesystem::path>& chosen = {},
-    const std::function<std::optional<SavedScore>(const std::filesystem::path&)>& read = read_saved_score);
+    const SavedScoreReader& read = saved_score_reader());
 
 // Returns `comparison`'s score files for `key` in load preference order:
 // `chosen[key]` first (if present), then remaining files newest-first.
@@ -170,12 +170,14 @@ private:
 using SavedScoreReads = std::map<std::filesystem::path, std::optional<SavedScore>>;
 
 // Reads `file` once into `reads` and returns a pointer to it (nullptr if unreadable).
-const SavedScore* read_once(SavedScoreReads& reads, const std::filesystem::path& file);
+const SavedScore* read_once(SavedScoreReads& reads, const std::filesystem::path& file,
+                            const SavedScoreReader& reader = read_saved_score);
 
 // Moves the cached score for `file` out of `reads` (erasing the entry so any
 // shared file listed under two keys, e.g. YUV luma planes, is re-read cleanly
 // instead of handed out moved-from), or reads from disk if not cached.
-std::optional<SavedScore> take_read(SavedScoreReads& reads, const std::filesystem::path& file);
+std::optional<SavedScore> take_read(SavedScoreReads& reads, const std::filesystem::path& file,
+                                    const SavedScoreReader& reader = read_saved_score);
 
 // Picks one score file per metric, consulting score_of only when versions compete.
 std::map<std::string, std::filesystem::path> saved_scores_by_rule(

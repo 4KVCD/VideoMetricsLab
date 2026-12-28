@@ -335,6 +335,24 @@ std::optional<SavedScore> saved_score_of(const SavedScoreRecord& record, const P
     }
 }
 
+using FolderFacts = std::optional<std::pair<std::filesystem::path, PairFacts>>;
+
+std::optional<SavedScore> read_for_browsing(const std::filesystem::path& file, FolderFacts& facts) {
+    try {
+        const std::optional<SavedScoreRecord> record = read_score(file);
+        if (!record || !current_format(record->metadata)) {
+            return std::nullopt;  // skip reading context.json for invalid/old-format score files
+        }
+        const auto folder = file.parent_path();
+        if (!facts || facts->first != folder) {
+            facts.emplace(folder, pair_facts(read_json(folder / "context.json").value_or(nlohmann::json())));
+        }
+        return saved_score_of(*record, facts->second);
+    } catch (const std::exception&) {
+        return std::nullopt;
+    }
+}
+
 }  // namespace
 
 const MetricProvenance& provenance_of(const MetricResult& metric) {
@@ -351,16 +369,14 @@ bool current_format(const nlohmann::json& metadata) {
 using namespace cache_parts;
 
 std::optional<SavedScore> read_saved_score(const std::filesystem::path& file) {
-    try {
-        const std::optional<SavedScoreRecord> record = read_score(file);
-        if (!record || !current_format(record->metadata)) {
-            return std::nullopt;  // skip reading context.json for invalid/old-format score files
-        }
-        const nlohmann::json context = read_json(file.parent_path() / "context.json").value_or(nlohmann::json());
-        return saved_score_of(*record, pair_facts(context));
-    } catch (const std::exception&) {
-        return std::nullopt;
-    }
+    FolderFacts facts;
+    return read_for_browsing(file, facts);
+}
+
+SavedScoreReader saved_score_reader() {
+    return [facts = FolderFacts{}](const std::filesystem::path& file) mutable {
+        return read_for_browsing(file, facts);
+    };
 }
 
 SavedScoreFileRead cache_parts::read_saved_score_file(const std::filesystem::path& file, const PairFacts& pair) {

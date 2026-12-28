@@ -203,6 +203,9 @@ struct SavedScore {
     bool outdated = false;
 };
 std::optional<SavedScore> read_saved_score(const std::filesystem::path& file);
+using SavedScoreReader = std::function<std::optional<SavedScore>(const std::filesystem::path&)>;
+// For one sequential comparison load. Reuses the current folder's video facts across score files.
+SavedScoreReader saved_score_reader();
 
 // Loads comparison metadata (without scores) and label from `folder/context.json`,
 // or std::nullopt if missing or unreadable.

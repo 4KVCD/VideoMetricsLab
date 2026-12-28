@@ -317,22 +317,19 @@ std::vector<const SavedScoreFile*> score_files_in_load_order(
     return files;
 }
 
-const SavedScore* read_once(SavedScoreReads& reads, const std::filesystem::path& file) {
+const SavedScore* read_once(SavedScoreReads& reads, const std::filesystem::path& file,
+                            const SavedScoreReader& reader) {
     const auto [kept, first_read] = reads.try_emplace(file);
     if (first_read) {
-        kept->second = read_saved_score(file);
+        kept->second = reader(file);
     }
     return kept->second ? &*kept->second : nullptr;
 }
 
-std::optional<SavedScore> take_read(SavedScoreReads& reads, const std::filesystem::path& file) {
-    const auto kept = reads.find(file);
-    if (kept == reads.end()) {
-        return read_saved_score(file);
-    }
-    std::optional<SavedScore> score = std::move(kept->second);
-    reads.erase(kept);
-    return score;
+std::optional<SavedScore> take_read(SavedScoreReads& reads, const std::filesystem::path& file,
+                                    const SavedScoreReader& reader) {
+    auto cached = reads.extract(file);
+    return cached.empty() ? reader(file) : std::move(cached.mapped());
 }
 
 namespace {
