@@ -611,18 +611,19 @@ Json* ResultReport::add(const VideoInfo& source, std::vector<TestVideo>& videos,
         entry = batch ? &document["batch"].emplace_back() : &document;
         *entry = results_document(source, videos, summaries, cancelled, difference, record);
         if (!read_from.empty()) (*entry)["read_from"] = read_from;
-        add_segments_json(*entry, videos, rules);
     }
-    if (output.json_path != "-") {
+    const bool terminal = output.json_path != "-";
+    if (terminal) {
         if (!tables.empty()) tables += "\n";
         tables += results_table(source, videos, summaries, cancelled, difference);
         if (output.worst) {
             tables += "\n" + worst_text(videos, static_cast<std::size_t>(*output.worst));
         }
-        if (!rules.conditions.empty()) {
-            constexpr std::size_t shown_segments = 20;  // File and JSON exports include all segments.
-            tables += "\n" + segments_text(videos, rules, shown_segments);
-        }
+    }
+    if (!rules.conditions.empty()) {
+        constexpr std::size_t shown_segments = 20;
+        const auto text = segments_text(videos, rules, terminal ? std::optional{shown_segments} : std::nullopt, entry);
+        if (terminal) tables += "\n" + text;
     }
     return entry;
 }

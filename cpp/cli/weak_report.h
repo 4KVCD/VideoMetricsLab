@@ -45,12 +45,9 @@ std::optional<std::string> segments_refusal(const std::vector<WeakCondition>& co
 // Formats per-video tables of the `count` worst dips per metric.
 std::string worst_text(const std::vector<TestVideo>& videos, std::size_t count);
 
-// Formats per-video weak-segment tables (up to `shown` rows each, plus overflow count).
-std::string segments_text(const std::vector<TestVideo>& videos, const SegmentRules& rules, std::size_t shown);
-
-// Attaches per-video weak-segment JSON arrays to `document["videos"]` (no-op if `rules` has no conditions).
-void add_segments_json(nlohmann::ordered_json& document, const std::vector<TestVideo>& videos,
-                       const SegmentRules& rules);
+// Limit terminal tables to `shown` rows (nullopt skips them). The optional JSON report gets all segments.
+std::string segments_text(const std::vector<TestVideo>& videos, const SegmentRules& rules,
+                          std::optional<std::size_t> shown, nlohmann::ordered_json* document = nullptr);
 
 // Writes a combined weak-segments report (JSON, or CSV if `file` ends in `.csv`)
 // across all (TestVideo, reference) pairs. Returns false on write failure.

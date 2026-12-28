@@ -239,14 +239,13 @@ TEST(Schemas, ScoredAndUnreadVideoExports) {
 
     const SegmentRules rules{{WeakCondition{"vmaf", '<', 85.0}, WeakCondition{"ssimulacra2", '<', 70.0}}};
     Document results = results_document(VideoInfo{}, videos, summarize(videos), false);
-    add_segments_json(results, videos, rules);
+    const std::string text = segments_text(videos, rules, 10, &results);
     checked_json("results", results);
     const auto& listed = results.at("videos");
     ASSERT_EQ(listed.size(), 2U);
     const auto& weak = listed[0].at("weak_segments");
     EXPECT_EQ(weak.at("conditions"), Document::array({"vmaf<85"}));
     EXPECT_EQ(weak.at("left_out"), Document::array({"ssimulacra2<70"}));
-    const std::string text = segments_text(videos, rules, 10);
     EXPECT_NE(text.find("where vmaf<85"), std::string::npos) << text;
     EXPECT_EQ(text.find("ssimulacra2<70: no frame"), std::string::npos) << text;
     EXPECT_NE(text.find("ssimulacra2<70: left out, as it has no scores of its metric"), std::string::npos) << text;

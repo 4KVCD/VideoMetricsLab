@@ -279,10 +279,9 @@ std::vector<std::string> segment_row(const SegmentRules& rules, const WeakSegmen
 }
 
 // Appends a video's weak-segments summary and up to `shown` table rows, skipping conditions for unscored metrics.
-void add_video_segments(std::vector<std::string>& lines, const TestVideo& video, const SegmentRules& given,
-                        std::size_t shown) {
-    std::vector<WeakCondition> unscored;
-    const SegmentRules rules = scored_rules(video.result->metric_results, given, &unscored);
+void add_video_segments(std::vector<std::string>& lines, const TestVideo& video, const SegmentRules& rules,
+                        const std::vector<WeakCondition>& unscored, const std::vector<WeakSegment>& segments,
+                        const Json& summary, std::size_t shown) {
     std::string said_left_out;
     for (const WeakCondition& condition : unscored) {
         said_left_out += (said_left_out.empty() ? "" : ", ") + condition.text();
@@ -293,8 +292,6 @@ void add_video_segments(std::vector<std::string>& lines, const TestVideo& video,
                         said_left_out + ", left out)");
         return;
     }
-    const std::vector<WeakSegment> segments = weak_segments(*video.result, rules);
-    const Json summary = segments_summary_json(*video.result, rules, segments);
     lines.push_back(segments_head(video, rules, segments, summary));
     add_segments_legend(lines, rules, summary, unscored, said_left_out);
     if (segments.empty()) {
@@ -315,30 +312,26 @@ void add_video_segments(std::vector<std::string>& lines, const TestVideo& video,
 
 }  // namespace
 
-std::string segments_text(const std::vector<TestVideo>& videos, const SegmentRules& given, std::size_t shown) {
+std::string segments_text(const std::vector<TestVideo>& videos, const SegmentRules& given,
+                          std::optional<std::size_t> shown, Json* document) {
+    Json* entries = document && !given.conditions.empty() ? &document->at("videos") : nullptr;
     std::vector<std::string> lines;
-    for (const TestVideo& video : videos) {
-        if (video.result) {
-            add_video_segments(lines, video, given, shown);
-        }
+    for (std::size_t v = 0; v < videos.size(); ++v) {
+        const TestVideo& video = videos[v];
+        const bool include_json = entries && v < entries->size();
+        if (!video.result || (!shown && !include_json)) continue;
+
+        std::vector<WeakCondition> unscored;
+        const SegmentRules rules = scored_rules(video.result->metric_results, given, &unscored);
+        const auto segments = weak_segments(*video.result, rules);
+        // The full JSON export already contains the summary used by the terminal.
+        Json summary;
+        if (include_json) summary = video_segments_json(*video.result, segments, rules, unscored);
+        else if (!rules.conditions.empty()) summary = segments_summary_json(*video.result, rules, segments);
+        if (shown) add_video_segments(lines, video, rules, unscored, segments, summary, *shown);
+        if (include_json) (*entries)[v]["weak_segments"] = std::move(summary);
     }
     return join(lines, "\n");
-}
-
-void add_segments_json(Json& document, const std::vector<TestVideo>& videos, const SegmentRules& rules) {
-    if (rules.conditions.empty()) {
-        return;
-    }
-    Json& entries = document.at("videos");
-    for (std::size_t v = 0; v < videos.size() && v < entries.size(); ++v) {
-        if (videos[v].result) {
-            // Match `--segments-dir`: evaluate only conditions on scored metrics and record the rest in `left_out`.
-            std::vector<WeakCondition> left_out;
-            const SegmentRules used = scored_rules(videos[v].result->metric_results, rules, &left_out);
-            entries[v]["weak_segments"] = video_segments_json(*videos[v].result, weak_segments(*videos[v].result, used),
-                                                              used, left_out);
-        }
-    }
 }
 
 bool write_segment_files(std::vector<TestVideo>& videos, const SegmentRules& rules,
