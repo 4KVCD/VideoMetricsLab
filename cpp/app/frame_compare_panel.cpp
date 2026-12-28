@@ -386,8 +386,11 @@ void FrameComparePanel::detect_crops(const PairKey& key, const CropDetectJob& jo
 FrameComparePanel::FrameComparePanel(PreviewColorMode color_mode, int decoded_videos, TaskPool& pool, Host& host,
                                      QWidget* parent)
     : QWidget(parent), pool_(pool), host_(host), decoded_videos_(std::max(1, decoded_videos)), color_mode_(color_mode) {
-    // Keep the frame readout scores in the user's chosen metric order.
-    connect(&metric_order_signal(), &MetricOrderSignal::changed, this, [this] { update_frame_line(); });
+    // Reordering can change the fallback metric as well as the order of the pills and scores.
+    connect(&metric_order_signal(), &MetricOrderSignal::changed, this, [this] {
+        update_worst_row(true);
+        update_frame_line();
+    });
     // Fires a single-click gesture once the double-click window has elapsed.
     click_timer_.setSingleShot(true);
     connect(&click_timer_, &QTimer::timeout, this, [this] {

@@ -629,7 +629,7 @@ void WorstFramesTab::set_videos(std::vector<WeakFramesVideo> videos, std::option
     // Keep only videos with at least one scored metric.
     std::erase_if(videos, [](const WeakFramesVideo& video) {
         return video.result == nullptr || std::none_of(metrics().begin(), metrics().end(), [&](const MetricDefinition& m) {
-                   return score_samples(video.result->metric_results, std::string(m.key)).has_value();
+                   return score_samples(video.result->metric_results, m.key).has_value();
                });
     });
     // Fast path: if videos/results/labels are unchanged, only refresh series looks
@@ -1000,7 +1000,7 @@ void WorstFramesTab::refresh_metric(const SegmentRules& current) {
         QString worst;
         if (metric_ != nullptr) {
             if (const std::optional<ScoreSamples> samples =
-                    score_samples(video.result->metric_results, std::string(metric_->key))) {
+                    score_samples(video.result->metric_results, metric_->key)) {
                 if (const std::optional<double> score = worst_score(*samples, metric_->direction, current.ranges)) {
                     worst = qt_text(metric_->format_value(*score));
                 }
@@ -1038,7 +1038,7 @@ void WorstFramesTab::refresh_chart() {
     if (metric_ == nullptr || video == nullptr) {
         return;
     }
-    const std::optional<ScoreSamples> samples = score_samples(video->result->metric_results, std::string(metric_->key));
+    const std::optional<ScoreSamples> samples = score_samples(video->result->metric_results, metric_->key);
     if (!samples) {
         chart_->clear();
         return;
@@ -1089,7 +1089,7 @@ void WorstFramesTab::fill_worst(const SegmentRules& current) {
         return;
     }
     const MetricResultSet& results = video->result->metric_results;
-    const std::optional<ScoreSamples> samples = score_samples(results, std::string(metric_->key));
+    const std::optional<ScoreSamples> samples = score_samples(results, metric_->key);
     if (!samples) {
         return;
     }
@@ -1097,7 +1097,7 @@ void WorstFramesTab::fill_worst(const SegmentRules& current) {
     std::vector<std::pair<const MetricDefinition*, ScoreSamples>> columns{{metric_, *samples}};
     std::vector<std::pair<const MetricDefinition*, ScoreSamples>> all;
     for (const MetricDefinition* other : shown_metrics()) {
-        if (const std::optional<ScoreSamples> found = score_samples(results, std::string(other->key))) {
+        if (const std::optional<ScoreSamples> found = score_samples(results, other->key)) {
             all.emplace_back(other, *found);
         }
     }
@@ -1284,7 +1284,7 @@ void WorstFramesTab::hover_at(double time) {
     if (video == nullptr || metric_ == nullptr) {
         return;
     }
-    const std::optional<ScoreSamples> samples = score_samples(video->result->metric_results, std::string(metric_->key));
+    const std::optional<ScoreSamples> samples = score_samples(video->result->metric_results, metric_->key);
     if (!samples || samples->time.empty()) {
         return;
     }
@@ -1348,7 +1348,7 @@ QString WorstFramesTab::frame_details(int frame) const {
         return {};
     }
     const MetricResultSet& results = video->result->metric_results;
-    const std::optional<ScoreSamples> graphed = score_samples(results, std::string(metric_->key));
+    const std::optional<ScoreSamples> graphed = score_samples(results, metric_->key);
     if (!graphed) {
         return {};
     }
@@ -1455,7 +1455,7 @@ void WorstFramesTab::open_legend() {
     }
     const WeakFramesVideo* video = chosen_video();
     const std::optional<ScoreSamples> samples =
-        video != nullptr ? score_samples(video->result->metric_results, std::string(metric_->key)) : std::nullopt;
+        video != nullptr ? score_samples(video->result->metric_results, metric_->key) : std::nullopt;
     refresh_mark_colors();  // ensure colors are populated before first chart render
     auto* legend = new GraphLegend({.metric = qt_text(metric_->label),
                                     .lower_is_better = metric_->direction == MetricDirection::lower_is_better,

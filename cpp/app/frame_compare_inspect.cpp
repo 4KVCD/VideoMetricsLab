@@ -324,8 +324,30 @@ void FrameComparePanel::step_worst(int direction) {
     update_worst_row();
 }
 
+void FrameComparePanel::sync_metric_pills(const ComparisonResult& scores, const std::string& key) {
+    const auto keys = metric_keys(scores);
+    bool same = metric_bar_->count() == static_cast<int>(keys.size());
+    for (int tab = 0; same && tab < metric_bar_->count(); ++tab) {
+        same = metric_bar_->tabData(tab).toString().toStdString() == keys[static_cast<std::size_t>(tab)];
+    }
+    const int chosen = static_cast<int>(std::find(keys.begin(), keys.end(), key) - keys.begin());
+    if (same && metric_bar_->currentIndex() == chosen) return;  // Keep focus on unchanged pills.
+    {
+        const QSignalBlocker blocker(metric_bar_);
+        if (!same) {
+            while (metric_bar_->count() > 0) metric_bar_->removeTab(0);
+            for (const std::string& each : keys) {
+                const int tab = metric_bar_->addTab(qt_text(metric_definition(each).short_label));
+                metric_bar_->setTabData(tab, qt_text(each));
+            }
+        }
+        metric_bar_->setCurrentIndex(chosen);
+    }
+    metric_pills_->rebuild();  // the bar's signals were blocked
+}
+
 // The pills and the list's controls: shown while the pair shown is scored.
-void FrameComparePanel::update_worst_row() {
+void FrameComparePanel::update_worst_row(bool order_changed) {
     const FrameComparisonEntry* entry = current_entry();
     const bool made = entry != nullptr ? stepper_.show(entry->identity, entry->scores, last_frame())
                                        : stepper_.show({}, nullptr, 0);
@@ -336,38 +358,16 @@ void FrameComparePanel::update_worst_row() {
         timeline->set_marks({});
         return;
     }
-    // The pills: the pair's metrics, the list's chosen. Made again only where
-    // they change: this runs at each frame shown.
-    const std::vector<std::string> keys = metric_keys(*entry->scores);
-    bool same = metric_bar_->count() == static_cast<int>(keys.size());
-    for (int tab = 0; same && tab < metric_bar_->count(); ++tab) {
-        same = metric_bar_->tabData(tab).toString().toStdString() == keys[static_cast<std::size_t>(tab)];
-    }
-    const int chosen = static_cast<int>(std::find(keys.begin(), keys.end(), list->key) - keys.begin());
-    if (!same || metric_bar_->currentIndex() != chosen) {
-        {
-            const QSignalBlocker blocker(metric_bar_);
-            if (!same) {
-                while (metric_bar_->count() > 0) {
-                    metric_bar_->removeTab(0);
-                }
-                for (const std::string& each : keys) {
-                    const int tab = metric_bar_->addTab(qt_text(metric_definition(each).short_label));
-                    metric_bar_->setTabData(tab, qt_text(each));
-                }
-            }
-            metric_bar_->setCurrentIndex(chosen);
-        }
-        metric_pills_->rebuild();  // the bar's signals were blocked
-    }
+    if (made || order_changed) sync_metric_pills(*entry->scores, list->key);
     if (made) {
         fit_worst_label();
+        std::vector<int> marks;
+        marks.reserve(list->stops.size());
+        for (const WorstFrameList::Stop& stop : list->stops) {
+            marks.push_back(static_cast<int>(stop.frame));
+        }
+        timeline->set_marks(std::move(marks));
     }
-    std::vector<int> marks;
-    for (const WorstFrameList::Stop& stop : list->stops) {
-        marks.push_back(static_cast<int>(stop.frame));
-    }
-    timeline->set_marks(std::move(marks));
     const std::size_t count = list->stops.size();
     const std::optional<std::size_t> place = stepper_.place();
     const WorstFrameList::Stop* stop = place ? &list->stops[*place] : nullptr;

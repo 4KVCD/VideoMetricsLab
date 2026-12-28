@@ -111,7 +111,7 @@ std::string csv_number(const std::optional<double>& value) { return value ? pyth
 
 }  // namespace
 
-std::optional<ScoreSamples> score_samples(const MetricResultSet& results, const std::string& key) {
+std::optional<ScoreSamples> score_samples(const MetricResultSet& results, std::string_view key) {
     if (const FrameMetricResult* metric = results.frame(key)) {
         return ScoreSamples{metric->frame, metric->time, metric->values, false};
     }
@@ -593,7 +593,7 @@ namespace {
 std::vector<std::pair<std::string, ScoreSamples>> scored_metrics(const MetricResultSet& results) {
     std::vector<std::pair<std::string, ScoreSamples>> scored;
     for (const MetricDefinition& definition : metrics()) {
-        if (std::optional<ScoreSamples> samples = score_samples(results, std::string(definition.key))) {
+        if (std::optional<ScoreSamples> samples = score_samples(results, definition.key)) {
             scored.emplace_back(std::string(definition.key), *samples);
         }
     }

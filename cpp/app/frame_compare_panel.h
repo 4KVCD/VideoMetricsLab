@@ -345,7 +345,8 @@ private:
     // Issue #24's tools (frame_compare_inspect.cpp).
     void step_worst(int direction);
     // The pills, the list stepped through and the row for the pair shown.
-    void update_worst_row();
+    void update_worst_row(bool order_changed = false);
+    void sync_metric_pills(const ComparisonResult& scores, const std::string& key);
     // The worst label's least width and the buttons' tooltips (frame_compare_inspect.cpp).
     void fit_worst_label();
     void show_worst_tips();

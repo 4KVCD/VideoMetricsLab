@@ -3,8 +3,8 @@
 #include <algorithm>
 #include <limits>
 #include <utility>
-#include <vector>
 
+#include "metric_order.h"
 #include "vml/results.h"
 
 namespace vml::app {
@@ -73,12 +73,18 @@ bool WorstStepper::handed_for(const std::string& identity, WorstFrameList::Kind 
 }
 
 std::string WorstStepper::metric(const std::string& identity, const Scores& scores) const {
-    const std::vector<std::string> keys = scores ? metric_keys(*scores) : std::vector<std::string>();
-    const auto has = [&keys](const std::string& key) { return std::ranges::find(keys, key) != keys.end(); };
+    if (!scores) return {};
+    const auto has = [&scores](const std::string& key) {
+        return !key.empty() && find_metric(key) && score_samples(scores->metric_results, key);
+    };
     if (follow_handed_ && handed_ && handed_->identity == identity && has(handed_->key)) {
         return handed_->key;
     }
-    return has(metric_key_) ? metric_key_ : keys.empty() ? std::string() : keys.front();
+    if (has(metric_key_)) return metric_key_;
+    for (const MetricDefinition* metric : shown_metrics()) {
+        if (score_samples(scores->metric_results, metric->key)) return std::string(metric->key);
+    }
+    return {};
 }
 
 bool WorstStepper::show(const std::string& identity, const Scores& scores, long long last) {

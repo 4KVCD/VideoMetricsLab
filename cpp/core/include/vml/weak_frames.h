@@ -32,7 +32,7 @@ struct ScoreSamples {
 };
 
 // Extracts ScoreSamples for `key` from `results`, or nullopt if absent.
-std::optional<ScoreSamples> score_samples(const MetricResultSet& results, const std::string& key);
+std::optional<ScoreSamples> score_samples(const MetricResultSet& results, std::string_view key);
 
 // Returns `samples`' score at `frame` (or the enclosing second for per-second metrics), or nullopt.
 std::optional<double> score_at(const ScoreSamples& samples, int frame);

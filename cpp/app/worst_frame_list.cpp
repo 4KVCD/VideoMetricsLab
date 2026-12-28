@@ -13,7 +13,7 @@ namespace vml::app {
 std::vector<std::string> metric_keys(const ComparisonResult& result) {
     std::vector<std::string> keys;
     for (const MetricDefinition* definition : shown_metrics()) {
-        if (score_samples(result.metric_results, std::string(definition->key))) {
+        if (score_samples(result.metric_results, definition->key)) {
             keys.emplace_back(definition->key);
         }
     }
