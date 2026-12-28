@@ -1,49 +1,75 @@
-// Line-buffered splitter for streaming child stderr chunks to ProcessOptions::on_error_line.
+// Drains a child's stderr independently of stdout, keeping a bounded tail for diagnostics.
 #pragma once
 
-#include <functional>
+#include <chrono>
+#include <condition_variable>
+#include <mutex>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
+
+#include "vml/platform/process.h"
 
 namespace vml::platform {
 
 class ErrorLines {
 public:
-    explicit ErrorLines(std::function<void(std::string_view)> on_line) : on_line_(std::move(on_line)) {}
-
-    // Appends `written` and invokes `on_line_` for each complete line (without trailing \r\n or \n).
-    void add(std::string_view written) {
-        if (!on_line_) {
-            return;
+    // The reader owns the pipe. State stops the child before this member joins the reader.
+    ~ErrorLines() {
+        if (reader_.joinable()) {
+            reader_.join();
         }
-        partial_.append(written);
-        std::size_t start = 0;
-        for (std::size_t end = partial_.find('\n'); end != std::string::npos; end = partial_.find('\n', start)) {
-            hand_on(std::string_view(partial_).substr(start, end - start));
-            start = end + 1;
-        }
-        partial_.erase(0, start);
     }
 
-    // Flushes any remaining partial line at EOF when the stream lacked a trailing newline.
-    void finish() {
-        if (on_line_ && !partial_.empty()) {
-            hand_on(partial_);
-            partial_.clear();
-        }
+    void start(const ProcessOptions& options, auto read) {
+        reader_ = std::thread([this, read = std::move(read), on_line = options.on_error_line] {
+            const auto send = [&](std::string_view line) {
+                if (line.ends_with('\r')) line.remove_suffix(1);
+                on_line(line);
+            };
+            std::string partial;
+            char buffer[4096];
+            while (const std::size_t count = read(buffer)) {
+                const std::string_view written(buffer, count);
+                if (on_line) {
+                    auto rest = written;
+                    for (auto end = rest.find('\n'); end != rest.npos; end = rest.find('\n')) {
+                        const auto line = rest.substr(0, end);
+                        if (partial.empty()) {
+                            send(line);
+                        } else {
+                            partial.append(line);
+                            send(partial);
+                            partial.clear();
+                        }
+                        rest.remove_prefix(end + 1);
+                    }
+                    partial.append(rest);
+                }
+                const std::lock_guard lock(mutex_);
+                keep_error_tail(text_, written);
+            }
+            if (!partial.empty()) send(partial);
+            const std::lock_guard lock(mutex_);
+            ended_ = true;
+            signal_.notify_all();
+        });
+    }
+
+    std::string tail() {
+        std::unique_lock lock(mutex_);
+        // A grandchild can keep the pipe open after the child exits.
+        signal_.wait_for(lock, std::chrono::seconds(5), [this] { return ended_; });
+        return universal_newlines(error_tail(text_));
     }
 
 private:
-    void hand_on(std::string_view line) {
-        if (!line.empty() && line.back() == '\r') {
-            line.remove_suffix(1);
-        }
-        on_line_(line);
-    }
-
-    std::function<void(std::string_view)> on_line_;
-    std::string partial_;
+    std::mutex mutex_;
+    std::condition_variable signal_;
+    std::string text_;
+    bool ended_ = false;
+    std::thread reader_;
 };
 
 }  // namespace vml::platform

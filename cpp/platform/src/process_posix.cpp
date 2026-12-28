@@ -16,7 +16,6 @@
 #include <atomic>
 #include <cerrno>
 #include <chrono>
-#include <condition_variable>
 #include <cstring>
 #include <map>
 #include <mutex>
@@ -215,11 +214,7 @@ struct ChildProcess::State {
     bool output_ended = false;
     int output_error = 0;  // errno from failed stdout read (0 on clean EOF).
 
-    std::thread error_reader;
-    std::mutex error_mutex;
-    std::condition_variable error_ended_signal;
-    std::string error_text;
-    bool error_ended = false;
+    ErrorLines errors;
 
     std::size_t read_raw(void* into, std::size_t bytes) {
         while (!output_ended) {
@@ -313,9 +308,6 @@ struct ChildProcess::State {
     ~State() {
         signal_group(SIGKILL);
         reap(true);
-        if (error_reader.joinable()) {
-            error_reader.join();
-        }
     }
 };
 
@@ -442,22 +434,12 @@ ChildProcess ChildProcess::start(const std::vector<std::string>& arguments, cons
         state->stop_input = std::move(stop->write);
     }
     state->output = std::move(output.read);
-    state->error_reader = std::thread([raw = state.get(), pipe = std::move(error.read),
-                                       lines = ErrorLines(options.on_error_line)]() mutable {
-        char buffer[4096];
-        ssize_t count = 0;
-        while ((count = ::read(pipe.get(), buffer, sizeof buffer)) > 0 || (count < 0 && errno == EINTR)) {
-            if (count > 0) {
-                const std::string_view written(buffer, static_cast<std::size_t>(count));
-                lines.add(written);
-                const std::lock_guard lock(raw->error_mutex);
-                keep_error_tail(raw->error_text, written);
-            }
-        }
-        lines.finish();
-        const std::lock_guard lock(raw->error_mutex);
-        raw->error_ended = true;
-        raw->error_ended_signal.notify_all();
+    state->errors.start(options, [pipe = std::move(error.read)](auto& buffer) {
+        ssize_t count;
+        do {
+            count = ::read(pipe.get(), buffer, sizeof buffer);
+        } while (count < 0 && errno == EINTR);
+        return count > 0 ? static_cast<std::size_t>(count) : 0;
     });
     return ChildProcess(std::move(state));
 }
@@ -556,11 +538,7 @@ void ChildProcess::resume() {
 // Raising process priority (lowering niceness) requires root privileges on POSIX.
 void ChildProcess::end_at_normal_priority() {}
 
-std::string ChildProcess::standard_error() {
-    std::unique_lock lock(state_->error_mutex);
-    state_->error_ended_signal.wait_for(lock, std::chrono::seconds(5), [this] { return state_->error_ended; });
-    return universal_newlines(error_tail(state_->error_text));
-}
+std::string ChildProcess::standard_error() { return state_->errors.tail(); }
 
 int ChildProcess::process_id() const { return static_cast<int>(state_->id); }
 

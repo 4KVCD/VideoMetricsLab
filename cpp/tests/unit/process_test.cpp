@@ -55,11 +55,18 @@ TEST(Process, PreservesArgumentsAndSeparatesOutputFromErrors) {
 }
 
 TEST(Process, KeepsTheEndOfALongErrorOutput) {
-    const ProcessOutput output = run_program({VML_TEST_CHILD, "warn", "10000"}, 60s);  // about 220 KB
+    ProcessOptions options;
+    std::vector<std::string> lines;
+    options.on_error_line = [&](std::string_view line) { lines.emplace_back(line); };
+    const auto output = run_program({VML_TEST_CHILD, "warn", "10000"}, 60s, options);
+    ASSERT_EQ(lines.size(), 10003u);
+    EXPECT_EQ(lines.front(), std::string(8191, 'x'));
+    EXPECT_TRUE(lines[1].empty());
+    EXPECT_EQ(lines.back(), "the last line");
     EXPECT_LE(output.standard_error.size(), error_tail_bytes);
     EXPECT_GT(output.standard_error.size(), error_tail_bytes / 2);
     EXPECT_TRUE(output.standard_error.starts_with("warning "));
-    EXPECT_TRUE(output.standard_error.ends_with("warning 9999 of 10000\nthe last line\n"));
+    EXPECT_TRUE(output.standard_error.ends_with("warning 9999 of 10000\nthe last line"));
 }
 
 TEST(Process, AProgramThatIsNotThereCannotBeStarted) {

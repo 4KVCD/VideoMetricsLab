@@ -138,12 +138,14 @@ int run(const std::vector<std::string>& arguments) {
     }
 #endif
     if (arguments.size() >= 3 && arguments[1] == "warn") {
+        // A long line ending in CRLF, followed by a blank line.
+        std::fputs((std::string(8191, 'x') + "\r\n\n").c_str(), stderr);
         const int count = std::stoi(arguments[2]);
         for (int i = 0; i < count; ++i) {
             const std::string line = "warning " + std::to_string(i) + " of " + arguments[2] + "\n";
             std::fwrite(line.data(), 1, line.size(), stderr);
         }
-        std::fputs("the last line\n", stderr);
+        std::fputs("the last line", stderr);
         return 0;
     }
     if (arguments.size() >= 3 && arguments[1] == "data") {

@@ -8,13 +8,11 @@
 
 #include <algorithm>
 #include <cctype>
-#include <condition_variable>
 #include <cstddef>
 #include <cstdint>
 #include <mutex>
 #include <string_view>
 #include <system_error>
-#include <thread>
 #include <utility>
 #include <vector>
 
@@ -206,20 +204,11 @@ struct ChildProcess::State {
     bool asked = false;
     std::chrono::steady_clock::time_point asked_time;
 
-    // Background thread draining stderr into error_text (capped by keep_error_tail)
-    // so a verbose child never blocks on a full stderr pipe.
-    std::thread error_reader;
-    std::mutex error_mutex;
-    std::condition_variable error_ended_signal;
-    std::string error_text;
-    bool error_ended = false;
+    ErrorLines errors;
 
     ~State() {
         if (process) {
             TerminateJobObject(job.get(), 1);
-        }
-        if (error_reader.joinable()) {
-            error_reader.join();
         }
     }
 };
@@ -320,19 +309,9 @@ ChildProcess ChildProcess::start(const std::vector<std::string>& arguments, cons
     output.write.reset();
     error.write.reset();
     state->output = std::move(output.read);
-    state->error_reader = std::thread([raw = state.get(), pipe = std::move(error.read),
-                                       lines = ErrorLines(options.on_error_line)]() mutable {
-        char buffer[4096];
+    state->errors.start(options, [pipe = std::move(error.read)](auto& buffer) {
         DWORD count = 0;
-        while (ReadFile(pipe.get(), buffer, sizeof buffer, &count, nullptr) && count > 0) {
-            lines.add(std::string_view(buffer, count));
-            const std::lock_guard lock(raw->error_mutex);
-            keep_error_tail(raw->error_text, std::string_view(buffer, count));
-        }
-        lines.finish();
-        const std::lock_guard lock(raw->error_mutex);
-        raw->error_ended = true;
-        raw->error_ended_signal.notify_all();
+        return ReadFile(pipe.get(), buffer, sizeof buffer, &count, nullptr) ? count : 0;
     });
     return ChildProcess(std::move(state));
 }
@@ -451,12 +430,7 @@ void ChildProcess::end_at_normal_priority() {
     }
 }
 
-std::string ChildProcess::standard_error() {
-    std::unique_lock lock(state_->error_mutex);
-    // Wait up to 5 s for stderr EOF (guards against a grandchild holding the pipe open).
-    state_->error_ended_signal.wait_for(lock, std::chrono::seconds(5), [this] { return state_->error_ended; });
-    return universal_newlines(error_tail(state_->error_text));
-}
+std::string ChildProcess::standard_error() { return state_->errors.tail(); }
 
 int ChildProcess::process_id() const { return static_cast<int>(state_->id); }
 
