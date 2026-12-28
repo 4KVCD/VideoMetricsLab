@@ -643,17 +643,12 @@ DirectTaskOutput run_vship_pass(const DirectMetricRequest& request, const PassPl
 }  // namespace vship_parts
 
 nlohmann::json vship_pass_task(const nlohmann::json& request, const std::filesystem::path& folder) {
-    const PassPair pair = pair_from(request);
-    const DirectMetricRequest direct_request{.environment = pair.environment,
-                                       .source = pair.source,
-                                       .distorted = pair.distorted,
-                                       .options = pair.options,
-                                       .backends = request.at("backends").get<MetricBackends>(),
-                                       .cvvdp = CvvdpSettings::from_parameters(request.at("cvvdp"))};
+    auto [direct_request, crops] = direct_request_from(request);
+    direct_request.cvvdp = CvvdpSettings::from_parameters(request.at("cvvdp"));
     PassPlan plan;
     request.at("keys").get_to(plan.keys);
     plan.device = vship_device_from(request.at("device")).value();
-    std::tie(plan.source_crop, plan.distorted_crop) = pair.crops;
+    std::tie(plan.source_crop, plan.distorted_crop) = crops;
     plan.decoding = decoding_from(request.at("decoding"));
     // Warm up VideoToolbox asynchronously while planning and opening inputs.
     const std::future<void> apple_warmup = warm_apple_decoder(plan.decoding);

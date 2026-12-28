@@ -37,6 +37,7 @@ struct PassPair {
 nlohmann::json pair_json(const RunEnvironment& environment, const VideoInfo& source, const VideoInfo& distorted,
                          const VmafOptions& options, const CropPair& crops);
 PassPair pair_from(const nlohmann::json& request);
+std::pair<DirectMetricRequest, CropPair> direct_request_from(const nlohmann::json& request);
 
 // Serializes/deserializes DirectTaskOutput across child-process IPC,
 // writing large score arrays (preserving NaN/exact bits) into `folder / file_name`.

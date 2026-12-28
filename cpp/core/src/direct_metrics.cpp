@@ -30,8 +30,7 @@ int metric_subsample_step(std::string_view key, int n_subsample) {
 }
 
 void set_failure(MetricFailures& failures, const std::string& key, const std::string& reason) {
-    const auto found =
-        std::find_if(failures.begin(), failures.end(), [&key](const auto& failure) { return failure.first == key; });
+    const auto found = std::ranges::find(failures, key, &MetricFailures::value_type::first);
     if (found != failures.end()) {
         found->second = reason;
     } else {
@@ -40,8 +39,7 @@ void set_failure(MetricFailures& failures, const std::string& key, const std::st
 }
 
 const std::string* failure_of(const MetricFailures& failures, const std::string& key) {
-    const auto found =
-        std::find_if(failures.begin(), failures.end(), [&key](const auto& failure) { return failure.first == key; });
+    const auto found = std::ranges::find(failures, key, &MetricFailures::value_type::first);
     return found != failures.end() ? &found->second : nullptr;
 }
 

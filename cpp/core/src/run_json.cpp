@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <fstream>
+#include <utility>
 
 #include "vml/film_grain_detect.h"
 #include "vml/metrics.h"
@@ -305,6 +306,17 @@ PassPair pair_from(const nlohmann::json& request) {
     pair.options = options_from(request.at("options"));
     pair.crops = {crop_from(request.at("source_crop")), crop_from(request.at("distorted_crop"))};
     return pair;
+}
+
+std::pair<DirectMetricRequest, CropPair> direct_request_from(const nlohmann::json& request) {
+    PassPair pair = pair_from(request);
+    DirectMetricRequest input{.environment = std::move(pair.environment),
+                              .source = std::move(pair.source),
+                              .distorted = std::move(pair.distorted),
+                              .options = std::move(pair.options),
+                              .backends = request.at("backends").get<MetricBackends>(),
+                              .cvvdp = {}};
+    return {std::move(input), std::move(pair.crops)};
 }
 
 }  // namespace vml

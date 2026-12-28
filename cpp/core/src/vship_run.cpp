@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <cstring>
 #include <optional>
+#include <utility>
 
 #include "vship_run_parts.h"
 #include "vml/app_log.h"
@@ -53,14 +54,16 @@ MetricFailures size_refusals(const DirectMetricRequest& request, const std::vect
 
 namespace {
 
+void merge_failures(MetricFailures& target, const MetricFailures& incoming) {
+    for (const auto& [key, reason] : incoming) set_failure(target, key, reason);
+}
+
 // Executes one task's Vship metrics across one or more passes, with solo retries on shared failure.
 class VshipTask {
 public:
-    VshipTask(const DirectMetricRequest& request, const std::vector<std::string>& keys, const VshipDevice& device,
-              const CropPair& crops, bool together, const DirectTaskHooks& hooks, const CancelToken& cancel,
-              VshipBuild build, const PassMaker& make_pass)
-        : request_(with_resample_test_video(request, crops.first)),
-          keys_(keys),
+    VshipTask(const DirectMetricRequest& request, const VshipDevice& device, const CropPair& crops, bool together,
+              const DirectTaskHooks& hooks, const CancelToken& cancel, VshipBuild build, const PassMaker& make_pass)
+        : request_(request),
           device_(device),
           source_crop_(crops.first),
           distorted_crop_(crops.second),
@@ -70,26 +73,16 @@ public:
           build_(build),
           make_pass_(make_pass) {}
 
-    DirectTaskOutput run() {
-        const MetricFailures refused = refused_for_size();
-        if (!refused.empty()) {
-            return run_without(refused);
-        }
-        return run_passes();
-    }
+    DirectTaskOutput run(const std::vector<std::string>& requested) {
+        const MetricFailures refused = size_refusals(request_, requested, device_, source_crop_, distorted_crop_);
+        if (refused.empty()) return run_passes(requested);
 
-private:
-    MetricFailures refused_for_size() const {
-        return size_refusals(request_, keys_, device_, source_crop_, distorted_crop_);
-    }
-
-    // Runs remaining metrics not in `refused`, attaching the refusal reasons to the final result or error.
-    DirectTaskOutput run_without(const MetricFailures& refused) {
+        // Run the remaining metrics once and attach refusals to the final result or error.
         for (const auto& [key, reason] : refused) {
             logger.warning(std::string(metric_definition(key).label) + " not started: " + reason);
         }
         std::vector<std::string> keys;
-        for (const std::string& key : keys_) {
+        for (const std::string& key : requested) {
             if (failure_of(refused, key) == nullptr) {
                 keys.push_back(key);
             }
@@ -99,14 +92,11 @@ private:
         }
         DirectTaskOutput output;
         try {
-            output = run_vship_task(request_, keys, device_, {source_crop_, distorted_crop_}, together_, hooks_,
-                                    cancel_, build_, make_pass_);
+            output = run_passes(keys);
         } catch (const VshipPassesFailedError& error) {
             // Merge refused metrics' reasons with the failures from the remaining metrics.
             MetricFailures reasons = error.failures();
-            for (const auto& [key, reason] : refused) {
-                set_failure(reasons, key, reason);
-            }
+            merge_failures(reasons, refused);
             throw VshipPassesFailedError(error.what(), reasons);
         } catch (const std::exception& error) {
             if (ends_the_run(error)) {
@@ -116,17 +106,14 @@ private:
             for (const std::string& key : keys) {
                 set_failure(reasons, key, error.what());
             }
-            for (const auto& [key, reason] : refused) {
-                set_failure(reasons, key, reason);
-            }
+            merge_failures(reasons, refused);
             throw VshipPassesFailedError(error.what(), reasons);
         }
-        for (const auto& [key, reason] : refused) {
-            set_failure(output.failures, key, reason);
-        }
+        merge_failures(output.failures, refused);
         return output;
     }
 
+private:
     DirectTaskOutput run_pass(const std::vector<std::string>& keys, const ProgressCallback& progress) const {
         const PassPlan plan{keys,
                             device_,
@@ -145,9 +132,8 @@ private:
 
     // Runs grouped passes from vship_passes(), then retries any metric that failed in a shared
     // pass in its own solo pass (shared passes save decodes but use more VRAM).
-    DirectTaskOutput run_passes() {
-        const std::vector<std::vector<std::string>> passes =
-            vship_passes(keys_, request_.options.n_subsample, together_);
+    DirectTaskOutput run_passes(const std::vector<std::string>& keys) {
+        const auto passes = vship_passes(keys, request_.options.n_subsample, together_);
         run_groups(passes, 0, static_cast<int>(passes.size()));
         std::vector<std::string> shared;
         for (const std::vector<std::string>& group : passes) {
@@ -168,7 +154,7 @@ private:
             }
             throw VshipPassesFailedError(message_of(errors_.front()), failures_);
         }
-        return DirectTaskOutput{metrics_, source_crop_, distorted_crop_, frames_, failures_};
+        return {std::move(metrics_), source_crop_, distorted_crop_, frames_, std::move(failures_)};
     }
 
     // Retries metrics that failed in a shared pass one-by-one, numbered after `passes_before`.
@@ -235,9 +221,7 @@ private:
                 continue;
             }
             metrics_.add_all(output.metrics);
-            for (const auto& [key, reason] : output.failures) {
-                set_failure(failures_, key, reason);
-            }
+            merge_failures(failures_, output.failures);
             frames_ = std::max(frames_, output.compared_frame_count);
             if (hooks_.on_pass_done && !output.metrics.empty()) {
                 hooks_.on_pass_done(output);
@@ -254,8 +238,7 @@ private:
         };
     }
 
-    const DirectMetricRequest request_;
-    std::vector<std::string> keys_;
+    const DirectMetricRequest& request_;
     const VshipDevice& device_;
     std::optional<CropBox> source_crop_;
     std::optional<CropBox> distorted_crop_;
@@ -277,7 +260,10 @@ DirectTaskOutput vship_parts::run_vship_task(const DirectMetricRequest& request,
                                                  const VshipDevice& device, const CropPair& crops, bool together,
                                                  const DirectTaskHooks& hooks, const CancelToken& cancel,
                                                  VshipBuild build, const PassMaker& make_pass) {
-    return VshipTask(request, keys, device, crops, together, hooks, cancel, build, make_pass).run();
+    const auto run = [&](const DirectMetricRequest& input) {
+        return VshipTask(input, device, crops, together, hooks, cancel, build, make_pass).run(keys);
+    };
+    return request.options.resample_test ? run(with_resample_test_video(request, crops.first)) : run(request);
 }
 
 // ----------------------------------------------------------------- Public API

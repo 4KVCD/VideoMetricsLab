@@ -1078,7 +1078,12 @@ DirectTaskOutput score_cpu_task(const DirectMetricRequest& request, const std::v
     VmafOptions options = request.options;
     const int step = common_step(request, keys);
     const auto& [source_crop, distorted_crop] = crops;
-    const VideoInfo distorted = with_resample_test_video(request, source_crop).distorted;
+    std::optional<VideoInfo> adjusted;
+    if (options.resample_test) {
+        adjusted.emplace(request.distorted).resample_via =
+            resample_via_size(source, source_crop, options.resample_test->width);
+    }
+    const VideoInfo& distorted = adjusted ? *adjusted : request.distorted;
     const FrameRange range = cpu_range(options, source, step);
     for (const auto& [video, seek, own, fed] :
          {std::tuple{&source, &options.range_seeks.source, source_frames(range), &gpu_feed.source},
@@ -1479,15 +1484,9 @@ DirectTaskOutput run_direct_builtin_task(const DirectMetricRequest& request, con
 }
 
 nlohmann::json direct_builtin_task(const nlohmann::json& request, const std::filesystem::path& folder) {
-    const PassPair pair = pair_from(request);
-    const DirectMetricRequest direct_request{.environment = pair.environment,
-                                       .source = pair.source,
-                                       .distorted = pair.distorted,
-                                       .options = pair.options,
-                                       .backends = request.at("backends").get<MetricBackends>(),
-                                       .cvvdp = {}};
+    const auto [direct_request, crops] = direct_request_from(request);
     const DirectTaskOutput output = score_cpu_task(
-        direct_request, request.at("keys").get<std::vector<std::string>>(), pair.crops,
+        direct_request, request.at("keys").get<std::vector<std::string>>(), crops,
         decoding_from(request.at("gpu_feed")), send_child_progress, send_child_status,
         isolated_stop_token());  // cooperative stop token when GPU decoding, else parent terminates child
     return direct_output_json(output, folder);

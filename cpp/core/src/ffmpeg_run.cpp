@@ -950,14 +950,15 @@ ComparisonResult resample_test_run(const RunEnvironment& environment, const Vide
     }
     // A size chosen against the whole frame: with its bars cut, the picture
     // may be no larger, and the test would scale it up or not at all.
-    if (options.resample_test->width >= resample_analysis_dimensions(source, source_crop).first) {
+    const Size dimensions = resample_analysis_dimensions(source, source_crop);
+    if (options.resample_test->width >= dimensions.first) {
         throw VmafRunError(resample_not_smaller);
     }
-    refuse_too_small(options, resample_analysis_dimensions(source, source_crop));
+    refuse_too_small(options, dimensions);
     VideoInfo test = source;  // as resample_test_on_gpu makes it
     test.resample_via = resample_via_size(source, source_crop, options.resample_test->width);
     const std::map<std::string, std::string> unfit =
-        refuse_unfit_metrics(options, resample_analysis_dimensions(source, source_crop),
+        refuse_unfit_metrics(options, dimensions,
                              bit_depth(analysis_pix_fmt({source.pix_fmt})), cambi_input(source, test, source_crop));
     const auto with_unfit = [&unfit](ComparisonResult result) {
         result.metric_failures.insert(unfit.begin(), unfit.end());
