@@ -75,6 +75,7 @@ public:
     // Queries or toggles a switched metric (throws std::logic_error for non-switched metrics).
     bool on(std::string_view key) const;
     bool on(const MetricDefinition& metric) const;
+    void clear() { on_.reset(); }
     void set(std::string_view key, bool on);
     void set(const MetricDefinition& metric, bool on);
 

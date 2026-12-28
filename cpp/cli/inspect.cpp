@@ -182,8 +182,8 @@ int inspect(const InspectArguments& arguments, const ChosenSettings& chosen) {
     const bool all_read = std::all_of(videos.begin(), videos.end(), [](const InspectedVideo& video) {
         return video.info.has_value();
     });
-    const bool ok =
-        write_answer(arguments.json_path, inspect_json(videos), inspect_text(videos, arguments.keyframes > 0));
+    const bool ok = write_answer(arguments.json_path, arguments.json_path ? inspect_json(videos) : Json{},
+                                 arguments.json_path == "-" ? std::string{} : inspect_text(videos, arguments.keyframes > 0));
     return !all_read ? exit_input : ok ? exit_ok : exit_failed;
 }
 

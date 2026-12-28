@@ -164,8 +164,10 @@ std::vector<std::string> VmafOptions::libvmaf_features() const {
 
 VmafOptions VmafOptions::with_only(const std::function<bool(const std::string& key)>& wanted) const {
     VmafOptions only = *this;
-    for (const std::string& key : requested_metrics()) {
-        only.set_metric_enabled(key, wanted(key));
+    for (const auto& metric : metrics()) {
+        if (metric.kind == MetricKind::frame && asks_for(*this, metric) && !wanted(std::string(metric.key))) {
+            only.switches.set(metric, false);
+        }
     }
     return only;
 }

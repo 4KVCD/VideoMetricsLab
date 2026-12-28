@@ -1,6 +1,7 @@
 #include "report.h"
 
 #include <algorithm>
+#include <cmath>
 #include <set>
 
 #include "arguments.h"
@@ -51,6 +52,10 @@ std::string media_text(const VideoInfo& info) {
            " fps, " + info.codec_name + ", " + info.pix_fmt + ", " + format_hms(info.duration);
 }
 
+const SequenceMetricResult* display_score(const TestVideo& video) {
+    return video.result ? video.result->metric_results.sequence("cvvdp") : nullptr;
+}
+
 // Appends table rows for CVVDP on additional displays, writing notes and failure lines to `lines`.
 void add_other_display_rows(const TestVideo& video, std::vector<std::vector<std::string>>& rows,
                             std::vector<std::string>& lines) {
@@ -59,8 +64,8 @@ void add_other_display_rows(const TestVideo& video, std::vector<std::vector<std:
         for (const std::string& note : other.notes_said) {
             lines.push_back("  note: CVVDP on " + python_string_repr(other.display) + ": " + note);
         }
-        const std::optional<Json> summary = other.result ? metric_summary(*other.result, "cvvdp") : std::nullopt;
-        if (!summary) {
+        const auto* score = display_score(other);
+        if (!score) {
             const std::string reason = !other.error.empty() ? other.error
                                        : !other.failures.empty() && !other.failures.front().second.empty()
                                            ? other.failures.front().second
@@ -69,8 +74,8 @@ void add_other_display_rows(const TestVideo& video, std::vector<std::vector<std:
             continue;
         }
         rows.push_back({std::string(definition.label) + " (" + other.display + ")",
-                        definition.format_value(summary_number(summary->at("score"))), "", "", "", "",
-                        ascii_upper(summary->at("computed_on").get<std::string>())});
+                        definition.format_value(score->score), "", "", "", "",
+                        ascii_upper(score->provenance.compute_backend)});
     }
 }
 
@@ -95,11 +100,8 @@ ResultsDisplay display_of(const TestVideo& target) {
                                     [](const auto& failure) { return failure.first == "cvvdp"; });
     std::string reason = cvvdp != target.failures.end() ? cvvdp->second : "";
     std::string code = cvvdp != target.failures.end() ? target.failure_code("cvvdp") : "";
-    const auto unscored = [&target] {
-        const std::optional<Json> summary = target.result ? metric_summary(*target.result, "cvvdp") : std::nullopt;
-        return !summary || summary->at("score").is_null();
-    };
-    if (reason.empty() && unscored()) {
+    const auto* score = display_score(target);
+    if (reason.empty() && (!score || std::isnan(score->score))) {
         // Fall back to the overall run error or first metric failure when CVVDP itself has no recorded error.
         if (!target.error.empty()) {
             reason = target.error;
