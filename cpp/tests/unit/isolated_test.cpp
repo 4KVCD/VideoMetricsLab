@@ -4,12 +4,15 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <chrono>
+#include <cstdint>
 #include <cstdlib>
 #include <exception>
 #include <filesystem>
 #include <fstream>
 #include <future>
+#include <mutex>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -35,7 +38,11 @@
 #include "vml/run_errors.h"
 #include "vml/size_changes.h"
 #include "vml/vmaf_v1_gpu.h"
+#include "vml/threads.h"
 #include "vml/vship.h"
+#ifdef _WIN32
+#include "vship_scorers.h"
+#endif
 
 namespace vml {
 
@@ -130,15 +137,65 @@ protected:
 
 // Probe the fake HIP library without enumerating real adapters.
 #ifdef _WIN32
-class VshipSelection : public Isolated, public ::testing::WithParamInterface<bool> {};
-
-TEST_P(VshipSelection, ChecksOnlyEligibleDevices) {
-    const test::Folder folder;
+std::string fake_hip_resources(const test::Folder& folder) {
     const auto hip = folder / "resources" / "tools" / "vship" / "hip";
     std::filesystem::create_directories(hip);
     const std::filesystem::path fake(VML_FAKE_VSHIP);
     std::filesystem::copy_file(fake, hip / fake.filename());
-    const test::ScopedVariable resources("VML_RESOURCES", platform::path_text(folder / "resources"));
+    return platform::path_text(folder / "resources");
+}
+
+TEST(VshipScorers, FailedMetricDrainsItsJobsAndLeavesOtherScoresInPairOrder) {
+    const test::Folder folder;
+    const test::ScopedVariable resources("VML_RESOURCES", fake_hip_resources(folder));
+    VshipLibrary library(VshipBuild::hip);
+    library.init_handler = [](void** handler, void*) {
+        static int token;
+        *handler = &token;
+        return 0;
+    };
+    library.free_handler = [](void*) { return 0; };
+    library.compute_handler = [](void*, void* score, const std::uint8_t* const* source, const std::uint8_t* const*,
+                                 const std::int64_t*, const std::int64_t*) {
+        if (*static_cast<int*>(score) == vship_api::score_butteraugli) return 1;
+        static_cast<vship_api::ScoreSsimulacra2*>(score)->score = *source[0];
+        return 0;
+    };
+
+    vship_parts::PassPlan plan;
+    plan.keys = {"butteraugli", "ssimulacra2"};
+    const std::uint8_t frames[] = {0, 1, 2, 3, 4};
+    vship_parts::VshipScorers::Slots video;
+    for (const auto& frame : frames) video.planes.push_back({&frame, nullptr, nullptr});
+    std::mutex mutex;
+    std::vector<std::pair<int, int>> released;
+    vship_parts::VshipScorers scorers(library, {}, plan, {}, {video, video}, 0, [&](int source, int distorted) {
+        const std::lock_guard lock(mutex);
+        released.emplace_back(source, distorted);
+    });
+    for (int pair = 0; pair < 5; ++pair) scorers.give(pair, pair, 4 - pair);
+    scorers.stop();
+
+    std::sort(released.begin(), released.end());
+    EXPECT_EQ(released, (std::vector<std::pair<int, int>>{{0, 4}, {1, 3}, {2, 2}, {3, 1}, {4, 0}}));
+    EXPECT_FALSE(scorers.failure());
+    const auto errors = scorers.errors();
+    ASSERT_EQ(errors.size(), 1U);
+    EXPECT_EQ(errors.front().first, "butteraugli");
+    const auto reason = message_of(errors.front().second);
+    EXPECT_NE(reason.find("fake error"), std::string::npos);
+    const auto scores = scorers.scores(5, {{errors.front().first, reason}});
+    EXPECT_EQ(scores.pairs, 5);
+    ASSERT_EQ(scores.by_metric.size(), 1U);
+    EXPECT_EQ(scores.by_metric.front().first, "ssimulacra2");
+    EXPECT_EQ(scores.by_metric.front().second, (std::vector<float>{0, 1, 2, 3, 4}));
+}
+
+class VshipSelection : public Isolated, public ::testing::WithParamInterface<bool> {};
+
+TEST_P(VshipSelection, ChecksOnlyEligibleDevices) {
+    const test::Folder folder;
+    const test::ScopedVariable resources("VML_RESOURCES", fake_hip_resources(folder));
     const test::ScopedVariable no_vulkan("VK_DRIVER_FILES", platform::path_text(folder / "none.json"));
     const bool explicit_gpu = GetParam();
     const test::ScopedVariable chosen("VML_GPU", explicit_gpu ? "spare" : "");

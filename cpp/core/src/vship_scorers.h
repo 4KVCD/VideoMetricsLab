@@ -60,7 +60,7 @@ public:
     std::vector<std::pair<std::string, std::exception_ptr>> errors() const;
 
     // Collects scores for `pairs` pairs (excluding metrics in `failures`); call after stop().
-    PassScores scores(long long pairs, const MetricFailures& failures) const;
+    PassScores scores(long long pairs, const MetricFailures& failures);
 
     // Provenance build name (Vship-fast or stock Vship with runtime library version).
     std::string build_name() const;
@@ -68,8 +68,19 @@ public:
 private:
     // Decrements pending metric count for `pair` and invokes `pair_done_` when it reaches 0.
     void metric_done(long long pair);
-    // Returns all active lanes (CVVDP first if present, followed by frame metric lanes).
-    std::vector<Lane*> every_lane() const;
+
+    struct FrameMetric {
+        std::string key;
+        std::array<std::unique_ptr<MetricLane>, lanes_per_metric> lanes;
+        std::exception_ptr error() const;
+        std::vector<float> take_values(std::size_t count);
+    };
+
+    void each_lane(auto visit) {
+        if (cvvdp_lane_) visit(*cvvdp_lane_);
+        for (auto& metric : metrics_)
+            for (auto& lane : metric.lanes) visit(*lane);
+    }
 
     struct Pending {
         int metrics_left = 0;
@@ -81,13 +92,11 @@ private:
     const PassPlan& plan_;
     const std::array<Slots, 2> slots_;
     const std::function<void(int, int)> pair_done_;
-    std::vector<std::string> frame_keys_;  // Per-frame metrics (all except CVVDP)
-    std::optional<CvvdpSettings> cvvdp_;   // Active CVVDP display settings, if requested
-    std::map<std::string, std::unique_ptr<ScoreArray>, std::less<>> scores_;
+    std::optional<CvvdpSettings> cvvdp_;
     std::atomic<bool> abort_{false};
     std::mutex mutex_;
     std::map<long long, Pending> pending_;            // In-flight pairs awaiting lane completion
-    std::vector<std::unique_ptr<MetricLane>> lanes_;  // Grouped by frame metric (lanes_per_metric each)
+    std::vector<FrameMetric> metrics_;
     std::unique_ptr<CvvdpLane> cvvdp_lane_;
 };
 

@@ -1,22 +1,19 @@
-// Per-metric Vship worker lanes (vship_pass.cpp): each lane wraps a Vship handler on its
-// own thread and writes frame scores into a shared ScoreArray. Private to vml_core; inline
-// for hot-path execution.
+// Each Vship worker owns its handler and collects its own scores in submission order.
 #pragma once
 
 #include <array>
 #include <atomic>
-#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <exception>
 #include <functional>
-#include <memory>
-#include <mutex>
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "vml/metrics.h"
@@ -25,42 +22,6 @@
 #include "vship_frames.h"
 
 namespace vml::vship_parts {
-
-// ------------------------------------------------------------------- Lanes
-
-// Thread-safe chunked array storing out-of-order per-frame scores. Fixed-size chunks never
-// reallocate existing elements; the producer calls reserve() before dispatching an index.
-class ScoreArray {
-public:
-    void reserve(long long index) {
-        const std::lock_guard lock(mutex_);
-        while (static_cast<std::size_t>(index) >= chunks_.size() * chunk) {
-            chunks_.push_back(std::make_unique<std::array<double, chunk>>());
-            chunks_.back()->fill(std::nan(""));
-        }
-    }
-
-    void set(long long index, double value) {
-        const std::lock_guard lock(mutex_);
-        (*chunks_[static_cast<std::size_t>(index) / chunk])[static_cast<std::size_t>(index) % chunk] = value;
-    }
-
-    // Returns the first `count` scores converted to 32-bit float.
-    std::vector<float> values(long long count) const {
-        const std::lock_guard lock(mutex_);
-        std::vector<float> found;
-        found.reserve(static_cast<std::size_t>(count));
-        for (std::size_t index = 0; index < static_cast<std::size_t>(count); ++index) {
-            found.push_back(static_cast<float>((*chunks_[index / chunk])[index % chunk]));
-        }
-        return found;
-    }
-
-private:
-    static constexpr std::size_t chunk = 8192;
-    mutable std::mutex mutex_;
-    std::vector<std::unique_ptr<std::array<double, chunk>>> chunks_;
-};
 
 // Frame pair dispatched to a lane: pair index and source/distorted ring slot indices.
 struct LaneJob {
@@ -89,20 +50,14 @@ struct LaneSetup {
 class Lane {
 public:
     explicit Lane(LaneSetup setup) : setup_(std::move(setup)) {}
-    // Subclasses must stop and join `thread_` in their destructors before member teardown.
-    virtual ~Lane() = default;
     Lane(const Lane&) = delete;
     Lane& operator=(const Lane&) = delete;
-
-    void start() {
-        thread_ = std::thread([this] { run(); });
-    }
 
     // Enqueues a frame pair for scoring.
     void give(const LaneJob& job) { jobs_.put(job); }
 
     // Signals the lane to exit after draining queued pairs.
-    void stop() { jobs_.put(std::nullopt); }
+    void stop() { if (thread_.joinable()) jobs_.put(std::nullopt); }
 
     void join() {
         if (thread_.joinable()) {
@@ -110,16 +65,66 @@ public:
         }
     }
 
-    // Returns the first exception thrown by this lane, if any.
-    std::exception_ptr error() const {
-        const std::lock_guard lock(error_mutex_);
-        return error_;
-    }
+    // One writer publishes at most one failure. The feeder may check it while
+    // the worker drains the remaining jobs without touching the handler.
+    std::exception_ptr error() const { return failed_.load(std::memory_order_acquire) ? error_ : nullptr; }
 
 protected:
-    void fail(std::exception_ptr error) {
-        const std::lock_guard lock(error_mutex_);
-        error_ = std::move(error);
+    // Join before destroying any state used by the worker's callbacks.
+    ~Lane() = default;
+    void launch(auto make, auto score) {
+        thread_ = std::thread([this, make, score] {
+            void* handler = nullptr;
+            try {
+                handler = make();
+            } catch (...) {
+                fail();
+            }
+            while (const auto job = jobs_.get()) {
+                if (setup_.abort) break;
+                if (!error_) {
+                    try {
+                        score(handler, *job);
+                    } catch (...) {
+                        fail();
+                    }
+                }
+                setup_.finished(job->index);
+            }
+            if (handler) setup_.library.free_handler(handler);
+        });
+    }
+
+    void* open_handler(auto init, const std::string& name) const {
+        init.src_colorspace = setup_.source;
+        init.dis_colorspace = setup_.distorted;
+        init.gpu_id = setup_.device.gpu_id;
+        void* handler = nullptr;
+        if (setup_.library.init_handler(&handler, &init) != 0)
+            throw VshipUnavailableError("Could not initialize Vship " + name + ": " +
+                                        setup_.library.message(std::nullopt));
+        return handler;
+    }
+
+    template <class Score>
+    double compute(void* handler, const LaneJob& job, std::string_view key, double Score::*value) const {
+        Score score;  // A null distortion map requests the score only.
+        const int status = compute_pair(handler, &score, job);
+        if (status || !std::isfinite(score.*value)) {
+            const std::string label(metric_definition(key).label);
+            if (status)
+                throw VshipUnavailableError("Vship " + label + " failed: " + setup_.library.handler_error(handler, status));
+            throw VshipUnavailableError("Vship " + label + " returned a non-finite value.");
+        }
+        return score.*value;
+    }
+
+    const LaneSetup setup_;
+
+private:
+    void fail() {
+        error_ = std::current_exception();
+        failed_.store(true, std::memory_order_release);
     }
 
     // Returns plane pointer arrays in Vship's channel order for `job`.
@@ -142,115 +147,48 @@ protected:
                                        setup_.source_strides.data(), setup_.distorted_strides.data());
     }
 
-    virtual void run() = 0;
-
-    const LaneSetup setup_;
     Channel<std::optional<LaneJob>> jobs_;
-
-private:
-    mutable std::mutex error_mutex_;
+    std::atomic<bool> failed_{false};
     std::exception_ptr error_;
     std::thread thread_;
 };
 
-// Worker lane for stateless per-frame metrics (SSIMULACRA2, Butteraugli). Pairs are
-// round-robined across lanes and written by frame index, so completion order doesn't matter.
+// Each lane receives every Nth pair in order. Only the collector reads the
+// vector, after joining the workers, so appending needs no synchronization.
 class MetricLane : public Lane {
 public:
-    MetricLane(LaneSetup setup, std::string key, ScoreArray& scores)
-        : Lane(std::move(setup)), key_(std::move(key)), scores_(scores) {}
-
-    ~MetricLane() override {
+    MetricLane(LaneSetup setup, std::string key) : Lane(std::move(setup)), key_(std::move(key)) {}
+    ~MetricLane() {
         stop();
         join();
     }
 
-    const std::string& key() const { return key_; }
-
-private:
-    void run() override {
-        void* handler = nullptr;
-        try {
-            handler = make_handler();
-        } catch (...) {
-            fail(std::current_exception());
-        }
-        while (true) {
-            const std::optional<LaneJob> job = jobs_.get();
-            if (!job || setup_.abort) {
-                break;
-            }
-            if (!error()) {
-                try {
-                    scores_.set(job->index, compute(handler, *job));
-                } catch (...) {
-                    fail(std::current_exception());
-                }
-            }
-            setup_.finished(job->index);
-        }
-        if (handler != nullptr) {
-            setup_.library.free_handler(handler);
-        }
-    }
-
-    // Creates a Vship handler for SSIMULACRA2 or Butteraugli.
-    void* make_handler() {
-        void* handler = nullptr;
-        int error = 0;
+    void start() {
         if (key_ == "ssimulacra2") {
-            vship_api::InitSsimulacra2 init;
-            init.src_colorspace = setup_.source;
-            init.dis_colorspace = setup_.distorted;
-            init.gpu_id = setup_.device.gpu_id;
-            error = setup_.library.init_handler(&handler, &init);
+            score_frames(vship_api::InitSsimulacra2{}, &vship_api::ScoreSsimulacra2::score);
         } else if (key_ == "butteraugli") {
-            // Vship defaults (doc/BUTTERAUGLI.md): 2-norm alongside the 3-norm we display, 203-nit target.
             vship_api::InitButteraugli init;
-            init.src_colorspace = setup_.source;
-            init.dis_colorspace = setup_.distorted;
             init.Qnorm = 2;
             init.intensity_multiplier = 203.0f;
-            init.gpu_id = setup_.device.gpu_id;
-            error = setup_.library.init_handler(&handler, &init);
+            score_frames(init, &vship_api::ScoreButteraugli::norm3);
         } else {
-            throw std::logic_error("no Vship handler for " + key_);  // Add new Vship metrics here and in compute().
+            launch([this]() -> void* { throw std::logic_error("no Vship handler for " + key_); },
+                   [](void*, const LaneJob&) {});
         }
-        if (error != 0) {
-            throw VshipUnavailableError("Could not initialize Vship " + key_ + ": " +
-                                        setup_.library.message(std::nullopt));
-        }
-        return handler;
     }
 
-    // Scores one frame pair with the handler.
-    double compute(void* handler, const LaneJob& job) {
-        const VshipLibrary& library = setup_.library;
-        const std::string label(metric_definition(key_).label);
-        double value = 0.0;
-        int error = 0;
-        if (key_ == "ssimulacra2") {
-            vship_api::ScoreSsimulacra2 score;
-            error = compute_pair(handler, &score, job);
-            value = score.score;
-        } else if (key_ == "butteraugli") {
-            vship_api::ScoreButteraugli score;  // dstp == nullptr: omit distortion map.
-            error = compute_pair(handler, &score, job);
-            value = score.norm3;
-        } else {
-            throw std::logic_error("no Vship score for " + key_);
-        }
-        if (error != 0) {
-            throw VshipUnavailableError("Vship " + label + " failed: " + library.handler_error(handler, error));
-        }
-        if (!std::isfinite(value)) {
-            throw VshipUnavailableError("Vship " + label + " returned a non-finite value.");
-        }
-        return value;
+    std::vector<float> take_values() { return std::move(values_); }
+
+private:
+    void score_frames(auto init, auto field) {
+        launch([this, init] { return open_handler(init, key_); },
+               [this, field](void* handler, const LaneJob& job) {
+                   values_.push_back(static_cast<float>(compute(handler, job, key_, field)));
+               });
     }
 
     std::string key_;
-    ScoreArray& scores_;
+    std::vector<float> values_;
 };
 
 // Single sequential lane for CVVDP (temporal pooling requires strictly ordered frames).
@@ -262,60 +200,31 @@ public:
     CvvdpLane(LaneSetup setup, CvvdpSettings settings, double fps, long long first_frame)
         : Lane(std::move(setup)), settings_(std::move(settings)), fps_(fps), first_frame_(first_frame) {}
 
-    ~CvvdpLane() override {
+    ~CvvdpLane() {
         stop();
         join();
     }
 
-    // Per-second JOD windows collected once the lane has stopped.
-    const std::vector<CvvdpWindow>& windows() const { return windows_; }
-
-private:
-    void run() override {
-        void* handler = nullptr;
-        try {
-            handler = make_handler();
-        } catch (...) {
-            fail(std::current_exception());
-        }
-        long long start = 0;
-        long long count = 0;
-        long long second = 0;
-        double jod = std::nan("");
-        while (true) {
-            const std::optional<LaneJob> job = jobs_.get();
-            if (!job || setup_.abort) {
-                break;
-            }
-            if (!error()) {
-                try {
-                    const long long frame = first_frame_ + job->index;
-                    const long long this_second = second_of_frame(frame, fps_);
-                    if (count == 0) {
-                        start = frame;
-                    } else if (this_second != second) {
-                        windows_.push_back({start, count, jod});
-                        reset(handler);
-                        start = frame;
-                        count = 0;
-                    }
-                    second = this_second;
-                    jod = compute(handler, *job);
-                    ++count;
-                } catch (...) {
-                    fail(std::current_exception());
-                }
-            }
-            setup_.finished(job->index);
-        }
-        if (!error() && count != 0) {
-            windows_.push_back({start, count, jod});
-        }
-        if (handler != nullptr) {
-            setup_.library.free_handler(handler);
-        }
+    void start() {
+        launch([this] { return make_handler(); },
+               [this](void* handler, const LaneJob& job) {
+                   const long long frame = first_frame_ + job.index;
+                   const long long second = second_of_frame(frame, fps_);
+                   if (windows_.empty() || second != second_) {
+                       if (!windows_.empty()) reset(handler);
+                       windows_.push_back({frame, 0, 0.0});
+                       second_ = second;
+                   }
+                   // Each cumulative score replaces the previous one. The last
+                   // pair therefore closes a partial second without a flush.
+                   windows_.back().jod = compute(handler, job, "cvvdp", &vship_api::ScoreCvvdp::score);
+                   ++windows_.back().frames;
+               });
     }
 
+    std::vector<CvvdpWindow> take_windows() { return std::move(windows_); }
+
+private:
     // Creates a Vship CVVDP handler configured with the display model and frame rate.
     void* make_handler() {
         if (!(std::isfinite(fps_) && fps_ > 0)) {
@@ -327,32 +236,11 @@ private:
         // Vship opens paths with narrow strings that break on non-ANSI Windows usernames.
         const std::string config = vship_display_json(settings_.display);
         vship_api::InitCvvdp init;
-        init.src_colorspace = setup_.source;
-        init.dis_colorspace = setup_.distorted;
         init.fps = static_cast<float>(fps_);
         init.resizeToDisplay = settings_.resize_to_display;
         init.model_key_cstr = vship_model_key;
         init.model_config_json_cstr = config.c_str();
-        init.gpu_id = setup_.device.gpu_id;
-        void* handler = nullptr;
-        if (setup_.library.init_handler(&handler, &init) != 0) {
-            throw VshipUnavailableError("Could not initialize Vship CVVDP: " + setup_.library.message(std::nullopt));
-        }
-        return handler;
-    }
-
-    // Scores the next frame pair, returning cumulative JOD since the last reset.
-    double compute(void* handler, const LaneJob& job) {
-        const VshipLibrary& library = setup_.library;
-        vship_api::ScoreCvvdp score;  // dstp == nullptr: omit distortion map.
-        const int error = compute_pair(handler, &score, job);
-        if (error != 0) {
-            throw VshipUnavailableError("Vship CVVDP failed: " + library.handler_error(handler, error));
-        }
-        if (!std::isfinite(score.score)) {
-            throw VshipUnavailableError("Vship CVVDP returned a non-finite value.");
-        }
-        return score.score;
+        return open_handler(init, "CVVDP");
     }
 
     // Resets the per-second JOD accumulator while preserving temporal filter history.
@@ -365,6 +253,7 @@ private:
     CvvdpSettings settings_;
     double fps_;
     long long first_frame_;
+    long long second_ = 0;
     std::vector<CvvdpWindow> windows_;
 };
 

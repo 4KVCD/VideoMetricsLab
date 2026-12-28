@@ -1,6 +1,7 @@
 #include "vship_scorers.h"
 
 #include <cstddef>
+#include <stdexcept>
 
 namespace vml::vship_parts {
 
@@ -25,36 +26,15 @@ VshipScorers::VshipScorers(const VshipLibrary& library, const DirectMetricReques
             cvvdp_lane_ = std::make_unique<CvvdpLane>(setup, *cvvdp_, request.source.fps, first_frame);
             continue;
         }
-        frame_keys_.push_back(key);
-        ScoreArray& scores = *scores_.emplace(key, std::make_unique<ScoreArray>()).first->second;
-        for (std::size_t lane = 0; lane < lanes_per_metric; ++lane) {
-            lanes_.push_back(std::make_unique<MetricLane>(setup, key, scores));
-        }
+        auto& metric = metrics_.emplace_back(FrameMetric{key, {}});
+        for (auto& lane : metric.lanes) lane = std::make_unique<MetricLane>(setup, key);
     }
-    for (Lane* lane : every_lane()) {
-        lane->start();
-    }
-}
-
-std::vector<Lane*> VshipScorers::every_lane() const {
-    std::vector<Lane*> found;
-    if (cvvdp_lane_) {
-        found.push_back(cvvdp_lane_.get());
-    }
-    for (const std::unique_ptr<MetricLane>& lane : lanes_) {
-        found.push_back(lane.get());
-    }
-    return found;
+    each_lane([](auto& lane) { lane.start(); });
 }
 
 void VshipScorers::stop() {
-    const std::vector<Lane*> lanes = every_lane();
-    for (Lane* lane : lanes) {
-        lane->stop();
-    }
-    for (Lane* lane : lanes) {
-        lane->join();
-    }
+    each_lane([](auto& lane) { lane.stop(); });
+    each_lane([](auto& lane) { lane.join(); });
 }
 
 void VshipScorers::abandon() {
@@ -62,29 +42,34 @@ void VshipScorers::abandon() {
     stop();
 }
 
+std::exception_ptr VshipScorers::FrameMetric::error() const {
+    for (const auto& lane : lanes)
+        if (auto error = lane->error()) return error;
+    return nullptr;
+}
+
 std::vector<std::pair<std::string, std::exception_ptr>> VshipScorers::errors() const {
     std::vector<std::pair<std::string, std::exception_ptr>> errors;
-    for (const std::string& key : frame_keys_) {
-        for (const std::unique_ptr<MetricLane>& lane : lanes_) {
-            if (lane->key() == key) {
-                if (std::exception_ptr error = lane->error()) {
-                    errors.emplace_back(key, error);
-                    break;
-                }
-            }
-        }
-    }
-    if (cvvdp_lane_) {
-        if (std::exception_ptr error = cvvdp_lane_->error()) {
-            errors.emplace_back("cvvdp", error);
-        }
-    }
+    for (const auto& metric : metrics_)
+        if (auto error = metric.error()) errors.emplace_back(metric.key, error);
+    if (cvvdp_lane_)
+        if (auto error = cvvdp_lane_->error()) errors.emplace_back("cvvdp", error);
     return errors;
 }
 
 std::exception_ptr VshipScorers::failure() const {
-    const std::vector<std::pair<std::string, std::exception_ptr>> failed = errors();
-    return failed.size() == plan_.keys.size() ? failed.front().second : nullptr;
+    std::exception_ptr first;
+    for (const auto& metric : metrics_) {
+        const auto error = metric.error();
+        if (!error) return nullptr;
+        if (!first) first = error;
+    }
+    if (cvvdp_lane_) {
+        const auto error = cvvdp_lane_->error();
+        if (!error) return nullptr;
+        if (!first) first = error;
+    }
+    return first;
 }
 
 void VshipScorers::give(long long pair, int source_slot, int distorted_slot) {
@@ -94,10 +79,8 @@ void VshipScorers::give(long long pair, int source_slot, int distorted_slot) {
     }
     const LaneJob job{pair, source_slot, distorted_slot};
     // Round-robin pairs across each frame metric's lanes; CVVDP receives every pair in order.
-    for (std::size_t metric = 0; metric < frame_keys_.size(); ++metric) {
-        scores_.at(frame_keys_[metric])->reserve(pair);
-        lanes_[metric * lanes_per_metric + static_cast<std::size_t>(pair) % lanes_per_metric]->give(job);
-    }
+    const auto lane = static_cast<std::size_t>(pair) % lanes_per_metric;
+    for (auto& metric : metrics_) metric.lanes[lane]->give(job);
     if (cvvdp_lane_) {
         cvvdp_lane_->give(job);
     }
@@ -117,17 +100,28 @@ void VshipScorers::metric_done(long long pair) {
     pair_done_(done.source_slot, done.distorted_slot);
 }
 
-PassScores VshipScorers::scores(long long pairs, const MetricFailures& failures) const {
+std::vector<float> VshipScorers::FrameMetric::take_values(std::size_t count) {
+    std::vector<float> values;
+    if constexpr (lanes_per_metric > 1) values.resize(count);
+    for (std::size_t i = 0; i < lanes_per_metric; ++i) {
+        auto part = lanes[i]->take_values();
+        const auto expected = count / lanes_per_metric + (i < count % lanes_per_metric);
+        if (part.size() != expected) throw std::logic_error("Incomplete Vship scores for " + key);
+        if constexpr (lanes_per_metric == 1) return part;
+        for (std::size_t j = 0; j < part.size(); ++j) values[j * lanes_per_metric + i] = part[j];
+    }
+    return values;
+}
+
+PassScores VshipScorers::scores(long long pairs, const MetricFailures& failures) {
     PassScores scores;
     scores.pairs = pairs;
-    for (const std::string& key : frame_keys_) {
-        if (failure_of(failures, key) == nullptr) {
-            scores.by_metric.emplace_back(key, scores_.at(key)->values(pairs));
-        }
+    for (auto& metric : metrics_) {
+        if (!failure_of(failures, metric.key))
+            scores.by_metric.emplace_back(metric.key, metric.take_values(static_cast<std::size_t>(pairs)));
     }
-    if (cvvdp_lane_ && !cvvdp_lane_->error()) {
-        scores.cvvdp = PassScores::Cvvdp{*cvvdp_, cvvdp_lane_->windows()};
-    }
+    if (cvvdp_lane_ && !cvvdp_lane_->error())
+        scores.cvvdp = PassScores::Cvvdp{*cvvdp_, cvvdp_lane_->take_windows()};
     return scores;
 }
 
