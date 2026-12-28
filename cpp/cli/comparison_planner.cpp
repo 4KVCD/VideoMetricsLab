@@ -103,18 +103,19 @@ std::string long_cpu_run_note(const LongCpuRun& run) {
            " of scoring on a 24-core CPU. Not recommended for over 10 minutes; --range scores a part.";
 }
 
-// Queues a scoring job for `video` covering any requested metrics not already cached under `cache_folder`
-// (when `use_saved` is true). When `save` is true, updates file-location records for older cache entries.
-// If every requested metric is already cached, populates `video.result` directly and queues nothing.
-// `setup` comes from `pair_setup` (pair_job.h).
-void queue(TestVideo& video, const VideoInfo& source, PairSetup setup, const CvvdpSettings& cvvdp, bool use_saved,
-           bool save, const std::filesystem::path& cache_folder,
-           StreamReads& stream_reads, std::vector<VmafJob>& jobs) {
+bool vship_usable(VshipBuild build) {
+    return detect_vship_device(build, gpu_probes_token()).first.has_value();
+}
+
+}  // namespace
+
+bool ComparisonPlanner::queue(TestVideo& video, PairSetup setup, const CvvdpSettings& cvvdp) {
+    const VideoInfo& source = video.source;
     const DeviceChoices& devices = video.options.devices;
     const auto on_vship_fast = [&devices](const std::string& key) {
         return is_vship_metric(key) && devices.of(key) == MetricDevice::gpu;
     };
-    if (vship_build_bundled(VshipBuild::stock) && std::ranges::any_of(video.metrics, on_vship_fast)) {
+    if (std::ranges::any_of(video.metrics, on_vship_fast) && vship_build_bundled(VshipBuild::stock)) {
         // Wait for the Vship-fast probe started by `start_gpu_checks` before building the request:
         // if only Vship 5.1.2 found a GPU, `vship_build_in_use` switches the request to 5.1.2.
         detect_vship_device(VshipBuild::fast, gpu_probes_token());
@@ -123,13 +124,13 @@ void queue(TestVideo& video, const VideoInfo& source, PairSetup setup, const Cvv
     const auto& backends = video.request.metric_backends;
     auto planes = metric_specs(video.options, companion_planes(video.metrics), cvvdp);
     std::optional<ComparisonResult> saved;
-    if (use_saved) {
+    if (use_saved_ && video.save_scores) {
         // Also load cached Y planes for PSNR YUV and SSIM YUV so U and V can be computed alone (`keep_exact_lumas`).
         std::vector<MetricRequestSpec> lumas;
         std::copy_if(planes.begin(), planes.end(), std::back_inserter(lumas),
                      [](const MetricRequestSpec& spec) { return spec.key == "psnr_yuv_y" || spec.key == "ssim_yuv_y"; });
-        if (auto found = load_result(cache_folder, source.path, video.saved_path(), video.request.recipe,
-                                     video.request.metrics, backends, lumas, {}, &stream_reads)) {
+        if (auto found = load_result(cache_folder_, source.path, video.saved_path(), video.request.recipe,
+                                     video.request.metrics, backends, lumas, {}, &stream_reads_)) {
             saved = std::move(found->first);
             // Refresh metadata from the current probe (matching the GUI's `on_saved_found`): older
             // cache entries lack lead-in metadata or stored container bitrate instead of stream bitrate.
@@ -137,8 +138,8 @@ void queue(TestVideo& video, const VideoInfo& source, PairSetup setup, const Cvv
             saved->source_info.take_current_reading(source);
             saved->distorted_info.take_current_reading(*video.info);
             // Backfill file paths for cache entries saved by an older version so they survive file moves (skipped with --no-save).
-            if (save) {
-                record_saved_files(cache_folder, source.path, video.saved_path(), video.request.recipe, &stream_reads);
+            if (save_) {
+                record_saved_files(cache_folder_, source.path, video.saved_path(), video.request.recipe, &stream_reads_);
             }
         }
     }
@@ -149,9 +150,7 @@ void queue(TestVideo& video, const VideoInfo& source, PairSetup setup, const Cvv
         // the probe runs lazily only when a cached score actually requires that check.
         kept = kept_scores(
             *saved, video.request.metrics, video.metrics, backends,
-            [&devices](const std::string& key) {
-                return detect_vship_device(devices.vship_build(key), gpu_probes_token()).first.has_value();
-            },
+            [&devices](const std::string& key) { return vship_usable(devices.vship_build(key)); },
             colour_tags(source, *video.info));
     }
     if (std::all_of(video.metrics.begin(), video.metrics.end(), [&kept](const std::string& key) { return kept.has(key); })) {
@@ -166,15 +165,12 @@ void queue(TestVideo& video, const VideoInfo& source, PairSetup setup, const Cvv
         }
         append(facts.metrics, video.not_applicable);
         video.facts = std::move(facts);
-        return;
+        return false;
     }
     std::vector<std::string> calculated = video.metrics;
     std::erase_if(calculated, [&kept](const std::string& key) { return kept.has(key); });
-    const auto gpu_can_score = [](VshipBuild build) {
-        return detect_vship_device(build, gpu_probes_token()).first.has_value();
-    };
     if (const std::optional<LongCpuRun> run =
-            long_cpu_run(calculated, source, *video.info, setup.options, gpu_can_score)) {
+            long_cpu_run(calculated, source, *video.info, setup.options, vship_usable)) {
         video.note(codes::long_cpu_run, long_cpu_run_note(*run));
     }
     if (kept.empty()) {
@@ -186,9 +182,8 @@ void queue(TestVideo& video, const VideoInfo& source, PairSetup setup, const Cvv
     }
     jobs.push_back(pair_job(source, *video.info, std::move(setup), video.metrics, backends, cvvdp, std::move(saved),
                             std::move(kept), video.path));
+    return true;
 }
-
-}  // namespace
 
 // Applies --colour overrides (transfer, primaries, and matrix in ffprobe naming) when `info` has no
 // colour tags of its own. Preserves an existing colour matrix tag if present.
@@ -691,13 +686,10 @@ void ComparisonPlanner::plan_resolution_test(const ComparisonEntry& entry, const
     }
 }
 
-std::vector<TestVideo*> ComparisonPlanner::job_targets() {
-    std::vector<TestVideo*> targets;
-    for (const auto& [index, display] : job_videos_) {
-        TestVideo& video = videos[index];
-        targets.push_back(display ? &video.other_displays[*display] : &video);
-    }
-    return targets;
+TestVideo& ComparisonPlanner::job_target(std::size_t job) {
+    const auto& [index, display] = job_videos_.at(job);
+    TestVideo& video = videos[index];
+    return display ? video.other_displays[*display] : video;
 }
 
 bool ComparisonPlanner::choose_metrics(TestVideo& video, const ComparisonEntry& entry) const {
@@ -720,17 +712,12 @@ bool ComparisonPlanner::choose_metrics(TestVideo& video, const ComparisonEntry& 
 // (subsampling or no GPU) is a failure when requested explicitly, or a note when inherited from Settings.
 // HDR VMAF on non-PQ content or resolution tests is always marked not applicable without failing the video.
 void ComparisonPlanner::leave_out_unavailable(TestVideo& video, const VmafOptions& options) const {
-    const auto vship_usable = [](VshipBuild build) {
-        return detect_vship_device(build, gpu_probes_token()).first.has_value();
-    };
-    const std::vector<std::string> asked = video.metrics;
-    for (const std::string& key : asked) {
+    std::erase_if(video.metrics, [&](const std::string& key) {
         const std::optional<MetricUnavailable> unavailable =
             metric_unavailable(key, options, &video.source, &*video.info, vship_usable);
         if (!unavailable) {
-            continue;
+            return false;
         }
-        std::erase(video.metrics, key);
         std::string why = unavailable->detail;
         const char* code = codes::needs_every_frame;
         switch (unavailable->why) {
@@ -745,12 +732,12 @@ void ComparisonPlanner::leave_out_unavailable(TestVideo& video, const VmafOption
         case MetricUnavailable::Why::not_pq:
             video.not_applicable.emplace_back(key, MetricOutcome{metric_not_applicable, why, codes::hdr_vmaf_colours});
             video.note(codes::not_applicable, "HDR VMAF is not calculated: " + why);
-            continue;
+            return true;
         case MetricUnavailable::Why::resolution_test:
             video.not_applicable.emplace_back(
                 key, MetricOutcome{metric_not_applicable, why, codes::hdr_vmaf_resolution_test});
             video.note(codes::not_applicable, why);
-            continue;
+            return true;
         }
         if (metrics_named_) {
             video.failures.emplace_back(key, why);
@@ -758,7 +745,8 @@ void ComparisonPlanner::leave_out_unavailable(TestVideo& video, const VmafOption
         } else {
             video.note(codes::metric_left_out, why);
         }
-    }
+        return true;
+    });
 }
 
 // Adds notes explaining borrowed or guessed colour tags when any perceptual metric is enabled.
@@ -868,10 +856,7 @@ void ComparisonPlanner::queue_jobs(TestVideo& video, const ComparisonEntry& aske
     if (cvvdp) {
         video.display = display.first;
     }
-    const std::size_t queued = jobs.size();
-    queue(video, video.source, std::move(setup), display.second, reads_saved(video), save_,
-          cache_folder_, stream_reads_, jobs);
-    if (jobs.size() > queued) {
+    if (queue(video, std::move(setup), display.second)) {
         job_videos_.emplace_back(videos.size() - 1, std::nullopt);
     }
     if (cvvdp) {
@@ -899,21 +884,19 @@ void ComparisonPlanner::plan_other_display(const ComparisonEntry& entry, const s
     other.variant = video.variant;
     other.resample_test = video.resample_test;
     other.media_path = video.media_path;
-    const std::size_t before = jobs.size();
     try {
         other.options = options_for_metrics(
             with_queued_part(entry.options, parent->second.asked, parent->second.queued), other.metrics);
         PairSetup setup = pair_setup(other.source, *other.info, other.options, other.metrics, ffmpeg);
         setup.share_decode = false;  // CVVDP runs alone here, so there is no other metric to share decode with.
-        queue(other, other.source, std::move(setup), entry.cvvdp, reads_saved(other), save_,
-              cache_folder_, stream_reads_, jobs);
+        if (!queue(other, std::move(setup), entry.cvvdp)) {
+            return;
+        }
     } catch (const std::exception& error) {
         refuse(other, entry, error.what());
         return;
     }
-    if (jobs.size() > before) {
-        job_videos_.emplace_back(parent->second.video, video.other_displays.size() - 1);
-    }
+    job_videos_.emplace_back(parent->second.video, video.other_displays.size() - 1);
 }
 
 }  // namespace vml::cli

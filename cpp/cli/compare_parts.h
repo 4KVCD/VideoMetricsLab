@@ -35,6 +35,7 @@
 
 namespace vml {
 
+struct PairSetup;  // pair_job.h
 struct StreamReads;  // metric_cache.h
 
 }  // namespace vml
@@ -83,8 +84,8 @@ public:
     void plan_resolution_tests(const std::string& ffmpeg);
     // Read indices follow the first occurrence of each physical test in listed_comparison.
     void plan_list(ComparisonList given, const std::function<CommandRead(std::size_t)>& read, const std::string& ffmpeg);
-    // Returns pointers from each job in `jobs` to its owning TestVideo (call only after planning completes).
-    std::vector<TestVideo*> job_targets();
+    // Resolve after planning, when the video and display vectors have stopped growing.
+    TestVideo& job_target(std::size_t job);
     // Enables content-alignment checks (`--align on`) for duration-mismatched
     // pairs using `ffprobe`, updating `stage` so Ctrl+C/--timeout cancel cleanly.
     void use_for_alignment(std::string ffprobe, Progress* progress, CancelToken cancel,
@@ -130,8 +131,8 @@ private:
     void queue_jobs(TestVideo& video, const ComparisonEntry& asked, const ComparisonEntry& entry,
                     const std::string& ffmpeg);
     void plan_other_display(const ComparisonEntry& entry, const std::string& ffmpeg);
-    // Returns true if cached scores may be read for `video`.
-    bool reads_saved(const TestVideo& video) const { return use_saved_ && video.save_scores; }
+    // Returns false if the cache supplied the entire result and no job was queued.
+    bool queue(TestVideo& video, PairSetup setup, const CvvdpSettings& cvvdp);
     // Records which conditional CLI flags (raw stream, film grain, VVC) were used by `video`.
     void note_argument_use(const VideoInfo& video);
     // Runs content alignment (`--align on`) when durations differ; returns the

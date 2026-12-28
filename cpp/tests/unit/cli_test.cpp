@@ -301,7 +301,8 @@ TEST(CommandLine, ListSuppliesVideosAndMetricsIncludingVmafForVmafYuv) {
     ASSERT_EQ(planner.videos.size(), 4U);
     ASSERT_EQ(planner.jobs.size(), 4U) << planner.videos.front().error;
     ASSERT_EQ(planner.list.entries.size(), 4U);
-    const auto targets = planner.job_targets();
+    std::vector<TestVideo*> targets;
+    for (std::size_t i = 0; i < planner.jobs.size(); ++i) targets.push_back(&planner.job_target(i));
     ASSERT_EQ(targets, (std::vector<TestVideo*>{&planner.videos[0], &planner.videos[1],
                                                  &planner.videos[2], &planner.videos[3]}));
     for (std::size_t i = 0; i < 4; ++i) {

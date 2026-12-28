@@ -104,16 +104,6 @@ StartedGpuChecks start_gpu_checks(const ComparisonEntry& defaults, const std::st
     return started;
 }
 
-// Builds a SaveTarget for `video` in `folder`, or std::nullopt if saving is disabled.
-std::optional<SaveTarget> save_target(const TestVideo& video,
-                                      const std::optional<std::filesystem::path>& folder) {
-    if (!folder || !video.save_scores) {
-        return std::nullopt;
-    }
-    return SaveTarget{*folder, video.saved_path(), video.request.recipe, platform::path_text(video.path.stem()),
-                      video.request.metrics};
-}
-
 std::string ffmpeg_problem(const ToolsStatus& status) {
     std::string text = "FFmpeg cannot be used:";
     for (const std::string& problem : status.problems()) {
@@ -243,10 +233,8 @@ private:
     std::optional<int> plan_comparison(std::size_t index, const ComparisonReads& reads);
     void report_plans(const std::vector<TestVideo>& videos);
     void say_notes();
-    // Returns the cache directory if score saving is enabled, else std::nullopt.
-    std::optional<std::filesystem::path> saved_in() const;
-    void gather_jobs();
-    void run_jobs(const StartedGpuChecks& gpu_checks);
+    RunRequest gather_jobs();
+    void run_jobs(const StartedGpuChecks& gpu_checks, RunRequest request);
     void tally();
     void write_outputs(RunWatch& watch);
     void let_gpu_processes_end(const RunWatch& watch);
@@ -282,12 +270,9 @@ private:
     std::vector<std::string> saved_left_out_;      // `--segments saved` conditions skipped for uncompared metrics.
     std::optional<WeakCondition> saved_fallback_;  // Fallback condition used when a profile has no matching metrics.
 
-    // Aggregated jobs across all comparisons plus cached videos needing frame-count/bitrate backfill.
-    std::vector<VmafJob> jobs_;
+    // Event destinations follow the order of scored jobs and saved-only backfills.
     std::vector<TestVideo*> targets_;
-    std::vector<SavedRun> saved_runs_;
     std::vector<TestVideo*> saved_targets_;
-    bool has_jobs_ = false;
     CompareOutcome outcome_;
 };
 
@@ -354,14 +339,14 @@ int CompareCommand::run() {
     }
     outcome_.written = !arguments_.save_list || save_list(python_path(*arguments_.save_list), *comparisons_.front());
     say_notes();
-    gather_jobs();
-    if (!has_jobs_) {
+    RunRequest request = gather_jobs();
+    if (request.jobs.empty()) {
         // All metrics answered from cache: cancel unused background GPU probes and pre-spawned worker.
         stop_gpu_probes();
         children_ahead.reset();
     }
-    if (has_jobs_ || !saved_runs_.empty()) {
-        run_jobs(gpu_checks);
+    if (!request.jobs.empty() || !request.saved.empty()) {
+        run_jobs(gpu_checks, std::move(request));
     }
     // Keep stage in `running` until write_outputs() finishes transitioning so
     // Ctrl+C/--timeout still emits already-computed results.
@@ -649,53 +634,51 @@ void CompareCommand::say_notes() {
     }
 }
 
-std::optional<std::filesystem::path> CompareCommand::saved_in() const {
-    return scores_.save ? std::optional(saved_.folder) : std::nullopt;
-}
-
-// Combines all comparisons' jobs into a single scheduler run so GPU warm-up is shared.
-void CompareCommand::gather_jobs() {
-    for (const std::unique_ptr<Comparison>& comparison : comparisons_) {
-        if (comparison->planner) {
-            append(targets_, comparison->planner->job_targets());
-            std::vector<VmafJob>& planned = comparison->planner->jobs;
-            append(jobs_, std::move(planned));
-            planned.clear();
-        }
-    }
+// Combine comparisons into one run, pairing each job with its final save target.
+RunRequest CompareCommand::gather_jobs() {
+    RunRequest request;
+    const auto save_target = [this](TestVideo& video) -> std::optional<SaveTarget> {
+        if (!scores_.save || !video.save_scores) return std::nullopt;
+        return SaveTarget{saved_.folder, video.saved_path(), std::move(video.request.recipe),
+                          platform::path_text(video.path.stem()), std::move(video.request.metrics)};
+    };
     // Queue fully cached videos that still need exact frame counts or range
     // bitrate backfill (RunRequest::saved) so run_comparisons() completes and re-saves them.
-    const auto complete_if_saved = [this](TestVideo& video) {
+    const auto complete_if_saved = [this, &request, &save_target](TestVideo& video) {
         const bool to_count = video.result && video.result->frames_short && video.result->frames_short->to_count();
         const bool rate_to_read =
             video.result && !video.result->scored_bit_rate && scored_test_frames(*video.result).has_value();
         if (video.from_cache && (to_count || rate_to_read)) {
-            saved_runs_.push_back({std::make_shared<const ComparisonResult>(*video.result),
-                                   save_target(video, saved_in())});
+            request.saved.push_back({std::make_shared<const ComparisonResult>(*video.result), save_target(video)});
             saved_targets_.push_back(&video);
         }
     };
-    for (const std::unique_ptr<Comparison>& comparison : comparisons_) {
-        if (!comparison->planner) {
-            continue;
+    for (const auto& comparison : comparisons_) {
+        if (!comparison->planner) continue;
+        auto& planner = *comparison->planner;
+        for (std::size_t i = 0; i < planner.jobs.size(); ++i) {
+            auto& video = planner.job_target(i);
+            request.jobs.push_back({std::move(planner.jobs[i]), save_target(video)});
+            targets_.push_back(&video);
         }
-        for (TestVideo& video : comparison->planner->videos) {
+        planner.jobs.clear();
+        for (TestVideo& video : planner.videos) {
             complete_if_saved(video);
             std::ranges::for_each(video.other_displays, complete_if_saved);
         }
     }
     if (progress_->jsonl()) {
-        progress_->event({{"event", "run_started"}, {"jobs", jobs_.size()}});
+        progress_->event({{"event", "run_started"}, {"jobs", request.jobs.size()}});
     }
-    has_jobs_ = !jobs_.empty();
+    return request;
 }
 
 // Executes all queued scoring jobs and cached-result frame/bitrate backfills.
-void CompareCommand::run_jobs(const StartedGpuChecks& gpu_checks) {
+void CompareCommand::run_jobs(const StartedGpuChecks& gpu_checks, RunRequest request) {
     const Clock::time_point started = Clock::now();
     *stage_ = RunStage::running;
     // Sweep orphaned temp files from crashed runs concurrently while scoring runs.
-    const std::future<void> leftovers = !has_jobs_ ? std::future<void>() : std::async(std::launch::async, [] {
+    const std::future<void> leftovers = targets_.empty() ? std::future<void>() : std::async(std::launch::async, [] {
         std::error_code error;
         const std::filesystem::path folder = std::filesystem::temp_directory_path(error);
         if (!error) {
@@ -706,7 +689,6 @@ void CompareCommand::run_jobs(const StartedGpuChecks& gpu_checks) {
     for (const std::shared_future<void>& check : gpu_checks.checks) {
         check.wait();
     }
-    RunRequest request;
     request.gpu_metrics_together = arguments_.vship_one_pass;
     request.more_gpu_metrics_at_once = arguments_.more_gpu_at_once.value_or(settings_.more_gpu_metrics_at_once);
     // Enable full-file packet counting on short-frame mismatches only when requested.
@@ -717,18 +699,13 @@ void CompareCommand::run_jobs(const StartedGpuChecks& gpu_checks) {
     if (arguments_.video_timeout) {
         request.video_timeout = static_cast<double>(*arguments_.video_timeout);
     }
-    for (std::size_t index = 0; index < jobs_.size(); ++index) {
-        const TestVideo& video = *targets_[index];
-        request.jobs.push_back({std::move(jobs_[index]), save_target(video, saved_in())});
-    }
-    request.saved = std::move(saved_runs_);
     request.environment = run_environment(tools_, request.jobs);
     // Qualify cli::run() to avoid shadowing by CompareCommand::run().
     const std::vector<bool> timed_out = cli::run(session_, std::move(request), targets_, saved_targets_, *progress_,
                                                  cancel_, arguments_.video_timeout);
     outcome_.video_timed_out = std::ranges::count(timed_out, true) > 0;
     outcome_.cancelled = cancel_.cancelled();
-    if (has_jobs_) {
+    if (!targets_.empty()) {
         if (arguments_.video_timeout) {
             say_timed_out_videos(targets_, timed_out, *arguments_.video_timeout);
         }
