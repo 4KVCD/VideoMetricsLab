@@ -1047,9 +1047,7 @@ void MainWindow::build_bitrate_tab() {
     export_indicator_->still_saving = [this] { return export_queue_->saving(); };
     // Forward per-video export requests from Metric Graphs' statistics menu.
     connect(graph_panel_, &GraphPanel::video_export_requested, this, [this](const std::string& identity) {
-        if (const std::optional<int> row = window_exports_->row_of_graph(identity)) {
-            window_exports_->export_this_video(*row);
-        }
+        window_exports_->export_graph({identity});
     });
     connect(graph_panel_, &GraphPanel::video_compare_requested, this,
             [this](const std::string& identity, int frame) { result_tabs_->show_in_video_compare(identity, frame, {}); });

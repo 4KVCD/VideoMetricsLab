@@ -65,8 +65,10 @@ public:
 
     // Builds a BundleVideo for `row_data` if it is a settled, exportable run.
     std::optional<BundleVideo> scored_video(const RowData& row_data) const;
-    // Maps a Metric Graphs series identity back to its scored Videos-tab row (if any).
-    std::optional<int> row_of_graph(const std::string& identity) const;
+    // Resolve selected graph identities against settled Videos rows at click time.
+    std::vector<BundleVideo> graph_videos(const std::vector<std::string>& identities) const;
+    void export_graph(const std::vector<std::string>& identities,
+                      const std::optional<std::filesystem::path>& folder = std::nullopt);
     // Exports loaded comparisons from the Saved Results tab.
     void export_saved_results(SavedResultsPanel::Export kind, const std::vector<LoadedSavedResult>& results);
     // Populates the Videos card's quick-save menu (JSON, CSV, run file, etc.).
@@ -107,8 +109,6 @@ public:
     void export_videos(bool selection) override;
 
 private:
-    // Videos-tab rows corresponding to selected lines on Metric Graphs.
-    std::vector<int> graph_selection_rows(const std::vector<std::string>& identities) const;
     // Weak-segment rules from the active Settings profile.
     SegmentRules saved_weak_rules() const;
     // Builds a BundleVideo for a finished (non-partial, non-companion-display) row.
@@ -118,6 +118,8 @@ private:
     // Exports an archive for the settled subset of `rows`.
     void export_rows_of(const std::vector<int>& rows, const std::optional<std::filesystem::path>& folder,
                         bool automatic = false);
+    void export_selection(std::vector<BundleVideo> videos, const std::optional<std::filesystem::path>& folder,
+                          bool automatic);
     // Exports an archive of all scored videos in the current session.
     void export_all_videos(const std::optional<std::filesystem::path>& folder = std::nullopt);
     // Exports an archive of selected Saved Results comparisons.

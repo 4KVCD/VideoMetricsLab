@@ -269,7 +269,8 @@ TEST(Schemas, ScoredAndUnreadVideoExports) {
     const auto segments = weak_segments(result, measured);
     ASSERT_EQ(segments.size(), 1u);
     checked_json("segments", segments_file_json(result, segments, measured));
-    checked_json("segments-report", segments_report_json({{"a.mkv", "a.mkv", "r.mkv", &result}}, measured));
+    checked_json("segments-report",
+                 weak_segment_reports({{"a.mkv", "a.mkv", "r.mkv", &result}}, measured, true, false).json);
     const MetricResultSet& scores = result.metric_results;
     const std::optional<ScoreSamples> vmaf = score_samples(scores, "vmaf");
     ASSERT_TRUE(vmaf);

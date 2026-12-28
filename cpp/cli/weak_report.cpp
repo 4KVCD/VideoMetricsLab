@@ -387,9 +387,8 @@ bool write_segments_report(const std::vector<std::pair<const TestVideo*, std::fi
         }
     }
     const bool csv = ascii_lower(platform::path_text(file.extension())) == ".csv";
-    if (const std::optional<std::string> failure =
-            csv ? write_bytes_file(file, segments_report_csv(report, rules))
-                : write_json_file(file, segments_report_json(report, rules))) {
+    const auto reports = weak_segment_reports(report, rules, !csv, csv);
+    if (const auto failure = csv ? write_bytes_file(file, reports.csv) : write_json_file(file, reports.json)) {
         reporter.failed("The weak segments report could not be written: " + *failure);
         return false;
     }

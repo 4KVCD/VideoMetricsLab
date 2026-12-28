@@ -415,7 +415,7 @@ std::vector<BundleFile> in_video_folders(std::vector<BundleFile> files, const st
 std::vector<BundleFile> made_files(std::vector<BundleFile> files, const std::vector<FrameFiles>& frames) {
     for (const FrameFiles& video : frames) {
         if (video.worst_dips > 0) {
-            WorstFramesReports reports =
+            WeakFrameReports reports =
                 worst_frames_reports(video.result->metric_results, video.worst_dips, video.json, video.csv);
             if (video.json) {
                 files.at(video.json_at).second = python_json_dumps(reports.json) + "\n";
@@ -523,12 +523,9 @@ std::vector<BundleFile> export_files(const Settings& settings, const std::vector
         const std::string stem =
             (file_safe(name + QStringLiteral(" - weak segments")) + "." + qt_text(segments_file_suffix(used)))
                 .toStdString();
-        if (json) {
-            files.push_back({stem + ".json", python_json_dumps(segments_report_json(report, used)) + "\n"});
-        }
-        if (csv) {
-            files.push_back({stem + ".csv", segments_report_csv(report, used)});
-        }
+        auto reports = weak_segment_reports(report, std::move(used), json, csv);
+        if (json) files.emplace_back(stem + ".json", python_json_dumps(reports.json) + "\n");
+        if (csv) files.emplace_back(stem + ".csv", std::move(reports.csv));
     } else {
         // Single-video weak-segments file matching the Weak Segments dialog and CLI format.
         const BundleVideo& video = videos.front();

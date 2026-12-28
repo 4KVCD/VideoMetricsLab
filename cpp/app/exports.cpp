@@ -212,26 +212,22 @@ QuickSaves Exports::quick_saves() {
 
 void Exports::quick_save_results(PrepareDocument document, std::vector<std::filesystem::path> files,
                                  const QString& name) {
-    // Named as Export results names it; JSON and CSV numbered alike. The
-    // document and its text are made as they are written, off the window's
-    // thread: a 2-hour film's frames, each video's; for many saved results,
-    // seconds. It is prepared once its files' bitrate is read, for their
-    // statistics.
+    // Snapshot after the bitrate scans, build the report once on the writer's first request.
     when_read(std::move(files), [this, document = std::move(document), name] {
         const auto shared = std::make_shared<MadeOnce<nlohmann::ordered_json>>(document({}));
-        std::vector<QuickFile> quick;
-        for (const std::string& format : quick_formats(settings_)) {
-            const bool csv = format == "csv";
-            quick.push_back({file_safe(name + QStringLiteral(" - results")) + (csv ? ".csv" : ".json"),
-                             [shared, csv](const QString& path) {
-                                 return write_export_file(path, results_bytes(shared->get(), csv));
-                             }});
-        }
-        quick_save(std::move(quick));
+        quick_save(name + QStringLiteral(" - results"),
+                   [shared](bool csv) { return results_bytes(shared->get(), csv); });
     });
 }
 
-void Exports::quick_save(std::vector<QuickFile> files) {
+void Exports::quick_save(const QString& stem, const std::function<std::string(bool csv)>& bytes) {
+    const QString safe = file_safe(stem);
+    std::vector<QuickFile> files;
+    for (const auto& format : quick_formats(settings_)) {
+        const bool csv = format == "csv";
+        files.push_back({safe + (csv ? ".csv" : ".json"),
+                         [bytes, csv](const QString& path) { return write_export_file(path, bytes(csv)); }});
+    }
     if (files.empty()) {
         indicator_.show_outcome({});  // nothing saved, as after a Cancel
         return;
@@ -241,21 +237,14 @@ void Exports::quick_save(std::vector<QuickFile> files) {
 }
 
 void Exports::quick_save_score_summary(std::vector<ExportItem> items, const QString& name) {
-    // As quick_save_results.
-    std::vector<std::filesystem::path> files = bitrate_files_of(items);
+    auto files = bitrate_files_of(items);
     when_read(std::move(files), [this, items = std::move(items), name]() mutable {
         auto make = summary_maker(std::move(items), settings_, bitrate_);
         const auto shared = std::make_shared<MadeOnce<std::vector<ScoreSummaryEntry>>>(std::move(make));
-        const std::vector<std::string> columns = settings_.saved_details_columns;
-        std::vector<QuickFile> quick;
-        for (const std::string& format : quick_formats(settings_)) {
-            const bool csv = format == "csv";
-            quick.push_back({file_safe(name + QStringLiteral(" - score summary")) + (csv ? ".csv" : ".json"),
-                             [shared, columns, csv](const QString& path) {
-                                 return write_export_file(path, summary_bytes(shared->get(), columns, csv));
-                             }});
-        }
-        quick_save(std::move(quick));
+        quick_save(name + QStringLiteral(" - score summary"),
+                   [shared, columns = settings_.saved_details_columns](bool csv) {
+                       return summary_bytes(shared->get(), columns, csv);
+                   });
     });
 }
 
@@ -581,10 +570,9 @@ void Exports::export_as(SavedResultsPanel::Export kind, const ExportSet& set) {
                        app::tr("JSON file (*.json);;CSV file (*.csv)"),
                        [items = set.items, rules] {
                            return MakeBytes([items, rules](const QString& path) {
-                               const std::vector<SegmentsReportVideo> videos = segments_videos(items);
-                               return path.endsWith(QStringLiteral(".csv"), Qt::CaseInsensitive)
-                                          ? segments_report_csv(videos, rules)
-                                          : python_json_dumps(segments_report_json(videos, rules)) + "\n";
+                               const bool csv = path.endsWith(QStringLiteral(".csv"), Qt::CaseInsensitive);
+                               auto reports = weak_segment_reports(segments_videos(items), rules, !csv, csv);
+                               return csv ? std::move(reports.csv) : python_json_dumps(reports.json) + "\n";
                            });
                        },
                        note);

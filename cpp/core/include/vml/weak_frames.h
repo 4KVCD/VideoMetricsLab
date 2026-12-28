@@ -194,14 +194,14 @@ nlohmann::ordered_json worst_frames_json(const MetricResultSet& results, const s
 // Serializes worst-frame dips as CSV (rank, frame, time, and all scored metrics).
 std::string worst_frames_csv(const MetricResultSet& results, const std::vector<WorstFrame>& worst);
 
-// Multi-metric worst-frames export bundle (JSON "worst-frames-report-1" and/or CSV).
-struct WorstFramesReports {
+// Requested formats of a worst-frames or weak-segments report.
+struct WeakFrameReports {
     nlohmann::ordered_json json;
     std::string csv;
 };
 // Computes worst-frame reports for all scored metrics in one pass (populating
 // only the requested formats).
-WorstFramesReports worst_frames_reports(const MetricResultSet& results, std::size_t dips, bool json, bool csv);
+WeakFrameReports worst_frames_reports(const MetricResultSet& results, std::size_t dips, bool json, bool csv);
 
 // Filename suffix for a single metric's worst-frames export (e.g. "vmaf.worst").
 std::string worst_frames_file_suffix(const std::string& key);
@@ -214,11 +214,8 @@ struct SegmentsReportVideo {
     const ComparisonResult* result = nullptr;
 };
 
-// Serializes a multi-video weak-segments report as JSON ("segments-report-1").
-nlohmann::ordered_json segments_report_json(const std::vector<SegmentsReportVideo>& videos,
-                                            const SegmentRules& rules);
-
-// Serializes a multi-video weak-segments report as CSV (prefixing video,reference).
-std::string segments_report_csv(const std::vector<SegmentsReportVideo>& videos, const SegmentRules& rules);
+// Find segments once per video for JSON ("segments-report-1") and/or CSV.
+WeakFrameReports weak_segment_reports(const std::vector<SegmentsReportVideo>& videos, SegmentRules rules,
+                                      bool json, bool csv);
 
 }  // namespace vml

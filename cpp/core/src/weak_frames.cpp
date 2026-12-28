@@ -349,8 +349,8 @@ std::vector<WeakSegment> weak_segments(const MetricResultSet& results, const Seg
     // Retain per-condition masks to report which conditions triggered each segment.
     std::vector<std::vector<char>> masks(rules.conditions.size());
     for (const auto& [condition, samples] : scored) {
-        const std::vector<char> mask = weak_mask(samples, *condition, begin, last_frame);
-        masks[static_cast<std::size_t>(condition - rules.conditions.data())] = mask;
+        auto& mask = masks[static_cast<std::size_t>(condition - rules.conditions.data())];
+        mask = weak_mask(samples, *condition, begin, last_frame);
         if (weak.empty()) {
             weak = mask;
             continue;
@@ -442,16 +442,18 @@ std::vector<ConditionCount> condition_counts(const ComparisonResult& result, con
     return condition_counts(result.metric_results, rules, last_compared_frame(result), segments);
 }
 
-Json segments_json(const std::vector<WeakSegment>& segments, const SegmentRules& rules,
-                   const std::vector<WeakCondition>& left_out) {
-    Json conditions = Json::array();
-    for (const WeakCondition& condition : rules.conditions) {
-        conditions.push_back(condition.text());
-    }
-    Json ranges = Json::array();
-    for (const FrameInterval& range : rules.ranges) {
-        ranges.push_back(Json{{"first_frame", range.first}, {"last_frame", range.last}});
-    }
+namespace {
+
+Json segment_rules_json(const SegmentRules& rules, const std::vector<WeakCondition>& left_out) {
+    Json json{{"conditions", condition_texts(rules.conditions)}};
+    if (!left_out.empty()) json["left_out"] = condition_texts(left_out);
+    json["combine"] = rules.all ? "all" : "any";
+    json["min_frames"] = rules.min_frames;
+    json["merge_frames"] = rules.merge_frames;
+    return json;
+}
+
+Json segment_rows_json(const std::vector<WeakSegment>& segments, const SegmentRules& rules) {
     Json list = Json::array();
     for (const WeakSegment& segment : segments) {
         Json metrics = Json::object();
@@ -478,15 +480,33 @@ Json segments_json(const std::vector<WeakSegment>& segments, const SegmentRules&
                             {"weak_by", std::move(weak_by)},
                             {"condition_frames", std::move(condition_frames)}});
     }
-    Json json{{"conditions", std::move(conditions)}};
-    if (!left_out.empty()) {
-        json["left_out"] = condition_texts(left_out);
+    return list;
+}
+
+void append_segment_rows(std::string& text, const std::vector<WeakSegment>& segments, std::string_view prefix) {
+    for (const WeakSegment& segment : segments) {
+        text += prefix;
+        text += std::to_string(segment.first_frame) + "," + std::to_string(segment.last_frame) + "," +
+                python_repr(segment.start_time) + "," + python_repr(segment.end_time) + "," +
+                std::to_string(segment.frames());
+        for (const SegmentMetric& metric : segment.metrics) {
+            text += "," + csv_number(metric.min) + "," + csv_number(metric.max) + "," + csv_number(metric.mean);
+        }
+        text += "\r\n";
     }
-    json["combine"] = rules.all ? "all" : "any";
-    json["min_frames"] = rules.min_frames;
-    json["merge_frames"] = rules.merge_frames;
+}
+
+}  // namespace
+
+Json segments_json(const std::vector<WeakSegment>& segments, const SegmentRules& rules,
+                   const std::vector<WeakCondition>& left_out) {
+    Json json = segment_rules_json(rules, left_out);
+    Json ranges = Json::array();
+    for (const FrameInterval& range : rules.ranges) {
+        ranges.push_back(Json{{"first_frame", range.first}, {"last_frame", range.last}});
+    }
     json["ranges"] = std::move(ranges);
-    json["segments"] = std::move(list);
+    json["segments"] = segment_rows_json(segments, rules);
     return json;
 }
 
@@ -563,15 +583,7 @@ std::string segments_csv(const std::vector<WeakSegment>& segments, const Segment
         text += "," + key + "_min," + key + "_max," + key + "_mean";
     }
     text += "\r\n";
-    for (const WeakSegment& segment : segments) {
-        text += std::to_string(segment.first_frame) + "," + std::to_string(segment.last_frame) + "," +
-                python_repr(segment.start_time) + "," + python_repr(segment.end_time) + "," +
-                std::to_string(segment.frames());
-        for (const SegmentMetric& metric : segment.metrics) {
-            text += "," + csv_number(metric.min) + "," + csv_number(metric.max) + "," + csv_number(metric.mean);
-        }
-        text += "\r\n";
-    }
+    append_segment_rows(text, segments, {});
     return text;
 }
 
@@ -678,8 +690,8 @@ std::string report_csv(const MetricResultSet& results, const EveryMetricsWorst& 
 
 }  // namespace
 
-WorstFramesReports worst_frames_reports(const MetricResultSet& results, std::size_t dips, bool json, bool csv) {
-    WorstFramesReports reports;
+WeakFrameReports worst_frames_reports(const MetricResultSet& results, std::size_t dips, bool json, bool csv) {
+    WeakFrameReports reports;
     if (!json && !csv) {
         return reports;
     }
@@ -693,46 +705,33 @@ WorstFramesReports worst_frames_reports(const MetricResultSet& results, std::siz
     return reports;
 }
 
-Json segments_report_json(const std::vector<SegmentsReportVideo>& videos, const SegmentRules& rules) {
-    SegmentRules without_ranges = rules;
-    without_ranges.ranges.clear();
-    Json report = document_head(segments_report_format);
-    report.update(segments_json({}, without_ranges));
-    report.erase("ranges");
-    report.erase("segments");
-    Json list = Json::array();
-    for (const SegmentsReportVideo& video : videos) {
-        const std::vector<WeakSegment> segments = weak_segments(*video.result, without_ranges);
-        Json entry{{"name", video.name}, {"path", video.path}, {"reference", video.reference}};
-        entry.update(segments_summary_json(*video.result, without_ranges, segments));
-        std::vector<WeakCondition> left_out;
-        scored_rules(video.result->metric_results, without_ranges, &left_out);
-        if (!left_out.empty()) {
-            entry["left_out"] = condition_texts(left_out);
-        }
-        entry["segments"] = segments_json(segments, without_ranges).at("segments");
-        list.push_back(std::move(entry));
+WeakFrameReports weak_segment_reports(const std::vector<SegmentsReportVideo>& videos, SegmentRules rules,
+                                      bool json, bool csv) {
+    WeakFrameReports reports;
+    if (!json && !csv) return reports;
+    rules.ranges.clear();  // The dialog's selection does not restrict a multi-video report.
+    if (json) {
+        reports.json = document_head(segments_report_format);
+        reports.json.update(segment_rules_json(rules, {}));
+        reports.json["videos"] = Json::array();
     }
-    report["videos"] = std::move(list);
-    return report;
-}
-
-std::string segments_report_csv(const std::vector<SegmentsReportVideo>& videos, const SegmentRules& rules) {
-    SegmentRules without_ranges = rules;
-    without_ranges.ranges.clear();
-    // Prepend video/reference columns to each row of segments_csv().
-    const std::string header = segments_csv({}, without_ranges);
-    std::string text = std::string(utf8_bom) + "video,reference," + header;
-    for (const SegmentsReportVideo& video : videos) {
-        const std::string rows = segments_csv(weak_segments(*video.result, without_ranges), without_ranges);
-        const std::string lead = csv_cell(video.name) + "," + csv_cell(video.reference) + ",";
-        for (std::size_t start = header.size(); start < rows.size();) {
-            const std::size_t end = rows.find('\n', start);
-            text += lead + rows.substr(start, end - start + 1);
-            start = end + 1;
+    if (csv) reports.csv = std::string(utf8_bom) + "video,reference," + segments_csv({}, rules);
+    for (const auto& video : videos) {
+        const auto segments = weak_segments(*video.result, rules);
+        if (json) {
+            Json entry{{"name", video.name}, {"path", video.path}, {"reference", video.reference}};
+            entry.update(segments_summary_json(*video.result, rules, segments));
+            std::vector<WeakCondition> left_out;
+            scored_rules(video.result->metric_results, rules, &left_out);
+            if (!left_out.empty()) entry["left_out"] = condition_texts(left_out);
+            entry["segments"] = segment_rows_json(segments, rules);
+            reports.json["videos"].push_back(std::move(entry));
+        }
+        if (csv) {
+            append_segment_rows(reports.csv, segments, csv_cell(video.name) + "," + csv_cell(video.reference) + ",");
         }
     }
-    return text;
+    return reports;
 }
 
 }  // namespace vml

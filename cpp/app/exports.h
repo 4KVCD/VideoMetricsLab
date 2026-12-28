@@ -115,9 +115,8 @@ private:
     // Runs `then` once bitrate scans for `files` complete, showing "Saving..." unless `quiet`
     // (used for automatic after-run exports, which only report failures).
     void when_read(std::vector<std::filesystem::path> files, std::function<void()> then, bool quiet = false);
-    // Saves `files` into the export folder via quick_saves(); clears "Saving..." if `files` is empty
-    // (e.g., all Quick Save formats were unchecked while waiting).
-    void quick_save(std::vector<QuickFile> files);
+    // Select formats after any wait. Only the writer calls bytes(), once per enabled format.
+    void quick_save(const QString& stem, const std::function<std::string(bool csv)>& bytes);
     // Writes per-frame JSON or CSV score files for each result into a user-chosen folder.
     void save_per_frame_files(const std::vector<std::pair<std::shared_ptr<const ComparisonResult>, QString>>& results,
                               bool json);

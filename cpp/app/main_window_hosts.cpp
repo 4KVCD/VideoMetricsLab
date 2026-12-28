@@ -32,7 +32,7 @@ void MainWindow::ChartExports::notify_failed(const QString& line, const QString&
 std::vector<std::string> MainWindow::GraphHost::export_items() const { return exported_items(window_.settings_); }
 
 bool MainWindow::GraphHost::video_exportable(const std::string& identity) const {
-    return window_.window_exports_->row_of_graph(identity).has_value();
+    return !window_.window_exports_->graph_videos({identity}).empty();
 }
 
 std::vector<std::string> MainWindow::GraphHost::row_identities() const {
