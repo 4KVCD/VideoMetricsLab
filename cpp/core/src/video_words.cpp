@@ -52,52 +52,38 @@ std::string after_colon(const std::string& head, const std::string& text, const 
     return wording.text("{kind}: {labels}", {{"kind", head}, {"labels", text}});
 }
 
-// Formats a restart reason as a standalone sentence (exhaustive switch, no default).
-std::string starts_over_sentence(const StartOver& over, const Wording& wording) {
+// A full sentence and a reason following metric names are translated separately.
+std::string restart_reason(const StartOver& over, const Wording& wording, bool sentence) {
     const auto& say = wording.text;
     switch (over.why) {
     case Restart::none:
-        return say("Starting", {});
+        return sentence ? say("Starting", {})
+                        : say("starting", {});
     case Restart::other_decoder:
-        return say("Starting over with another decoder", {});
+        return sentence ? say("Starting over with another decoder", {})
+                        : say("starting over with another decoder", {});
     case Restart::decoding:
-        return say("Starting over after a decoding problem", {});
+        return sentence ? say("Starting over after a decoding problem", {})
+                        : say("starting over after a decoding problem", {});
     case Restart::read_problem:
-        return say("Starting over after a problem reading a video", {});
+        return sentence ? say("Starting over after a problem reading a video", {})
+                        : say("starting over after a problem reading a video", {});
     case Restart::low_memory:
-        return say("Low on memory, starting over in two parts", {});
+        return sentence ? say("Low on memory, starting over in two parts", {})
+                        : say("low on memory, starting over in two parts", {});
     case Restart::gpu_error:
-        return over.on_cpu ? say("Starting over on the CPU after a GPU error", {})
-                           : say("Starting over after a GPU error", {});
+        if (over.on_cpu) {
+            return sentence ? say("Starting over on the CPU after a GPU error", {})
+                            : say("starting over on the CPU after a GPU error", {});
+        }
+        return sentence ? say("Starting over after a GPU error", {})
+                        : say("starting over after a GPU error", {});
     case Restart::no_gpu:
-        return say("Starting on the CPU instead of the GPU", {});
+        return sentence ? say("Starting on the CPU instead of the GPU", {})
+                        : say("starting on the CPU instead of the GPU", {});
     case Restart::error:
-        return say("Starting over after an error", {});
-    }
-    return {};
-}
-
-// Formats a restart reason for parenthetical display after metric names (separate strings for i18n).
-std::string starts_over_after_names(const StartOver& over, const Wording& wording) {
-    const auto& say = wording.text;
-    switch (over.why) {
-    case Restart::none:
-        return say("starting", {});
-    case Restart::other_decoder:
-        return say("starting over with another decoder", {});
-    case Restart::decoding:
-        return say("starting over after a decoding problem", {});
-    case Restart::read_problem:
-        return say("starting over after a problem reading a video", {});
-    case Restart::low_memory:
-        return say("low on memory, starting over in two parts", {});
-    case Restart::gpu_error:
-        return over.on_cpu ? say("starting over on the CPU after a GPU error", {})
-                           : say("starting over after a GPU error", {});
-    case Restart::no_gpu:
-        return say("starting on the CPU instead of the GPU", {});
-    case Restart::error:
-        return say("starting over after an error", {});
+        return sentence ? say("Starting over after an error", {})
+                        : say("starting over after an error", {});
     }
     return {};
 }
@@ -133,7 +119,7 @@ std::string beside_words(const VideoView& view, const Wording& wording) {
     case Happens::checks_black_bars:
         return black_bar_words(view, wording);
     case Happens::starts_over:
-        return starts_over_sentence(*view.start_over, wording);
+        return restart_reason(*view.start_over, wording, true);
     case Happens::goes_on_longer:
         return say("More frames than expected", {});
     case Happens::finishes:
@@ -234,7 +220,7 @@ std::string group_words(const PlaceView& place, const MetricGroup& group, bool i
     case Doing::checks_black_bars:
         return is_said ? head : in_brackets(head, say("checking for black bars", {}), wording);
     case Doing::starts_over:
-        return is_said ? head : in_brackets(head, starts_over_after_names(*group.start_over, wording), wording);
+        return is_said ? head : in_brackets(head, restart_reason(*group.start_over, wording, false), wording);
     case Doing::plays: {
         const std::string figures = playing_words(group, wording);
         return figures.empty() ? head : head + "   " + figures;

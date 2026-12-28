@@ -15,6 +15,7 @@
 #include "vml/python_text.h"
 #include "vml/results_document.h"
 #include "vml/results_summary.h"
+#include "vml/settings.h"
 #include "vml/temp_files.h"
 #include "vml/weak_frames.h"
 
@@ -210,26 +211,32 @@ PrepareDocument document_preparer(std::optional<VideoInfo> reference, std::vecto
     };
 }
 
+static QString export_label(const std::string& key, bool title) {
+    if (key == "results") {
+        return title ? app::tr("Results") : app::tr("results");
+    }
+    if (key == "frames") {
+        return title ? app::tr("Per-frame scores") : app::tr("per-frame scores");
+    }
+    if (key == "score_summary") {
+        return title ? app::tr("Score summary") : app::tr("score summary");
+    }
+    if (key == "graphs") {
+        return title ? app::tr("Graphs") : app::tr("graphs");
+    }
+    if (key == "worst_frames") {
+        return title ? app::tr("Worst frames") : app::tr("worst frames");
+    }
+    if (key == "weak_segments") {
+        return title ? app::tr("Weak segments") : app::tr("weak segments");
+    }
+    return QString::fromStdString(key);
+}
+
 QString export_contents(const std::vector<std::string>& items) {
-    const auto has = [&items](std::string_view key) { return std::find(items.begin(), items.end(), key) != items.end(); };
     QStringList kinds;
-    if (has("results")) {
-        kinds << app::tr("results");
-    }
-    if (has("frames")) {
-        kinds << app::tr("per-frame scores");
-    }
-    if (has("score_summary")) {
-        kinds << app::tr("score summary");
-    }
-    if (has("graphs")) {
-        kinds << app::tr("graphs");
-    }
-    if (has("worst_frames")) {
-        kinds << app::tr("worst frames");
-    }
-    if (has("weak_segments")) {
-        kinds << app::tr("weak segments");
+    for (const auto& key : export_item_keys()) {
+        if (listed(items, key)) kinds << export_label(key, false);
     }
     if (kinds.size() <= 1) {
         return kinds.value(0);
@@ -255,25 +262,7 @@ QString export_action_text(ExportScope scope, const std::vector<std::string>& it
 }
 
 QString export_item_title(const std::string& key) {
-    if (key == "results") {
-        return app::tr("Results");
-    }
-    if (key == "frames") {
-        return app::tr("Per-frame scores");
-    }
-    if (key == "score_summary") {
-        return app::tr("Score summary");
-    }
-    if (key == "graphs") {
-        return app::tr("Graphs");
-    }
-    if (key == "worst_frames") {
-        return app::tr("Worst frames");
-    }
-    if (key == "weak_segments") {
-        return app::tr("Weak segments");
-    }
-    return QString::fromStdString(key);
+    return export_label(key, true);
 }
 
 QString nothing_scored_text() {
@@ -298,14 +287,11 @@ QString one_reference_text() {
 
 bool settled_for_export(const std::vector<std::string>& requested, const std::vector<std::string>& kept,
                         const std::vector<std::string>& failed) {
-    const auto in = [](const std::vector<std::string>& keys, const std::string& key) {
-        return std::find(keys.begin(), keys.end(), key) != keys.end();
-    };
     bool any = false;
     for (const std::string& key : requested) {
-        if (in(kept, key)) {
+        if (listed(kept, key)) {
             any = true;
-        } else if (!in(failed, key)) {
+        } else if (!listed(failed, key)) {
             return false;
         }
     }
@@ -442,23 +428,20 @@ std::vector<BundleFile> export_files(const Settings& settings, const std::vector
                                      std::vector<FrameFiles>& frames, std::optional<WeakCondition>& taken,
                                      const std::vector<SummaryBitrates>& rates, std::vector<SummaryFile> summaries) {
     const std::vector<std::string> items = exported_items(settings);
-    const auto wanted = [&items](std::string_view key) {
-        return std::find(items.begin(), items.end(), key) != items.end();
-    };
     // Emit results and reports in each enabled format (JSON / CSV).
     const std::vector<std::string>& formats = settings.export_formats;
-    const bool json = std::find(formats.begin(), formats.end(), "json") != formats.end();
-    const bool csv = std::find(formats.begin(), formats.end(), "csv") != formats.end();
+    const bool json = listed(formats, "json");
+    const bool csv = listed(formats, "csv");
     std::vector<BundleFile> files;
     frames.clear();
     taken.reset();
-    if (wanted("results") && (json || csv)) {
+    if (listed(items, "results") && (json || csv)) {
         const Json made = document();
         const std::string stem = file_safe(name + QStringLiteral(" - results")).toStdString();
         if (json) files.push_back({stem + ".json", results_bytes(made, false)});
         if (csv) files.push_back({stem + ".csv", results_bytes(made, true)});
     }
-    if (wanted("score_summary") && (json || csv) && !videos.empty()) {
+    if (listed(items, "score_summary") && (json || csv) && !videos.empty()) {
         // Emit one score-summary file per reference (Saved Results can export comparisons
         // from multiple references together when graphs and weak segments are excluded).
         if (summaries.empty()) summaries = score_summary_files(videos, reference, name);
@@ -476,8 +459,8 @@ std::vector<BundleFile> export_files(const Settings& settings, const std::vector
             if (csv) files.push_back({summary.stem + ".csv", summary_bytes(entries, columns, true)});
         }
     }
-    const bool per_frame = (json || csv) && wanted("frames");
-    const bool worst_frames = (json || csv) && wanted("worst_frames");
+    const bool per_frame = (json || csv) && listed(items, "frames");
+    const bool worst_frames = (json || csv) && listed(items, "worst_frames");
     const auto names = per_frame || worst_frames ? bundle_names(videos) : std::vector<QString>{};
     if (per_frame) {
         for (std::size_t i = 0; i < videos.size(); ++i) {
@@ -502,7 +485,7 @@ std::vector<BundleFile> export_files(const Settings& settings, const std::vector
             frames.push_back(std::move(worst));
         }
     }
-    if (!wanted("weak_segments") || videos.empty() || !(json || csv)) {
+    if (!listed(items, "weak_segments") || videos.empty() || !(json || csv)) {
         return files;
     }
     taken = export_files_condition(settings, videos, rules);
