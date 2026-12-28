@@ -324,27 +324,23 @@ void OptionsPanel::build_preparation(QFormLayout* form) {
         "disabled above 1)."));
     add_labelled_field(form, app::tr("Frame subsample:"), subsample_spin);
     // Per-side lead inputs: exact frame count or approximate timestamp (for content alignment).
-    source_lead_spin = new QLineEdit;
-    test_lead_spin = new QLineEdit;
     static const QRegularExpression lead_form(
         QStringLiteral(R"(^\s*(\d{0,12}|(\d{1,4}:[0-5]?\d|\d{1,2}):[0-5]\d([.,]\d{1,3})?|\d{1,6}[.,]\d{1,3})\s*$)"));
-    for (QLineEdit* edit : {source_lead_spin, test_lead_spin}) {
+    auto* lead_row = new FlowLayout;
+    const auto add_lead = [this, lead_row](const QString& label) {
+        auto* edit = new QLineEdit;
         edit->setValidator(new QRegularExpressionValidator(lead_form, edit));
         edit->setPlaceholderText(QStringLiteral("0"));
         edit->setMaximumWidth(edit->fontMetrics().horizontalAdvance(QStringLiteral("0:00:00.000")) + 24);
-    }
-    for (QLineEdit* edit : {source_lead_spin, test_lead_spin}) {
         connect(edit, &QLineEdit::editingFinished, this, [this, edit] { commit_lead(edit); });
-    }
-    auto* lead_row = new FlowLayout;
-    auto* source_lead = new QHBoxLayout;
-    source_lead->addWidget(new QLabel(app::tr("Reference")));
-    source_lead->addWidget(source_lead_spin);
-    auto* test_lead = new QHBoxLayout;
-    test_lead->addWidget(new QLabel(app::tr("Test video")));
-    test_lead->addWidget(test_lead_spin);
-    lead_row->addLayout(source_lead);
-    lead_row->addLayout(test_lead);
+        auto* pair = new QHBoxLayout;
+        pair->addWidget(new QLabel(label));
+        pair->addWidget(edit);
+        lead_row->addLayout(pair);
+        return edit;
+    };
+    source_lead_spin = add_lead(app::tr("Reference"));
+    test_lead_spin = add_lead(app::tr("Test video"));
     auto* lead_label = new QLabel(app::tr("Start offset:"));
     const QString lead_tip = app::tr(
         "Lines up two videos that don't start on the same frame.\n\n"
@@ -355,9 +351,9 @@ void OptionsPanel::build_preparation(QFormLayout* form) {
         "Frame numbers in the score range, results, and Video Compare still follow the reference video. "
         "Without a range, the overlapping portion after the offsets is scored. When video lengths differ, "
         "automatic alignment fills this in for you.");
-    for (QWidget* widget : std::initializer_list<QWidget*>{lead_label, source_lead_spin, test_lead_spin}) {
-        widget->setToolTip(Qt::convertFromPlainText(lead_tip, Qt::WhiteSpaceNormal));
-    }
+    lead_label->setToolTip(Qt::convertFromPlainText(lead_tip, Qt::WhiteSpaceNormal));
+    source_lead_spin->setToolTip(lead_label->toolTip());
+    test_lead_spin->setToolTip(lead_label->toolTip());
     form->addRow(lead_label, lead_row);
     // Hide frame-mode controls initially (call hide() rather than show_range_unit()
     // before the form has a parent widget so they don't pop up as top-level windows).

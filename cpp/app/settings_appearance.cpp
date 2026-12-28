@@ -66,7 +66,7 @@ QLabel* row_name(const QString& name) {
 struct Choice {
     QString name;
     QString value;
-    QString tip;
+    QString tip{};
 };
 
 // Builds a segmented button row inside a new QButtonGroup owned by `owner`.
@@ -99,6 +99,14 @@ QHBoxLayout* segments(QObject* owner, const char* object_name, QButtonGroup*& gr
     line->addWidget(row);
     line->addStretch(1);
     return line;
+}
+
+QButtonGroup* segmented_row(QObject* owner, QGridLayout* grid, int index, const QString& title, const char* name,
+                            const std::vector<Choice>& choices, const QString& accessible_name = {}, bool swatches = false) {
+    grid->addWidget(row_name(title), index, 0);
+    QButtonGroup* group = nullptr;
+    grid->addLayout(segments(owner, name, group, choices, swatches, accessible_name), index, 1);
+    return group;
 }
 
 // Returns segmented-row choices for either light or dark theme looks.
@@ -143,23 +151,14 @@ QGroupBox* SettingsPanel::build_look_box() {
     grid->addWidget(build_accent_row(), 0, 1);
 
     // Theme mode selector (each mode renders in the corresponding look chosen below).
-    grid->addWidget(row_name(app::tr("Theme")), 1, 0);
-    grid->addLayout(segments(this, "themeModes", theme_buttons,
-                             {
-                                 {theme::same_as_os(), "", QString()},
-                                 {app::tr("Light"), "light", QString()},
-                                 {app::tr("Dark"), "dark", QString()},
-                             },
-                             false),
-                    1, 1);
+    theme_buttons = segmented_row(this, grid, 1, app::tr("Theme"), "themeModes",
+                                  {{theme::same_as_os(), ""}, {app::tr("Light"), "light"}, {app::tr("Dark"), "dark"}});
     look_controls = new QWidget;
     auto* looks_grid = new QGridLayout(look_controls);
     looks_grid->setContentsMargins(0, 0, 0, 0);
     lay_out_named_rows(looks_grid);
-    looks_grid->addWidget(row_name(app::tr("Light look")), 0, 0);
-    looks_grid->addLayout(segments(this, "lightLooks", light_look_buttons, looks_of(false), true), 0, 1);
-    looks_grid->addWidget(row_name(app::tr("Dark look")), 1, 0);
-    looks_grid->addLayout(segments(this, "darkLooks", dark_look_buttons, looks_of(true), true), 1, 1);
+    light_look_buttons = segmented_row(this, looks_grid, 0, app::tr("Light look"), "lightLooks", looks_of(false), {}, true);
+    dark_look_buttons = segmented_row(this, looks_grid, 1, app::tr("Dark look"), "darkLooks", looks_of(true), {}, true);
     grid->addWidget(look_controls, 2, 0, 1, 2);
     bind(theme_buttons, &Settings::theme);
     bind(light_look_buttons, &Settings::light_look);
@@ -245,27 +244,18 @@ QGroupBox* SettingsPanel::build_readout_box() {
     readout_box->setObjectName("readoutGroup");
     auto* readout_grid = new QGridLayout(readout_box);
     lay_out_named_rows(readout_grid);
-    readout_grid->addWidget(row_name(app::tr("Shows")), 0, 0);
-    readout_grid->addLayout(
-        segments(this, "readoutModes", readout_mode_buttons,
-                 {
-                     {app::tr("Every metric"), "full",
-                      app::tr("Shows each video's frame number, timestamp, and all scored metrics at that frame.")},
-                     {app::tr("Chosen metric"), "compact",
-                      app::tr("Shows the timestamp and each video's frame and score for the active metric only.")},
-                 },
-                 false, app::tr("Metric Graphs' readout")),
-        0, 1);
-    readout_grid->addWidget(row_name(app::tr("Corner")), 1, 0);
-    readout_grid->addLayout(segments(this, "readoutCorners", readout_corner_buttons,
-                                     {
-                                         {app::tr("Upper left"), "upper_left", QString()},
-                                         {app::tr("Upper right"), "upper_right", QString()},
-                                         {app::tr("Lower left"), "lower_left", QString()},
-                                         {app::tr("Lower right"), "lower_right", QString()},
-                                     },
-                                     false, app::tr("The readout's corner")),
-                            1, 1);
+    readout_mode_buttons = segmented_row(
+        this, readout_grid, 0, app::tr("Shows"), "readoutModes",
+        {{app::tr("Every metric"), "full",
+          app::tr("Shows each video's frame number, timestamp, and all scored metrics at that frame.")},
+         {app::tr("Chosen metric"), "compact",
+          app::tr("Shows the timestamp and each video's frame and score for the active metric only.")}},
+        app::tr("Metric Graphs' readout"));
+    readout_corner_buttons = segmented_row(
+        this, readout_grid, 1, app::tr("Corner"), "readoutCorners",
+        {{app::tr("Upper left"), "upper_left"}, {app::tr("Upper right"), "upper_right"},
+         {app::tr("Lower left"), "lower_left"}, {app::tr("Lower right"), "lower_right"}},
+        app::tr("The readout's corner"));
     readout_flip = checkbox(&Settings::graph_readout_flip, app::tr("Move away from mouse cursor"),
         app::tr("Automatically shifts the readout to the opposite side of the graph when you "
                 "hover over it so it never blocks the plotted lines."));
@@ -314,28 +304,19 @@ QGroupBox* SettingsPanel::build_graphs_box() {
     graphs_box->setObjectName("graphsBox");
     auto* graphs_grid = new QGridLayout(graphs_box);
     lay_out_named_rows(graphs_grid);
-    graphs_grid->addWidget(row_name(app::tr("Colors")), 0, 0);
-    graphs_grid->addLayout(
-        segments(this, "graphPalettes", palette_buttons,
-                 {
-                     {app::tr("Standard"), "standard",
-                      app::tr("Ten colors assigned in Videos list order (reference in gray). Beyond 10 videos, "
-                              "cycles through dashed, dotted, and dash-dotted lines.")},
-                     {app::tr("Color-blind safe"), "colorblind",
-                      app::tr("Okabe–Ito seven-color palette designed for color-vision accessibility. Beyond 7 "
-                              "videos, cycles through dashed, dotted, and dash-dotted lines.")},
-                 },
-                 false, app::tr("The videos' colors")),
-        0, 1);
-    graphs_grid->addWidget(row_name(app::tr("Line width")), 1, 0);
-    graphs_grid->addLayout(segments(this, "graphLineWidths", line_width_buttons,
-                                    {
-                                        {app::tr("Thin"), "thin", QString()},
-                                        {app::tr("Medium"), "medium", QString()},
-                                        {app::tr("Thick"), "thick", QString()},
-                                    },
-                                    false, app::tr("The lines' width")),
-                           1, 1);
+    palette_buttons = segmented_row(
+        this, graphs_grid, 0, app::tr("Colors"), "graphPalettes",
+        {{app::tr("Standard"), "standard",
+          app::tr("Ten colors assigned in Videos list order (reference in gray). Beyond 10 videos, "
+                  "cycles through dashed, dotted, and dash-dotted lines.")},
+         {app::tr("Color-blind safe"), "colorblind",
+          app::tr("Okabe–Ito seven-color palette designed for color-vision accessibility. Beyond 7 "
+                  "videos, cycles through dashed, dotted, and dash-dotted lines.")}},
+        app::tr("The videos' colors"));
+    line_width_buttons = segmented_row(
+        this, graphs_grid, 1, app::tr("Line width"), "graphLineWidths",
+        {{app::tr("Thin"), "thin"}, {app::tr("Medium"), "medium"}, {app::tr("Thick"), "thick"}},
+        app::tr("The lines' width"));
     graphs_grid->addWidget(muted_note(app::tr("Exported graphs use these line styles without a hover readout. Click "
                                               "a video's color swatch in Metric Graphs or Bitrate Viewer to customize "
                                               "it individually.")),
