@@ -21,6 +21,7 @@
 #include "vml/decoder_choice.h"
 #include "vml/gpu_frames.h"
 #include "vml/gpu_plan.h"
+#include "vml/gpu_vmaf.h"
 #include "vml/host_frames.h"
 #include "vml/libvmaf.h"
 #include "vml/model_select.h"
@@ -203,63 +204,30 @@ PairScores MultiScorer::finish() {
 }
 
 PairScores score_decoded_v1(const PairRequest& request, const GpuPlan& plan) {
-    const int n_subsample = request.n_subsample;
-    const PassRequirements req = pass_requirements(request, plan);
-    std::vector<DecodePlan> plans = pair_plans(request, !req.needs_420_chroma);
-    // Determine how decoded frames reach the scorers (pair_transport.h).
     const PairEngine engine = plan.backend == PlanRoute::vulkan ? PairEngine::v1_vulkan : PairEngine::v1_cuda;
-    const StreamFacts asked = stream_facts_for(engine, plan, req, plans, request.want_vvdec);
-    const StreamChoice stream_choice = choose_streams(asked, plans, request.decoders);
-    PairStreams streams(request, std::move(plans), stream_choice);
+    auto pair = GpuPair::open(request, plan, engine);
+    auto& streams = pair.streams;
     GpuFrameStream& test = streams.test();
     GpuFrameStream& reference = streams.reference();
-    TransportFacts opened = opened_pair(asked, stream_choice, test, reference, request.decoders.second);
-    // Alongside CPU metrics and HDR VMAF sharing the same decoded frames. Declared after
-    // streams so it releases imported decoder memory before streams close.
-    std::optional<BesideScorer> beside;
-    start_beside(beside, plan, n_subsample, opened.may_share ? &test : nullptr);
-    opened.beside_takes_decoded = beside && beside->takes_decoded();
+    const TransportFacts opened = pair.open_beside();
+    auto& beside = pair.beside;
     // Log scorer creation time (includes first-run Vulkan shader compilation).
     const auto making = std::chrono::steady_clock::now();
-    // Declared after streams so it releases imported decoder memory before streams close.
     std::optional<MultiScorer> scorer;
-    const TransportChoice choice = choose_transport(asked, stream_choice, opened);
+    const TransportChoice choice = choose_transport(pair.asked, pair.choice, opened);
     const auto make = [&](Transport transport) {
-        switch (transport) {
-        case Transport::both_copy:  // Both decoders import scorer memory; rejected if SpEED runs on CPU.
-            scorer.emplace(plan, n_subsample, &test, false, &reference);
-            return;
-        case Transport::mixed_reference_on_cpu:
-        case Transport::mixed_test_on_cpu: {
-            // Throws VmafV1Error/VmafVulkanError if the GPU decoder failed to hand over.
-            GpuFrameStream& handing_over = transport == Transport::mixed_reference_on_cpu ? test : reference;
-            scorer.emplace(plan, n_subsample, &handing_over);
-            if (std::string why; !scorer->start_mixed(why)) {
-                scorer.reset();
-                throw VmafV1Error(why);
-            }
-            return;
-        }
-        case Transport::shared:  // Test decoder imports scorer memory (and reference shares it).
-            scorer.emplace(plan, n_subsample, &test, choice.pictures);
-            return;
-        case Transport::host_pairs:
-        case Transport::beside_writes:
-        case Transport::download:
-            scorer.emplace(plan, n_subsample);
-            return;
+        const auto [shared, second] = pair.imports(transport);
+        scorer.emplace(plan, request.n_subsample, shared, transport == Transport::shared && choice.pictures, second);
+        if (std::string why; cpu_written_side(transport) && !scorer->start_mixed(why)) {
+            scorer.reset();
+            throw VmafV1Error(why);
         }
     };
     const Transport transport =
         make_scorers<LibvmafError>(choice, make, [](const std::string& line) { logger.info(line); });
     const bool on_gpu = stays_on_gpu(transport);
     const std::optional<VulkanScorer::HostSide> mixed = cpu_written_side(transport);
-    if (!on_gpu && beside && beside->takes_shared()) {
-        // Main scorers fell back to host memory; switch alongside GPU scorers to host too.
-        beside.reset();
-        start_beside(beside, plan, n_subsample);
-    }
-    start_side_scorers(beside, request, reference, test, !on_gpu);
+    pair.attach_sides(transport, !on_gpu);
     logger.info("The GPU's scorers were made in " +
                 format_fixed(std::chrono::duration<double>(std::chrono::steady_clock::now() - making).count(), 1) +
                 " s");

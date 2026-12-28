@@ -5,19 +5,35 @@
 
 #include <optional>
 #include <string_view>
+#include <utility>
 
 #include "vml/beside_scorer.h"
 #include "vml/gpu_attempt.h"
 #include "vml/gpu_plan.h"
 #include "vml/gpu_vmaf_backend.h"
+#include "vml/pair_pass.h"
 #include "vml/pair_scorer.h"
 #include "vml/stream_reader.h"
 #include "vml/vmaf_vulkan.h"
 
 namespace vml {
 
-struct DecodePlan;
-struct PairRequest;  // pair_pass.h
+// Shared setup for Vulkan and VMAF v1. Declare the primary scorer after the pair so both
+// scorers release imported decoder memory before the streams close.
+struct GpuPair {
+    const PairRequest& request;
+    const GpuPlan& plan;
+    PassRequirements requirements;
+    StreamFacts asked;
+    StreamChoice choice;
+    PairStreams streams;
+    std::optional<BesideScorer> beside;
+
+    static GpuPair open(const PairRequest& request, const GpuPlan& plan, PairEngine engine);
+    TransportFacts open_beside();
+    std::pair<GpuFrameStream*, GpuFrameStream*> imports(Transport transport);
+    void attach_sides(Transport transport, bool in_memory);
+};
 
 // Returns true if both decoders can independently GPU-copy into a Vulkan
 // scorer's exported memory (NVIDIA + vvdec-vulkan or two vvdec-vulkan streams;
