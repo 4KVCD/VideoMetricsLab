@@ -481,13 +481,12 @@ std::filesystem::path store_result(const std::filesystem::path& base, const std:
                        result.distorted_info.profile);
     add_grain_marks(marks, result.source_info, result.distorted_info);
     // Never overwrite a current-format dav1d-marked AV1 score with an unmarked score (e.g. imported from a run file).
-    const auto overwrites_marks = [&](const MetricRequestSpec& spec, const MetricProvenance& provenance,
-                                      const std::optional<bool>& mark) {
+    const auto overwrites_marks = [&](const std::filesystem::path& path, const std::optional<bool>& mark) {
         if (!(marks.av1_grain || marks.av1_grain_unknown) || mark != false) {
             return false;
         }
         try {
-            const auto saved = read_score(metric_path(directory, stored_spec(spec, provenance)));
+            const auto saved = read_score(path);
             return saved && current_format(saved->metadata) &&
                    saved->metadata.value(av1_grain_dav1d, nlohmann::json()) == av1_grain_dav1d_version;
         } catch (const std::exception&) {
@@ -504,36 +503,31 @@ std::filesystem::path store_result(const std::filesystem::path& base, const std:
         return metric != nullptr && !metric->exact.empty();
     });
     std::set<std::filesystem::path> done;
-    const auto wrote = [written](const std::filesystem::path& path, const std::string& key) {
-        if (written != nullptr) {
-            written->insert_or_assign(path, key);
-        }
-    };
     for (const MetricRequestSpec* spec_of : ordered) {
         const MetricRequestSpec& spec = *spec_of;
-        if (const FrameMetricResult* metric = result.metric_results.frame(spec.key)) {
-            if (!answers_request(spec, metric->provenance) ||
-                overwrites_marks(spec, metric->provenance, metric->av1_grain_dav1d)) {
-                continue;
-            }
-            // Do not let a Y-plane alias overwrite an existing plain-metric score unless it adds exact unrounded values.
-            const std::filesystem::path path = metric_path(directory, stored_spec(spec, metric->provenance));
-            const bool alias = saved_as(spec.key) != spec.key;
-            const bool keep_saved = alias && metric->exact.empty() && std::filesystem::exists(path);
-            if (!keep_saved && done.insert(path).second) {
-                store_metric(directory, *metric, spec, marks);
-                wrote(path, spec.key);
-            }
-            if (alias) {
-                std::error_code ignored;
-                std::filesystem::remove(own_metric_path(directory, spec), ignored);
-            }
-        } else if (const SequenceMetricResult* sequence = result.metric_results.sequence(spec.key)) {
-            if (answers_request(spec, sequence->provenance) &&
-                !overwrites_marks(spec, sequence->provenance, sequence->av1_grain_dav1d)) {
-                store_metric(directory, *sequence, spec, marks);
-                wrote(metric_path(directory, stored_spec(spec, sequence->provenance)), spec.key);
-            }
+        const auto* frame = result.metric_results.frame(spec.key);
+        const auto* sequence = frame ? nullptr : result.metric_results.sequence(spec.key);
+        if (!frame && !sequence) continue;
+        const auto& provenance = frame ? frame->provenance : sequence->provenance;
+        if (!answers_request(spec, provenance)) continue;
+        const auto stored = stored_spec(spec, provenance);
+        const auto path = own_metric_path(directory, stored);
+        if (overwrites_marks(path, frame ? frame->av1_grain_dav1d : sequence->av1_grain_dav1d)) continue;
+        const auto write = [&](const auto& metric) {
+            store_metric(path, metric, stored, marks);
+            if (written) written->insert_or_assign(path, spec.key);
+        };
+        if (sequence) {
+            write(*sequence);
+            continue;
+        }
+        // A luma alias replaces a saved plain score only when it brings exact values.
+        const bool alias = stored.key != spec.key;
+        const bool keep_saved = alias && frame->exact.empty() && std::filesystem::exists(path);
+        if (!keep_saved && done.insert(path).second) write(*frame);
+        if (alias) {
+            std::error_code ignored;
+            std::filesystem::remove(own_metric_path(directory, spec), ignored);
         }
     }
     // Record file identities and hashes so moved/renamed/remuxed files can still be recognized.

@@ -40,11 +40,11 @@ std::filesystem::path own_metric_path(const std::filesystem::path& directory, co
 // Storage spec for `spec`, pinning perceptual metrics to the producing implementation's ID.
 MetricRequestSpec stored_spec(const MetricRequestSpec& spec, const MetricProvenance& provenance);
 
-// Atomically writes a frame or sequence metric result as `<key>_<hash>.npz` in `directory`.
-void store_metric(const std::filesystem::path& directory, const FrameMetricResult& result,
-                  const MetricRequestSpec& spec, const DecodingMarks& marks);
-void store_metric(const std::filesystem::path& directory, const SequenceMetricResult& result,
-                  const MetricRequestSpec& spec, const DecodingMarks& marks);
+// Atomically write the result to the path resolved from `stored` by the caller.
+void store_metric(const std::filesystem::path& path, const FrameMetricResult& result,
+                  const MetricRequestSpec& stored, const DecodingMarks& marks);
+void store_metric(const std::filesystem::path& path, const SequenceMetricResult& result,
+                  const MetricRequestSpec& stored, const DecodingMarks& marks);
 
 // Raw NPZ score file contents: parsed metadata JSON object and named NpyArrays.
 struct SavedScoreRecord {

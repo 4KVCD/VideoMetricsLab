@@ -51,12 +51,12 @@ namespace {
 
 // Serializes score-file metadata JSON (format, kind, key, request identity, provenance,
 // and decoding validity marks).
-std::string metadata(const std::string& key, const char* kind, const MetricRequestSpec& spec,
+std::string metadata(const char* kind, const MetricRequestSpec& spec,
                      const MetricProvenance& provenance, const DecodingMarks& marks,
                      const std::optional<bool>& av1_grain_mark) {
     nlohmann::json data{{"format_version", metric_cache_format_version},
                         {"kind", kind},
-                        {"key", key},
+                        {"key", spec.key},
                         {"request", spec.identity()},
                         {"provenance", provenance_to_dict(provenance)}};
     if (marks.inexact_codec) {
@@ -103,11 +103,10 @@ bool saves_exact(const std::string& key) { return key == "psnr" || key == "ssim"
 
 }  // namespace
 
-void store_metric(const std::filesystem::path& directory, const FrameMetricResult& result,
-                  const MetricRequestSpec& spec, const DecodingMarks& marks) {
-    const MetricRequestSpec stored = stored_spec(spec, result.provenance);
+void store_metric(const std::filesystem::path& path, const FrameMetricResult& result,
+                  const MetricRequestSpec& stored, const DecodingMarks& marks) {
     const std::string described =
-        metadata(stored.key, "frame", stored, result.provenance, marks, result.av1_grain_dav1d);
+        metadata("frame", stored, result.provenance, marks, result.av1_grain_dav1d);
     const bool with_exact =
         saves_exact(stored.key) && !result.exact.empty() && result.exact.size() == result.values.size();
     std::vector<std::pair<std::string, NpyArray>> arrays;
@@ -119,14 +118,13 @@ void store_metric(const std::filesystem::path& directory, const FrameMetricResul
     if (with_exact) {
         arrays.emplace_back("exact", npy_float64(result.exact));
     }
-    write_atomically(metric_path(directory, stored), npz_bytes(arrays));
+    write_atomically(path, npz_bytes(arrays));
 }
 
-void store_metric(const std::filesystem::path& directory, const SequenceMetricResult& result,
-                  const MetricRequestSpec& spec, const DecodingMarks& marks) {
-    const MetricRequestSpec stored = stored_spec(spec, result.provenance);
+void store_metric(const std::filesystem::path& path, const SequenceMetricResult& result,
+                  const MetricRequestSpec& stored, const DecodingMarks& marks) {
     const std::string described =
-        metadata(stored.key, "sequence", stored, result.provenance, marks, result.av1_grain_dav1d);
+        metadata("sequence", stored, result.provenance, marks, result.av1_grain_dav1d);
     const bool with_timeline = result.has_timeline();
     std::vector<std::pair<std::string, NpyArray>> arrays;
     arrays.reserve(with_timeline ? 5 : 2);
@@ -137,7 +135,7 @@ void store_metric(const std::filesystem::path& directory, const SequenceMetricRe
         arrays.emplace_back("time", npy_float64(result.time));
         arrays.emplace_back("values", npy_float32(result.values));
     }
-    write_atomically(metric_path(directory, stored), npz_bytes(arrays));
+    write_atomically(path, npz_bytes(arrays));
 }
 
 std::optional<SavedScoreRecord> read_score(const std::filesystem::path& path) {
