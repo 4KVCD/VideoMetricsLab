@@ -36,6 +36,32 @@ namespace {
 
 using namespace cache_parts;
 
+// Copy only the selected samples so a short range does not retain the whole video's storage.
+const VideoInfo& source_of(const SavedFolder& folder) {
+    if (!folder.source) folder.source = video_info_from_dict(folder.context.at("source_info"));
+    return *folder.source;
+}
+
+const VideoInfo& test_of(const SavedFolder& folder) {
+    if (!folder.distorted) folder.distorted = video_info_from_dict(folder.context.at("distorted_info"));
+    return *folder.distorted;
+}
+
+// Legacy timelines may have fewer timestamps than scores.
+void keep_slice(auto& values, std::size_t first, std::size_t past) {
+    if (first == 0 && past >= values.size()) return;
+    past = std::min(past, values.size());
+    first = std::min(first, past);
+    values = std::vector(values.begin() + static_cast<std::ptrdiff_t>(first),
+                         values.begin() + static_cast<std::ptrdiff_t>(past));
+}
+
+void keep_samples(auto& metric, std::size_t first, std::size_t past) {
+    keep_slice(metric.frame, first, past);
+    keep_slice(metric.time, first, past);
+    keep_slice(metric.values, first, past);
+}
+
 // Truncates a legacy duration-limited frame metric to [0, end), verifying it reached `end` (plus lookahead if needed).
 bool fit_frames(FrameMetricResult& metric, long long end, long long video_frames, bool looks_ahead) {
     const auto past = std::lower_bound(metric.frame.begin(), metric.frame.end(), end);
@@ -52,6 +78,35 @@ bool fit_frames(FrameMetricResult& metric, long long end, long long video_frames
     return true;
 }
 
+// Re-pool the selected CVVDP windows. Only the final window needs the decoded end position.
+std::optional<long long> pool_range(SequenceMetricResult& metric, std::optional<long long> start,
+                                    std::optional<long long> end, std::optional<long long> reached) {
+    std::vector<CvvdpWindow> windows;
+    std::size_t first = metric.frame.size();
+    for (std::size_t at = 0; at < metric.frame.size(); ++at) {
+        if (start && metric.frame[at] < *start) {
+            continue;
+        }
+        if (end && metric.frame[at] >= *end) {
+            break;
+        }
+        const std::optional<long long> next =
+            at + 1 < metric.frame.size() ? std::optional<long long>(metric.frame[at + 1]) : reached;
+        if (!next || at >= metric.values.size()) {
+            return std::nullopt;  // Missing final window length or score.
+        }
+        first = std::min(first, at);
+        const long long stop = end ? std::min(*next, *end) : *next;
+        windows.push_back({metric.frame[at], stop - metric.frame[at], metric.values[at]});
+    }
+    if (windows.empty()) {
+        return std::nullopt;
+    }
+    metric.score = pool_cvvdp_windows(windows);
+    keep_samples(metric, first, first + windows.size());
+    return windows.back().first + windows.back().frames;
+}
+
 // Re-pools a legacy duration-limited CVVDP timeline to [0, end) if the run decoded through `end`.
 bool fit_seconds(SequenceMetricResult& metric, long long end, long long video_frames, const VideoInfo& distorted,
                  double limit) {
@@ -60,19 +115,7 @@ bool fit_seconds(SequenceMetricResult& metric, long long end, long long video_fr
     if (!metric.has_timeline() || reached < std::min(end, video_frames)) {
         return false;
     }
-    std::vector<CvvdpWindow> windows;
-    for (std::size_t at = 0; at < metric.frame.size() && metric.frame[at] < std::min(end, reached); ++at) {
-        const long long next = at + 1 < metric.frame.size() ? metric.frame[at + 1] : reached;
-        windows.push_back({metric.frame[at], std::min({next, end, reached}) - metric.frame[at], metric.values[at]});
-    }
-    if (windows.empty()) {
-        return false;
-    }
-    metric.score = pool_cvvdp_windows(windows);
-    metric.frame.resize(windows.size());
-    metric.time.resize(std::min(windows.size(), metric.time.size()));
-    metric.values.resize(windows.size());
-    return true;
+    return pool_range(metric, std::nullopt, std::min(end, reached), reached).has_value();
 }
 
 // True if `metric` covers the whole video (from `recipe.leads.source` to EOF).
@@ -90,7 +133,7 @@ bool of_whole_videos(const MetricResult& metric, const ComparisonRecipe& recipe)
 }
 
 // Validates and (for legacy duration-limited caches) trims `metric` to match `recipe`'s range.
-bool fit_to_range(MetricResult& metric, const ComparisonRecipe& recipe, const nlohmann::json& context) {
+bool fit_to_range(MetricResult& metric, const ComparisonRecipe& recipe, const SavedFolder& folder) {
     if (recipe.range_start <= 0 && recipe.range_end <= 0) {
         return of_whole_videos(metric, recipe);
     }
@@ -105,8 +148,8 @@ bool fit_to_range(MetricResult& metric, const ComparisonRecipe& recipe, const nl
         return false;  // Legacy duration limits always started at 0.
     }
     try {
-        const VideoInfo source = video_info_from_dict(context.at("source_info"));
-        const VideoInfo distorted = video_info_from_dict(context.at("distorted_info"));
+        const VideoInfo& source = source_of(folder);
+        const VideoInfo& distorted = test_of(folder);
         const long long end = first_frame_of_second(recipe.range_end, source.fps);
         const long long video_frames = std::min(source.estimated_frame_count(), distorted.estimated_frame_count());
         bool fits = false;
@@ -133,7 +176,7 @@ bool fit_to_range(MetricResult& metric, const ComparisonRecipe& recipe, const nl
 std::optional<MetricResult> load_in_range(const SavedFolder& folder, const MetricRequestSpec& spec, Device backend,
                                           const ComparisonRecipe& recipe) {
     std::optional<MetricResult> metric = load_metric(folder, spec, backend);
-    if (metric && !fit_to_range(*metric, recipe, folder.context)) {
+    if (metric && !fit_to_range(*metric, recipe, folder)) {
         return std::nullopt;
     }
     return metric;
@@ -152,19 +195,12 @@ bool cut_frames(FrameMetricResult& metric, long long start, std::optional<long l
     if (from == to || metric.time.size() < to || metric.values.size() < to) {
         return false;
     }
-    const auto keep = [from, to](auto& values) {
-        values = std::vector(values.begin() + static_cast<std::ptrdiff_t>(from),
-                             values.begin() + static_cast<std::ptrdiff_t>(to));
-    };
-    const bool exact = metric.exact.size() == metric.values.size();  // Preserve exact unrounded array if present.
-    keep(metric.frame);
-    keep(metric.time);
-    keep(metric.values);
-    if (exact) {
-        keep(metric.exact);
+    if (metric.exact.size() == metric.values.size()) {
+        keep_slice(metric.exact, from, to);
     } else {
         metric.exact.clear();
     }
+    keep_samples(metric, from, to);
     return true;
 }
 
@@ -180,51 +216,21 @@ std::optional<long long> cut_seconds(SequenceMetricResult& metric, long long sta
         saved && saved->is_number_integer()) {
         reached = saved->get<long long>();
     }
-    std::vector<CvvdpWindow> windows;
-    std::size_t first = metric.frame.size();
-    for (std::size_t at = 0; at < metric.frame.size(); ++at) {
-        if (metric.frame[at] < start) {
-            continue;
-        }
-        if (end && metric.frame[at] >= *end) {
-            break;
-        }
-        const std::optional<long long> next =
-            at + 1 < metric.frame.size() ? std::optional<long long>(metric.frame[at + 1]) : reached;
-        if (!next) {
-            return std::nullopt;  // Final window length unknown (missing cvvdp_frames_reached).
-        }
-        first = std::min(first, at);
-        const long long stop = end ? std::min(*next, *end) : *next;
-        windows.push_back({metric.frame[at], stop - metric.frame[at], metric.values[at]});
-    }
-    if (windows.empty()) {
-        return std::nullopt;
-    }
-    metric.score = pool_cvvdp_windows(windows);
-    const auto keep = [first, count = windows.size()](auto& values) {
-        values = std::vector(values.begin() + static_cast<std::ptrdiff_t>(first),
-                             values.begin() + static_cast<std::ptrdiff_t>(first + count));
-    };
-    keep(metric.frame);
-    keep(metric.time);
-    keep(metric.values);
-    metric.provenance.parameters.erase("cvvdp_frames_reached");  // Whole-video metadata no longer applies after slicing.
-    return windows.back().first + windows.back().frames;
+    return pool_range(metric, start, end, reached);
 }
 
 // Slices a whole-video score to `recipe`'s range and stamps range_frames in provenance.
-bool cut_to_range(MetricResult& metric, const ComparisonRecipe& recipe, const nlohmann::json& whole_context) {
+bool cut_to_range(MetricResult& metric, const ComparisonRecipe& recipe, const SavedFolder& folder) {
     if (!of_whole_videos(metric, recipe)) {
         return false;
     }
     try {
-        const VideoInfo source = video_info_from_dict(whole_context.at("source_info"));
+        const VideoInfo& source = source_of(folder);
         const double fps = source.fps;
         if (!std::isfinite(fps) || fps <= 0.0) {
             return false;
         }
-        const VideoInfo test = video_info_from_dict(whole_context.at("distorted_info"));
+        const VideoInfo& test = test_of(folder);
         // Align CVVDP frame ranges to whole-second boundaries, matching a real ranged run.
         const ComparedRange compared =
             std::holds_alternative<SequenceMetricResult>(metric)
@@ -245,6 +251,7 @@ bool cut_to_range(MetricResult& metric, const ComparisonRecipe& recipe, const nl
         if (!reached) {
             return false;
         }
+        seconds.provenance.parameters.erase("cvvdp_frames_reached");
         // Always stamp range_frames even if rounded seconds span the full video, matching ranged runs.
         mark_range(seconds.provenance, FrameRange{range.start, *reached, 0, std::nullopt}, reached);
         return true;
@@ -270,7 +277,7 @@ std::optional<nlohmann::json> current_context(const std::filesystem::path& direc
 // Wraps `directory` and its parsed `context` into a SavedFolder with derived PairFacts.
 SavedFolder with_context(std::filesystem::path directory, nlohmann::json context) {
     PairFacts pair = pair_facts(context);
-    return {std::move(directory), std::move(context), std::move(pair)};
+    return {std::move(directory), std::move(context), std::move(pair), {}, {}};
 }
 
 }  // namespace
@@ -344,7 +351,7 @@ std::optional<SavedFolder> auto_folder_for_source_only(const std::filesystem::pa
         }
         if (!recipe.resample_test) {
             const std::optional<CropBox> test_crop = crop_from_dict(context.value("distorted_crop", nlohmann::json()));
-            const auto [width, height] = video_info_from_dict(context.at("distorted_info")).frame_size();
+            const auto [width, height] = test_of(*found).frame_size();
             if (test_crop && !test_crop->is_noop(width, height)) {
                 return std::nullopt;
             }
@@ -511,7 +518,7 @@ void loaded_model(const MetricResultSet& results, const MetricRequestSpec* spec,
 // Reconstructs a ComparisonResult and label from `context`, populated with `results`. Returns nullopt if malformed.
 std::optional<std::pair<ComparisonResult, std::string>> comparison_from(
     const nlohmann::json& context, const ComparisonRecipe& recipe, MetricResultSet results,
-    ScoreLists loaded_for) {
+    ScoreLists loaded_for, const SavedFolder* folder = nullptr) {
     try {
         // Fall back to `recipe` defaults for fields missing from older context.json files.
         ComparisonResult result;
@@ -522,8 +529,10 @@ std::optional<std::pair<ComparisonResult, std::string>> comparison_from(
         result.model = model.is_string() ? model.get<std::string>() : std::string();
         result.source_crop = crop_from_dict(context.value("source_crop", nlohmann::json()));
         result.distorted_crop = crop_from_dict(context.value("distorted_crop", nlohmann::json()));
-        result.source_info = video_info_from_dict(context.at("source_info"));
-        result.distorted_info = video_info_from_dict(context.at("distorted_info"));
+        result.source_info = folder && folder->source ? *folder->source
+                                                     : video_info_from_dict(context.at("source_info"));
+        result.distorted_info = folder && folder->distorted ? *folder->distorted
+                                                              : video_info_from_dict(context.at("distorted_info"));
         result.scale_direction = saved_scale_direction(context, recipe.scale_direction);
         const nlohmann::json algorithm = context.value("scale_algorithm", nlohmann::json());
         result.scale_algorithm = algorithm.is_string() && !algorithm.get<std::string>().empty()
@@ -682,7 +691,7 @@ std::optional<MetricResult> load_from(const RecipeFolders& folders, const Metric
                                    return load_in_range(folder, spec, backend, recipe);
                                }
                                std::optional<MetricResult> cut = load_metric(folder, spec, backend);
-                               return cut && cut_to_range(*cut, recipe, folder.context) ? std::move(cut) : std::nullopt;
+                               return cut && cut_to_range(*cut, recipe, folder) ? std::move(cut) : std::nullopt;
                            },
                            spec, backend);
     };
@@ -706,11 +715,11 @@ std::optional<std::pair<ComparisonResult, std::string>> comparison_in(
     ScoreLists loaded_for) {
     const auto& [directory, own, automatic, whole, automatic_whole, unscaled] = folders;
     if (own) {
-        return comparison_from(own->context, recipe, std::move(results), loaded_for);
+        return comparison_from(own->context, recipe, std::move(results), loaded_for, &*own);
     }
     if (!automatic && !whole && !automatic_whole) {
         // Reused from an unscaled alternate scaler/direction; stamp the requested scaler/direction.
-        auto found = comparison_from(unscaled.front().context, recipe, std::move(results), loaded_for);
+        auto found = comparison_from(unscaled.front().context, recipe, std::move(results), loaded_for, &unscaled.front());
         if (found) {
             found->first.scale_algorithm = recipe.scale_algorithm;
             found->first.scale_direction = recipe.scale_direction;
@@ -720,7 +729,7 @@ std::optional<std::pair<ComparisonResult, std::string>> comparison_in(
     // Adapt fallback context (Auto or whole-video) to match the requested Source-only or ranged recipe.
     const bool from_auto = automatic || !whole;
     const SavedFolder& other = automatic ? *automatic : whole ? *whole : *automatic_whole;
-    auto found = comparison_from(other.context, recipe, std::move(results), loaded_for);
+    auto found = comparison_from(other.context, recipe, std::move(results), loaded_for, &other);
     if (found && from_auto && !recipe.resample_test) {
         found->first.distorted_crop.reset();
     }

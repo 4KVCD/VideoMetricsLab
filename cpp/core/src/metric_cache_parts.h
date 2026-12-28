@@ -65,6 +65,8 @@ struct SavedFolder {
     std::filesystem::path directory;
     nlohmann::json context;
     PairFacts pair;
+    // A folder belongs to one lookup. Parse video headers only when a candidate needs them.
+    mutable std::optional<VideoInfo> source, distorted;
 };
 // Finds `recipe`'s comparison folder if it is currently stored under another scaling algorithm's hash.
 std::optional<SavedFolder> folder_under_another_scaler(const std::filesystem::path& base,

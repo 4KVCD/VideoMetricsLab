@@ -99,8 +99,8 @@ bool SavedFilter::matches(const SavedComparison& comparison) const {
 
 namespace {
 
-// Sorts score files by canonical metric order, newest first within each metric.
-void sort_scores(std::vector<SavedScoreFile>& scores) {
+void finalize_scores(std::vector<SavedScoreFile>& scores) {
+    list_luma_planes(scores);
     std::stable_sort(scores.begin(), scores.end(), [](const SavedScoreFile& a, const SavedScoreFile& b) {
         const std::size_t x = order_of(a.key);
         const std::size_t y = order_of(b.key);
@@ -118,32 +118,25 @@ std::vector<SavedComparison> from_index(const std::filesystem::path& base, std::
         if (!comparison.readable && unreadable == UnreadableSaves::left_out) {
             continue;  // match directory-scan behavior for unreadable saves
         }
-        SavedComparison saved;
+        SavedComparison& saved = list.emplace_back();
         saved.folder = root / platform::path_from_text(comparison.name);
         saved.label = std::move(comparison.label);
         saved.source = platform::path_from_text(comparison.source);
         saved.distorted = platform::path_from_text(comparison.distorted);
         saved.saved = comparison.saved;
         saved.bytes = comparison.bytes;
-        saved.reference_checked = false;
-        if (!comparison.readable) {
-            saved.reference_checked = true;  // unreadable context cannot be re-scored
-            saved.reference_found = false;
-        }
+        saved.reference_checked = !comparison.readable;
+        saved.reference_found = comparison.readable;
         saved.source_identity = std::move(comparison.source_identity);
         saved.source_sampled = std::move(comparison.source_sampled);
         saved.scores.reserve(comparison.scores.size());
-        for (const IndexedComparison::Score& score : comparison.scores) {
-            saved.scores.push_back({saved.folder / platform::path_from_text(score.file), score.key, score.saved,
-                                    score.bytes});
+        for (auto& score : comparison.scores) {
+            saved.scores.push_back({saved.folder / platform::path_from_text(score.file), std::move(score.key),
+                                    score.saved, score.bytes});
         }
-        list_luma_planes(saved.scores);
-        sort_scores(saved.scores);
-        list.push_back(std::move(saved));
+        finalize_scores(saved.scores);
     }
-    std::stable_sort(list.begin(), list.end(),
-                     [](const SavedComparison& a, const SavedComparison& b) { return a.saved > b.saved; });
-    return list;
+    return list;  // The index already lists newest first, with folder name breaking ties.
 }
 
 }  // namespace
@@ -255,12 +248,10 @@ std::vector<SavedComparison> list_saved_comparisons(const std::filesystem::path&
                 saved.scores.push_back({file->path(), std::move(*key), when, bytes});
             }
         }
-        list_luma_planes(saved.scores);
-        sort_scores(saved.scores);
+        finalize_scores(saved.scores);
         list.push_back(std::move(saved));
     }
-    std::stable_sort(list.begin(), list.end(),
-                     [](const SavedComparison& a, const SavedComparison& b) { return a.saved > b.saved; });
+    std::ranges::stable_sort(list, std::greater{}, &SavedComparison::saved);
     return list;
 }
 
