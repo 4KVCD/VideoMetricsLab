@@ -36,21 +36,14 @@ QRect place_in_native_parent(const QWidget& widget);
 
 // Native child host widget for the presenter window; paints the dark surround
 // until the first frame renders and handles click-drag panning when zoomed.
-class PairedFrameWidget : public QWidget {
+class PairedFrameWidget : public PannableFrame {
     Q_OBJECT
 
 public:
     explicit PairedFrameWidget(VideoCompareView* view);
-    void refresh_cursor() { drag_.refresh_cursor(); }
 
 protected:
     void paintEvent(QPaintEvent* event) override;
-    void mousePressEvent(QMouseEvent* event) override;
-    void mouseMoveEvent(QMouseEvent* event) override;
-    void mouseReleaseEvent(QMouseEvent* event) override;
-
-private:
-    FrameDrag drag_;
 };
 
 class NativePool {

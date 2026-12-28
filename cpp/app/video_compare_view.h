@@ -47,7 +47,7 @@ class VideoCompareView;
 
 // Software-painted surface for one side of the FFmpeg fallback playback path,
 // with letterboxing and zoomed frame panning.
-class StreamSurface : public QWidget {
+class StreamSurface : public PannableFrame {
     Q_OBJECT
 
 public:
@@ -59,13 +59,9 @@ public:
     bool shows(const FramePixels& pixels) const { return pixels && pixels == pixels_; }
     // Repaints only the video rect when geometry/size are unchanged, skipping letterbox bars.
     void update_frame();
-    void refresh_cursor() { drag_.refresh_cursor(); }
 
 protected:
     void paintEvent(QPaintEvent* event) override;
-    void mousePressEvent(QMouseEvent* event) override;
-    void mouseMoveEvent(QMouseEvent* event) override;
-    void mouseReleaseEvent(QMouseEvent* event) override;
 
 private:
     friend class PlaybackTest;
@@ -80,14 +76,13 @@ private:
     std::optional<QImage> image_;  // lazily wrapped around `pixels_` on first paint
     // Cached (key, aligned video rect) from the last fitted paint.
     std::optional<std::pair<DrawnKey, QRect>> drawn_;
-    FrameDrag drag_;
 };
 
 class VideoCompareView : public QWidget {
     Q_OBJECT
 
 public:
-    // Zoomed-frame pan callbacks used by StreamSurface::drag_.
+    // Zoomed-frame pan callbacks used by the playback surfaces.
     bool can_drag_frame() const;
     void drag_frame(QPointF moved);
 

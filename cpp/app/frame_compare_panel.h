@@ -85,7 +85,7 @@ struct FrameComparisonEntry {
 double parse_timestamp(const QString& value);
 
 // Still-frame viewer supporting shared Zoom, mouse pan, and empty/status message overlays.
-class FrameView : public QWidget {
+class FrameView : public PannableFrame {
     Q_OBJECT
 
 public:
@@ -100,9 +100,6 @@ public:
 protected:
     void paintEvent(QPaintEvent* event) override;
     void resizeEvent(QResizeEvent* event) override;
-    void mousePressEvent(QMouseEvent* event) override;
-    void mouseMoveEvent(QMouseEvent* event) override;
-    void mouseReleaseEvent(QMouseEvent* event) override;
 
 private:
     void fit_screen_text();
@@ -115,7 +112,6 @@ private:
     bool empty_ = false;
     QImage image_;
     QPixmap scaled_;  // Cached smoothly-scaled pixmap at last paint size for fast panning
-    FrameDrag drag_;
 };
 
 // Background still-frame extraction job.

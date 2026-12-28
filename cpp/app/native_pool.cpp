@@ -1,7 +1,6 @@
 #include "native_pool.h"
 
 #include <QGuiApplication>
-#include <QMouseEvent>
 #include <QPainter>
 #include <QThread>
 #include <QWindow>
@@ -58,10 +57,8 @@ QRect place_in_native_parent(const QWidget& widget) {
 }
 
 PairedFrameWidget::PairedFrameWidget(VideoCompareView* view)
-    : QWidget(view),
-      drag_(
-          *this, [view] { return view->can_drag_frame(); }, [view](QPointF moved) { view->drag_frame(moved); }) {
-    setFocusPolicy(Qt::StrongFocus);
+    : PannableFrame(
+          view, [view] { return view->can_drag_frame(); }, [view](QPointF moved) { view->drag_frame(moved); }) {
     setAttribute(Qt::WA_NativeWindow);
     setAttribute(Qt::WA_DontCreateNativeAncestors);
 }
@@ -70,25 +67,6 @@ void PairedFrameWidget::paintEvent(QPaintEvent* /*event*/) {
     // Fill with the dark surround colour for the brief moment before the
     // presenter window covers it or during resize strips.
     QPainter(this).fillRect(rect(), video_surround());
-}
-
-void PairedFrameWidget::mousePressEvent(QMouseEvent* event) {
-    setFocus(Qt::MouseFocusReason);
-    if (!drag_.press(event)) {
-        QWidget::mousePressEvent(event);
-    }
-}
-
-void PairedFrameWidget::mouseMoveEvent(QMouseEvent* event) {
-    if (!drag_.move(event)) {
-        QWidget::mouseMoveEvent(event);
-    }
-}
-
-void PairedFrameWidget::mouseReleaseEvent(QMouseEvent* event) {
-    if (!drag_.release(event)) {
-        QWidget::mouseReleaseEvent(event);
-    }
 }
 
 // ---------------------------------------------------------------- NativePool

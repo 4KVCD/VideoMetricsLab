@@ -31,6 +31,7 @@
 #include <QStyleOptionSlider>
 #include <QTabBar>
 #include <QTest>
+#include <QTimer>
 #include <QToolButton>
 #include <QVBoxLayout>
 #include <QWheelEvent>
@@ -288,6 +289,16 @@ protected:
         QImage frame(2, 2, QImage::Format_RGB32);
         frame.fill(Qt::red);
         panel.on_frame_ready(request, static_cast<int>(side), frame);
+    }
+    static bool retries_cached_failure(FrameComparePanel& panel) {
+        const auto visible = panel.shown_side();
+        const auto other = visible == FrameSide::source ? FrameSide::distorted : FrameSide::source;
+        cache_frame(panel, other, generation(panel));
+        panel.on_frame_failed(generation(panel), static_cast<int>(visible), QStringLiteral("read failed"));
+        // Simulate the single-shot timeout without waiting for the event loop.
+        panel.seek_timer_->stop();
+        panel.request_current_frames();
+        return panel.seek_timer_->isActive();
     }
     static QString colour_status(FrameComparePanel& panel, const platform::DisplayHdrInfo& display) {
         panel.display_hdr_ = display;
@@ -1432,6 +1443,13 @@ TEST_F(FramePanelTest, TheViewerFitsByDefaultAndOnlyPansZoomedFrames) {
     EXPECT_EQ(viewer.cursor().shape(), Qt::OpenHandCursor);
     drag({200, 100}, {150, 100});
     EXPECT_NEAR(still_zoom.centre.first, 0.5 + 50 * ratio / 800, 1e-9);
+}
+
+TEST_F(FramePanelTest, CachedFailureDoesNotScheduleAnotherExtraction) {
+    const Rig panel;
+    panel->set_runs({unscored("encode")});
+    panel->show();
+    EXPECT_FALSE(retries_cached_failure(*panel));
 }
 
 TEST_F(FramePanelTest, CachedPicturesFollowTheCropReferenceScaleAndLead) {

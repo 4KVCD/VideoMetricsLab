@@ -2,12 +2,12 @@
 #pragma once
 
 #include <QPointF>
+#include <QWidget>
 
 #include <functional>
 #include <optional>
 
 class QMouseEvent;
-class QWidget;
 
 namespace vml::app {
 
@@ -28,6 +28,21 @@ private:
     std::function<bool()> can_drag_;
     std::function<void(QPointF)> moved_;
     std::optional<QPointF> from_;
+};
+
+// Still and playback surfaces share click focus and left-button panning.
+class PannableFrame : public QWidget {
+public:
+    void refresh_cursor() { drag_.refresh_cursor(); }
+
+protected:
+    PannableFrame(QWidget* parent, std::function<bool()> can_drag, std::function<void(QPointF)> moved);
+    void mousePressEvent(QMouseEvent* event) override;
+    void mouseMoveEvent(QMouseEvent* event) override;
+    void mouseReleaseEvent(QMouseEvent* event) override;
+
+private:
+    FrameDrag drag_;
 };
 
 }  // namespace vml::app

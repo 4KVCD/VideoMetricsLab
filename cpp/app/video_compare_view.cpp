@@ -2,7 +2,6 @@
 
 #include <QtConcurrent/QtConcurrentRun>
 #include <QEvent>
-#include <QMouseEvent>
 #include <QPainter>
 #include <QPaintEvent>
 #include <QPointer>
@@ -42,12 +41,10 @@ const QColor background = video_surround();  // black surround (video_surround.h
 // --------------------------------------------------------------- StreamSurface
 
 StreamSurface::StreamSurface(VideoCompareView* view)
-    : QWidget(view),
-      view_(view),
-      drag_(
-          *this, [view] { return view->can_drag_frame(); }, [view](QPointF moved) { view->drag_frame(moved); }) {
+    : PannableFrame(
+          view, [view] { return view->can_drag_frame(); }, [view](QPointF moved) { view->drag_frame(moved); }),
+      view_(view) {
     // Route clicks/focus to VideoCompareView so the video area is one Tab stop.
-    setFocusPolicy(Qt::StrongFocus);
     setFocusProxy(view);
     // Fully opaque paint; skip Qt's background erase.
     setAttribute(Qt::WA_OpaquePaintEvent);
@@ -143,25 +140,6 @@ void StreamSurface::paintEvent(QPaintEvent* event) {
     } else {  // decoded at previous size while resize debounce is pending
         image.setDevicePixelRatio(1.0);
         painter.drawImage(QRectF(x / ratio, y / ratio, w / ratio, h / ratio), image);
-    }
-}
-
-void StreamSurface::mousePressEvent(QMouseEvent* event) {
-    setFocus(Qt::MouseFocusReason);
-    if (!drag_.press(event)) {
-        QWidget::mousePressEvent(event);
-    }
-}
-
-void StreamSurface::mouseMoveEvent(QMouseEvent* event) {
-    if (!drag_.move(event)) {
-        QWidget::mouseMoveEvent(event);
-    }
-}
-
-void StreamSurface::mouseReleaseEvent(QMouseEvent* event) {
-    if (!drag_.release(event)) {
-        QWidget::mouseReleaseEvent(event);
     }
 }
 

@@ -165,10 +165,8 @@ double parse_timestamp(const QString& value) {
 // ------------------------------------------------------------------ FrameView
 
 FrameView::FrameView(Zoom& zoom, QWidget* parent)
-    : QWidget(parent),
-      zoom_(zoom),
-      drag_(
-          *this,
+    : PannableFrame(
+          parent,
           [this] {
               return !image_.isNull() &&
                      zoom_.can_drag({width(), height()}, {image_.width(), image_.height()}, devicePixelRatioF());
@@ -178,8 +176,8 @@ FrameView::FrameView(Zoom& zoom, QWidget* parent)
                                                  {image_.width(), image_.height()}, devicePixelRatioF())) {
                   update();
               }
-          }) {
-    setFocusPolicy(Qt::StrongFocus);
+          }),
+      zoom_(zoom) {
     set_accessible_role(this, QAccessible::Graphic);  // Accessible name is set by FrameComparePanel.
     // Centered overlay showing a status message and the shortcut guide beneath it.
     screen_text_ = new QWidget(this);
@@ -244,7 +242,7 @@ void FrameView::fit_screen_text() {
 }
 
 void FrameView::zoom_changed() {
-    drag_.refresh_cursor();
+    refresh_cursor();
     update();
 }
 
@@ -253,27 +251,7 @@ void FrameView::resizeEvent(QResizeEvent* event) {
         fit_screen_text();
     }
     QWidget::resizeEvent(event);
-    drag_.refresh_cursor();
-}
-
-void FrameView::mousePressEvent(QMouseEvent* event) {
-    // Take keyboard focus for compare shortcuts, and begin panning if zoomed in.
-    setFocus(Qt::MouseFocusReason);
-    if (!drag_.press(event)) {
-        QWidget::mousePressEvent(event);
-    }
-}
-
-void FrameView::mouseMoveEvent(QMouseEvent* event) {
-    if (!drag_.move(event)) {
-        QWidget::mouseMoveEvent(event);
-    }
-}
-
-void FrameView::mouseReleaseEvent(QMouseEvent* event) {
-    if (!drag_.release(event)) {
-        QWidget::mouseReleaseEvent(event);
-    }
+    refresh_cursor();
 }
 
 void FrameView::paintEvent(QPaintEvent* /*event*/) {
@@ -2120,14 +2098,11 @@ void FrameComparePanel::request_current_frames() {
             sides.push_back(side);
         }
     }
-    if (sides.empty()) {
-        show_or_request();
-        return;
-    }
-    if (sides.front() != preferred) {
-        // The visible side is already cached (only the hidden side needs extraction):
-        // show it now so the previous frame does not remain under the new frame's label.
+    if (sides.empty() || sides.front() != preferred) {
+        // Show the cached image or error directly. Re-entering show_or_request
+        // would rearm the seek timer indefinitely for a cached failure.
         show_kept_frame(*still_key(preferred));
+        if (sides.empty()) return;
     }
     cancel_frame_extracts();
     // `this` is only dereferenced in callbacks posted to the UI thread via tasks_,

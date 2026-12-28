@@ -52,4 +52,29 @@ bool FrameDrag::release(QMouseEvent* event) {
     return true;
 }
 
+PannableFrame::PannableFrame(QWidget* parent, std::function<bool()> can_drag, std::function<void(QPointF)> moved)
+    : QWidget(parent), drag_(*this, std::move(can_drag), std::move(moved)) {
+    setFocusPolicy(Qt::StrongFocus);
+}
+
+void PannableFrame::mousePressEvent(QMouseEvent* event) {
+    // Take keyboard focus for compare shortcuts, and begin panning if zoomed in.
+    setFocus(Qt::MouseFocusReason);
+    if (!drag_.press(event)) {
+        QWidget::mousePressEvent(event);
+    }
+}
+
+void PannableFrame::mouseMoveEvent(QMouseEvent* event) {
+    if (!drag_.move(event)) {
+        QWidget::mouseMoveEvent(event);
+    }
+}
+
+void PannableFrame::mouseReleaseEvent(QMouseEvent* event) {
+    if (!drag_.release(event)) {
+        QWidget::mouseReleaseEvent(event);
+    }
+}
+
 }  // namespace vml::app
