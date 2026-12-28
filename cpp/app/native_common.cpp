@@ -67,6 +67,23 @@ void NativePresentation::present(NativeFramePtr frame, const Placement& placemen
     due_ready_.notify_all();
 }
 
+void NativePresentation::stop_and_join() {
+    {
+        const std::lock_guard lock(mutex_);
+        stopping_ = true;
+    }
+    due_ready_.notify_all();
+    if (thread_.joinable()) {
+        thread_.join();
+    }
+}
+
+bool NativePresentation::wait_for_frame() {
+    std::unique_lock lock(mutex_);
+    due_ready_.wait(lock, [this] { return stopping_ || error_ || !due_.empty(); });
+    return !stopping_ && !error_;
+}
+
 std::optional<QString> NativePresentation::error() const {
     const std::lock_guard lock(mutex_);
     return error_;

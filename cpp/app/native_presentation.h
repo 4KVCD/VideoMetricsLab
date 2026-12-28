@@ -86,6 +86,8 @@ private:
         std::chrono::steady_clock::time_point handed;
     };
     void follow_window();
+    void stop_and_join();
+    bool wait_for_frame();
     void present_paced();
     void draw(const Due& due);
 

@@ -116,14 +116,7 @@ NativePresentation::NativePresentation(std::shared_ptr<NativeDevice> device, HWN
 }
 
 NativePresentation::~NativePresentation() {
-    {
-        const std::lock_guard lock(mutex_);
-        stopping_ = true;
-    }
-    due_ready_.notify_all();
-    if (thread_.joinable()) {
-        thread_.join();
-    }
+    stop_and_join();
     destroy_presenter(*device_, presenter_);
 }
 
@@ -132,14 +125,7 @@ void NativePresentation::follow_window() { presenter_api().follow(presenter_, wi
 void NativePresentation::present_paced() {
     // Drain queued frames one per swapchain refresh; exit on stop or draw error.
     const PresenterApi& api = presenter_api();
-    while (true) {
-        {
-            std::unique_lock lock(mutex_);
-            due_ready_.wait(lock, [this] { return stopping_ || !due_.empty(); });
-            if (stopping_) {
-                return;
-            }
-        }
+    while (wait_for_frame()) {
         const int waited = api.wait(presenter_, 100);
         if (waited < 0) {
             const std::lock_guard lock(mutex_);
@@ -159,10 +145,6 @@ void NativePresentation::present_paced() {
             due_.pop_front();
         }
         draw(due);
-        const std::lock_guard lock(mutex_);
-        if (error_) {
-            return;
-        }
     }
 }
 

@@ -294,14 +294,7 @@ NativePresentation::NativePresentation(std::shared_ptr<NativeDevice> device, Nat
 }
 
 NativePresentation::~NativePresentation() {
-    {
-        const std::lock_guard lock(mutex_);
-        stopping_ = true;
-    }
-    due_ready_.notify_all();
-    if (thread_.joinable()) {
-        thread_.join();
-    }
+    stop_and_join();
     retire(static_cast<Presenter*>(presenter_));
 }
 
@@ -310,14 +303,7 @@ void NativePresentation::follow_window() { follow(*static_cast<Presenter*>(prese
 void NativePresentation::present_paced() {
     // Drain queued frames one per Metal drawable (once per refresh); exit on stop or error.
     auto* presenter = static_cast<Presenter*>(presenter_);
-    while (true) {
-        {
-            std::unique_lock lock(mutex_);
-            due_ready_.wait(lock, [this] { return stopping_ || !due_.empty(); });
-            if (stopping_) {
-                return;
-            }
-        }
+    while (wait_for_frame()) {
         if (!presenter->shown) {
             // Skip nextDrawable() while occluded (it blocks 1 s and would stall
             // shutdown); keep only the latest frame to redraw when uncovered.
@@ -366,10 +352,6 @@ void NativePresentation::present_paced() {
             current_drawable_ = (__bridge void*)drawable;
             draw(due);
             current_drawable_ = nullptr;
-        }
-        const std::lock_guard lock(mutex_);
-        if (error_) {
-            return;
         }
     }
 }
