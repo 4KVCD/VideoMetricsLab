@@ -314,38 +314,36 @@ std::string different_durations_hint(const VideoInfo& source, const VideoInfo& t
 std::optional<VideoInfo> ComparisonPlanner::read_test(const std::filesystem::path& path,
                                                       const std::function<CommandRead()>& read,
                                                       const CropEdges& source_crop, const CropEdges& test_crop) {
-    TestVideo& video = videos.emplace_back();
-    video.path = path;
-    if (std::optional<std::string> nothing = found_nothing(path)) {
-        video.error = *std::move(nothing);
-        video.error_code = codes::no_match;
+    const auto failed = [&](std::string message, std::string code = {}) -> TestVideo& {
+        auto& video = videos.emplace_back();
+        video.path = path;
+        video.error = std::move(message);
+        video.error_code = std::move(code);
+        return video;
+    };
+    if (auto nothing = found_nothing(path)) {
+        failed(std::move(*nothing), codes::no_match);
         return std::nullopt;
     }
+    std::optional<VideoInfo> info;
     try {
         CommandRead found = read();
         if (!found.info) {
-            video.error = "the command does not say how to read it";
+            failed("the command does not say how to read it");
             command_wrong = std::move(found.wrong);
             return std::nullopt;
         }
-        video.info = with_assumed_colour(std::move(*found.info), arguments_.colour);
+        info = with_assumed_colour(std::move(*found.info), arguments_.colour);
+        if (!source_crop.none()) box_from_edges(source_crop, source_, "the reference");
+        if (!test_crop.none()) box_from_edges(test_crop, *info, platform::path_text(path.filename()));
+        return info;
     } catch (const ProbeError& error) {
-        video.error = std::string("it could not be read: ") + error.what();
-        video.error_code = codes::unreadable;
-        return std::nullopt;
-    }
-    try {  // Reject invalid manual crops before queuing any jobs.
-        box_from_edges(source_crop, source_, "the reference");
-        box_from_edges(test_crop, *video.info, platform::path_text(path.filename()));
+        failed(std::string("it could not be read: ") + error.what(), codes::unreadable);
     } catch (const CropEntryError& error) {
-        video.error = error.what();
         command_wrong = error.what();
-        return std::nullopt;
+        failed(*command_wrong).info = std::move(info);
     }
-    // Remove the temporary entry now that probing succeeded; each comparison variant gets its own TestVideo.
-    VideoInfo info = *std::move(video.info);
-    videos.pop_back();
-    return info;
+    return std::nullopt;
 }
 
 void ComparisonPlanner::plan(const std::filesystem::path& path, const std::function<CommandRead()>& read,
@@ -356,28 +354,38 @@ void ComparisonPlanner::plan(const std::filesystem::path& path, const std::funct
         list.entries.push_back(entry_for(path));  // Keep in the list so replaying it reports the same refusal.
         return;
     }
-    for (ComparisonEntry& entry : entries_of(path, *info)) {
-        // Persist the resolved film-grain setting (--film-grain or Settings) in the entry so the list
-        // produces identical comparisons on any machine.
-        if (!entry.with_film_grain) {
-            entry.with_film_grain = info->with_film_grain;
+    // Generate variants in list order. Creating a grain twin pins its parent's
+    // effective choice, so both entries are ready before planning either.
+    auto entry = entry_for(path);
+    entry.with_film_grain = info->with_film_grain;
+    auto opposite = arguments_.scale_to == "both" ? opposite_direction_entry(entry, *info, source_) : std::nullopt;
+    const auto add_direction = [&](ComparisonEntry& row) {
+        auto twin = arguments_.film_grain == "both" ? film_grain_twin_entry(row, *info) : std::nullopt;
+        add_and_plan(std::move(row), &*info, std::nullopt, ffmpeg);
+        if (twin) {
+            film_grain_paired_ = true;
+            add_and_plan(std::move(*twin), &*info, std::nullopt, ffmpeg);
         }
-        add_and_plan(entry, &*info, std::nullopt, ffmpeg);
+    };
+    add_direction(entry);
+    if (opposite) {
+        scale_paired_ = true;
+        add_direction(*opposite);
     }
 }
 
-void ComparisonPlanner::add_and_plan(const ComparisonEntry& entry, const VideoInfo* info,
+void ComparisonPlanner::add_and_plan(ComparisonEntry&& entry, const VideoInfo* info,
                                      const std::optional<std::string>& width_note, const std::string& ffmpeg) {
-    list.entries.push_back(entry);
-    plan_listed(entry, info, width_note, ffmpeg);
-    if (std::ranges::find(entry.metrics, "cvvdp") == entry.metrics.end()) {
-        return;
-    }
+    const auto parent = list.entries.size();
+    list.entries.push_back(std::move(entry));
+    plan_listed(list.entries.back(), info, width_note, ffmpeg);
+    const auto& metrics = list.entries.back().metrics;
+    if (std::ranges::find(metrics, "cvvdp") == metrics.end()) return;
     for (std::size_t display = 1; display < displays_.size(); ++display) {
-        if (std::optional<ComparisonEntry> other =
-                cvvdp_display_entry(entry, displays_[display].first, displays_[display].second.display)) {
-            list.entries.push_back(*other);
-            plan_other_display(*other, ffmpeg);
+        const auto& [preset, settings] = displays_[display];
+        if (auto other = cvvdp_display_entry(list.entries[parent], preset, settings.display)) {
+            list.entries.push_back(std::move(*other));
+            plan_other_display(list.entries.back(), ffmpeg);
         }
     }
 }
@@ -394,17 +402,17 @@ void ComparisonPlanner::plan_listed(const ComparisonEntry& entry, const VideoInf
     }
 }
 
-void ComparisonPlanner::plan_list(const ComparisonList& given, const std::function<CommandRead(std::size_t)>& read,
-                                  const std::vector<std::filesystem::path>& tests, const std::string& ffmpeg) {
-    list = given;
+void ComparisonPlanner::plan_list(ComparisonList given, const std::function<CommandRead(std::size_t)>& read,
+                                  const std::string& ffmpeg) {
+    list = std::move(given);
     std::map<std::filesystem::path, std::optional<VideoInfo>> infos;  // Cached probe results per unique video path.
-    for (const ComparisonEntry& entry : given.entries) {
+    for (const ComparisonEntry& entry : list.entries) {
         const VideoInfo* info = nullptr;
-        if (!entry.options.resample_test && !entry.cvvdp_display_of) {
+        if (needs_test_probe(entry)) {
             const std::filesystem::path& file = entry.identity_path();
             auto [found, first] = infos.try_emplace(file);
             if (first) {
-                const std::size_t test = std::ranges::find(tests, file) - tests.begin();
+                const std::size_t test = infos.size() - 1;  // Failed probes also own an input slot.
                 const bool manual = entry.options.crop_mode == CropMode::manual;
                 found->second = read_test(
                     file, [&read, test] { return read(test); }, manual ? entry.options.manual_source_crop : CropEdges{},
@@ -423,10 +431,8 @@ void ComparisonPlanner::plan_list(const ComparisonList& given, const std::functi
 }
 
 ComparisonEntry ComparisonPlanner::entry_for(const std::filesystem::path& path) const {
-    ComparisonEntry entry;
+    ComparisonEntry entry = defaults_;
     entry.path = path;
-    entry.options = row_options(arguments_, settings_, asked_);
-    entry.metrics = asked_;
     if (displays_.empty()) {
         // Automatic display selection defers until the reference has any borrowed colour tags applied.
         entry.cvvdp_automatic = true;
@@ -436,32 +442,6 @@ ComparisonEntry ComparisonPlanner::entry_for(const std::filesystem::path& path) 
         entry.cvvdp = displays_.front().second;
     }
     return entry;
-}
-
-// Expands a test video into all requested comparison entries: the base entry, plus opposite scale
-// direction (--scale-to both) and/or opposite film-grain mode (--film-grain both), matching the GUI's
-// "Test both directions" and film-grain twin rows in order: base, base twin, opposite, opposite twin.
-std::vector<ComparisonEntry> ComparisonPlanner::entries_of(const std::filesystem::path& path, const VideoInfo& info) {
-    std::vector<ComparisonEntry> entries{entry_for(path)};
-    if (arguments_.scale_to == "both") {
-        if (std::optional<ComparisonEntry> opposite = opposite_direction_entry(entries.front(), info, source_)) {
-            scale_paired_ = true;
-            entries.push_back(*std::move(opposite));
-        }
-    }
-    if (arguments_.film_grain == "both") {
-        std::vector<ComparisonEntry> with_twins;
-        for (ComparisonEntry& entry : entries) {
-            std::optional<ComparisonEntry> twin = film_grain_twin_entry(entry, info);
-            with_twins.push_back(std::move(entry));
-            if (twin) {
-                film_grain_paired_ = true;
-                with_twins.push_back(*std::move(twin));
-            }
-        }
-        entries = std::move(with_twins);
-    }
-    return entries;
 }
 
 namespace {
@@ -660,11 +640,12 @@ std::optional<ComparisonEntry> ComparisonPlanner::aligned_entry(TestVideo& video
 }
 
 void ComparisonPlanner::plan_resolution_tests(const std::string& ffmpeg) {
+    if (arguments_.resolution_tests.empty()) return;
     const Size reference(source_.width, source_.height);
     const ComparisonEntry base = entry_for(source_.path);
     for (const auto& [width, scaler] : arguments_.resolution_tests) {
         // Clamp requested width to an even value within the reference's valid range, matching the GUI dialog.
-        const ResolutionTest test = resolution_test_entry(base, source_, width, scaler);
+        ResolutionTest test = resolution_test_entry(base, source_, width, scaler);
         const ComparisonEntry& entry = test.entry;
         if (std::ranges::any_of(list.entries,
                                 [&entry](const ComparisonEntry& other) { return other.path == entry.path; })) {
@@ -677,7 +658,7 @@ void ComparisonPlanner::plan_resolution_tests(const std::string& ffmpeg) {
                          std::to_string(resample_smallest_width(reference)) + " to " +
                          std::to_string(resample_largest_width(reference)) + " wide";
         }
-        add_and_plan(entry, nullptr, width_note, ffmpeg);
+        add_and_plan(std::move(test.entry), nullptr, width_note, ffmpeg);
     }
 }
 
@@ -845,7 +826,7 @@ std::vector<std::string> ComparisonPlanner::unused_argument_notes() const {
                            "reference nor any test video is one.");
     }
     const auto asked = [this](const char* metric) {
-        return std::find(asked_.begin(), asked_.end(), metric) != asked_.end();
+        return std::ranges::find(defaults_.metrics, metric) != defaults_.metrics.end();
     };
     if ((!arguments_.cvvdp_displays.empty() || arguments_.cvvdp_fill) && !asked("cvvdp")) {
         notes.emplace_back("--cvvdp-display and --cvvdp-fill are not used: CVVDP is not among the metrics.");

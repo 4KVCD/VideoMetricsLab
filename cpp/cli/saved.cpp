@@ -408,7 +408,7 @@ int audit(const SavedArguments& arguments, const Settings& settings, const std::
     const SpeedHistory speeds = load_speed_history(speed_history_file());
     VideosWouldUse would_use = videos_would_use(settings);
     AuditOptions options;
-    options.wanted = arguments.metrics.value_or(default_metric_keys(settings));
+    options.wanted = arguments.metrics ? *arguments.metrics : default_metric_keys(settings);
     options.rule = saved_score_rule(settings);
     options.would_use = &would_use;
     options.segments = segment_profile_in_use(settings).rules;

@@ -40,15 +40,6 @@ namespace {
 
 // ---------------------------------------------------------------- the values
 
-// Returns all registered metric keys as a comma-separated list ("vmaf, vmaf_neg, ...").
-std::string metric_keys_text() {
-    std::string keys;
-    for (const MetricDefinition& metric : metrics()) {
-        keys += (keys.empty() ? "" : ", ") + std::string(metric.key);
-    }
-    return keys;
-}
-
 // Parses `--metrics` into metric keys in registry order. "all" expands to all
 // non-plane metrics except `vmaf_hdr` (which requires PQ HDR10 input and would
 // fail on SDR videos).

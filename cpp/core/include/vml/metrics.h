@@ -134,6 +134,7 @@ inline constexpr std::size_t metric_count = 38;
 
 // All registered metrics in default UI order (General purpose, then Specialized).
 std::span<const MetricDefinition> metrics();
+std::string metric_keys_text();  // All keys in registry order for input diagnostics.
 
 // Returns all metrics ordered by user `order` (non-plane keys), appending any
 // omitted metrics in default order and placing each plane after its parent.

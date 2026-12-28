@@ -311,6 +311,15 @@ std::vector<ScoreMark> MetricDefinition::best_and_worst(const std::vector<std::o
 
 std::span<const MetricDefinition> metrics() { return registry; }
 
+std::string metric_keys_text() {
+    std::string keys;
+    for (const auto& metric : registry) {
+        if (!keys.empty()) keys += ", ";
+        keys += metric.key;
+    }
+    return keys;
+}
+
 std::vector<const MetricDefinition*> ordered_metrics(const std::vector<std::string>& order) {
     std::vector<const MetricDefinition*> leading;  // Non-plane metrics in user-configured order.
     for (const std::string& key : order) {

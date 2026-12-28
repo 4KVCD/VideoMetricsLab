@@ -41,15 +41,6 @@ std::string why_not_scored(const GateVideo& video, const std::string& metric) {
     return "it was not scored";
 }
 
-// Comma-separated list of all metric keys in registry order.
-std::string metric_keys() {
-    std::string keys;
-    for (const MetricDefinition& metric : metrics()) {
-        keys += (keys.empty() ? "" : ", ") + std::string(metric.key);
-    }
-    return keys;
-}
-
 }  // namespace
 
 bool GateRule::met(double score) const {
@@ -87,7 +78,7 @@ std::vector<GateRule> read_gate_rules(const std::string& text) {
         rule.metric = named.substr(0, dot);
         rule.statistic = dot == std::string::npos ? "score" : named.substr(dot + 1);
         if (find_metric(rule.metric) == nullptr) {
-            throw std::invalid_argument("unknown metric " + rule.metric + "; choose from: " + metric_keys());
+            throw std::invalid_argument("unknown metric " + rule.metric + "; choose from: " + metric_keys_text());
         }
         const std::vector<std::string>& statistics = summary_statistics();
         if (std::find(statistics.begin(), statistics.end(), rule.statistic) == statistics.end()) {

@@ -48,19 +48,24 @@ struct CommandRead {
     std::string wrong;
 };
 
+// Resolution tests use the reference. Additional displays reuse the parent video.
+inline bool needs_test_probe(const ComparisonEntry& entry) {
+    return !entry.options.resample_test && !entry.cvvdp_display_of;
+}
+
 // Plans test-video comparisons against one reference: selects applicable
 // metrics, collects notes, checks saved scores (via `stream_reads`), and builds
 // VmafJob entries (including extra CVVDP display jobs).
 class ComparisonPlanner {
 public:
     ComparisonPlanner(const CompareArguments& arguments, const Settings& settings, const VideoInfo& source,
-                      const std::vector<CvvdpDisplayChoice>& displays, std::vector<std::string> asked,
+                      const std::vector<CvvdpDisplayChoice>& displays, const ComparisonEntry& defaults,
                       bool metrics_named, const SavedScoresUse& saved, StreamReads& stream_reads)
         : arguments_(arguments),
           settings_(settings),
           source_(source),
           displays_(displays),
-          asked_(std::move(asked)),
+          defaults_(defaults),
           metrics_named_(metrics_named),
           // Cache keys identify files, not `--colour` overrides, so disable cache reads with --colour.
           use_saved_(saved.read && !arguments.colour),
@@ -76,9 +81,8 @@ public:
     void plan(const std::filesystem::path& path, const std::function<CommandRead()>& read, const std::string& ffmpeg);
     // Plans `--resolution-test` self-comparisons after normal test videos.
     void plan_resolution_tests(const std::string& ffmpeg);
-    // Plans entries from a `--list` file in order, probing each unique test path once.
-    void plan_list(const ComparisonList& given, const std::function<CommandRead(std::size_t)>& read,
-                   const std::vector<std::filesystem::path>& tests, const std::string& ffmpeg);
+    // Read indices follow the first occurrence of each physical test in listed_comparison.
+    void plan_list(ComparisonList given, const std::function<CommandRead(std::size_t)>& read, const std::string& ffmpeg);
     // Returns pointers from each job in `jobs` to its owning TestVideo (call only after planning completes).
     std::vector<TestVideo*> job_targets();
     // Enables content-alignment checks (`--align on`) for duration-mismatched
@@ -110,12 +114,11 @@ private:
     void add_film_grain_notes(TestVideo& video) const;
     // Builds a baseline ComparisonEntry from CLI options for `path`.
     ComparisonEntry entry_for(const std::filesystem::path& path) const;
-    std::vector<ComparisonEntry> entries_of(const std::filesystem::path& path, const VideoInfo& info);
     // Probes `path` via `read` and validates manual crops; records an error in `videos` and returns std::nullopt on failure.
     std::optional<VideoInfo> read_test(const std::filesystem::path& path, const std::function<CommandRead()>& read,
                                        const CropEdges& source_crop, const CropEdges& test_crop);
     // Appends `entry` to `list`, plans it, and plans any extra CVVDP displays.
-    void add_and_plan(const ComparisonEntry& entry, const VideoInfo* info, const std::optional<std::string>& width_note,
+    void add_and_plan(ComparisonEntry&& entry, const VideoInfo* info, const std::optional<std::string>& width_note,
                       const std::string& ffmpeg);
     // Dispatches planning based on entry type (resolution test, extra CVVDP display, or normal test video).
     void plan_listed(const ComparisonEntry& entry, const VideoInfo* info, const std::optional<std::string>& width_note,
@@ -140,7 +143,7 @@ private:
     const Settings& settings_;
     const VideoInfo& source_;
     const std::vector<CvvdpDisplayChoice>& displays_;
-    const std::vector<std::string> asked_;
+    const ComparisonEntry& defaults_;
     // True when metrics were explicitly requested (`-m` or `--list`), turning
     // unavailable metrics into failures rather than notes.
     const bool metrics_named_;

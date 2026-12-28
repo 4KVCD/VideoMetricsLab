@@ -219,6 +219,7 @@ struct ComparisonCase {
     std::vector<CvvdpDisplayChoice> displays;
     StreamReads reads;
     Progress quiet{true};
+    ComparisonEntry defaults;
     Comparisons groups;
     Comparison& group = *groups.emplace_back(std::make_unique<Comparison>());
 
@@ -237,7 +238,9 @@ struct ComparisonCase {
 
     ComparisonPlanner& reset_plan(Words metrics = {"vmaf"},
                                   const SavedScoresUse& saved = {.folder = {}, .read = false, .save = false}) {
-        return group.planner.emplace(args, settings, group.source, displays, std::move(metrics), true, saved, reads);
+        defaults.metrics = std::move(metrics);
+        defaults.options = row_options(args, settings, defaults.metrics);
+        return group.planner.emplace(args, settings, group.source, displays, defaults, true, saved, reads);
     }
 
     Json write(const test::Folder& files, const NameFields& fields = {}) {
@@ -293,7 +296,7 @@ TEST(CommandLine, ListSuppliesVideosAndMetricsIncludingVmafForVmafYuv) {
     planner.plan_list(list, [&](std::size_t index) {
         probes.push_back(index);
         return CommandRead{tested, {}};
-    }, {tested.path}, "no ffmpeg");
+    }, "no ffmpeg");
     EXPECT_EQ(probes, std::vector<std::size_t>{0});
     ASSERT_EQ(planner.videos.size(), 4U);
     ASSERT_EQ(planner.jobs.size(), 4U) << planner.videos.front().error;
@@ -322,16 +325,23 @@ TEST(CommandLine, ListSuppliesVideosAndMetricsIncludingVmafForVmafYuv) {
     EXPECT_FALSE(targets.front()->result);
 
     auto& failed = run.reset_plan(metrics);
-    int attempts = 0;
-    failed.plan_list(list, [&](std::size_t) -> CommandRead {
-        ++attempts;
-        throw ProbeError("cannot open");
-    }, {tested.path}, "no ffmpeg");
-    EXPECT_EQ(attempts, 1);
-    ASSERT_EQ(failed.videos.size(), 1U);
+    auto replay = list;
+    auto& last = replay.entries.emplace_back(list.entries.front());
+    last.path = "second.mkv";
+    probes.clear();
+    failed.plan_list(std::move(replay), [&](std::size_t index) -> CommandRead {
+        probes.push_back(index);
+        if (index == 0) throw ProbeError("cannot open");
+        auto other = tested;
+        other.path = "second.mkv";
+        return {other, {}};
+    }, "no ffmpeg");
+    EXPECT_EQ(probes, (std::vector<std::size_t>{0, 1}));
+    ASSERT_EQ(failed.videos.size(), 2U);
     EXPECT_EQ(failed.videos.front().error_code, "unreadable");
-    EXPECT_EQ(failed.list.entries.size(), 4U);
-    EXPECT_TRUE(failed.jobs.empty());
+    EXPECT_EQ(failed.list.entries.size(), 5U);
+    ASSERT_EQ(failed.jobs.size(), 1U);
+    EXPECT_EQ(failed.jobs.front().distorted_info.path, "second.mkv");
 }
 
 TEST(CommandLine, RejectedInputsStayInTheListAndOnlyBadOptionsStopTheCommand) {

@@ -68,9 +68,9 @@ struct StartedGpuChecks {
     ChildWarmUp warm_up;
 };
 
-StartedGpuChecks start_gpu_checks(const CompareArguments& arguments, const Settings& settings,
-                                  const std::vector<std::string>& metrics, const std::string& ffmpeg) {
-    const VmafOptions options = row_options(arguments, settings, metrics);
+StartedGpuChecks start_gpu_checks(const ComparisonEntry& defaults, const std::string& ffmpeg) {
+    const auto& options = defaults.options;
+    const auto& metrics = defaults.metrics;
     StartedGpuChecks started;
     const GpuChecks gpu = gpu_checks_for(options, metrics, metric_backends_of(options.devices));
     // The scoring worker already starts Vulkan alongside the decoders.
@@ -164,11 +164,10 @@ std::unique_ptr<Comparison> listed_comparison(const CompareArguments& arguments,
     const ComparisonList& list = comparison->list.emplace(
         read_comparison_list(python_path(*arguments.list), row_options(arguments, settings, {})));
     comparison->reference = list.reference;
+    std::set<std::filesystem::path> seen;
     for (const ComparisonEntry& entry : list.entries) {
-        const std::filesystem::path& file = entry.identity_path();
-        if (!entry.options.resample_test && !entry.cvvdp_display_of &&
-            std::ranges::find(comparison->tests, file) == comparison->tests.end()) {
-            comparison->tests.push_back(file);
+        if (needs_test_probe(entry) && seen.insert(entry.identity_path()).second) {
+            comparison->tests.push_back(entry.identity_path());
         }
     }
     return comparison;
@@ -272,14 +271,14 @@ private:
     }};
 
     std::vector<BatchGroup> groups_;  // Owns `--batch` rows referenced by Comparison::rows.
-    Comparisons comparisons_;
     CompareArguments arguments_;  // Copy of `given_` with output path templates expanded.
     SavedScoresUse saved_;
     SavedScoresUse scores_;  // Score cache policy (`saved_.read` further gated by `--recalculate` and `use_cache`).
     ToolPaths tool_paths_;
     ToolsStatus tools_;
     std::vector<CvvdpDisplayChoice> displays_;
-    std::vector<std::string> asked_;               // Metric keys requested (plus required inputs).
+    ComparisonEntry defaults_;  // GPU discovery and every new row use the same resolved options.
+    Comparisons comparisons_;   // Planners borrow arguments_, displays_ and defaults_.
     std::vector<std::string> saved_left_out_;      // `--segments saved` conditions skipped for uncompared metrics.
     std::optional<WeakCondition> saved_fallback_;  // Fallback condition used when a profile has no matching metrics.
 
@@ -334,7 +333,8 @@ int CompareCommand::run() {
         return *code;
     }
     ComparisonReads reads(session_.videos(), comparisons_, arguments_, settings_, tool_paths_);  // Starts async probing.
-    const StartedGpuChecks gpu_checks = start_gpu_checks(arguments_, settings_, asked_, tool_paths_.ffmpeg);
+    defaults_.options = row_options(arguments_, settings_, defaults_.metrics);
+    const StartedGpuChecks gpu_checks = start_gpu_checks(defaults_, tool_paths_.ffmpeg);
     tools_ = checked_tools.get();
     if (!tools_.ok()) {
         stop_gpu_probes();  // Avoid waiting on background probes when exiting early.
@@ -462,27 +462,30 @@ std::optional<int> CompareCommand::refuse_wrong_arguments() {
         return exit_usage;
     }
     // Include required input metrics (e.g. VMAF when VMAF YUV is requested).
-    asked_ =
-        with_metric_inputs(comparisons_.front()->list ? listed_metrics(*comparisons_.front()->list)
-                                                      : arguments_.metrics.value_or(default_metric_keys(settings_)));
-    if (const std::optional<std::string> wrong = model_file_wrong(arguments_, asked_)) {
+    auto& asked = defaults_.metrics;
+    if (const auto& list = comparisons_.front()->list) {
+        asked = with_metric_inputs(listed_metrics(*list));
+    } else {
+        asked = with_metric_inputs(arguments_.metrics ? *arguments_.metrics : default_metric_keys(settings_));
+    }
+    if (const std::optional<std::string> wrong = model_file_wrong(arguments_, asked)) {
         print_error(*wrong);
         return exit_usage;
     }
     if (arguments_.segments_saved) {
         try {
-            saved_left_out_ = take_saved_segments(arguments_, settings_, asked_, &saved_fallback_);
+            saved_left_out_ = take_saved_segments(arguments_, settings_, asked, &saved_fallback_);
         } catch (const std::invalid_argument& error) {
             print_error(error.what());
             return exit_usage;
         }
     }
-    if (const std::optional<std::string> refused = segments_refusal(arguments_.segments, asked_)) {
+    if (const std::optional<std::string> refused = segments_refusal(arguments_.segments, asked)) {
         print_error(*refused);
         return exit_usage;
     }
     for (const GateRule& rule : arguments_.require) {
-        if (std::find(asked_.begin(), asked_.end(), rule.metric) == asked_.end()) {
+        if (std::find(asked.begin(), asked.end(), rule.metric) == asked.end()) {
             print_error("--require: " + rule.metric + " is not one of the metrics compared (-m)");
             return exit_usage;
         }
@@ -575,12 +578,12 @@ std::optional<int> CompareCommand::plan_comparison(std::size_t index, const Comp
     }
     const bool metrics_named = comparison.list ? comparison.list->metrics_named : arguments_.metrics.has_value();
     ComparisonPlanner& planner =
-        comparison.planner.emplace(arguments_, settings_, comparison.source, displays_, asked_, metrics_named, scores_,
+        comparison.planner.emplace(arguments_, settings_, comparison.source, displays_, defaults_, metrics_named, scores_,
                                    whole_streams_);
     planner.use_for_alignment(tools_.ffprobe.path, progress_.get(), cancel_, stage_);
     if (comparison.list) {
         const auto read = [&reads, index](std::size_t test) { return reads.test(index, test); };
-        planner.plan_list(*comparison.list, read, comparison.tests, tools_.ffmpeg.path);
+        planner.plan_list(std::move(*comparison.list), read, tools_.ffmpeg.path);
         if (planner.command_wrong) {
             print_error(*planner.command_wrong);
             return exit_usage;
