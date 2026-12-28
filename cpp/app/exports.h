@@ -92,8 +92,10 @@ public:
         PrepareFiles prepare{};
         std::vector<std::string> shared{};
     };
+    // Either report can turn into the other while bitrate scans are pending.
+    bool needs_reports(bool has_videos = true) const;
     Plan plan(std::vector<BundleVideo> videos, const std::filesystem::path& reference,
-              const PrepareDocument& document, const SegmentRules& rules, bool several,
+              PrepareDocument document, const SegmentRules& rules, bool several,
               const QString& name);
     // Writes `plan` as a zip or loose files (prompting if `folder` is empty; numbering if given).
     void save(Plan plan, const std::optional<std::filesystem::path>& folder, bool automatic = false);
@@ -137,9 +139,6 @@ bool one_reference(const std::vector<LoadedSavedResult>& results);
 BundleVideo saved_video(const LoadedSavedResult& saved);
 // Converts Saved Results entries into ExportItems preserving their order.
 std::vector<ExportItem> saved_export_items(const std::vector<LoadedSavedResult>& results);
-// Builds a PrepareDocument for Saved Results entries (including reference metadata when all share one reference).
-PrepareDocument saved_results_document(const std::vector<LoadedSavedResult>& results,
-                                       std::function<MachineFacts()> machine, BitrateLookup bitrate);
 // Returns the video file paths whose bitrates are needed to export `items`.
 std::vector<std::filesystem::path> bitrate_files_of(const std::vector<ExportItem>& items);
 // Read bitrate on the GUI thread and leave the per-metric summaries to the writer.

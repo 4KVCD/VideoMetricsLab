@@ -183,6 +183,7 @@ TEST_F(QueuedWindowExports, DeferredReportRetainsOriginalRowsWithGraphOnlyResult
     graph.add_run({lineFor("archive.mp4", 250000, 80), "Archive", "saved-only", {}});
     scored("night.mp4", "Night").completed_run->from_saved_scores = true;
     scored("partial.mp4", "Partial").completed_run->partial = true;
+    settings.export_items = {"graphs", "score_summary", "frames"};
     targets.export_videos(false);
     ASSERT_EQ(bundles.size(), 1u);
     auto& pending = bundles.front();
@@ -190,6 +191,7 @@ TEST_F(QueuedWindowExports, DeferredReportRetainsOriginalRowsWithGraphOnlyResult
     EXPECT_EQ(pending.output.folders.size(), 2u);
     ASSERT_TRUE(pending.prepare);
     rows.clear();
+    settings.export_items = {"graphs", "results", "frames"};
     auto make = pending.prepare();
     const auto [files, frames] = make();
     ASSERT_EQ(files.size(), 1u);
@@ -200,6 +202,18 @@ TEST_F(QueuedWindowExports, DeferredReportRetainsOriginalRowsWithGraphOnlyResult
     EXPECT_EQ(list.at(0).at("label"), "Day");
     EXPECT_EQ(list.at(1).at("label"), "Night");
     EXPECT_EQ(list.at(2).at("label"), "Archive");
+}
+
+TEST_F(QueuedWindowExports, GraphOnlyResultsCanBeSavedWithoutAnyVideoRows) {
+    graph.add_run({lineFor("archive.mp4", 250000, 80), "Archive", "saved-only", {}});
+    bool offered = false;
+    dialogs.save_file = [&](const QString&, const QString&, const QString&) {
+        offered = true;
+        return QString();  // Cancel at the destination dialog.
+    };
+    targets.export_rows();
+    EXPECT_TRUE(offered);
+    EXPECT_TRUE(bundles.empty());
 }
 
 TEST_F(QueuedWindowExports, AutomaticFolderExportIsQuietAndRejectsUnsettledOrRemovedRows) {
@@ -218,6 +232,19 @@ TEST_F(QueuedWindowExports, AutomaticFolderExportIsQuietAndRejectsUnsettledOrRem
     EXPECT_TRUE(bundles.front().automatic);
     EXPECT_TRUE(bundles.front().output.numbered);
     EXPECT_EQ(bundles.front().output.destination.parent_path(), std::filesystem::path(root.path().toStdWString()));
+}
+
+TEST_F(QueuedWindowExports, SavedVideosWithMatchingNamesKeepDistinctFoldersWithoutReports) {
+    settings.export_items = {"graphs", "frames"};
+    dialogs.save_file = [this](const QString&, const QString&, const QString&) { return root.filePath("saved.zip"); };
+    targets.export_saved_results(SavedResultsPanel::Export::contents,
+        {{lineFor("one/day.mp4", 250000, 92), "Day", "first", {}},
+         {lineFor("two/day.mp4", 125000, 78), "Day", "second", {}}});
+    ASSERT_EQ(bundles.size(), 1u);
+    const auto& pending = bundles.front();
+    EXPECT_FALSE(pending.prepare);
+    ASSERT_EQ(pending.output.folders.size(), 2u);
+    EXPECT_NE(pending.output.folders[0], pending.output.folders[1]);
 }
 
 TEST_F(QueuedWindowExports, MixedReferencesRefuseCombinedGraphsBeforePromptingForOutput) {

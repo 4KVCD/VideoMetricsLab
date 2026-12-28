@@ -130,6 +130,7 @@ private:
     std::vector<ExportedRun> runs_of(const std::vector<int>& rows) const;
     // Prepares a results document for `runs` off the UI thread.
     PrepareDocument runs_document(std::vector<ExportedRun> runs) const;
+    PrepareDocument saved_document(const std::vector<LoadedSavedResult>& results, bool shared_reference) const;
     BitrateLookup bitrate_lookup() const;
 
     Window window_;

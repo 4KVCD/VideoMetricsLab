@@ -6,6 +6,7 @@
 #include <QPushButton>
 #include <QTabWidget>
 
+#include <algorithm>
 #include <map>
 #include <set>
 #include <string_view>
@@ -112,7 +113,19 @@ PrepareDocument WindowExports::runs_document(std::vector<ExportedRun> runs) cons
 }
 
 PrepareDocument WindowExports::saved_document(const std::vector<LoadedSavedResult>& results) const {
-    return saved_results_document(results, [this] { return window_.machine(); }, bitrate_lookup());
+    return saved_document(results, one_reference(results));
+}
+
+PrepareDocument WindowExports::saved_document(const std::vector<LoadedSavedResult>& results, bool shared_reference) const {
+    std::vector<ExportedRun> runs;
+    runs.reserve(results.size());
+    for (const LoadedSavedResult& saved : results) {
+        auto& run = runs.emplace_back(ExportedRun{saved.result, saved.label});
+        run.saved_folder = saved.folder;
+    }
+    return document_preparer(shared_reference && !results.empty() ? std::optional(results.front().result->source_info)
+                                                                  : std::nullopt,
+                             std::move(runs), [this] { return window_.machine(); }, bitrate_lookup());
 }
 
 std::optional<BitrateStats> WindowExports::bitrate_stats_of(
@@ -220,15 +233,19 @@ void WindowExports::export_rows_of(const std::vector<int>& rows, const std::opti
 void WindowExports::export_selection(std::vector<BundleVideo> videos,
                                      const std::optional<std::filesystem::path>& folder, bool automatic) {
     if (videos.empty()) return;
-    std::set<const ComparisonResult*> settled;
-    for (const auto& video : videos) settled.insert(video.result.get());
-    auto runs = exported_runs(&settled);
-    if (runs.empty()) return;
+    // Both selection paths use scored_video(), which excludes partial runs
+    // and companion displays. Only reports need to rejoin the display rows.
+    PrepareDocument document;
+    if (window_.exports.needs_reports()) {
+        std::set<const ComparisonResult*> settled;
+        for (const auto& video : videos) settled.insert(video.result.get());
+        document = runs_document(exported_runs(&settled));
+    }
     const bool several = videos.size() > 1;
     const auto& reference = window_.rows.reference()->path;
     const QString name = several ? text_of(reference.stem()) : videos.front().label;
     const SegmentRules rules = automatic ? saved_weak_rules() : window_.saved_results.segment_rules();
-    window_.exports.save(window_.exports.plan(std::move(videos), reference, runs_document(std::move(runs)), rules,
+    window_.exports.save(window_.exports.plan(std::move(videos), reference, std::move(document), rules,
                                               several, name),
                          folder, automatic);
 }
@@ -258,20 +275,26 @@ void WindowExports::export_this_video(int row, const std::optional<std::filesyst
 }
 
 void WindowExports::export_all_videos(const std::optional<std::filesystem::path>& folder) {
-    auto runs = exported_runs();
-    if (runs.empty()) {
-        window_.exports.report(refused_export(nothing_scored_text()));
-        return;
+    std::vector<BundleVideo> videos;
+    for (const auto& row : window_.rows) {
+        if (auto video = scored_video(*row)) videos.push_back(std::move(*video));
+    }
+    PrepareDocument document;
+    const bool reports = window_.exports.needs_reports(!videos.empty());
+    if (reports || videos.empty()) {
+        // Graph-only results and standalone displays still count even when no video is settled.
+        auto runs = exported_runs();
+        if (runs.empty()) {
+            window_.exports.report(refused_export(nothing_scored_text()));
+            return;
+        }
+        if (reports) document = runs_document(std::move(runs));
     }
     const std::filesystem::path reference =
         window_.rows.reference() ? window_.rows.reference()->path : std::filesystem::path();
     const QString name =
         window_.rows.reference() ? text_of(window_.rows.reference()->path.stem()) : QStringLiteral("results");
-    std::vector<BundleVideo> videos;
-    for (const auto& row : window_.rows) {
-        if (auto video = scored_video(*row)) videos.push_back(std::move(*video));
-    }
-    window_.exports.save(window_.exports.plan(std::move(videos), reference, runs_document(std::move(runs)),
+    window_.exports.save(window_.exports.plan(std::move(videos), reference, std::move(document),
                                               window_.saved_results.segment_rules(), true, name),
                          folder);
 }
@@ -294,7 +317,9 @@ void WindowExports::export_saved_contents(const std::vector<LoadedSavedResult>& 
     const QString name = !several           ? results.front().label
                          : shared_reference ? text_of(reference.stem())
                                             : QStringLiteral("Saved Results");
-    Exports::Plan plan = window_.exports.plan(std::move(videos), reference, saved_document(results),
+    PrepareDocument document;
+    if (window_.exports.needs_reports()) document = saved_document(results, shared_reference);
+    Exports::Plan plan = window_.exports.plan(std::move(videos), reference, std::move(document),
                                               window_.saved_results.segment_rules(), several, name);
     if (plan.graphs) plan.saved_bitrate = window_.exports.saved_bitrates(plan.videos, reference);
     window_.exports.save(std::move(plan), folder);

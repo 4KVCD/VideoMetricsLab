@@ -99,18 +99,6 @@ std::vector<ExportItem> saved_export_items(const std::vector<LoadedSavedResult>&
     return items;
 }
 
-PrepareDocument saved_results_document(const std::vector<LoadedSavedResult>& results,
-                                       std::function<MachineFacts()> machine, BitrateLookup bitrate) {
-    std::vector<ExportedRun> runs;
-    for (const LoadedSavedResult& saved : results) {
-        ExportedRun& run = runs.emplace_back(ExportedRun{saved.result, saved.label});
-        run.saved_folder = saved.folder;
-    }
-    const bool one = !results.empty() && one_reference(results);
-    return document_preparer(one ? std::optional(results.front().result->source_info) : std::nullopt,
-                             std::move(runs), std::move(machine), std::move(bitrate));
-}
-
 std::vector<std::filesystem::path> bitrate_files_of(const std::vector<ExportItem>& items) {
     std::vector<std::pair<const ComparisonResult*, std::optional<std::filesystem::path>>> results;
     for (const ExportItem& item : items) {
@@ -350,11 +338,15 @@ void Exports::save_per_frame_files(
     });
 }
 
+bool Exports::needs_reports(bool has_videos) const {
+    return (ticked(settings_.export_formats, "json") || ticked(settings_.export_formats, "csv")) &&
+           (ticked(settings_.export_items, "results") || (has_videos && ticked(settings_.export_items, "score_summary")));
+}
+
 Exports::Plan Exports::plan(std::vector<BundleVideo> videos, const std::filesystem::path& reference,
-                            const PrepareDocument& document, const SegmentRules& rules, bool several,
+                            PrepareDocument document, const SegmentRules& rules, bool several,
                             const QString& name) {
-    const auto items = exported_items(settings_);
-    Plan plan{std::move(videos), reference, {}, {}, ticked(items, "graphs"), several, name};
+    Plan plan{std::move(videos), reference, {}, {}, ticked(settings_.export_items, "graphs"), several, name};
     // Only a per-video folder layout needs reserved names. Reuse those groups if summaries are written.
     std::vector<SummaryFile> summaries;
     if (several && plan.videos.size() > 1) {
@@ -364,24 +356,27 @@ Exports::Plan Exports::plan(std::vector<BundleVideo> videos, const std::filesyst
     // A document and a score summary need the current readings. Snapshot only the requested reports
     // after any pending scans, then leave the report generation to the writer.
     std::optional<WeakCondition> taken;
-    const bool reports = ticked(items, "results") || (ticked(items, "score_summary") && !plan.videos.empty());
-    if (reports && (ticked(settings_.export_formats, "json") || ticked(settings_.export_formats, "csv"))) {
+    if (needs_reports(!plan.videos.empty())) {
         std::vector<std::pair<const ComparisonResult*, std::optional<std::filesystem::path>>> results;
+        results.reserve(plan.videos.size());
         for (const BundleVideo& video : plan.videos) {
             results.emplace_back(video.result.get(), video.path);
         }
         plan.bitrate_files = bitrate_files_of(results);
-        plan.prepare = [this, videos = plan.videos, reference, document, rules, several, name,
+        plan.prepare = [this, videos = plan.videos, reference = reference, document = std::move(document),
+                        rules = rules, several, name,
                         summaries = std::move(summaries)]() mutable {
-            const auto selected = exported_items(settings_);
             std::vector<SummaryBitrates> rates;
-            if (bitrate_ && ticked(selected, "score_summary")) {
-                rates.reserve(videos.size());
-                for (const auto& video : videos) rates.push_back(summary_rates(video, bitrate_));
+            MakeDocument report;
+            if (needs_reports(!videos.empty())) {
+                if (bitrate_ && ticked(settings_.export_items, "score_summary")) {
+                    rates.reserve(videos.size());
+                    for (const auto& video : videos) rates.push_back(summary_rates(video, bitrate_));
+                }
+                if (ticked(settings_.export_items, "results")) report = document({videos, rates});
             }
-            auto report = ticked(selected, "results") ? document({videos, rates}) : MakeDocument{};
-            return MakeFiles([settings = settings_, videos = std::move(videos), reference, rules, several, name,
-                              report = std::move(report),
+            return MakeFiles([settings = settings_, videos = std::move(videos), reference = std::move(reference),
+                              rules = std::move(rules), several, name, report = std::move(report),
                               rates = std::move(rates), summaries = std::move(summaries)]() mutable {
                 MadeFiles made;
                 std::optional<WeakCondition> taken_then;  // already reported below
