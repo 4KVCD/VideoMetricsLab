@@ -444,16 +444,7 @@ std::pair<std::optional<CropBox>, std::optional<CropBox>> run_crops(const RunEnv
     if (options.crop_mode == CropMode::none) {
         return {};
     }
-    // Said, with its progress, or the video's lines would keep the step before:
-    // a long video's detection takes a while.
-    std::optional<DetectionStatus> detecting;
-    if (detects_black_bars(options.crop_mode)) {
-        const bool source_only = options.crop_mode == CropMode::source_only;
-        detecting.emplace(on_status,
-                          source_only ? "Detecting black bars in source..."
-                                      : "Detecting black bars in source and distorted...",
-                          source_only ? std::vector{source.path} : std::vector{source.path, distorted.path});
-    }
+    const auto detecting = DetectionStatus::for_crop(on_status, options.crop_mode, source, &distorted);
     try {
         return crops_for(options.crop_choice(), environment.ffmpeg, source, distorted, cancel, decoding.source,
                          decoding.distorted, options.scale_algorithm);
@@ -939,10 +930,7 @@ ComparisonResult resample_test_run(const RunEnvironment& environment, const Vide
     }
     std::optional<CropBox> source_crop;
     try {
-        std::optional<DetectionStatus> detecting;
-        if (detects_black_bars(options.crop_mode)) {
-            detecting.emplace(on_status, "Detecting black bars in source...", std::vector{source.path});
-        }
+        const auto detecting = DetectionStatus::for_crop(on_status, options.crop_mode, source);
         source_crop = source_own_crop(options.crop_choice(), environment.ffmpeg, source, cancel, decoding.source,
                                       options.scale_algorithm);
     } catch (const CropEntryError& error) {

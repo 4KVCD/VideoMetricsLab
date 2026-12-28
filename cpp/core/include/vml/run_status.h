@@ -214,6 +214,9 @@ std::optional<double> step_seconds_left(double elapsed, long long done, long lon
 // No-op when `on_status` is empty.
 class DetectionStatus {
 public:
+    static std::optional<DetectionStatus> for_crop(const StatusCallback& on_status, CropMode mode,
+                                                   const VideoInfo& source, const VideoInfo* distorted = nullptr,
+                                                   std::string_view ending = "...");
     DetectionStatus(const StatusCallback& on_status, std::string step, std::vector<std::filesystem::path> videos);
     ~DetectionStatus();
     DetectionStatus(const DetectionStatus&) = delete;

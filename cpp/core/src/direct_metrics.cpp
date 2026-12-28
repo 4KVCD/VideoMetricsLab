@@ -107,16 +107,7 @@ void validate_pair(const VideoInfo& source, const VideoInfo& distorted, const Vm
 CropPair resolve_crops(const std::string& ffmpeg, const VideoInfo& source, const VideoInfo& distorted,
                        const CropChoice& crop, const std::string& scale_algorithm, const CancelToken& cancel,
                        const StatusCallback& on_status) {
-    // Match the wording used by FFmpeg metrics because concurrent tasks share one
-    // cached black-bar detection (DetectionStatus relays progress from whichever task runs it).
-    std::optional<DetectionStatus> detecting;
-    if (detects_black_bars(crop.mode)) {
-        const bool source_only = crop.mode == CropMode::source_only;
-        detecting.emplace(on_status,
-                          source_only ? "Detecting black bars in source\xE2\x80\xA6"
-                                      : "Detecting black bars in source and distorted\xE2\x80\xA6",
-                          source_only ? std::vector{source.path} : std::vector{source.path, distorted.path});
-    }
+    auto detecting = DetectionStatus::for_crop(on_status, crop.mode, source, &distorted, "\xE2\x80\xA6");
     // Always detect black bars across the full video in software so a dark intro
     // inside a short comparison range cannot skew the crop box.
     CropPair crops{std::nullopt, std::nullopt};
@@ -143,10 +134,7 @@ CropPair direct_metric_crops(const DirectMetricRequest& request, const StatusCal
     // Resolution test uses the source's own crop for both sides (matching resample_test_run).
     std::optional<CropBox> crop;
     try {
-        std::optional<DetectionStatus> detecting;
-        if (detects_black_bars(options.crop_mode)) {
-            detecting.emplace(on_status, "Detecting black bars in source...", std::vector{request.source.path});
-        }
+        const auto detecting = DetectionStatus::for_crop(on_status, options.crop_mode, request.source);
         crop = source_own_crop(options.crop_choice(), request.environment.ffmpeg, request.source, cancel,
                                std::nullopt, options.scale_algorithm);
     } catch (const CropEntryError& error) {

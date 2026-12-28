@@ -319,6 +319,19 @@ struct DetectionStatus::Ticker {
     }
 };
 
+std::optional<DetectionStatus> DetectionStatus::for_crop(const StatusCallback& on_status, CropMode mode,
+                                                         const VideoInfo& source, const VideoInfo* distorted,
+                                                         std::string_view ending) {
+    if (!on_status || !detects_black_bars(mode)) {
+        return std::nullopt;
+    }
+    const bool both = distorted && mode != CropMode::source_only;
+    std::string step = both ? "Detecting black bars in source and distorted" : "Detecting black bars in source";
+    step += ending;
+    return std::optional<DetectionStatus>(std::in_place, on_status, std::move(step),
+                                          both ? std::vector{source.path, distorted->path} : std::vector{source.path});
+}
+
 DetectionStatus::DetectionStatus(const StatusCallback& on_status, std::string step,
                                  std::vector<std::filesystem::path> videos) {
     if (!on_status) {
