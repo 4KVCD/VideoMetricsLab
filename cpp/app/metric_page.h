@@ -114,6 +114,7 @@ private:
     void fit_readout();
     void refresh_readout_lines();
     std::vector<const MetricCurve*> shown_curves() const;
+    ReadoutLine readout_row(const MetricCurve& curve, std::size_t index) const;
     void hover_readout(double x, double y, bool place_cursor);
     bool frame_readout(int frame, bool place_cursor);
     using ReadoutPick = std::pair<const MetricCurve*, std::size_t>;

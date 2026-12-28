@@ -12,32 +12,6 @@ namespace vml::app {
 
 bool worst_is_high(const MetricDefinition& metric) { return metric.direction == MetricDirection::lower_is_better; }
 
-namespace {
-
-// Returns the finite value at exactly `frame`, or nullopt if absent or NaN.
-std::optional<double> value_at_frame(std::span<const int> frames, std::span<const float> values, int frame) {
-    const auto found = std::lower_bound(frames.begin(), frames.end(), frame);
-    if (found == frames.end() || *found != frame) {
-        return std::nullopt;
-    }
-    const double value = values[static_cast<std::size_t>(found - frames.begin())];
-    return std::isnan(value) ? std::nullopt : std::optional(value);
-}
-
-// Returns the per-second value for the second containing `frame` (`starts` holds
-// each second's first frame; `end` is the exclusive frame after the last second).
-std::optional<double> value_in_second(std::span<const int> starts, std::span<const float> values, int end,
-                                      int frame) {
-    const std::optional<std::size_t> second = last_at_or_before(starts, frame);
-    if (!second || frame >= end) {
-        return std::nullopt;
-    }
-    const double value = values[*second];
-    return std::isnan(value) ? std::nullopt : std::optional(value);
-}
-
-}  // namespace
-
 int seconds_end(const SequenceMetricResult& seconds) {
     const auto saved = [&seconds](const char* key, bool second) -> std::optional<int> {
         const auto found = seconds.provenance.parameters.find(key);
@@ -62,12 +36,10 @@ int seconds_end(const SequenceMetricResult& seconds) {
     return longest == 0 ? std::numeric_limits<int>::max() : seconds.frame.back() + longest;
 }
 
-std::optional<std::size_t> index_of_frame(const MetricCurve& curve, int frame) {
-    const auto found = std::lower_bound(curve.frames.begin(), curve.frames.end(), frame);
-    if (found == curve.frames.end() || *found != frame) {
-        return std::nullopt;
-    }
-    return static_cast<std::size_t>(found - curve.frames.begin());
+std::optional<std::size_t> index_of_frame(std::span<const int> frames, int frame) {
+    const auto found = std::lower_bound(frames.begin(), frames.end(), frame);
+    if (found == frames.end() || *found != frame) return std::nullopt;
+    return static_cast<std::size_t>(found - frames.begin());
 }
 
 double step_of(std::span<const double> times) {
@@ -150,15 +122,20 @@ std::vector<float> difference_of(const MetricCurve& first, const MetricCurve& se
 std::map<std::string, std::optional<double>> other_values(const MetricCurve& curve, int frame, std::size_t index) {
     std::map<std::string, std::optional<double>> values;
     for (const MetricCurve::Other& other : curve.others) {
-        const std::string key(other.metric->key);
+        const auto frames = other.frames;
+        std::optional<std::size_t> at;
         if (other.by_second) {
-            values[key] = value_in_second(other.frames, other.values, other.seconds_end, frame);
-        } else if (other.same_frames) {
-            const double value = other.values[index];
-            values[key] = std::isnan(value) ? std::nullopt : std::optional(value);  // NaN = not scored.
+            if (frame < other.seconds_end) at = last_at_or_before(frames, frame);
+        } else if (index < frames.size() && frames[index] == frame &&
+                   (index == 0 || frames[index - 1] != frame ||
+                    (curve.starts.empty() && std::ranges::equal(curve.frames, frames)))) {
+            // Only identical frame timelines pair later occurrences of a duplicate by index.
+            at = index;
         } else {
-            values[key] = value_at_frame(other.frames, other.values, frame);
+            at = index_of_frame(frames, frame);
         }
+        auto& value = values[std::string(other.metric->key)];
+        if (at && *at < other.values.size() && !std::isnan(other.values[*at])) value = other.values[*at];
     }
     return values;
 }

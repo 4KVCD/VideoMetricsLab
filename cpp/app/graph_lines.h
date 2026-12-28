@@ -34,16 +34,12 @@ struct MetricCurve {
     // Start timestamp of each second for per-second metrics (CVVDP), whose
     // plotted `times` are midpoints; empty for per-frame metrics.
     std::vector<double> starts;
-    // Companion metrics from the same run (in display order) shown in the hover
-    // readout after "|". Looked up by index when `same_frames` is true, by
-    // binary search on `frames` when subsampled, or by containing second when
-    // `by_second` is true (`frames` holds each second's first frame and
-    // `seconds_end` is the exclusive end frame of the last second).
+    // Companion metrics in display order. For sequence metrics, frames holds
+    // second starts and seconds_end is the exclusive end of the last second.
     struct Other {
         const MetricDefinition* metric = nullptr;
         std::span<const int> frames;
         std::span<const float> values;
-        bool same_frames = false;
         bool by_second = false;
         int seconds_end = std::numeric_limits<int>::max();
     };
@@ -63,7 +59,7 @@ bool worst_is_high(const MetricDefinition& metric);
 // ------------------------------------------------------------------ Curve queries
 
 // Returns the index of `frame` on a per-frame curve, or nullopt if absent.
-std::optional<std::size_t> index_of_frame(const MetricCurve& curve, int frame);
+std::optional<std::size_t> index_of_frame(std::span<const int> frames, int frame);
 
 // Average time step between consecutive points in `times` (1.0 if < 2 points).
 double step_of(std::span<const double> times);

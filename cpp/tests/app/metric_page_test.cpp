@@ -65,6 +65,20 @@ namespace {
 constexpr double infinity = std::numeric_limits<double>::infinity();
 constexpr float nan = std::numeric_limits<float>::quiet_NaN();
 
+TEST_F(MetricPageTest, DuplicateFramesPairByIndexOnlyOnMatchingFrameTimelines) {
+    const std::vector<int> frames{0, 1, 1};
+    const std::vector<int> different{1, 1, 1};
+    const std::vector<float> values{10, 20, 30};
+    MetricCurve curve;
+    curve.frames = frames;
+    curve.others.push_back({&metric_definition("psnr"), different, values});
+    EXPECT_EQ(other_values(curve, 1, 2).at("psnr"), 10.0);
+    curve.others.front().frames = frames;
+    EXPECT_EQ(other_values(curve, 1, 2).at("psnr"), 30.0);
+    curve.starts = {0, 1, 2};
+    EXPECT_EQ(other_values(curve, 1, 2).at("psnr"), 20.0);
+}
+
 // Every line at the frame the pointer picked, as the Difference band pairs them, or at the one asked for.
 TEST_F(MetricPageTest, TheReadoutSaysEachLinesScoresAtTheFrameRead) {
     struct Point {  // the pointer's, or (y infinite) the graph's key cursor's
@@ -141,6 +155,9 @@ TEST_F(MetricPageTest, TheReadoutSaysEachLinesScoresAtTheFrameRead) {
          "[c]  frame      6   t=0:00:00.20   VMAF v0.6.1=90.00\n"
          "[d]  frame      6   t=0:00:00.20   VMAF v0.6.1=90.00\n"
          "[a]  frame      6   t=0:00:00.20   VMAF v0.6.1=95.00"},
+        {"CVVDP chart labels the start of the requested second", "cvvdp", {seconds}, 5,
+         "Frame 5\n"
+         "[a]  second from frame      3   t=0:00:00.10   CVVDP=9.000"},
         {"CVVDP: the score of the second the frame is in", "vmaf", {seconds}, 5,
          "Frame 5\n"
          "[a]  frame      5   t=0:00:00.17   VMAF v0.6.1=90.00   |  CVVDP=9.000"},

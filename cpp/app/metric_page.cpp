@@ -27,20 +27,18 @@ std::vector<MetricCurve::Other> other_metrics(const ComparisonResult& result, co
     const auto scored = [](std::span<const float> values) {
         return std::any_of(values.begin(), values.end(), [](float v) { return !std::isnan(v); });
     };
-    const FrameMetricResult* own = result.metric_results.frame(metric.key);
     std::vector<MetricCurve::Other> others;
     for (const MetricDefinition* each : shown_metrics()) {
         if (each == &metric) {
             continue;
         }
-        const std::string key(each->key);
-        if (const FrameMetricResult* other = result.metric_results.frame(key);
+        if (const FrameMetricResult* other = result.metric_results.frame(each->key);
             other != nullptr && scored(other->values)) {
-            others.push_back({each, other->frame, other->values, own != nullptr && other->frame == own->frame, false});
-        } else if (const SequenceMetricResult* seconds = result.metric_results.sequence(key);
+            others.push_back({each, other->frame, other->values});
+        } else if (const SequenceMetricResult* seconds = result.metric_results.sequence(each->key);
                    seconds != nullptr && !seconds->frame.empty() && seconds->frame.size() == seconds->values.size() &&
                    scored(seconds->values)) {
-            others.push_back({each, seconds->frame, seconds->values, false, true, seconds_end(*seconds)});
+            others.push_back({each, seconds->frame, seconds->values, true, seconds_end(*seconds)});
         }
     }
     return others;
@@ -315,7 +313,7 @@ MetricPage::ReadoutPicks MetricPage::readout_picks(double x, double y) const {
     }
     for (const MetricCurve* curve : shown) {
         const std::optional<std::size_t> index =
-            anchor ? index_of_frame(*curve, anchor->curve->frames[anchor->index]) : std::nullopt;
+            anchor ? index_of_frame(curve->frames, anchor->curve->frames[anchor->index]) : std::nullopt;
         result.picks.emplace_back(curve, index ? *index : nearest_index(curve->times, result.cursor_time.value_or(x)));
     }
     return result;
@@ -327,6 +325,13 @@ std::vector<std::pair<const MetricCurve*, int>> MetricPage::frames_at(double x, 
         frames.emplace_back(curve, curve->frames[index]);
     }
     return frames;
+}
+
+ReadoutLine MetricPage::readout_row(const MetricCurve& curve, std::size_t index) const {
+    const QString prefix = readout_layout_.prefix(curve.label, curve.frames[index], start_time(curve, index));
+    const double value = curve.values[index];
+    return readout_layout_.row(prefix, std::isnan(value) ? std::nullopt : std::optional(value),
+                               other_values(curve, curve.frames[index], index));
 }
 
 void MetricPage::hover_readout(double x, double y, bool place_cursor) {
@@ -341,12 +346,7 @@ void MetricPage::hover_readout(double x, double y, bool place_cursor) {
     // Header time uses the snapped frame's timestamp rather than the raw pointer X.
     std::vector<ReadoutLine> lines{{ReadoutLayout::time_line(start_time(*picks.front().first, picks.front().second))}};
     for (const auto& [curve, index] : picks) {
-        const double value = curve->values[index];
-        const int frame = curve->frames[index];
-        const QString prefix = readout_layout_.prefix(curve->label, frame, start_time(*curve, index));
-        // NaN indicates a missing/unscored frame (e.g. subsampled or partial failure).
-        lines.push_back(readout_layout_.row(prefix, std::isnan(value) ? std::nullopt : std::optional(value),
-                                            other_values(*curve, frame, index)));
+        lines.push_back(readout_row(*curve, index));
     }
     if (picks.size() == 2) {
         if (const std::optional<QString> delta = delta_row(picks[0], picks[1])) {
@@ -372,39 +372,17 @@ bool MetricPage::frame_readout(int frame, bool place_cursor) {
     std::optional<double> cursor_time;
     std::optional<double> first_time;  // Timestamp of the first matching series (for compact header).
     for (const MetricCurve* curve : shown) {
-        std::size_t index = 0;
-        if (!curve->starts.empty()) {
-            // Sequence metric: pick the second containing `frame`.
-            const std::optional<std::size_t> second = last_at_or_before(curve->frames, frame);
-            if (!second) {
-                lines.push_back({readout_layout_.missing_frame(curve->label, frame)});
-                continue;
-            }
-            index = *second;
-        } else {
-            // Frame metric: report missing explicitly rather than substituting a neighbour.
-            const std::optional<std::size_t> at = index_of_frame(*curve, frame);
-            if (!at) {
-                lines.push_back({readout_layout_.missing_frame(curve->label, frame)});
-                continue;
-            }
-            index = *at;
-        }
-        const double value = curve->values[index];
-        const QString prefix = readout_layout_.prefix(curve->label, curve->frames[index], start_time(*curve, index));
-        if (!first_time) {
-            first_time = start_time(*curve, index);
-        }
-        const auto others = other_values(*curve, frame, index);
-        if (std::isnan(value)) {
-            lines.push_back(readout_layout_.row(prefix, std::nullopt, others));
+        const auto at = curve->starts.empty() ? index_of_frame(curve->frames, frame)
+                                              : last_at_or_before(curve->frames, frame);
+        if (!at) {
+            lines.push_back({readout_layout_.missing_frame(curve->label, frame)});
             continue;
         }
-        lines.push_back(readout_layout_.row(prefix, value, others));
-        found.emplace_back(curve, index);
-        if (!cursor_time) {
-            cursor_time = curve->times[index];
-        }
+        if (!first_time) first_time = start_time(*curve, *at);
+        lines.push_back(readout_row(*curve, *at));
+        if (std::isnan(curve->values[*at])) continue;
+        found.emplace_back(curve, *at);
+        if (!cursor_time) cursor_time = curve->times[*at];
     }
     // Only show a delta row when exactly two series are visible.
     if (shown.size() == 2 && found.size() == 2) {
