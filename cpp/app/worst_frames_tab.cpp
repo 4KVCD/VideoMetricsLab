@@ -1087,29 +1087,28 @@ void WorstFramesTab::fill_worst(const SegmentRules& current) {
     if (!samples) {
         return;
     }
-    // Show the active metric plus any other condition metrics; full scores go in tooltips.
-    std::vector<std::pair<const MetricDefinition*, ScoreSamples>> columns{{metric_, *samples}};
-    std::vector<std::pair<const MetricDefinition*, ScoreSamples>> all;
-    for (const MetricDefinition* other : shown_metrics()) {
-        if (const std::optional<ScoreSamples> found = score_samples(results, other->key)) {
-            all.emplace_back(other, *found);
-        }
-    }
-    if (editor_ != nullptr) {
-        for (const WeakCondition& condition : current.conditions) {
-            const MetricDefinition* definition = &metric_definition(condition.key);
-            const bool listed = std::any_of(columns.begin(), columns.end(),
-                                            [definition](const auto& column) { return column.first == definition; });
-            if (!listed) {
-                if (const std::optional<ScoreSamples> found = score_samples(results, condition.key)) {
-                    columns.emplace_back(definition, *found);
-                }
-            }
+    // Tooltips follow display order. Columns start with the active metric, then each distinct condition.
+    struct Column {
+        const MetricDefinition* metric;
+        ScoreSamples samples;
+        int index = -1;
+    };
+    std::vector<Column> all;
+    for (const auto* other : shown_metrics()) {
+        if (const auto found = other == metric_ ? samples : score_samples(results, other->key)) {
+            all.push_back({other, *found});
         }
     }
     QStringList headers{app::tr("Frame"), app::tr("Time")};
-    for (const auto& [definition, column_samples] : columns) {
-        headers.append(qt_text(definition->short_label));
+    const auto show_column = [&](const MetricDefinition* metric) {
+        const auto found = std::ranges::find(all, metric, &Column::metric);
+        if (found == all.end() || found->index >= 0) return;
+        found->index = static_cast<int>(headers.size());
+        headers.append(qt_text(metric->short_label));
+    };
+    show_column(metric_);
+    if (editor_) {
+        for (const auto& condition : current.conditions) show_column(&metric_definition(condition.key));
     }
     worst_table_->setColumnCount(static_cast<int>(headers.size()));
     worst_table_->setHorizontalHeaderLabels(headers);
@@ -1118,25 +1117,21 @@ void WorstFramesTab::fill_worst(const SegmentRules& current) {
     worst_table_->setRowCount(static_cast<int>(worst_.size()));
     for (std::size_t row = 0; row < worst_.size(); ++row) {
         const int r = static_cast<int>(row);
+        const auto& dip = worst_[row];
+        auto* frame = cell(QString::number(dip.frame), true, dip.frame);
+        frame->setData(Qt::UserRole, dip.frame);
+        worst_table_->setItem(r, 0, frame);
+        worst_table_->setItem(r, 1, cell(time_text(dip.time), true, dip.time));
         QStringList every;
-        for (const auto& [definition, column_samples] : all) {
-            every << qt_text(definition->short_label) + ": " +
-                         qt_text(definition->format_value(score_at(column_samples, worst_[row].frame)));
+        for (const auto& [definition, series, column] : all) {
+            const auto value = score_at(series, dip.frame);
+            const QString text = qt_text(definition->format_value(value));
+            every << qt_text(definition->short_label) + ": " + text;
+            if (column >= 0) worst_table_->setItem(r, column, cell(text, true, key_of(value)));
         }
         const QString tooltip = every.join(QLatin1Char('\n'));
-        QTableWidgetItem* frame = cell(QString::number(worst_[row].frame), true, worst_[row].frame);
-        frame->setData(Qt::UserRole, worst_[row].frame);
-        frame->setToolTip(tooltip);
-        worst_table_->setItem(r, 0, frame);
-        QTableWidgetItem* time = cell(time_text(worst_[row].time), true, worst_[row].time);
-        time->setToolTip(tooltip);
-        worst_table_->setItem(r, 1, time);
-        for (std::size_t c = 0; c < columns.size(); ++c) {
-            const auto& [definition, column_samples] = columns[c];
-            const std::optional<double> value = score_at(column_samples, worst_[row].frame);
-            QTableWidgetItem* score = cell(qt_text(definition->format_value(value)), true, key_of(value));
-            score->setToolTip(tooltip);
-            worst_table_->setItem(r, static_cast<int>(c) + 2, score);
+        for (int column = 0; column < worst_table_->columnCount(); ++column) {
+            worst_table_->item(r, column)->setToolTip(tooltip);
         }
     }
     worst_note_->setText(samples->per_second
