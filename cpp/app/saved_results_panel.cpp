@@ -714,15 +714,6 @@ std::optional<std::filesystem::path> SavedResultsPanel::used_score(const std::st
     return used_file(comparison(rows.front()), key);
 }
 
-void SavedResultsPanel::pick_score(const std::string& key, const std::filesystem::path& file) {
-    const auto rows = visible_rows();
-    if (rows.size() != 1) {
-        return;
-    }
-    picked_[comparison(rows.front()).folder][key] = file;
-    show_details(rows);
-}
-
 void SavedResultsPanel::fill_provenance(SavedScoreRow& row, const MetricResult& score) const {
     const auto& provenance = score_provenance(score);
     row.device = score_device(provenance);
@@ -842,11 +833,7 @@ void SavedResultsPanel::show_scores(const SavedComparison& saved) {
                 group->addButton(pick);
                 connect(pick, &QRadioButton::toggled, this,
                         [this, key, folder = saved.folder, path = file->file](bool on) {
-                            if (on) {
-                                // Defer rebuild until after this signal returns because show_details() destroys the radio button.
-                                picked_[folder][key] = path;
-                                QMetaObject::invokeMethod(this, [this] { show_details(); }, Qt::QueuedConnection);
-                            }
+                            if (on) picked_[folder][key] = path;
                         });
                 name = pick;
             } else {
