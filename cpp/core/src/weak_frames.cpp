@@ -444,6 +444,19 @@ std::vector<ConditionCount> condition_counts(const ComparisonResult& result, con
 
 namespace {
 
+// Unlike ordered_json::update, transfer the arrays from the completed fields.
+void append_fields(Json& document, Json fields) {
+    for (auto& [key, value] : fields.items()) document[key] = std::move(value);
+}
+
+Json ranges_json(const std::vector<FrameInterval>& ranges) {
+    Json list = Json::array();
+    for (const FrameInterval& range : ranges) {
+        list.push_back(Json{{"first_frame", range.first}, {"last_frame", range.last}});
+    }
+    return list;
+}
+
 Json segment_rules_json(const SegmentRules& rules, const std::vector<WeakCondition>& left_out) {
     Json json{{"conditions", condition_texts(rules.conditions)}};
     if (!left_out.empty()) json["left_out"] = condition_texts(left_out);
@@ -501,11 +514,7 @@ void append_segment_rows(std::string& text, const std::vector<WeakSegment>& segm
 Json segments_json(const std::vector<WeakSegment>& segments, const SegmentRules& rules,
                    const std::vector<WeakCondition>& left_out) {
     Json json = segment_rules_json(rules, left_out);
-    Json ranges = Json::array();
-    for (const FrameInterval& range : rules.ranges) {
-        ranges.push_back(Json{{"first_frame", range.first}, {"last_frame", range.last}});
-    }
-    json["ranges"] = std::move(ranges);
+    json["ranges"] = ranges_json(rules.ranges);
     json["segments"] = segment_rows_json(segments, rules);
     return json;
 }
@@ -546,14 +555,14 @@ Json segments_summary_json(const ComparisonResult& result, const SegmentRules& r
 Json video_segments_json(const ComparisonResult& result, const std::vector<WeakSegment>& segments,
                          const SegmentRules& rules, const std::vector<WeakCondition>& left_out) {
     Json json = segments_json(segments, rules, left_out);
-    json.update(segments_summary_json(result, rules, segments));
+    append_fields(json, segments_summary_json(result, rules, segments));
     return json;
 }
 
 Json segments_file_json(const ComparisonResult& result, const std::vector<WeakSegment>& segments,
                         const SegmentRules& rules, const std::vector<WeakCondition>& left_out) {
     Json file = document_head(segments_format);
-    file.update(video_segments_json(result, segments, rules, left_out));
+    append_fields(file, video_segments_json(result, segments, rules, left_out));
     return file;
 }
 
@@ -589,9 +598,11 @@ std::string segments_csv(const std::vector<WeakSegment>& segments, const Segment
 
 namespace {
 
+using ScoredMetrics = std::vector<std::pair<std::string, ScoreSamples>>;
+
 // Returns all metrics present in `results` along with their ScoreSamples, in registry order.
-std::vector<std::pair<std::string, ScoreSamples>> scored_metrics(const MetricResultSet& results) {
-    std::vector<std::pair<std::string, ScoreSamples>> scored;
+ScoredMetrics scored_metrics(const MetricResultSet& results) {
+    ScoredMetrics scored;
     for (const MetricDefinition& definition : metrics()) {
         if (std::optional<ScoreSamples> samples = score_samples(results, definition.key)) {
             scored.emplace_back(std::string(definition.key), *samples);
@@ -600,15 +611,7 @@ std::vector<std::pair<std::string, ScoreSamples>> scored_metrics(const MetricRes
     return scored;
 }
 
-}  // namespace
-
-Json worst_frames_json(const MetricResultSet& results, const std::string& key, const std::vector<WorstFrame>& worst,
-                       std::size_t dips, const std::vector<FrameInterval>& ranges) {
-    const std::vector<std::pair<std::string, ScoreSamples>> scored = scored_metrics(results);
-    Json range_list = Json::array();
-    for (const FrameInterval& range : ranges) {
-        range_list.push_back(Json{{"first_frame", range.first}, {"last_frame", range.last}});
-    }
+Json worst_rows_json(const ScoredMetrics& scored, const std::vector<WorstFrame>& worst) {
     Json list = Json::array();
     for (std::size_t i = 0; i < worst.size(); ++i) {
         Json scores = Json::object();
@@ -620,14 +623,23 @@ Json worst_frames_json(const MetricResultSet& results, const std::string& key, c
                             {"time", worst[i].time},
                             {"scores", std::move(scores)}});
     }
+    return list;
+}
+
+}  // namespace
+
+Json worst_frames_json(const MetricResultSet& results, const std::string& key, const std::vector<WorstFrame>& worst,
+                       std::size_t dips, const std::vector<FrameInterval>& ranges) {
     Json json = document_head(worst_frames_format);
-    json.update(
-        Json{{"metric", key}, {"dips", dips}, {"ranges", std::move(range_list)}, {"worst_frames", std::move(list)}});
+    json["metric"] = key;
+    json["dips"] = dips;
+    json["ranges"] = ranges_json(ranges);
+    json["worst_frames"] = worst_rows_json(scored_metrics(results), worst);
     return json;
 }
 
 std::string worst_frames_csv(const MetricResultSet& results, const std::vector<WorstFrame>& worst) {
-    const std::vector<std::pair<std::string, ScoreSamples>> scored = scored_metrics(results);
+    const auto scored = scored_metrics(results);
     std::string text = "rank,frame,time";
     for (const auto& [metric, samples] : scored) {
         text += "," + metric;
@@ -650,20 +662,19 @@ namespace {
 using EveryMetricsWorst = std::vector<std::pair<std::string, std::vector<WorstFrame>>>;
 
 // Computes worst-frame dips for every scored metric, in registry order.
-EveryMetricsWorst every_metrics_worst(const MetricResultSet& results, std::size_t dips) {
+EveryMetricsWorst every_metrics_worst(const ScoredMetrics& scored, std::size_t dips) {
     EveryMetricsWorst every;
-    for (const auto& [key, samples] : scored_metrics(results)) {
+    for (const auto& [key, samples] : scored) {
         every.emplace_back(key, worst_frames(samples, metric_definition(key).direction, dips));
     }
     return every;
 }
 
 // Builds the multi-metric worst-frames JSON report.
-Json report_json(const MetricResultSet& results, const EveryMetricsWorst& every, std::size_t dips) {
+Json report_json(const ScoredMetrics& scored, const EveryMetricsWorst& every, std::size_t dips) {
     Json list = Json::array();
     for (const auto& [key, worst] : every) {
-        Json one = worst_frames_json(results, key, worst, dips, {});
-        list.push_back(Json{{"metric", key}, {"worst_frames", std::move(one["worst_frames"])}});
+        list.push_back(Json{{"metric", key}, {"worst_frames", worst_rows_json(scored, worst)}});
     }
     Json report = document_head(worst_frames_report_format);
     report["dips"] = dips;
@@ -695,9 +706,10 @@ WeakFrameReports worst_frames_reports(const MetricResultSet& results, std::size_
     if (!json && !csv) {
         return reports;
     }
-    const EveryMetricsWorst every = every_metrics_worst(results, dips);
+    const auto scored = scored_metrics(results);
+    const EveryMetricsWorst every = every_metrics_worst(scored, dips);
     if (json) {
-        reports.json = report_json(results, every, dips);
+        reports.json = report_json(scored, every, dips);
     }
     if (csv) {
         reports.csv = report_csv(results, every);
@@ -712,7 +724,7 @@ WeakFrameReports weak_segment_reports(const std::vector<SegmentsReportVideo>& vi
     rules.ranges.clear();  // The dialog's selection does not restrict a multi-video report.
     if (json) {
         reports.json = document_head(segments_report_format);
-        reports.json.update(segment_rules_json(rules, {}));
+        append_fields(reports.json, segment_rules_json(rules, {}));
         reports.json["videos"] = Json::array();
     }
     if (csv) reports.csv = std::string(utf8_bom) + "video,reference," + segments_csv({}, rules);
@@ -720,7 +732,7 @@ WeakFrameReports weak_segment_reports(const std::vector<SegmentsReportVideo>& vi
         const auto segments = weak_segments(*video.result, rules);
         if (json) {
             Json entry{{"name", video.name}, {"path", video.path}, {"reference", video.reference}};
-            entry.update(segments_summary_json(*video.result, rules, segments));
+            append_fields(entry, segments_summary_json(*video.result, rules, segments));
             std::vector<WeakCondition> left_out;
             scored_rules(video.result->metric_results, rules, &left_out);
             if (!left_out.empty()) entry["left_out"] = condition_texts(left_out);

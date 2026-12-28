@@ -58,25 +58,21 @@ double float_from_json(const nlohmann::json& value) {
 }
 
 // Serializes parallel frame, time, and score arrays for a metric or sequence timeline.
-Json timeline_arrays(const std::vector<int>& frame, const std::vector<double>& time, const std::vector<float>& values) {
-    Json frames = Json::array();
-    for (const int number : frame) {
-        frames.push_back(number);
-    }
-    Json times = Json::array();
-    for (const double seconds : time) {
-        times.push_back(json_float(seconds));
-    }
-    Json scores = Json::array();
-    for (const float score : values) {
-        scores.push_back(json_float(score));
-    }
-    return {{"frame", std::move(frames)}, {"time", std::move(times)}, {"values", std::move(scores)}};
+void write_timeline(Json& data, const auto& metric) {
+    const auto numbers = [](const auto& values) {
+        Json::array_t array;
+        array.reserve(values.size());
+        for (const auto value : values) array.push_back(json_float(value));
+        return array;
+    };
+    data["frame"] = metric.frame;
+    data["time"] = numbers(metric.time);
+    data["values"] = numbers(metric.values);
 }
 
 Json metric_to_dict(const FrameMetricResult& metric) {
     Json data{{"key", metric.key}, {"provenance", provenance_to_dict(metric.provenance)}, {"kind", "frame"}};
-    data.update(timeline_arrays(metric.frame, metric.time, metric.values));
+    write_timeline(data, metric);
     return data;
 }
 
@@ -86,7 +82,7 @@ Json metric_to_dict(const SequenceMetricResult& metric) {
               {"kind", "sequence"},
               {"score", json_float(metric.score)}};
     if (metric.has_timeline()) {
-        data["timeline"] = timeline_arrays(metric.frame, metric.time, metric.values);
+        write_timeline(data["timeline"], metric);
     }
     return data;
 }
