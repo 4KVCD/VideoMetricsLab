@@ -496,10 +496,10 @@ bool VideosWouldUse::operator()(const SavedComparison& saved, const std::string&
     return false;
 }
 
-std::map<std::string, std::filesystem::path> saved_scores_by_rule(const SavedComparison& comparison,
-                                                                  const SavedScoreRule& rule, SavedScoreReads& reads,
-                                                                  VideosWouldUse* videos_would_use) {
-    const auto score_of = [&reads](const std::filesystem::path& file) { return read_once(reads, file); };
+std::map<std::string, std::filesystem::path> saved_scores_by_rule(
+    const SavedComparison& comparison, const SavedScoreRule& rule,
+    const std::function<const SavedScore*(const std::filesystem::path&)>& score_of,
+    VideosWouldUse* videos_would_use) {
     std::map<std::string, std::filesystem::path> chosen;
     for (const std::string& key : comparison.keys()) {
         std::function<bool(const SavedScoreChoice&)> videos;

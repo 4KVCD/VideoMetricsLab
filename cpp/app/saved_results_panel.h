@@ -233,16 +233,16 @@ private:
     void update_buttons();
     // Loads the selection off-thread and emits export_requested(kind, results).
     void export_selected(Export kind);
+    struct ReadScores;
     // UI-thread snapshot passed to the background load() worker.
     struct LoadJob {
         std::vector<SavedComparison> comparisons;
         std::map<std::filesystem::path, std::map<std::string, std::filesystem::path>> picks;  // User picks for selected folders
-        std::filesystem::path shown;  // Folder already cached in details_read_, if among selected
-        SavedScoreReads shown_scores;
+        std::shared_ptr<const ReadScores> shown;  // Completed details for a selected folder
         Settings settings;  // Rule, YUV planes, and Videos-tab defaults
     };
     LoadJob load_job() const;
-    static std::vector<LoadedSavedResult> load(LoadJob job);
+    static std::vector<LoadedSavedResult> load(const LoadJob& job);
 
     const Settings& settings_;
     const Dialogs& dialogs_;
@@ -297,13 +297,13 @@ private:
     // reused by Open and exports to avoid re-reading from disk.
     struct ReadScores {
         std::filesystem::path folder;
-        std::map<std::filesystem::path, std::optional<SavedScore>> scores;
+        SavedScoreReads scores;
         std::map<std::filesystem::path, ScoreStats> stats;  // Per-file stats for SavedScoresPanel
         std::uint64_t listing = 0;  // Listing generation this read belongs to
         bool complete = false;      // True only if all files finished without cancellation
     };
     QFutureWatcher<ReadScores>* details_reading_ = nullptr;
-    ReadScores details_read_;
+    std::shared_ptr<const ReadScores> details_read_;
     // Monotonic counter incremented on each show_list() to discard stale background reads.
     std::uint64_t listing_ = 0;
     // Cancels an in-flight details read when selection changes or the list refreshes.

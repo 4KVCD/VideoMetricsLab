@@ -207,8 +207,8 @@ std::optional<std::pair<ComparisonResult, std::string>> load_by_rule(
     const SavedComparison& comparison, const Settings& settings, VideosWouldUse& would_use,
     const std::function<void(const std::filesystem::path&)>& used = {}) {
     SavedScoreReads reads;
-    const std::map<std::string, std::filesystem::path> chosen =
-        saved_scores_by_rule(comparison, saved_score_rule(settings), reads, &would_use);
+    const auto score_of = [&reads](const std::filesystem::path& file) { return read_once(reads, file); };
+    const auto chosen = saved_scores_by_rule(comparison, saved_score_rule(settings), score_of, &would_use);
     const auto read = [&reads, &used](const std::filesystem::path& file) {
         std::optional<SavedScore> score = take_read(reads, file);
         if (score && !score->outdated && used) {

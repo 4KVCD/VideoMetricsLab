@@ -275,8 +275,8 @@ CardRow card_row(const SavedComparison& comparison, LoadedComparison loaded, Sav
     card.test = comparison.distorted;
     card.reference = comparison.source;
     card.range = range;
-    const std::map<std::string, std::filesystem::path> chosen =
-        saved_scores_by_rule(comparison, options.rule, reads, options.would_use);
+    const auto score_of = [&reads](const std::filesystem::path& file) { return read_once(reads, file); };
+    const auto chosen = saved_scores_by_rule(comparison, options.rule, score_of, options.would_use);
     if (loaded) {
         ComparisonResult& result = loaded->first;
         add_saved_scores(result, comparison, chosen, reads, card);

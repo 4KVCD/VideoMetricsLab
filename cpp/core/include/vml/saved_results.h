@@ -177,11 +177,11 @@ const SavedScore* read_once(SavedScoreReads& reads, const std::filesystem::path&
 // instead of handed out moved-from), or reads from disk if not cached.
 std::optional<SavedScore> take_read(SavedScoreReads& reads, const std::filesystem::path& file);
 
-// Picks one score file per metric in `comparison` using `rule`, caching any
-// files read during selection in `reads`.
-std::map<std::string, std::filesystem::path> saved_scores_by_rule(const SavedComparison& comparison,
-                                                                  const SavedScoreRule& rule, SavedScoreReads& reads,
-                                                                  VideosWouldUse* videos_would_use = nullptr);
+// Picks one score file per metric, consulting score_of only when versions compete.
+std::map<std::string, std::filesystem::path> saved_scores_by_rule(
+    const SavedComparison& comparison, const SavedScoreRule& rule,
+    const std::function<const SavedScore*(const std::filesystem::path&)>& score_of,
+    VideosWouldUse* videos_would_use = nullptr);
 
 // Deletes each comparison folder under `<base>/v2`, returning per-entry success
 // in input order. Deletion is atomic per folder: if a file is locked, either the

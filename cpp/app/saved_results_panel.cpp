@@ -134,7 +134,7 @@ SavedResultsPanel::SavedResultsPanel(const Settings& settings, const Dialogs& di
     connect(details_reading_, &QFutureWatcher<ReadScores>::finished, this, [this] {
         ReadScores read = details_reading_->future().takeResult();
         if (read.complete && read.listing == listing_) {
-            details_read_ = std::move(read);
+            details_read_ = std::make_shared<const ReadScores>(std::move(read));
         }
         show_details();  // Refresh if still selected; otherwise starts a new read
     });
@@ -443,7 +443,7 @@ void SavedResultsPanel::reorder_metrics() {
 
 void SavedResultsPanel::show_list(std::vector<SavedComparison> list) {
     list_ = std::move(list);
-    details_read_ = {};  // Invalidate cached score reads since files may have changed
+    details_read_.reset();  // Invalidate cached score reads since files may have changed
     emit listed();
     ++listing_;
     details_cancel_.cancel();
@@ -642,7 +642,7 @@ void SavedResultsPanel::show_details() {
     }
     const SavedComparison& saved = *chosen.front();
     details_name_->set_text(qt_text(saved.label), qt_text(saved.label));
-    if (details_read_.folder == saved.folder) {
+    if (details_read_ && details_read_->folder == saved.folder) {
         details_button_->setEnabled(true);
         show_scores(saved);
         return;
@@ -683,13 +683,15 @@ void SavedResultsPanel::wait_for_details() {
 }
 
 const SavedScore* SavedResultsPanel::read_score(const std::filesystem::path& file) const {
-    const auto read = details_read_.scores.find(file);
-    return read != details_read_.scores.end() && read->second ? &*read->second : nullptr;
+    if (!details_read_) return nullptr;
+    const auto read = details_read_->scores.find(file);
+    return read != details_read_->scores.end() && read->second ? &*read->second : nullptr;
 }
 
 const ScoreStats* SavedResultsPanel::read_stats(const std::filesystem::path& file) const {
-    const auto found = details_read_.stats.find(file);
-    return found == details_read_.stats.end() ? nullptr : &found->second;
+    if (!details_read_) return nullptr;
+    const auto found = details_read_->stats.find(file);
+    return found == details_read_->stats.end() ? nullptr : &found->second;
 }
 
 QString SavedResultsPanel::unusable_note(const SavedScore* score) {
@@ -718,7 +720,7 @@ std::optional<std::filesystem::path> SavedResultsPanel::used_file(const SavedCom
 
 std::optional<std::filesystem::path> SavedResultsPanel::used_score(const std::string& key) const {
     const std::vector<const SavedComparison*> chosen = selected();
-    if (chosen.size() != 1 || details_read_.folder != chosen.front()->folder) {
+    if (chosen.size() != 1 || !details_read_ || details_read_->folder != chosen.front()->folder) {
         return std::nullopt;
     }
     return used_file(*chosen.front(), key);
@@ -779,7 +781,7 @@ std::vector<SavedScoreRow> SavedResultsPanel::detail_rows(const SavedComparison&
 
 SavedScoresPanel* SavedResultsPanel::open_details() {
     const std::vector<const SavedComparison*> chosen = selected();
-    if (chosen.size() != 1 || details_read_.folder != chosen.front()->folder) {
+    if (chosen.size() != 1 || !details_read_ || details_read_->folder != chosen.front()->folder) {
         return nullptr;
     }
     const SavedComparison& saved = *chosen.front();
@@ -976,34 +978,46 @@ SavedResultsPanel::LoadJob SavedResultsPanel::load_job() const {
         if (const auto picked = picked_.find(saved->folder); picked != picked_.end()) {
             job.picks.insert(*picked);
         }
-        if (details_read_.folder == saved->folder) {
-            job.shown = saved->folder;
-            job.shown_scores = details_read_.scores;
+        if (details_read_ && details_read_->folder == saved->folder) {
+            job.shown = details_read_;
         }
     }
     job.settings = settings_;
     return job;
 }
 
-std::vector<LoadedSavedResult> SavedResultsPanel::load(LoadJob job) {
+std::vector<LoadedSavedResult> SavedResultsPanel::load(const LoadJob& job) {
     const SavedScoreRule rule = saved_score_rule(job.settings);
     // Replicate the Videos tab's "videos" pick rule off-thread using the snapshotted settings.
     VideosWouldUse would_use(job.settings, vship_available);
     std::vector<LoadedSavedResult> results;
     results.reserve(job.comparisons.size());
+    const SavedScoreReads empty;
     for (const SavedComparison& saved : job.comparisons) {
-        // Reuse already-read score files from the details panel and cache any newly read ones.
-        SavedScoreReads reads = saved.folder == job.shown ? std::move(job.shown_scores) : SavedScoreReads{};
-        std::map<std::string, std::filesystem::path> chosen = saved_scores_by_rule(saved, rule, reads, &would_use);
+        // A cached failure is a completed read. Only absent files need a worker-local read.
+        const auto& shown = job.shown && job.shown->folder == saved.folder ? job.shown->scores : empty;
+        SavedScoreReads reads;
+        const auto score_of = [&](const std::filesystem::path& file) -> const SavedScore* {
+            const auto found = shown.find(file);
+            if (found == shown.end()) return read_once(reads, file);
+            return found->second ? &*found->second : nullptr;
+        };
+        auto chosen = saved_scores_by_rule(saved, rule, score_of, &would_use);
         // Apply user-picked overrides when still valid and not outdated.
         if (const auto picked = job.picks.find(saved.folder); picked != job.picks.end()) {
             for (const auto& [key, file] : picked->second) {
-                if (const SavedScore* score = read_once(reads, file); score && !score->outdated) {
+                if (const SavedScore* score = score_of(file); score && !score->outdated) {
                     chosen[key] = file;
                 }
             }
         }
-        const auto read = [&reads](const std::filesystem::path& file) { return take_read(reads, file); };
+        // Copy only usable scores requested by the loader, leaving the displayed histories intact.
+        const auto read = [&](const std::filesystem::path& file) -> std::optional<SavedScore> {
+            const auto found = shown.find(file);
+            if (found == shown.end()) return take_read(reads, file);
+            const auto& score = found->second;
+            return score && !score->outdated ? score : std::nullopt;
+        };
         std::optional<std::pair<ComparisonResult, std::string>> loaded = load_saved_comparison(saved, chosen, read);
         if (!loaded) {
             continue;
@@ -1045,12 +1059,12 @@ void SavedResultsPanel::load_selected(std::function<void(std::vector<LoadedSaved
     auto* loading = new Loading(this);
     connect(loading, &Loading::finished, this,
             [loading, busy = std::make_shared<BusyCursor>(), then = std::move(then)]() mutable {
-                std::vector<LoadedSavedResult> results = loading->result();
+                std::vector<LoadedSavedResult> results = loading->future().takeResult();
                 loading->deleteLater();
                 busy.reset();  // Restore normal cursor before an export opens a Save dialog
                 then(std::move(results));
             });
-    loading->setFuture(QtConcurrent::run([job = load_job()]() mutable { return load(std::move(job)); }));
+    loading->setFuture(QtConcurrent::run(&SavedResultsPanel::load, load_job()));
 }
 
 std::vector<QString> SavedResultsPanel::selected_labels() const {
