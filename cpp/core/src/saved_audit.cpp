@@ -212,23 +212,27 @@ HealthRow health_row(const SavedComparison& comparison, const nlohmann::json& co
 // Loads the first valid, non-outdated score file per metric into `result` in load order
 // and updates `card.scored` to the newest save timestamp.
 void add_saved_scores(ComparisonResult& result, const SavedComparison& comparison,
-                      const std::map<std::string, std::filesystem::path>& chosen, const SavedScoreReads& reads,
+                      const std::map<std::string, std::filesystem::path>& chosen, SavedScoreReads& reads,
                       CardRow& card) {
+    std::vector<std::pair<const SavedScoreFile*, SavedScore*>> selected;
+    std::map<SavedScore*, int> uses;
     for (const std::string& key : comparison.keys()) {
         for (const SavedScoreFile* file : score_files_in_load_order(comparison, key, chosen)) {
             const auto read = reads.find(file->file);
             if (read == reads.end() || !read->second || read->second->outdated) {
                 continue;
             }
-            std::visit(
-                [&result, &key](auto metric) {
-                    metric.key = key;
-                    result.metric_results.add(std::move(metric));
-                },
-                read->second->metric);  // copy by value: Y-plane files can be loaded under two keys
+            selected.emplace_back(file, &*read->second);
+            ++uses[selected.back().second];
             card.scored = std::max(card.scored.value_or(file->saved), file->saved);
             break;
         }
+    }
+    // A virtual Y plane can select the same file as its plain metric. Move only on the final use.
+    for (const auto& [file, score] : selected) {
+        MetricResult metric = --uses[score] == 0 ? std::move(score->metric) : score->metric;
+        std::visit([file](auto& value) { value.key = file->key; }, metric);
+        result.metric_results.add(std::move(metric));
     }
 }
 
@@ -277,18 +281,18 @@ CardRow card_row(const SavedComparison& comparison, LoadedComparison loaded, Sav
     card.range = range;
     const auto score_of = [&reads](const std::filesystem::path& file) { return read_once(reads, file); };
     const auto chosen = saved_scores_by_rule(comparison, options.rule, score_of, options.would_use);
-    if (loaded) {
-        ComparisonResult& result = loaded->first;
-        add_saved_scores(result, comparison, chosen, reads, card);
-        card.scores = card_scores(result);
-        count_weak_segments(card, result, options.segments);
-    }
     // Only metrics with a valid, up-to-date score count as present; older/outdated ones count as missing.
     for (const SavedScoreFile& file : comparison.scores) {
         const auto read = reads.find(file.file);
         if (read != reads.end() && read->second && !read->second->outdated) {
             add_once(card.keys, file.key);
         }
+    }
+    if (loaded) {
+        ComparisonResult& result = loaded->first;
+        add_saved_scores(result, comparison, chosen, reads, card);
+        card.scores = card_scores(result);
+        count_weak_segments(card, result, options.segments);
     }
     card.pixels = pixels_of(loaded);
     // Estimate fill time for missing metrics over the same frame count the existing ones compared.
