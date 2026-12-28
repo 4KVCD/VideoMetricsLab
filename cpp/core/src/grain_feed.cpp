@@ -401,15 +401,14 @@ PictureFeed::PictureFeed(const VideoInfo& info, const SmallLuma& luma, const std
     : state_(std::make_unique<State>()) {
     state_->for_lining_up = true;
     const DecodePlan plan = small_luma_plan(info, luma);
-    if (const std::optional<std::string> refusal = scaling_refusal(plan, ffmpeg, cancel)) {
-        throw GpuDecodeUnavailableError(*refusal, decoder);
-    }
+    const auto [refusal, rounding] = frames_parts::check_scaling(plan, ffmpeg, cancel);
+    if (refusal) throw GpuDecodeUnavailableError(refusal, decoder);
     nlohmann::json request = {
         {"video", video_json(info)}, {"ffmpeg", ffmpeg}, {"ffprobe", ffprobe}, {"small_luma", small_luma_json(luma)}};
     // Forward cached range proofs and FFmpeg scaler rounding so the child does not re-probe.
     request["range_proofs"] = isolated_parts::range_proofs_json(range_proofs_of({info.path}));
     if (plan.scaled()) {
-        request["column_rounding"] = frames_parts::ffmpeg_column_rounding(ffmpeg, plan.scaler).value();
+        request["column_rounding"] = rounding;
     }
     start(std::move(request), decoder, decoder == software_decoder ? ChildGpu::none : ChildGpu::decoder, cancel);
 }

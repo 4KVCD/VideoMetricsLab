@@ -177,7 +177,7 @@ const Codec* find_codec(std::string_view name) {
 // Detects which swscale rounding mode (x86, C, or arm64) matches `ffmpeg`'s
 // scale filter at 8 and 10 bits for `algorithm`, cached per (ffmpeg, algorithm).
 // Returns nullopt if FFmpeg scales differently (forcing fallback to FFmpeg scaling).
-std::optional<Rounding> ffmpeg_column_rounding(const std::string& ffmpeg, const std::string& algorithm,
+static std::optional<Rounding> ffmpeg_column_rounding(const std::string& ffmpeg, const std::string& algorithm,
                                                const CancelToken& cancel) {
     auto& [mutex, found] = known_roundings();
     const std::lock_guard<std::mutex> lock(mutex);
@@ -265,14 +265,6 @@ NativeParams native_params(const DecodePlan& plan, Rounding rounding, int device
                         plan.via_w,
                         plan.via_h,
                         rounding};
-}
-
-Rounding plan_rounding(const DecodePlan& plan, const std::string& ffmpeg) {
-    if (!plan.scaled() && !plan.makes_chroma()) {
-        return ROUNDING_X86;  // No custom filter runs on these paths.
-    }
-    const std::string scaler = plan.scaled() ? plan.scaler : std::string(format_scaler);
-    return ffmpeg_column_rounding(ffmpeg, scaler).value_or(ROUNDING_X86);
 }
 
 int native_chroma(ChromaLayout chroma) {
@@ -405,40 +397,42 @@ DecodePlan plan_decode(const VideoInfo& info, const std::optional<CropBox>& crop
     return plan;
 }
 
+ScalingCheck frames_parts::check_scaling(const DecodePlan& plan, const std::string& ffmpeg,
+                                         const CancelToken& cancel) {
+    constexpr const char* mismatch = "this FFmpeg's scale filter scales differently from the decoders";
+    std::optional<Rounding> rounding = ROUNDING_X86;
+    if (plan.makes_chroma()) {
+        rounding = ffmpeg_column_rounding(ffmpeg, std::string(format_scaler), cancel);
+        if (!rounding) return {mismatch};
+    }
+    if (!plan.scaled()) return {nullptr, *rounding};
+
+    // Zero taps means FFmpeg needs a cascade. Check each distinct plane size
+    // once per step, including the intermediate size in a resolution test.
+    const int scaler = scaler_number(plan.scaler);
+    const auto supported = [&](int from, int to, bool vertical) {
+        if (!plane_filter(from, to, scaler, vertical).taps) return false;
+        const auto chroma = vertical ? chroma_rows_of : chroma_columns_of;
+        const int src = chroma(from, plan.out_chroma), dst = chroma(to, plan.out_chroma);
+        return (src == from && dst == to) || plane_filter(src, dst, scaler, vertical).taps != 0;
+    };
+    int w = plan.crop_w, h = plan.crop_h;
+    if (plan.via_w > 0) {
+        if (!supported(w, plan.via_w, false) || !supported(h, plan.via_h, true)) return {LEFT_TO_FFMPEG_DOWNSCALE};
+        w = plan.via_w;
+        h = plan.via_h;
+    }
+    const auto [out_w, out_h] = plan.output_size();
+    if (!supported(w, out_w, false) || !supported(h, out_h, true)) return {LEFT_TO_FFMPEG_DOWNSCALE};
+    if (!plan.makes_chroma() || plan.scaler != format_scaler)
+        rounding = ffmpeg_column_rounding(ffmpeg, plan.scaler, cancel);
+    if (!rounding) return {mismatch};
+    return {nullptr, *rounding};
+}
+
 std::optional<std::string> scaling_refusal(const DecodePlan& plan, const std::string& ffmpeg,
                                            const CancelToken& cancel) {
-    constexpr const char* scales_otherwise = "this FFmpeg's scale filter scales differently from the decoders";
-    if (plan.makes_chroma() && !ffmpeg_column_rounding(ffmpeg, std::string(format_scaler), cancel)) {
-        return scales_otherwise;
-    }
-    if (!plan.scaled()) {
-        return std::nullopt;
-    }
-    // Verify each scaling step builds non-empty luma/chroma filters (taps == 0 means swscale cascades).
-    const int scaler = scaler_number(plan.scaler);
-    std::vector<std::pair<int, int>> sizes{{plan.crop_w, plan.crop_h}};
-    if (plan.via_w > 0) {
-        sizes.emplace_back(plan.via_w, plan.via_h);
-    }
-    sizes.push_back(plan.output_size());
-    for (std::size_t step = 0; step + 1 < sizes.size(); ++step) {
-        const auto [w, h] = sizes[step];
-        const auto [out_w, out_h] = sizes[step + 1];
-        const std::array<std::array<int, 3>, 4> filters{{{w, out_w, 0},
-                                                         {h, out_h, 1},
-                                                         {chroma_columns_of(w, plan.out_chroma),
-                                                          chroma_columns_of(out_w, plan.out_chroma), 0},
-                                                         {chroma_rows_of(h, plan.out_chroma),
-                                                          chroma_rows_of(out_h, plan.out_chroma), 1}}};
-        for (const auto& [from, to, vertical] : filters) {
-            if (plane_filter(from, to, scaler, vertical != 0).taps == 0) {
-                return LEFT_TO_FFMPEG_DOWNSCALE;
-            }
-        }
-    }
-    if (!ffmpeg_column_rounding(ffmpeg, plan.scaler, cancel)) {
-        return scales_otherwise;
-    }
+    if (const auto check = check_scaling(plan, ffmpeg, cancel); check.refusal) return check.refusal;
     return std::nullopt;
 }
 

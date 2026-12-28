@@ -48,10 +48,13 @@ inline constexpr Codec codecs[] = {
 // (little-endian, 0 if unknown).
 const Codec* find_codec(std::string_view name);
 int native_chroma(ChromaLayout chroma);
-std::optional<Rounding> ffmpeg_column_rounding(const std::string& ffmpeg, const std::string& algorithm,
-                                               const CancelToken& cancel = CancelToken());
+struct ScalingCheck {
+    const char* refusal = nullptr;
+    Rounding rounding = ROUNDING_X86;
+};
+ScalingCheck check_scaling(const DecodePlan& plan, const std::string& ffmpeg,
+                           const CancelToken& cancel = CancelToken());
 void note_column_rounding(const std::string& ffmpeg, const std::string& algorithm, Rounding rounding);
-Rounding plan_rounding(const DecodePlan& plan, const std::string& ffmpeg);
 NativeParams native_params(const DecodePlan& plan, Rounding rounding, int device, int pool,
                            const std::vector<unsigned char>& extradata, bool handover = false);
 std::optional<StreamFormat> stream_format(const DecodePlan& plan);

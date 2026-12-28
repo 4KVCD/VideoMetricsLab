@@ -197,11 +197,9 @@ GpuFrameStream::GpuFrameStream(const VideoInfo& info, const DecodePlan& plan, in
         throw GpuDecodeUnavailableError(plan.codec + " is not decoded by the " + std::string(backend) + " decoder");
     }
     // VideoToolbox's 12-bit pictures are converted by FFmpeg's own scaler, not by the one that is checked here.
-    const bool checks_scaler = backend != apple_decoder || plan.shift != 4;
-    if (const std::optional<std::string> refusal = checks_scaler ? scaling_refusal(plan, ffmpeg) : std::nullopt) {
-        throw GpuDecodeUnavailableError(*refusal);
-    }
-    const Rounding rounding = checks_scaler ? plan_rounding(plan, ffmpeg) : ROUNDING_X86;
+    const auto [refusal, rounding] =
+        backend == apple_decoder && plan.shift == 4 ? ScalingCheck{} : check_scaling(plan, ffmpeg);
+    if (refusal) throw GpuDecodeUnavailableError(refusal);
     // GPU scalers (NVIDIA, D3D11) match FFmpeg's x86/C rounding, not arm64; only the CPU scaler matches arm64.
     if (rounding == ROUNDING_ARM64 && backend != software_decoder && backend != apple_decoder) {
         throw GpuDecodeUnavailableError("the " + std::string(backend) +
