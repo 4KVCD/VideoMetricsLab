@@ -101,6 +101,10 @@ void keep_exact_lumas(MetricResultSet& kept, const MetricResultSet& saved, const
             continue;
         }
         if (const FrameMetricResult* luma = exact_luma(saved, y)) {
+            if (luma->key == y) {
+                kept.copy_from(saved, y);
+                continue;
+            }
             FrameMetricResult plane = *luma;
             plane.key = y;
             kept.add(std::move(plane));
