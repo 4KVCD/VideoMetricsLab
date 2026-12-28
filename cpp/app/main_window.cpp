@@ -1514,11 +1514,9 @@ std::vector<QWidget*> MainWindow::add_file_buttons(FlowLayout* buttons) {
     buttons->add_end(end);
     // Re-check run-tick state whenever table rows or cell checkboxes change.
     QAbstractItemModel* model = videos_->table().model();
-    connect(model, &QAbstractItemModel::rowsInserted, this, [this] { status_->check_ticks_soon(); });
-    connect(model, &QAbstractItemModel::rowsRemoved, this, [this] { status_->check_ticks_soon(); });
-    connect(model, &QAbstractItemModel::rowsMoved, this, [this] { status_->check_ticks_soon(); });
-    // Clear the "removed by reference change" footer note once rows are added or removed.
     const auto table_changed = [this] {
+        status_->check_ticks_soon();
+        // Clear the "removed by reference change" footer note on insert or removal.
         if (!removed_note_.isEmpty()) {
             removed_note_.clear();
             removed_note_tip_.clear();
@@ -1527,8 +1525,14 @@ std::vector<QWidget*> MainWindow::add_file_buttons(FlowLayout* buttons) {
     };
     connect(model, &QAbstractItemModel::rowsInserted, this, table_changed);
     connect(model, &QAbstractItemModel::rowsRemoved, this, table_changed);
-    connect(model, &QAbstractItemModel::dataChanged, this, [this] { status_->check_ticks_soon(); });
-    connect(model, &QAbstractItemModel::modelReset, this, [this] { status_->check_ticks_soon(); });
+    connect(model, &QAbstractItemModel::rowsMoved, status_.get(), &RunStatus::check_ticks_soon);
+    connect(model, &QAbstractItemModel::modelReset, status_.get(), &RunStatus::check_ticks_soon);
+    connect(model, &QAbstractItemModel::dataChanged, this, [this](const QModelIndex&, const QModelIndex&,
+                                                                const QList<int>& roles) {
+        // Repainting best/worst scores cannot change the run selection. Empty roles mean any change.
+        if (roles.size() == 1 && (roles.front() == Qt::BackgroundRole || roles.front() == Qt::ForegroundRole)) return;
+        status_->check_ticks_soon();
+    });
     // Refresh Save results button availability when the table selection changes.
     connect(videos_->table().selectionModel(), &QItemSelectionModel::selectionChanged, this,
             [this] { videos_save_->refresh(); });

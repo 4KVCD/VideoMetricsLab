@@ -372,7 +372,16 @@ void ShortcutsPage::current_in(const QTableWidget* table) {
 
 void ShortcutsPage::fill_table(Card& card) {
     QTableWidget* table = card.table;
-    table->setRowCount(0);
+    if (table->rowCount() != 0) {
+        // Reset: only overrides have a reset button. Keep the fixed action rows.
+        table->clearSelection();
+        table->setCurrentCell(-1, -1);
+        for (int row = 0; row < table->rowCount(); ++row) {
+            if (table->cellWidget(row, reset_column)) show_row(table, row);
+        }
+        fit_height(table);
+        return;
+    }
     for (const KeyAction& action : key_actions()) {
         if (action.group != card.group) {
             continue;
