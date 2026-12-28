@@ -15,6 +15,7 @@
 #include <string>
 #include <tuple>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "run_fixtures.h"
@@ -37,7 +38,6 @@ namespace vml {
 using run_parts::SlowerProgress;
 using test::job_of;
 using test::pass_of;
-using test::two_frames;
 
 namespace {
 
@@ -94,7 +94,12 @@ public:
         reported_.problem = [this](std::size_t video, const std::string& error) { wrong(video, error); };
         reported_.events.scores_withdrawn = [this](std::size_t video, const MetricResultSet& scores) {
             const std::lock_guard lock(reported_.mutex);
-            for (const auto& key : scores.keys()) kept_[video].erase(key);
+            SCOPED_TRACE("withdrawal, seed " + std::to_string(seed_) + " video " + std::to_string(video));
+            for (const auto& key : scores.keys()) {
+                const auto removed = kept_[video].extract(key);
+                ASSERT_FALSE(removed.empty()) << key;
+                check_series(scores, key, removed.mapped().series);
+            }
         };
     }
 
@@ -154,6 +159,30 @@ private:
     }
     static std::size_t index_of(const VmafJob& job) { return static_cast<std::size_t>(std::stoi(job.label)); }
 
+    struct Made {
+        Device place;
+        MetricResult series;
+    };
+
+    static void check_series(const MetricResultSet& scores, const std::string& key, const MetricResult& expected) {
+        SCOPED_TRACE(key);
+        const auto check = [](const auto* actual, const auto& wanted) {
+            ASSERT_NE(actual, nullptr);
+            EXPECT_EQ(actual->key, wanted.key);
+            EXPECT_EQ(actual->frame, wanted.frame);
+            EXPECT_EQ(actual->time, wanted.time);
+            EXPECT_EQ(actual->values, wanted.values);
+            if constexpr (requires { wanted.score; }) {
+                EXPECT_EQ(actual->score, wanted.score);
+            }
+        };
+        if (const auto* sequence = std::get_if<SequenceMetricResult>(&expected)) {
+            check(scores.sequence(key), *sequence);
+        } else {
+            check(scores.frame(key), std::get<FrameMetricResult>(expected));
+        }
+    }
+
     // Even jobs cancelled before admission receive facts. Only started jobs have live state.
     void check_result(std::size_t video) {
         SCOPED_TRACE(video);
@@ -169,6 +198,8 @@ private:
         }
         EXPECT_TRUE(missing.empty()) << "Missing passes " << testing::PrintToString(missing);
 
+        // Cancellation may leave no per-video outcome, or still deliver surviving scores.
+        EXPECT_LE(reported_.finished.count(video) + reported_.partial.count(video) + reported_.failed.count(video), 1U);
         const ComparisonResult* result = nullptr;
         if (reported_.failed.contains(video)) check_message(reported_.failed.at(video));
         if (reported_.finished.contains(video)) result = &reported_.finished.at(video);
@@ -179,18 +210,21 @@ private:
             for (const auto& failure : partial.failures) EXPECT_FALSE(failure.first.empty());
             result = &partial.result;
         }
+        const auto& kept = kept_[video];
+        EXPECT_EQ(result ? result->metric_results.keys().size() : 0U, kept.size());
         if (!reported_.states.contains(video)) {
             EXPECT_TRUE(cancel_.cancelled());
-            EXPECT_TRUE(kept_[video].empty());
+            EXPECT_TRUE(kept.empty());
             return;
         }
         const auto& state = reported_.states.at(video);
         EXPECT_NE(state.end, VideoEnd::none);
         // A provisional update is not proof that the score survived in the final result.
-        for (const auto& [key, place] : kept_[video]) {
+        for (const auto& [key, made] : kept) {
             SCOPED_TRACE(key);
-            check_made(state, key, place);
-            EXPECT_TRUE(result && result->has_metric(key));
+            check_made(state, key, made.place);
+            ASSERT_NE(result, nullptr);
+            check_series(result->metric_results, key, made.series);
             EXPECT_TRUE(std::ranges::any_of(facts.metrics, [&](const auto& outcome) {
                 return outcome.first == key && outcome.second.status == metric_calculated;
             }));
@@ -220,6 +254,7 @@ private:
         const CancelToken& cancel;
         Keys keys;  // of its task
         std::map<std::string, Metric> metrics{};
+        std::map<std::string, MetricResult> issued{};
         std::map<std::string, Device> made{};  // the metrics it has told the scores of, and where it made them
         // Its pass under way, and the frames the run was told of it
         Keys pass_keys{};
@@ -263,11 +298,25 @@ private:
         passes_[scorer.video].insert(pass_record(scorer.pass_keys, scorer.counted, done, scorer.device));
     }
 
-    // Scores the run has been told of, made on `place`: they are kept.
+    // Give each emission its own values, even for the same metric on a retry. Capture them
+    // before routing so a stale result cannot become its own expected answer.
+    void emit_score(Scorer& scorer, const std::string& key, MetricResultSet& scores) {
+        const std::lock_guard lock(reported_.mutex);
+        const float value = static_cast<float>(++serial_) / 128;
+        auto& issued = scorer.issued[key];
+        if (key == "cvvdp") {
+            issued = SequenceMetricResult{key, 8.0 + value, {}, {0, 24}, {0, 1}, {7 + value, 8.5F + value}};
+        } else {
+            issued = FrameMetricResult{key, {0, 1}, {0, 1 / 24.0}, {value, value + 0.5F}, {}};
+        }
+        scores.add(issued);
+    }
+
     void has_made(Scorer& scorer, const Keys& keys, Device place) {
         const std::lock_guard lock(reported_.mutex);
         for (const std::string& key : keys) {
-            scorer.made[key] = kept_[scorer.video][key] = place;
+            scorer.made[key] = place;
+            kept_[scorer.video].insert_or_assign(key, Made{place, scorer.issued.at(key)});
         }
     }
 
@@ -468,10 +517,18 @@ private:
         }
         scorer.counted = video_frames;  // as its result says
         ends_pass(scorer, true);
-        for (const auto& [key, metric] : scorer.metrics) {
-            has_made(scorer, {key}, metric.place);
+        ComparisonResult result;
+        for (const auto& key : asked) {
+            emit_score(scorer, key, result.metric_results);
+            // Only ordinary libvmaf metrics are sampled here. XPSNR keeps every frame.
+            if (key != "xpsnr" && jobs_[video].options.n_subsample > 1) {
+                auto& expected = std::get<FrameMetricResult>(scorer.issued.at(key));
+                expected.frame.resize(1);
+                expected.time.resize(1);
+                expected.values.resize(1);
+            }
+            has_made(scorer, {key}, scorer.metrics.at(key).place);
         }
-        ComparisonResult result = two_frames(asked);
         result.compared_frame_count = video_frames;
         return result;
     }
@@ -595,7 +652,7 @@ private:
         now(scorer, keys, Doing::nothing, place);
         for (const std::string& key : keys) {
             if (scorer.dice.chance(80) && (place == Device::cpu || !has(scorer.gpu_fails, key))) {
-                output.metrics.copy_from(two_frames({key}).metric_results, key);
+                emit_score(scorer, key, output.metrics);
             } else {
                 output.failures.emplace_back(key, "its handler failed");
             }
@@ -634,7 +691,8 @@ private:
     std::map<std::pair<std::size_t, Keys>, int> begun_;  // how often each task has begun
     // Per-video expectations, independent of the reports.
     std::map<std::size_t, std::multiset<Pass>> passes_;
-    std::map<std::size_t, std::map<std::string, Device>> kept_;
+    std::map<std::size_t, std::map<std::string, Made>> kept_;
+    unsigned serial_ = 0;
     std::size_t events_ = 0;
     std::string log_;
     std::string fault_;
