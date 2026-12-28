@@ -57,6 +57,11 @@ using Path = std::filesystem::path;
 using platform::path_text;
 using test::rejection;
 
+const Json& cli_reference() {
+    static const auto reference = test::load_reference("cli.json");
+    return reference;
+}
+
 Words compare_command(const Words& options) {
     Words args{"compare", "ref.mkv", "a.mkv"};
     args.insert(args.end(), options.begin(), options.end());
@@ -129,8 +134,8 @@ std::string text_printed(const std::string& what) {
 }
 
 TEST(CommandLine, ReadsItsArguments) {
-    const Json reference = test::load_reference("cli.json");
-    for (const Json& expected : reference["arguments"]) {
+    const auto& reference = cli_reference();
+    for (const Json& expected : test::rows(reference, "arguments", 144)) {
         SCOPED_TRACE(expected["argv"].dump());
         const auto argv = expected["argv"].get<Words>();
         if (expected.contains("error")) {
@@ -729,7 +734,7 @@ TEST(CommandLine, UsageErrorsRespectProgressJsonl) {
 }
 
 TEST(CommandLine, VideoPatternsRespectUnicodeAndProduceAbsolutePaths) {
-    const auto reference = test::load_reference("cli.json")["patterns"];
+    const auto& reference = cli_reference().at("patterns");
     const test::Folder files;
     const auto expand = [](const Path& folder, Words tests) {
         for (auto& name : tests) name = path_text(folder / platform::path_from_text(name));
@@ -743,7 +748,7 @@ TEST(CommandLine, VideoPatternsRespectUnicodeAndProduceAbsolutePaths) {
         }
         return matches;
     };
-    for (const Json& file : reference["files"]) {
+    for (const Json& file : test::rows(reference, "files", 11)) {
         const std::string name = file.get<std::string>();
         const Path path = files.path() / platform::path_from_text(name);
         std::filesystem::create_directories(name.ends_with("/") ? path : path.parent_path());
@@ -751,7 +756,7 @@ TEST(CommandLine, VideoPatternsRespectUnicodeAndProduceAbsolutePaths) {
             std::ofstream(path).close();
         }
     }
-    for (const Json& expected : reference["cases"]) {
+    for (const Json& expected : test::rows(reference, "cases", 16)) {
         SCOPED_TRACE(expected["tests"].dump());
 #ifndef _WIN32
         if (expected.value("windows", false)) {
