@@ -445,7 +445,6 @@ private:
 
     // ------------------------------------------------------------------ Options panel (main_window_options.cpp)
     void write_panel_options(const VmafOptions& options);
-    VmafOptions read_panel_options() const;
     void on_panel_field_edited(PanelField field, const std::optional<std::vector<int>>& rows = std::nullopt);
     void remember_panel_choice(PanelField field, const VmafOptions& panel);
     std::vector<int> apply_field_to_rows(PanelField field, const VmafOptions& panel, double reference_fps,

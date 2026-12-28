@@ -8,6 +8,7 @@
 
 #include <array>
 #include <functional>
+#include <initializer_list>
 #include <map>
 #include <optional>
 #include <string>
@@ -55,9 +56,17 @@ public:
     // `gpu_vendors`: detected GPUs (if empty on non-macOS, the metrics are locked to the CPU).
     explicit OptionsPanel(const std::vector<GpuVendor>& gpu_vendors, QWidget* parent = nullptr);
 
-    // Populate controls from `options` (first selected row) and `selected` (all
-    // selected rows). Caller suppresses edit signals while updating.
-    void show_options(const VmafOptions& options, const std::vector<VmafOptions>& selected);
+    // The panel only needs each selection's devices and whether any row uses each model.
+    struct Selection {
+        Selection(std::initializer_list<VmafOptions> rows = {});
+        void add(const VmafOptions& row);
+        std::vector<DeviceChoices> devices;
+        bool vmaf = false;
+        bool v1 = false;
+        bool hdr = false;
+    };
+    // Show the given row's values. The rows that enable the model selectors may differ.
+    void show_options(const VmafOptions& options, Selection selected);
     // Enable "Test both (adds a row)", or disable it with `refusal` reason.
     void show_test_both(const QString& refusal);
     // When true, show_options() leaves focused spin/time/lead editors untouched.
@@ -67,7 +76,7 @@ public:
     void commit_typed_values();
     // Show what calculates each metric: the first of `chosen` in the list, and Custom above it if the others differ
     // (CPU without a GPU).
-    void show_devices(const std::vector<DeviceChoices>& chosen);
+    void show_devices(std::vector<DeviceChoices> chosen);
     // List the metrics that are in the table (`listed`).
     void show_device_rows(const std::function<bool(std::string_view)>& listed);
     // Display selected rows' CVVDP preset ("Automatic", named preset, "Custom", or

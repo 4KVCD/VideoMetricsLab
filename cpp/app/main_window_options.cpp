@@ -14,6 +14,7 @@
 #include <set>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "cvvdp_display_dialog.h"
@@ -64,7 +65,7 @@ void MainWindow::on_table_selection_changed() {
     const std::set<int> rows = videos_->selected_rows();
     // Preserve any in-progress text edits when re-showing the same rows (e.g.
     // after background probing completes).
-    const bool same_rows = std::vector<int>(rows.begin(), rows.end()) == panel_target_rows_;
+    const bool same_rows = std::ranges::equal(rows, panel_target_rows_);
     panel_target_rows_.assign(rows.begin(), rows.end());
     if (rows.empty()) {
         options_panel_->setEnabled(false);
@@ -99,14 +100,13 @@ void MainWindow::write_panel_options(const VmafOptions& options) {
     syncing_panel_ = true;
     const bool any_selected = !panel_target_rows_.empty();
     const RowData* first = any_selected ? rows_[static_cast<std::size_t>(panel_target_rows_.front())].get() : nullptr;
-    std::vector<VmafOptions> selected;
+    OptionsPanel::Selection selected;
+    selected.devices.reserve(panel_target_rows_.size());
     for (const int row : panel_target_rows_) {
-        selected.push_back(rows_[static_cast<std::size_t>(row)]->options);
+        selected.add(rows_[static_cast<std::size_t>(row)]->options);
     }
-    if (selected.empty()) {
-        selected.push_back(options);
-    }
-    options_panel_->show_options(options, selected);
+    if (!first) selected.add(options);
+    options_panel_->show_options(options, std::move(selected));
     // Refresh "Test both" availability whenever selection, rows, or reference change.
     options_panel_->show_test_both(companion_refusal());
     const auto any_row_can_change = [this](PanelField field) {
@@ -159,31 +159,13 @@ void MainWindow::show_panel_film_grain() {
     syncing_panel_ = syncing;
 }
 
-VmafOptions MainWindow::read_panel_options() const {
-    // Read options from the panel and merge FFmpeg-bound metric ticks from the
-    // table column headers (PSNR, SSIM, and libvmaf features in registry order;
-    // plane metrics follow their parent metric).
-    VmafOptions options = options_panel_->read_options();
-    for (const MetricDefinition& metric : metrics()) {
-        if (!metric.ffmpeg_binding || metric.is_plane()) {
-            continue;
-        }
-        for (const MetricColumn& column : metric_columns()) {
-            if (column.key == metric.key) {
-                options.set_metric_enabled(metric.key, videos_->header_ticked(column.column));
-            }
-        }
-    }
-    return options;
-}
-
 void MainWindow::on_panel_field_edited(PanelField field, const std::optional<std::vector<int>>& rows) {
     // Apply one edited panel field to the selected rows (or `rows`). Ignored
     // while a run owns these settings (disabling a text box commits its edit).
     if (syncing_panel_ || run_active_) {
         return;
     }
-    const VmafOptions panel = read_panel_options();
+    const VmafOptions panel = options_panel_->read_options();
     const double reference_fps = rows_.reference() ? rows_.reference()->fps : 0.0;
     // Propagate non-pair-specific choices to defaults so subsequent rows start
     // with the same settings.

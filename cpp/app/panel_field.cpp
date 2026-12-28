@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <array>
+#include <tuple>
+#include <utility>
 
 #include "vml/frame_range.h"
 #include "vml/metrics.h"
@@ -132,32 +134,27 @@ std::optional<std::vector<std::string>> decided_metrics(PanelField field) {
 }
 
 bool apply_field(PanelField field, const VmafOptions& panel, VmafOptions& target, double reference_fps) {
-    const VmafOptions before = target;
-    if (const std::optional<std::string_view> metric = metric_of_device_field(field)) {
-        target.devices.set(*metric, panel.devices.of(*metric));
-        return !(target == before);
+    if (const auto metric = metric_of_device_field(field)) {
+        const auto device = panel.devices.of(*metric);
+        return target.devices.of(*metric) != device && target.devices.set(*metric, device);
     }
+    // Compare only the members this edit can change, including resolved model paths.
+    const auto copy = [&](auto... members) {
+        if (((target.*members == panel.*members) && ...)) return false;
+        ((target.*members = panel.*members), ...);
+        return true;
+    };
     switch (field) {
     case PanelField::gpu:
-        target.gpu_decode = panel.gpu_decode;
-        target.gpu_vendor = panel.gpu_vendor;
-        break;
+        return copy(&VmafOptions::gpu_decode, &VmafOptions::gpu_vendor);
     case PanelField::model:
-        target.model = panel.model;
-        target.model_choice = panel.model_choice;
-        target.custom_model_path = panel.custom_model_path;
-        break;
+        return copy(&VmafOptions::model, &VmafOptions::model_choice, &VmafOptions::custom_model_path);
     case PanelField::model_v1:
-        target.model_v1 = panel.model_v1;
-        target.model_choice_v1 = panel.model_choice_v1;
-        break;
+        return copy(&VmafOptions::model_v1, &VmafOptions::model_choice_v1);
     case PanelField::model_hdr:
-        target.model_hdr = panel.model_hdr;
-        target.model_choice_hdr = panel.model_choice_hdr;
-        break;
+        return copy(&VmafOptions::model_hdr, &VmafOptions::model_choice_hdr);
     case PanelField::crop_mode:
-        target.crop_mode = panel.crop_mode;
-        break;
+        return copy(&VmafOptions::crop_mode);
     case PanelField::manual_source_top:
     case PanelField::manual_source_bottom:
     case PanelField::manual_source_left:
@@ -167,35 +164,34 @@ bool apply_field(PanelField field, const VmafOptions& panel, VmafOptions& target
     case PanelField::manual_test_left:
     case PanelField::manual_test_right: {
         const ManualCropBox box = *manual_crop_box_of(field);
-        box.in(target) = box.in(panel);
-        break;
+        const int edge = box.in(panel);
+        return std::exchange(box.in(target), edge) != edge;
     }
-    case PanelField::range_in_frames:
-        break;  // Handled per-row by MainWindow::switch_range_unit_of_rows().
     case PanelField::range_start:
-    case PanelField::range_end:
+    case PanelField::range_end: {
+        const auto before = target.compared_range();
         apply_range_edge(field, panel, target, reference_fps);
-        break;
-    case PanelField::source_lead_frames:
-    case PanelField::test_lead_frames:
-        apply_lead(field, panel, target);
-        break;
-    case PanelField::scale_algorithm:
-        target.scale_algorithm = panel.scale_algorithm;
-        break;
-    case PanelField::scale_direction:
-        target.scale_direction = panel.scale_direction;
-        break;
-    case PanelField::n_subsample:
-        target.n_subsample = panel.n_subsample;
-        break;
-    case PanelField::n_threads:
-        target.n_threads = panel.n_threads;
-        break;
-    case PanelField::first_device:  // done above, as every metric's is
-        break;
+        return target.compared_range() != before;
     }
-    return !(target == before);
+    case PanelField::source_lead_frames:
+    case PanelField::test_lead_frames: {
+        const auto before = std::tuple{target.leads, target.source_lead_near, target.test_lead_near};
+        apply_lead(field, panel, target);
+        return before != std::tie(target.leads, target.source_lead_near, target.test_lead_near);
+    }
+    case PanelField::scale_algorithm:
+        return copy(&VmafOptions::scale_algorithm);
+    case PanelField::scale_direction:
+        return copy(&VmafOptions::scale_direction);
+    case PanelField::n_subsample:
+        return copy(&VmafOptions::n_subsample);
+    case PanelField::n_threads:
+        return copy(&VmafOptions::n_threads);
+    case PanelField::range_in_frames:  // Handled per-row by MainWindow::switch_range_unit_of_rows().
+    case PanelField::first_device:     // Handled above.
+        return false;
+    }
+    return false;
 }
 
 }  // namespace vml::app

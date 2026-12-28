@@ -27,6 +27,7 @@
 #include <limits>
 #include <optional>
 #include <set>
+#include <utility>
 
 #include "click_twice.h"
 #include "formatting.h"
@@ -691,7 +692,19 @@ void OptionsPanel::commit_lead(QLineEdit* edit) {
     emit field_edited(edit == source_lead_spin ? PanelField::source_lead_frames : PanelField::test_lead_frames);
 }
 
-void OptionsPanel::show_options(const VmafOptions& options, const std::vector<VmafOptions>& selected) {
+OptionsPanel::Selection::Selection(std::initializer_list<VmafOptions> rows) {
+    devices.reserve(rows.size());
+    for (const auto& row : rows) add(row);
+}
+
+void OptionsPanel::Selection::add(const VmafOptions& row) {
+    devices.push_back(row.devices);
+    vmaf = vmaf || row.switches.on("vmaf");
+    v1 = v1 || row.switches.on("vmaf_v1");
+    hdr = hdr || row.switches.on("vmaf_hdr");
+}
+
+void OptionsPanel::show_options(const VmafOptions& options, Selection selected) {
     model_combo->setCurrentIndex(index_of(vmaf_model_choices(), options.model_choice));
     custom_model_path = options.custom_model_path;
     model_v1_combo->setCurrentIndex(index_of(v1_model_choices(), options.model_choice_v1));
@@ -703,11 +716,11 @@ void OptionsPanel::show_options(const VmafOptions& options, const std::vector<Vm
         vendor == gpu_vendor_entries.end() ? 0 : static_cast<int>(vendor - gpu_vendor_entries.begin()));
     gpu_vendor_combo->setEnabled(options.gpu_decode);
 
-    std::vector<DeviceChoices> chosen{options.devices};
-    for (const VmafOptions& item : selected) {
-        chosen.push_back(item.devices);
+    // The displayed row drives the device controls and counts toward a mixed selection.
+    if (selected.devices.empty() || selected.devices.front() != options.devices) {
+        selected.devices.insert(selected.devices.begin(), options.devices);
     }
-    show_devices(chosen);
+    show_devices(std::move(selected.devices));
 
     crop_combo->setCurrentIndex(std::max(0, crop_combo->findData(static_cast<int>(options.crop_mode))));
     const auto show_edges = [](const std::array<QSpinBox*, 4>& spins, const CropEdges& edges) {
@@ -765,10 +778,9 @@ void OptionsPanel::show_options(const VmafOptions& options, const std::vector<Vm
         test_lead_spin->setText(lead_text(options.test_lead_near, options.leads.test));
     }
 
-    const auto any = [&selected](auto&& predicate) { return std::any_of(selected.begin(), selected.end(), predicate); };
-    model_combo->setEnabled(any([](const VmafOptions& item) { return item.switches.on("vmaf"); }));
-    model_v1_combo->setEnabled(any([](const VmafOptions& item) { return item.switches.on("vmaf_v1"); }));
-    model_hdr_combo->setEnabled(any([](const VmafOptions& item) { return item.switches.on("vmaf_hdr"); }));
+    model_combo->setEnabled(selected.vmaf);
+    model_v1_combo->setEnabled(selected.v1);
+    model_hdr_combo->setEnabled(selected.hdr);
 }
 
 namespace {
@@ -947,9 +959,9 @@ void OptionsPanel::build_devices(QFormLayout* form, const std::vector<GpuVendor>
     show_devices({DeviceChoices{}});
 }
 
-void OptionsPanel::show_devices(const std::vector<DeviceChoices>& chosen) {
-    chosen_devices_ = chosen;
-    const DeviceChoices shown = vmaf_gpu_possible_ ? chosen.front() : all_on(MetricDevice::cpu);
+void OptionsPanel::show_devices(std::vector<DeviceChoices> chosen) {
+    chosen_devices_ = std::move(chosen);
+    const DeviceChoices shown = vmaf_gpu_possible_ ? chosen_devices_.front() : all_on(MetricDevice::cpu);
     for (const auto& [key, row] : device_rows) {
         const QSignalBlocker blocked(row.combo);
         show_device(*row.combo, shown.of(key));
@@ -988,8 +1000,9 @@ void OptionsPanel::choose_metrics_device(int index) {
 }
 
 void OptionsPanel::on_device_chosen(std::string_view metric_key) {
+    const auto device = shown_device(*device_rows.at(metric_key).combo);
     for (DeviceChoices& choices : chosen_devices_) {
-        choices.set(metric_key, shown_device(*device_rows.at(metric_key).combo));
+        choices.set(metric_key, device);
     }
     custom_chosen_ = true;  // The list stays open, also once all its choices are the same.
     emit field_edited(device_field(metric_key));
