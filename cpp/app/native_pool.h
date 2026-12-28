@@ -134,14 +134,14 @@ private:
     void keep_up(bool matched, long long target);
     void stop_sound_at_end();
     bool choose_pair(long long target);
-    void present(bool source);
+    void present_selected();
     void seek_held_back();
     void seek_to_position(PlayedVideo& video);
     void stop_video(PlayedVideo& video);
     void retire_video(NativeVideo* video);
-    PlayedVideo& source() { return videos_.at(source_key_); }
+    PlayedVideo& source() { return videos_.at(desired_.front().key); }
     PlayedVideo& shown_test() { return videos_.at(selected_); }
-    std::array<const PlayedVideo*, 2> shown_videos() const { return {&videos_.at(source_key_), &videos_.at(selected_)}; }
+    std::array<const PlayedVideo*, 2> shown_videos() const { return {&videos_.at(desired_.front().key), &videos_.at(selected_)}; }
 
     VideoCompareView& view_;
     PreviewColorSettings colors_;
@@ -160,8 +160,6 @@ private:
     std::optional<double> clock_ms_;
     double clock_at_ = 0;
     bool showing_source_ = false;
-    VideoKey source_key_;
-    FrameComparison source_recipe_;
     std::vector<WantedVideo> desired_;  // Source first, then selected + neighbors.
     std::map<VideoKey, PlayedVideo> videos_;
     std::optional<std::pair<NativeFramePtr, NativeFramePtr>> pair_;

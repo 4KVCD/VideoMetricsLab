@@ -69,17 +69,19 @@ std::vector<int> neighbour_indices(int count, int selected, int width) {
     if (count <= 0 || selected < 0 || selected >= count) {
         return {};
     }
-    std::vector<int> order{selected};
-    const auto add = [&order](int index) {
-        if (std::find(order.begin(), order.end(), index) == order.end()) {
-            order.push_back(index);
-        }
-    };
-    for (int step = 1; step < count; ++step) {
-        add((selected + step) % count);
-        add(((selected - step) % count + count) % count);
+    // Walking alternately forward and backward gives count unique indices before wrapping onto a neighbor.
+    const int limit = std::clamp(width, 1, count);
+    std::vector<int> order;
+    order.reserve(static_cast<std::size_t>(limit));
+    order.push_back(selected);
+    int next = selected, previous = selected;
+    while (static_cast<int>(order.size()) < limit) {
+        next = next + 1 == count ? 0 : next + 1;
+        order.push_back(next);
+        if (static_cast<int>(order.size()) == limit) break;
+        previous = previous == 0 ? count - 1 : previous - 1;
+        order.push_back(previous);
     }
-    order.resize(std::min(order.size(), static_cast<std::size_t>(std::max(1, width))));
     return order;
 }
 

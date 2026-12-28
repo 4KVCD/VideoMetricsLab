@@ -956,13 +956,10 @@ void VideoCompareView::sync_pool() {
     if (!pool_active_) {
         return;
     }
-    const FrameComparison source = source_recipe();
-    desired_.clear();
-    desired_.push_back({source_key(source, playback_dimensions(source, pool_maximum_)), source, FrameSide::source});
-    for (const int index : neighbour_indices(static_cast<int>(series_.size()), selected_, decoded_videos_)) {
-        desired_.push_back({index, series_[static_cast<std::size_t>(index)], FrameSide::distorted});
-        desired_.back().comparison.fps = series_.front().fps;
-    }
+    auto recipe = source_recipe();
+    const auto size = playback_dimensions(recipe, pool_maximum_);
+    plan_videos(desired_, {source_key(recipe, size), std::move(recipe), FrameSide::source},
+                series_, selected_, decoded_videos_);
     std::erase_if(pool_, [this](const auto& played) {
         if (std::ranges::find(desired_, played.first, &WantedVideo::key) != desired_.end()) {
             return false;
@@ -980,16 +977,10 @@ void VideoCompareView::launch_missing() {
     // Count retiring decoders against `decoder_limit()` so rapid switching
     // cannot temporarily exceed the concurrency cap.
     int occupied = static_cast<int>(pool_.size()) + stopping_.decoders();
-    // Prioritize the visible pair; hold off starting neighbor pre-decoders
-    // until the first frame is presented (cuts initial 4K tab-open latency).
     bool launched = false;
-    for (const auto& [key, comparison, side] : desired_) {
-        if (pool_.contains(key) || occupied >= decoder_limit()) {
-            continue;
-        }
-        if (timeline_.presented() < 0 && side != FrameSide::source && key != VideoKey(selected_)) {
-            continue;
-        }
+    for (const auto& [key, comparison, side] : ready_videos(desired_, timeline_.presented() >= 0)) {
+        if (occupied >= decoder_limit()) break;
+        if (pool_.contains(key)) continue;
         PlaybackDecoder* worker = make_decoder(comparison, side, target_frame(), colors_, pool_maximum_, this);
         // Guard against stale signals reusing a freed worker's address.
         const QPointer<PlaybackDecoder> alive(worker);
