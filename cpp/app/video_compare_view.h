@@ -120,7 +120,7 @@ public:
     // decoders when switching within the same series, when newly detected crops
     // are no-ops, or when NativePool can hot-swap the series. Returns false if unplayable.
     bool load(const FrameComparison& comparison, int position_ms, bool playing, const PreviewColorSettings& colors,
-              const std::vector<FrameComparison>& series, bool source_native);
+              std::vector<FrameComparison> series, bool source_native);
     // Stops playback and clears the view.
     void clear();
     void set_position(int position_ms);
@@ -232,8 +232,9 @@ private:
     long long target_frame() const;
     void tick();
     // Helper steps for tick().
-    long long paired_target(long long target) const;
-    void take_due_frames(long long target, long long paired);
+    using VisiblePair = std::array<const PlayedVideo*, 2>;
+    std::optional<long long> drain_pair(long long target);
+    void take_due_frames(VisiblePair visible, long long target, long long paired);
     void wait_for_pair(long long target);
     void show_pair(long long frame, long long target);
     void pool_status();
@@ -248,9 +249,9 @@ private:
     void log_sound(const std::string& state);
     // Checks if ffplay exited unexpectedly and logs the reason.
     void check_audio_ended();
-    void stop_decoder(bool keep_frame = false);
+    void stop_playback(bool keep_frame = false);
     // Returns [source, distorted] PlayedVideo pointers (nullptr if not in pool).
-    std::array<const PlayedVideo*, 2> shown_videos() const;
+    VisiblePair shown_videos() const;
 
     const FrameComparison& selected_pair() const { return series_[static_cast<std::size_t>(selected_)]; }
 

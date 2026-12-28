@@ -777,33 +777,22 @@ FrameComparePanel::~FrameComparePanel() {
 // ------------------------------------------------------------------ Window API
 
 void FrameComparePanel::set_runs(std::vector<FrameComparisonEntry> entries) {
-    const FrameComparisonEntry* old_entry = current_entry();
-    const std::optional<std::string> old_identity =
-        old_entry != nullptr ? std::optional(old_entry->identity) : std::nullopt;
-    const std::optional<std::string> old_row =
-        old_entry != nullptr && !old_entry->row.empty() ? std::optional(old_entry->row) : std::nullopt;
-    const std::optional<FrameComparison> old_comparison =
-        old_entry != nullptr ? std::optional(old_entry->comparison) : std::nullopt;
-    // Match the previously selected entry by row key (preserving selection across score updates).
-    const auto was_shown = [&](const FrameComparisonEntry& entry) {
-        return old_row ? entry.row == *old_row : old_identity && entry.identity == *old_identity;
-    };
+    for (auto& entry : entries) apply_auto_crop(entry);
+    // Match by row across score updates, before replacing the old comparison.
+    const auto* old = current_entry();
+    const auto found = old == nullptr ? entries.end() : std::ranges::find_if(entries, [old](const auto& entry) {
+        return old->row.empty() ? entry.identity == old->identity : entry.row == old->row;
+    });
+    const bool retained = found != entries.end();
+    const bool reload = !retained || !VideoCompareView::plays_alike(old->comparison, found->comparison);
+    current_index_ = retained ? static_cast<std::size_t>(found - entries.begin()) : 0;
     entries_ = std::move(entries);
-    for (auto& entry : entries_) apply_auto_crop(entry);
     ++generation_;
     cancel_frame_extracts();
     // Clear previous frame-extraction errors so files that returned are retried.
     stills_.forget_errors();
 
-    std::size_t current = 0;
-    for (std::size_t index = 0; index < entries_.size(); ++index) {
-        if (was_shown(entries_[index])) {
-            current = index;
-            break;
-        }
-    }
-    current_index_ = entries_.empty() ? 0 : std::min(current, entries_.size() - 1);
-    if (entries_.empty() || !was_shown(entries_[current_index_])) {
+    if (!retained) {
         say_unplayable({});
     }
     {
@@ -832,12 +821,11 @@ void FrameComparePanel::set_runs(std::vector<FrameComparisonEntry> entries) {
             // Only reload when the displayed pair's playable properties actually
             // changed: avoids restarting decoders on score updates or metadata
             // arrivals that playback does not read (VideoCompareView::plays_alike).
-            const FrameComparisonEntry* shown = current_entry();
-            if (!was_shown(*shown) || !VideoCompareView::plays_alike(*old_comparison, shown->comparison)) {
+            if (reload) {
                 load_current_video();
             }
         } else {
-            show_or_request();
+            show_still();
         }
     }
 }
@@ -865,8 +853,7 @@ void FrameComparePanel::apply_last_frame() {
     frame_ = std::min(frame_, maximum);
     // Clamp the loop center too so the loop row never references a frame past the end.
     loop_.keep_within(maximum);
-    set_ranges(maximum);
-    sync_seek_widgets();  // Frame may have been clamped to the shorter video's end.
+    sync_seek_widgets(maximum);
 }
 
 const FrameComparisonEntry* FrameComparePanel::current_entry() const {
@@ -913,19 +900,15 @@ FrameComparePanel::OpenAt FrameComparePanel::open_at(const std::string& identity
         set_frame(frame);
         return OpenAt::shown;
     }
-    current_index_ = index;
-    {
-        const QSignalBlocker blocker(video_combo);
-        video_combo->setCurrentIndex(static_cast<int>(index));
-    }
+    select_video(index);
     // Set the target frame before loading so stills/playback start there directly.
     frame_ = frame;
     loop_.go_to(frame);
     refresh_loop_text();
-    sync_seek_widgets();
     if (on_screen_) {
         show_chosen_video();
     } else {
+        sync_seek_widgets();
         say_unplayable({});
         update_labels();  // Actual load happens in showEvent.
         update_enabled_state();
@@ -942,11 +925,7 @@ void FrameComparePanel::cycle_distorted(int direction) {
     // Wrap around in both directions (C++ % can be negative).
     const auto count = static_cast<long long>(entries_.size());
     const long long next = (static_cast<long long>(current_index_) + direction) % count;
-    current_index_ = static_cast<std::size_t>((next + count) % count);
-    {
-        const QSignalBlocker blocker(video_combo);
-        video_combo->setCurrentIndex(static_cast<int>(current_index_));
-    }
+    select_video(static_cast<std::size_t>((next + count) % count));
     show_chosen_video();
 }
 
@@ -1009,11 +988,7 @@ void FrameComparePanel::showEvent(QShowEvent* event) {
     apply_last_frame();  // Re-check file availability now that the tab is visible.
     update_worst_row();  // Re-clamp worst-frame stops to the updated range.
     if (!entries_.empty()) {
-        if (is_video_mode()) {
-            load_current_video();
-        } else {
-            show_or_request();
-        }
+        reload_current_pair();
     }
     // Defer focus until after the tab switch completes; keep existing focus on spontaneous restores (e.g. taskbar).
     if (!event->spontaneous()) {
@@ -1135,11 +1110,15 @@ bool FrameComparePanel::eventFilter(QObject* watched, QEvent* event) {
     // Clear hold-to-show-source if the panel or window hides/deactivates (ignore child hides).
     if ((type == QEvent::WindowDeactivate || (type == QEvent::Hide && (watched == this || watched == window()))) &&
         showing_source_) {
-        showing_source_ = false;
-        update_labels();
-        show_or_request();
+        set_showing_source(false);
     }
     return QWidget::eventFilter(watched, event);
+}
+
+void FrameComparePanel::set_showing_source(bool showing) {
+    showing_source_ = showing;
+    update_labels();
+    show_or_request();
 }
 
 void FrameComparePanel::watch_source_hold() {
@@ -1158,9 +1137,7 @@ void FrameComparePanel::watch_source_hold() {
                     return false;  // Main-window keys are handled by eventFilter().
                 }
                 if (key.type() == QEvent::KeyRelease && !key.isAutoRepeat()) {
-                    showing_source_ = false;
-                    update_labels();
-                    show_or_request();
+                    set_showing_source(false);
                 }
                 return true;
             },
@@ -1181,12 +1158,8 @@ std::optional<bool> FrameComparePanel::on_compare_key(const QKeyEvent& key) {
     if ((type == QEvent::KeyPress && matches(key, "show_source") && !typing) ||
         (type == QEvent::KeyRelease && same_key(key, "show_source") && (showing_source_ || !typing))) {
         if (!key.isAutoRepeat()) {
-            showing_source_ = type == QEvent::KeyPress;
-            if (showing_source_) {
-                watch_source_hold();
-            }
-            update_labels();
-            show_or_request();
+            if (type == QEvent::KeyPress) watch_source_hold();
+            set_showing_source(type == QEvent::KeyPress);
         }
         return true;
     }
@@ -1245,9 +1218,7 @@ void FrameComparePanel::run_compare_action(std::string_view id) {
     if (id == "play_pause") {
         on_play_clicked();
     } else if (id == "show_source") {
-        showing_source_ = !showing_source_;  // Toggle mode for non-held gestures.
-        update_labels();
-        show_or_request();
+        set_showing_source(!showing_source_);  // Toggle mode for non-held gestures.
     } else if (id == "previous_video" || id == "next_video") {
         cycle_distorted(id == "previous_video" ? -1 : 1);
     } else if (id == "previous_frame" || id == "next_frame") {
@@ -1321,11 +1292,6 @@ bool FrameComparePanel::on_video_mouse(QObject* watched, QEvent* event) {
         }
         return !action.empty();
     };
-    const auto show_source_while = [this](bool down) {
-        showing_source_ = down;
-        update_labels();
-        show_or_request();
-    };
     switch (type) {
     case QEvent::MouseButtonPress: {
         const auto* mouse = static_cast<QMouseEvent*>(event);
@@ -1335,7 +1301,7 @@ bool FrameComparePanel::on_video_mouse(QObject* watched, QEvent* event) {
         }
         if (mouse->button() == Qt::MiddleButton) {
             if (action_for_gesture("middle") == "show_source") {  // Hold while middle button is down.
-                show_source_while(true);
+                set_showing_source(true);
                 return true;
             }
             return run("middle");
@@ -1348,7 +1314,7 @@ bool FrameComparePanel::on_video_mouse(QObject* watched, QEvent* event) {
     case QEvent::MouseButtonRelease: {
         const auto* mouse = static_cast<QMouseEvent*>(event);
         if (mouse->button() == Qt::MiddleButton && action_for_gesture("middle") == "show_source") {
-            show_source_while(false);
+            set_showing_source(false);
             return true;
         }
         if (mouse->button() == Qt::LeftButton) {
@@ -1466,7 +1432,7 @@ void FrameComparePanel::load_current_video(std::optional<bool> playing) {
             played_rows_.push_back(row_key(item));
         }
     }
-    if (!view.load(entry->comparison, position_ms, play, color_settings(), series,
+    if (!view.load(entry->comparison, position_ms, play, color_settings(), std::move(series),
                    source_resolution_combo->currentData().toBool())) {
         play_button->set_playing(false);
     } else if (!play && fps > 0 && std::abs(view.position() - position_ms) * fps > 500) {
@@ -1546,14 +1512,13 @@ void FrameComparePanel::on_video_playing_changed(bool playing) {
     play_button->set_playing(playing);
     // Keep the detailed status already set by VideoCompareView::playing_status;
     // flush any throttled position update immediately on pause.
+    const bool video = is_video_mode();
     if (!playing && position_timer_->isActive()) {
         show_video_position();  // Show the exact paused frame immediately.
-    } else if (is_video_mode()) {
-        update_frame_line();
+    } else if (video) {
+        update_frame_line(video);
     }
-    if (is_video_mode()) {
-        update_color_status();
-    }
+    if (video) update_color_status(video);
     if (!playing) {
         restart_loop_at_end();
     }
@@ -1574,9 +1539,9 @@ void FrameComparePanel::on_video_status_changed(const PlaybackStatus& status) {
         advanced_info_panel_->set_text(advanced_info_text());  // Live-update if open.
     }
     if (is_video_mode()) {
-        update_color_status();
+        update_color_status(true);
         // Refresh the frame line now so status changes (e.g. end-of-stream or decoder switch) appear immediately.
-        update_frame_line();
+        update_frame_line(true);
     }
 }
 
@@ -1611,6 +1576,12 @@ QString FrameComparePanel::concise_playback_status() const {
 
 // ------------------------------------------------------------------ Controls
 
+void FrameComparePanel::select_video(std::size_t index) {
+    current_index_ = index;
+    const QSignalBlocker blocker(video_combo);
+    video_combo->setCurrentIndex(static_cast<int>(index));
+}
+
 void FrameComparePanel::on_video_selected(int index) {
     if (index < 0 || static_cast<std::size_t>(index) >= entries_.size() ||
         static_cast<std::size_t>(index) == current_index_) {
@@ -1626,11 +1597,7 @@ void FrameComparePanel::show_chosen_video() {
     apply_last_frame();  // Include the newly selected pair in the frame range.
     update_labels();
     update_enabled_state();  // Playable and still-only pairs enable different controls.
-    if (is_video_mode()) {
-        load_current_video();
-    } else {
-        show_or_request();
-    }
+    reload_current_pair();
 }
 
 void FrameComparePanel::on_zoom_chosen(int index) {
@@ -1699,20 +1666,15 @@ void FrameComparePanel::on_timestamp_committed() {
     set_frame(static_cast<long long>(std::min(frame, static_cast<double>(frame_spin->maximum()))));
 }
 
-void FrameComparePanel::set_ranges(long long maximum) {
-    const QSignalBlocker spin_blocker(frame_spin);
-    const QSignalBlocker slider_blocker(timeline);
-    frame_spin->setRange(0, static_cast<int>(maximum));
-    frame_spin->setValue(static_cast<int>(frame_));
-    timeline->setRange(0, static_cast<int>(maximum));
-    timeline->setValue(static_cast<int>(frame_));
-}
-
-void FrameComparePanel::sync_seek_widgets() {
+void FrameComparePanel::sync_seek_widgets(std::optional<long long> maximum) {
     {
         const QSignalBlocker spin_blocker(frame_spin);
         const QSignalBlocker slider_blocker(timeline);
-        if (!(frame_typing_ && frame_spin->hasFocus())) {
+        if (maximum) {
+            frame_spin->setRange(0, static_cast<int>(*maximum));
+            timeline->setRange(0, static_cast<int>(*maximum));
+        }
+        if (maximum || !(frame_typing_ && frame_spin->hasFocus())) {
             frame_spin->setValue(static_cast<int>(frame_));
         }
         timeline->setValue(static_cast<int>(frame_));
@@ -1793,18 +1755,19 @@ void FrameComparePanel::update_labels() {
     // FFmpeg-extracted stills omit H.274 film grain that VVdeC synthesizes;
     // stills extracted via the app's own decoder (still_from_the_app) include it.
     const VideoInfo& shown = frame_video_info(comparison, showing_source_ ? FrameSide::source : FrameSide::distorted);
+    const bool video = is_video_mode();
     const bool grain_not_shown =
-        !is_video_mode() && only_the_app_adds(effective_film_grain(shown)) && !still_from_the_app(shown);
+        !video && only_the_app_adds(effective_film_grain(shown)) && !still_from_the_app(shown);
     const QString note =
         grain_not_shown ? QString::fromUtf8(" \xC2\xB7 ") + app::tr("film grain not shown in stills") : QString();
     const QString dash = QString::fromUtf8(" \xE2\x80\x94 ");
     showing_label->set_text_or_shorter(side + dash + name + note, side + dash + shorter + note);
     update_worst_row();
-    update_frame_line();
-    update_color_status();
+    update_frame_line(video);
+    update_color_status(video);
 }
 
-void FrameComparePanel::update_frame_line() {
+void FrameComparePanel::update_frame_line(bool video) {
     const FrameComparisonEntry* entry = current_entry();
     if (entry == nullptr) {
         return;
@@ -1814,7 +1777,7 @@ void FrameComparePanel::update_frame_line() {
     // Rich text so the active metric can be bolded; escape all other fields.
     QStringList parts{app::tr("Frame {frame:,}", {{"frame", frame_}}).toHtmlEscaped(),
                       qt_text(format_hms(seconds, 3)).toHtmlEscaped(), score_text(*entry)};
-    if (is_video_mode()) {
+    if (video) {
         parts.append(concise_playback_status().toHtmlEscaped());
     }
     if (comparison.auto_crop_pending) {
@@ -1898,7 +1861,7 @@ void FrameComparePanel::on_display_maybe_changed() {
     }
 }
 
-void FrameComparePanel::update_color_status() {
+void FrameComparePanel::update_color_status(bool video) {
     // Updates the color-management status label for the currently shown frame/video.
     const FrameComparisonEntry* entry = current_entry();
     if (entry == nullptr) {
@@ -1906,7 +1869,6 @@ void FrameComparePanel::update_color_status() {
     }
     const VideoInfo& info = frame_video_info(entry->comparison, shown_side());
     const std::optional<std::string> kind = hdr_kind(info);
-    const bool video = is_video_mode();
     // FFmpeg fallback playback is always SDR, never native HDR presentation.
     const bool ffmpeg_playback = video_view != nullptr && video_view->plays_with_ffmpeg();
     const QString prefix = video ? app::tr("Video playback \xC2\xB7 ") : QString();
@@ -2026,6 +1988,11 @@ const QImage* FrameComparePanel::current_image() const {
     return key ? stills_.find(*key) : nullptr;
 }
 
+void FrameComparePanel::reload_current_pair() {
+    if (is_video_mode()) load_current_video();
+    else show_still();
+}
+
 void FrameComparePanel::show_or_request() {
     // Displays the current frame (or requests extraction if uncached); delegates playable pairs to video_view.
     if (is_video_mode()) {
@@ -2033,8 +2000,12 @@ void FrameComparePanel::show_or_request() {
             video_view->set_color_settings(color_settings());
             video_view->show_source(showing_source_);
         }
-        return;
+    } else {
+        show_still();
     }
+}
+
+void FrameComparePanel::show_still() {
     if (video_view != nullptr) {
         video_view->set_playing(false);
     }
@@ -2139,11 +2110,10 @@ void FrameComparePanel::ensure_auto_crop(const FrameComparisonEntry* entry) {
     if (!entry->comparison.auto_crop_pending) {
         return;
     }
-    const std::string identity = entry->identity;
     if (black_bars_.compared(key) != nullptr) {
         // Normally applied in set_runs(), but the entry may have been replaced while a result arrived.
         for (FrameComparisonEntry& current : entries_) {
-            if (current.identity == identity) {
+            if (current.identity == entry->identity) {
                 apply_auto_crop(current);
                 break;
             }
@@ -2153,8 +2123,8 @@ void FrameComparePanel::ensure_auto_crop(const FrameComparisonEntry* entry) {
     if (black_bars_.detecting(key)) {
         return;
     }
-    const VideoInfo source = entry->comparison.source_info;
-    const VideoInfo distorted = entry->comparison.distorted_info;
+    const VideoInfo& source = entry->comparison.source_info;
+    const VideoInfo& distorted = entry->comparison.distorted_info;
     if (!found_(source.path) || !found_(distorted.path)) {
         return;
     }
@@ -2251,11 +2221,7 @@ void FrameComparePanel::missing_files_looked_at() {
     }
     missing_timer_->stop();
     app_log::write(app_log::Level::info, "vml.playback", "Video Compare: the pair's missing file is there again");
-    if (is_video_mode()) {
-        load_current_video();
-    } else {
-        show_or_request();
-    }
+    reload_current_pair();
 }
 
 void FrameComparePanel::on_auto_crop_ready(const PairKey& key, const VideoInfo& source, const VideoInfo& distorted,
@@ -2286,7 +2252,7 @@ void FrameComparePanel::on_auto_crop_ready(const PairKey& key, const VideoInfo& 
             }
             load_current_video(playing);
         } else {
-            show_or_request();
+            show_still();
         }
     }
 }

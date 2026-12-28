@@ -374,14 +374,15 @@ private:
     // `still`, as PNG, in `folder`.
     void save_still(std::optional<StillSaveJob> still, const QString& folder);
     void release_held();
+    void set_showing_source(bool showing);
+    void select_video(std::size_t index);
     void on_video_selected(int index);
     void on_zoom_chosen(int index);
     void apply_zoom(std::optional<double> factor);
     void show_zoom();
     void on_color_mode_changed(int index);
     void on_timestamp_committed();
-    void set_ranges(long long maximum);
-    void sync_seek_widgets();
+    void sync_seek_widgets(std::optional<long long> maximum = std::nullopt);
     // The Timestamp box's red border and error tooltip taken away, where shown.
     void clear_timestamp_error();
     void update_enabled_state();
@@ -389,8 +390,9 @@ private:
     // shown_names_ from the entries: the title's names where the whole ones
     // do not fit (the video list keeps the whole names).
     void name_videos();
-    void update_frame_line();
-    void update_color_status();
+    void update_frame_line() { update_frame_line(is_video_mode()); }
+    void update_frame_line(bool video);
+    void update_color_status(bool video);
     // The frame's scores as the frame line writes them (rich text): the
     // metric chosen in the pills first and bold, then the others.
     QString score_text(const FrameComparisonEntry& entry) const;
@@ -399,7 +401,9 @@ private:
     void on_display_maybe_changed();
     std::optional<StillKey> still_key(FrameSide side) const;
     const QImage* current_image() const;
+    void reload_current_pair();
     void show_or_request();
+    void show_still();
     void request_current_frames();
     bool show_kept_frame(const StillKey& key);
     void show_chosen_video();

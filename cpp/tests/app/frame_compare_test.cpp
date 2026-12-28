@@ -302,7 +302,7 @@ protected:
     }
     static QString colour_status(FrameComparePanel& panel, const platform::DisplayHdrInfo& display) {
         panel.display_hdr_ = display;
-        panel.update_color_status();
+        panel.update_color_status(panel.is_video_mode());
         return panel.color_status_label->full_text();
     }
     static QString playback_status(FrameComparePanel& panel, const PlaybackStatus& status) {
