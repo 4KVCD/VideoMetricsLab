@@ -11,6 +11,8 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <ranges>
+#include <set>
 #include <stdexcept>
 #include <thread>
 #include <utility>
@@ -94,80 +96,41 @@ bool same_file(const std::filesystem::path& a, const std::filesystem::path& b) {
     return compared(a) == compared(b);
 }
 
-// Pre-detects black bars on a background thread in job order while earlier jobs
-// are running, avoiding a 1+ minute FFmpeg scan stall when each job starts.
-// If a job reaches crop detection while its scan is still running, job_crops()
-// waits for and reuses this result, guaranteeing identical crops and scores.
-// Failures are ignored here so the job itself retries and reports the error.
-// Uses a child token of `run` so it pauses and cancels with the run, and cancels
-// any in-flight detection on destruction.
-class BlackBarsAhead {
+// A speculative scan may fail without failing the run. The job or save
+// retries it and reports any error. The range must outlive this worker.
+class LookAhead {
 public:
-    BlackBarsAhead(const std::vector<VmafJob>& jobs, std::string ffmpeg, const CancelToken& run)
-        : stop_(run.child()), thread_([this, &jobs, ffmpeg = std::move(ffmpeg)] {
-              for (const VmafJob& job : jobs) {
-                  if (stop_.cancelled()) {
-                      return;
-                  }
-                  if (!detects_black_bars(job.options.crop_mode)) {
-                      continue;
-                  }
-                  try {
-                      job_crops(job, ffmpeg, stop_);
-                  } catch (const std::exception&) {  // Includes Cancelled.
-                  }
-              }
-          }) {}
-    BlackBarsAhead(const BlackBarsAhead&) = delete;
-    BlackBarsAhead& operator=(const BlackBarsAhead&) = delete;
-    ~BlackBarsAhead() {
-        stop_.cancel();
-        thread_.join();
+    LookAhead(auto& items, CancelToken stop, auto scan) : stop_(std::move(stop)) {
+        if (std::ranges::empty(items)) return;
+        thread_ = std::thread([this, &items, scan] {
+            for (const auto& item : items) {
+                if (stop_.cancelled()) return;
+                try {
+                    scan(item, stop_);
+                } catch (const std::exception&) {
+                    // Includes cancellation of the current scan.
+                }
+            }
+        });
+    }
+    LookAhead(const LookAhead&) = delete;
+    LookAhead& operator=(const LookAhead&) = delete;
+    ~LookAhead() {
+        if (thread_.joinable()) {
+            stop_.cancel();
+            thread_.join();
+        }
     }
 
 private:
-    CancelToken stop_;  // Declared before thread_, which uses it.
+    CancelToken stop_;
     std::thread thread_;
 };
 
-// Reference video path and target folder for saving its comparison scores.
 struct SavedReference {
     std::filesystem::path file;
     std::filesystem::path folder;
-    bool operator==(const SavedReference&) const = default;
-};
-
-// Precomputes video fingerprints (fingerprint_ahead) for saved reference videos
-// on a background thread when the run starts. Saving scores writes identity.json,
-// which would otherwise block the first save (and all queued saves behind it) on
-// five reference decodes. A save that needs a fingerprint in progress waits for
-// this thread. Uses its own CancelToken (not the run's) because a cancelled run
-// still saves completed videos; destruction stops any remaining decodes once all
-// saves have finished.
-class FingerprintsAhead {
-public:
-    explicit FingerprintsAhead(std::vector<SavedReference> references)
-        : thread_([this, references = std::move(references)] {
-              for (const SavedReference& reference : references) {
-                  if (stop_.cancelled()) {
-                      return;
-                  }
-                  try {
-                      fingerprint_ahead(reference.file, reference.folder, stop_);
-                  } catch (const std::exception&) {  // Leave errors for the save path to handle.
-                  }
-              }
-          }) {}
-    FingerprintsAhead(const FingerprintsAhead&) = delete;
-    FingerprintsAhead& operator=(const FingerprintsAhead&) = delete;
-    ~FingerprintsAhead() {
-        stop_.cancel();
-        thread_.join();
-    }
-
-private:
-    CancelToken stop_;  // Declared before thread_, which uses it.
-    std::thread thread_;
+    auto operator<=>(const SavedReference&) const = default;
 };
 
 // Delivers `event` to `on_event` without letting exceptions escape (used on the
@@ -380,10 +343,19 @@ private:
         const ChildrenAhead children_ahead(cancel_, child_warm_up());
         trust_gpu_decoding();  // Re-enable GPU decode in case a prior run disabled it under transient load.
         scheduler_.calculate_saved_scores_of_other_bars(environment_.ffmpeg);
-        const FingerprintsAhead fingerprints_ahead(saved_references());
-        const BlackBarsAhead bars_ahead(scheduler_.jobs(), environment_.ffmpeg, cancel_);
-        // Flush saves before destroying FingerprintsAhead (including on throw),
-        // because pending saves wait on in-flight reference fingerprints.
+        // A cancelled run still saves finished videos. Keep fingerprints
+        // independent of cancellation, but pause and cancel crops with the run.
+        const auto references = saved_references();
+        const LookAhead fingerprints(references, CancelToken{}, [](const SavedReference& ref, const CancelToken& stop) {
+            fingerprint_ahead(ref.file, ref.folder, stop);
+        });
+        auto scans = scheduler_.jobs() | std::views::filter([](const VmafJob& job) {
+            return detects_black_bars(job.options.crop_mode);
+        });
+        const LookAhead bars(scans, cancel_.child(), [this](const VmafJob& job, const CancelToken& stop) {
+            job_crops(job, environment_.ffmpeg, stop);
+        });
+        // Flush pending saves before stopping the fingerprint worker, even on throw.
         const SavesWritten saves_written{saving_};
         start_watch();
         scheduler_.run();
@@ -633,13 +605,14 @@ private:
     // Returns deduplicated (reference file, save folder) pairs for jobs that save scores.
     std::vector<SavedReference> saved_references() const {
         std::vector<SavedReference> references;
+        std::set<SavedReference> seen;
         const std::vector<VmafJob>& jobs = scheduler_.jobs();
         for (std::size_t job = 0; job < jobs.size(); ++job) {
             if (!saves_[job]) {
                 continue;
             }
             SavedReference reference{jobs[job].source_info.path, saves_[job]->folder};
-            if (std::ranges::count(references, reference) == 0) {
+            if (seen.insert(reference).second) {
                 references.push_back(std::move(reference));
             }
         }
