@@ -332,15 +332,8 @@ private:
     QWidget* build_notifications_page();
     QGroupBox* build_notify_when_box();
     QGroupBox* build_services_box();
-    // Builds one notification service's settings page with enable box, fields, hint, and Send test.
-    QWidget* service_page(const QString& service, QCheckBox*& enabled, bool Settings::*on,
-                          const std::vector<std::pair<QString, QWidget*>>& rows, const QString& hint);
-    // Creates a password-masked QLineEdit bound to a secret field in `secret_edits_`.
-    QLineEdit* secret_edit(std::string& stored);
     QGroupBox* build_keys_box();
     QGroupBox* build_message_box();
-    // Populates `edit` with the decrypted secret, or clears it with a re-entry placeholder if unreadable.
-    void show_secret(QLineEdit* edit, const std::string& stored);
     void read_notification_texts();
     void show_notification_preview();
     void show_secret_note();

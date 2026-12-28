@@ -21,6 +21,7 @@
 #include <QVBoxLayout>
 
 #include <cmath>
+#include <initializer_list>
 #include <map>
 #include <string>
 #include <utility>
@@ -33,6 +34,7 @@
 #include "setting_controls.h"
 #include "settings_panel.h"
 #include "theme.h"
+#include "window_helpers.h"
 #include "vml/metrics.h"
 #include "vml/notifications.h"
 
@@ -40,12 +42,10 @@ namespace vml::app {
 
 namespace {
 
-QString text_of(const std::string& text) { return QString::fromStdString(text); }
-
 // Plain-text template editor sized to display `lines` lines without scrollbars,
 // accounting for document margin, frame border, and contents margins.
 QPlainTextEdit* template_editor(const std::string& text, int lines) {
-    auto* editor = new QPlainTextEdit(text_of(text));
+    auto* editor = new QPlainTextEdit(qt_text(text));
     editor->setTabChangesFocus(true);
     const QMargins margins = editor->contentsMargins();
     const int around = static_cast<int>(std::ceil(2 * editor->document()->documentMargin())) +
@@ -140,43 +140,6 @@ QGroupBox* SettingsPanel::build_notify_when_box() {
     return box;
 }
 
-QLineEdit* SettingsPanel::secret_edit(std::string& stored) {
-    auto* edit = new QLineEdit;
-    edit->setEchoMode(show_keys != nullptr && show_keys->isChecked() ? QLineEdit::Normal : QLineEdit::Password);
-    connect(edit, &QLineEdit::editingFinished, this, [this] { on_edited(); });
-    show_secret(edit, stored);
-    secret_edits_.emplace_back(&stored, edit);
-    return edit;
-}
-
-QWidget* SettingsPanel::service_page(const QString& service, QCheckBox*& enabled, bool Settings::*on,
-                                     const std::vector<std::pair<QString, QWidget*>>& rows, const QString& hint) {
-    auto* page = new QWidget;
-    auto* form = new QFormLayout(page);
-    form->setContentsMargins(0, 0, 0, 0);
-    enabled = checkbox(on, app::tr("Send to {service}", {{"service", service}}));
-    form->addRow(enabled);
-    for (const auto& [label, widget] : rows) {
-        if (label.isEmpty()) {
-            form->addRow(widget);
-        } else {
-            form->addRow(label, widget);
-        }
-    }
-    auto* note = new QLabel(hint);
-    note->setWordWrap(true);
-    note->setOpenExternalLinks(true);
-    note->setTextFormat(Qt::RichText);
-    theme::style(note, "color: {muted};");
-    auto* test = new QPushButton(app::tr("Send test"));
-    connect(test, &QPushButton::clicked, this, [this, service] { send_notification_test(service); });
-    auto* row = new QHBoxLayout;
-    row->addWidget(note, 1);
-    row->addWidget(test, 0, Qt::AlignTop);
-    form->addRow(row);
-    return page;
-}
-
 QGroupBox* SettingsPanel::build_services_box() {
     auto* box = new QGroupBox(app::tr("Services"));
     auto* layout = new QHBoxLayout(box);
@@ -194,12 +157,58 @@ QGroupBox* SettingsPanel::build_services_box() {
         return html;
     };
 
-    const auto service_edit = [this](std::string& stored, const QString& placeholder) {
-        auto* edit = new QLineEdit(text_of(stored));
-        edit->setPlaceholderText(placeholder);
+    const auto field = [this](std::string& stored, auto& edits) {
+        auto* edit = new QLineEdit;
         connect(edit, &QLineEdit::editingFinished, this, [this] { on_edited(); });
-        service_edits_.emplace_back(&stored, edit);
+        edits.emplace_back(&stored, edit);
         return edit;
+    };
+    const auto service_edit = [&](std::string& stored, const QString& placeholder) {
+        auto* edit = field(stored, service_edits_);
+        edit->setText(qt_text(stored));
+        edit->setPlaceholderText(placeholder);
+        return edit;
+    };
+    const auto secret_edit = [&](std::string& stored, const QString& placeholder = {}) {
+        auto* edit = field(stored, secret_edits_);
+        edit->setEchoMode(show_keys->isChecked() ? QLineEdit::Normal : QLineEdit::Password);
+        const auto secret = secret_of(stored);
+        if (secret) edit->setText(qt_text(*secret));
+        edit->setPlaceholderText(secret ? placeholder
+                                        : app::tr("Saved by another Windows user or on another PC: enter it again"));
+        return edit;
+    };
+
+    // Register each form here, then put the list and stack in notification_services() order.
+    std::map<std::string_view, std::pair<QWidget*, QCheckBox*>> controls;
+    const auto service_page = [this, &controls](std::string_view name, QCheckBox*& enabled, bool Settings::*on,
+                                                std::initializer_list<std::pair<QString, QWidget*>> rows,
+                                                const QString& hint_text) {
+        const QString service = qt_text(name);
+        auto* page = new QWidget;
+        auto* form = new QFormLayout(page);
+        form->setContentsMargins(0, 0, 0, 0);
+        enabled = checkbox(on, app::tr("Send to {service}", {{"service", service}}));
+        form->addRow(enabled);
+        for (const auto& [label, widget] : rows) {
+            if (label.isEmpty()) {
+                form->addRow(widget);
+            } else {
+                form->addRow(label, widget);
+            }
+        }
+        auto* note = new QLabel(hint_text);
+        note->setWordWrap(true);
+        note->setOpenExternalLinks(true);
+        note->setTextFormat(Qt::RichText);
+        theme::style(note, "color: {muted};");
+        auto* test = new QPushButton(app::tr("Send test"));
+        connect(test, &QPushButton::clicked, this, [this, service] { send_notification_test(service); });
+        auto* row = new QHBoxLayout;
+        row->addWidget(note, 1);
+        row->addWidget(test, 0, Qt::AlignTop);
+        form->addRow(row);
+        controls.emplace(name, std::pair{page, enabled});
     };
 
     // Pushover
@@ -208,7 +217,7 @@ QGroupBox* SettingsPanel::build_services_box() {
     pushover_priority = combo(&Settings::pushover_priority,
                               {{app::tr("Lowest"), -2}, {app::tr("Low"), -1},
                                {app::tr("Normal"), 0}, {app::tr("High"), 1}});
-    QWidget* pushover = service_page(
+    service_page(
         "Pushover", pushover_enabled, &Settings::pushover_enabled,
         {{app::tr("User key:"), pushover_user},
          {app::tr("Application token:"), pushover_token},
@@ -226,7 +235,7 @@ QGroupBox* SettingsPanel::build_services_box() {
                                   {app::tr("Every run"), "always"}});
     discord_silent = checkbox(&Settings::discord_silent,
                               app::tr("Send without a push or a sound when no one is mentioned"));
-    QWidget* discord = service_page(
+    service_page(
         "Discord", discord_enabled, &Settings::discord_enabled,
         {{app::tr("Webhook URL:"), discord_webhook},
          {app::tr("Mention:"), discord_mention},
@@ -241,7 +250,7 @@ QGroupBox* SettingsPanel::build_services_box() {
     gotify_priority = new QSpinBox;
     gotify_priority->setRange(0, 10);
     bind(gotify_priority, &Settings::gotify_priority);
-    QWidget* gotify = service_page(
+    service_page(
         "Gotify", gotify_enabled, &Settings::gotify_enabled,
         {{app::tr("Server:"), gotify_url},
          {app::tr("Application token:"), gotify_token},
@@ -254,14 +263,11 @@ QGroupBox* SettingsPanel::build_services_box() {
     ntfy_topic = secret_edit(settings_.ntfy_topic);
     ntfy_topic->setToolTip(app::tr("Anyone who knows a topic name on a public server can read its messages, so "
                                    "choose a hard-to-guess name (up to 64 letters, digits, - or _)."));
-    ntfy_token = secret_edit(settings_.ntfy_token);
-    if (secret_of(settings_.ntfy_token)) {  // Preserve unreadable-secret placeholder if decryption failed
-        ntfy_token->setPlaceholderText(app::tr("Only for a topic that needs one"));
-    }
+    ntfy_token = secret_edit(settings_.ntfy_token, app::tr("Only for a topic that needs one"));
     ntfy_priority = combo(&Settings::ntfy_priority,
                           {{app::tr("Lowest"), 1}, {app::tr("Low"), 2}, {app::tr("Normal"), 3},
                            {app::tr("High"), 4}, {app::tr("Highest"), 5}});
-    QWidget* ntfy = service_page(
+    service_page(
         "ntfy", ntfy_enabled, &Settings::ntfy_enabled,
         {{app::tr("Server:"), ntfy_url},
          {app::tr("Topic:"), ntfy_topic},
@@ -273,14 +279,14 @@ QGroupBox* SettingsPanel::build_services_box() {
     // Pushbullet
     pushbullet_token = secret_edit(settings_.pushbullet_token);
     auto* pushbullet_device = service_edit(settings_.pushbullet_device, app::tr("Every device"));
-    QWidget* pushbullet = service_page(
+    service_page(
         "Pushbullet", pushbullet_enabled, &Settings::pushbullet_enabled,
         {{app::tr("Access token:"), pushbullet_token}, {app::tr("Device iden:"), pushbullet_device}},
         hint(app::tr("Make an access token in {link}, Settings > Account."), "https://www.pushbullet.com/#settings/account", "pushbullet.com"));
 
     // Slack
     slack_webhook = secret_edit(settings_.slack_webhook);
-    QWidget* slack = service_page(
+    service_page(
         "Slack", slack_enabled, &Settings::slack_enabled, {{app::tr("Webhook URL:"), slack_webhook}},
         hint(app::tr("Add Incoming Webhooks to a Slack app, pick the channel, and copy the webhook's URL "
                 "(https://hooks.slack.com/...).")));
@@ -289,7 +295,7 @@ QGroupBox* SettingsPanel::build_services_box() {
     telegram_token = secret_edit(settings_.telegram_token);
     auto* telegram_chat = service_edit(settings_.telegram_chat, app::tr("A chat's ID, or @channelname"));
     telegram_silent = checkbox(&Settings::telegram_silent, app::tr("Send without a sound"));
-    QWidget* telegram = service_page(
+    service_page(
         "Telegram", telegram_enabled, &Settings::telegram_enabled,
         {{app::tr("Bot token:"), telegram_token}, {app::tr("Chat:"), telegram_chat}, {QString(), telegram_silent}},
         hint(app::tr("Make a bot with {link} for its token, and send it a message: the chat's ID is in "
@@ -297,29 +303,20 @@ QGroupBox* SettingsPanel::build_services_box() {
 
     // Webhook
     webhook_url = secret_edit(settings_.webhook_url);
-    webhook_header = secret_edit(settings_.webhook_header);
-    if (secret_of(settings_.webhook_header)) {  // Preserve unreadable-secret placeholder if decryption failed
-        webhook_header->setPlaceholderText(app::tr("Optional: Authorization: Bearer ..."));
-    }
-    QWidget* webhook = service_page(
+    webhook_header = secret_edit(settings_.webhook_header, app::tr("Optional: Authorization: Bearer ..."));
+    service_page(
         "Webhook", webhook_enabled, &Settings::webhook_enabled,
         {{app::tr("URL:"), webhook_url}, {app::tr("Header:"), webhook_header}},
         hint(app::tr("Any URL that accepts HTTP POST (such as Home Assistant, n8n, or a custom script) receives the "
                 "run summary and per-video stats as JSON. Plain http:// is unencrypted—use it only on a trusted "
                 "local network.")));
 
-    // Map each service name to its stacked page widget and enable checkbox.
-    const std::map<std::string_view, std::pair<QWidget*, QCheckBox*>> controls{
-        {"Pushover", {pushover, pushover_enabled}},       {"Discord", {discord, discord_enabled}},
-        {"Gotify", {gotify, gotify_enabled}},             {"ntfy", {ntfy, ntfy_enabled}},
-        {"Pushbullet", {pushbullet, pushbullet_enabled}}, {"Slack", {slack, slack_enabled}},
-        {"Telegram", {telegram, telegram_enabled}},       {"Webhook", {webhook, webhook_enabled}}};
     std::vector<QCheckBox*> boxes;  // Indexed in lockstep with notify_services rows
     for (const std::string_view name : notification_services()) {
         const auto& [page, enabled] = controls.at(name);
         service_pages->addWidget(page);
         boxes.push_back(enabled);
-        auto* item = new QListWidgetItem(text_of(std::string(name)), notify_services);
+        auto* item = new QListWidgetItem(qt_text(name), notify_services);
         item->setData(Qt::UserRole, item->text());
         item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
         item->setCheckState(enabled->isChecked() ? Qt::Checked : Qt::Unchecked);
@@ -329,7 +326,7 @@ QGroupBox* SettingsPanel::build_services_box() {
             item->setCheckState(checked ? Qt::Checked : Qt::Unchecked);
         });
     }
-    connect(notify_services, &QListWidget::itemChanged, this, [this, boxes](QListWidgetItem* item) {
+    connect(notify_services, &QListWidget::itemChanged, this, [this, boxes = std::move(boxes)](QListWidgetItem* item) {
         boxes[static_cast<std::size_t>(notify_services->row(item))]->setChecked(item->checkState() == Qt::Checked);
     });
     connect(notify_services, &QListWidget::currentRowChanged, service_pages, &QStackedWidget::setCurrentIndex);
@@ -355,14 +352,10 @@ QGroupBox* SettingsPanel::build_keys_box() {
                 "plain-text settings file."));
     secret_storage->addItem(app::tr("Encrypted for this Windows user"), true);
     secret_storage->addItem(app::tr("As plain text in settings.json"), false);
-    const bool can_encrypt = secrets_can_be_encrypted();
-    if (!can_encrypt) {
-        // Only Windows supports per-user DPAPI encryption; disable that option elsewhere.
-        secret_storage->setItemData(0, 0, Qt::UserRole - 1);  // Disable item 0
-    }
-    if (can_encrypt) {
+    if (secrets_can_be_encrypted()) {
         bind(secret_storage, &Settings::notify_secrets_encrypted);
     } else {
+        secret_storage->setItemData(0, 0, Qt::UserRole - 1);  // Disable Windows-only encryption.
         show_value(secret_storage, false);
     }
     connect(secret_storage, &QComboBox::currentIndexChanged, this, [this] { show_secret_note(); });
@@ -398,9 +391,9 @@ QGroupBox* SettingsPanel::build_message_box() {
     for (const NotificationPreset& preset : notification_presets()) {
         presets->addAction(preset.name, this, [this, preset] {
             QWidget* const editing = last_template_;  // Preserve active template target across programmatic updates
-            notify_title->setText(text_of(preset.title));
-            notify_message->setPlainText(text_of(preset.message));
-            notify_video_line->setPlainText(text_of(preset.video_line));
+            notify_title->setText(qt_text(preset.title));
+            notify_message->setPlainText(qt_text(preset.message));
+            notify_video_line->setPlainText(qt_text(preset.video_line));
             last_template_ = editing;
             template_typing_->stop();
             show_notification_preview();
@@ -411,30 +404,30 @@ QGroupBox* SettingsPanel::build_message_box() {
     auto* insert_field = new QPushButton(app::tr("Insert field"));
     insert_field->setToolTip(fields_help());
     auto* fields = new QMenu(insert_field);
+    const auto add_field = [this](QMenu* menu, const QString& field) {
+        menu->addAction(field, this, [this, field] { insert_notification_field(field); });
+    };
+    const auto add_statistics = [add_field](QMenu* menu, const QString& key) {
+        for (const std::string_view statistic : notification_statistics()) {
+            add_field(menu, statistic == "mean" ? QString("{%1}").arg(key)
+                                                : QString("{%1.%2}").arg(key).arg(statistic));
+        }
+    };
     QMenu* run_fields = fields->addMenu(app::tr("The run"));
     for (const char* field : {"{outcome}", "{duration}", "{reference}", "{finished}", "{app}", "{video_count}",
                               "{scored_count}", "{failed_count}", "{videos}"}) {
-        run_fields->addAction(field, this, [this, field] { insert_notification_field(field); });
+        add_field(run_fields, field);
     }
     QMenu* video_fields = fields->addMenu(app::tr("Each test video"));
     for (const char* field : {"{name}", "{status}", "{frames}"}) {
-        video_fields->addAction(field, this, [this, field] { insert_notification_field(field); });
+        add_field(video_fields, field);
     }
     video_fields->addSeparator();
-    for (const std::string_view statistic : notification_statistics()) {
-        const QString field = statistic == "mean" ? QString("{scores}") : QString("{scores.%1}").arg(statistic);
-        video_fields->addAction(field, this, [this, field] { insert_notification_field(field); });
-    }
+    add_statistics(video_fields, "scores");
     // Populate per-metric field submenus in display order and rebuild if metrics are reordered.
-    const auto add_metric_fields = [this, video_fields] {
+    const auto add_metric_fields = [video_fields, add_statistics] {
         for (const MetricDefinition* metric : shown_metrics()) {
-            QMenu* metric_fields = video_fields->addMenu(text_of(std::string(metric->label)));
-            for (const std::string_view statistic : notification_statistics()) {
-                const QString key = text_of(std::string(metric->key));
-                const QString field =
-                    statistic == "mean" ? QString("{%1}").arg(key) : QString("{%1.%2}").arg(key).arg(statistic);
-                metric_fields->addAction(field, this, [this, field] { insert_notification_field(field); });
-            }
+            add_statistics(video_fields->addMenu(qt_text(metric->label)), qt_text(metric->key));
         }
     };
     add_metric_fields();
@@ -450,24 +443,21 @@ QGroupBox* SettingsPanel::build_message_box() {
     layout->addLayout(buttons);
 
     auto* form = new QFormLayout;
-    notify_title = new QLineEdit(text_of(settings_.notify_title));
+    notify_title = new QLineEdit(qt_text(settings_.notify_title));
     notify_message = template_editor(settings_.notify_message, 5);
     notify_video_line = template_editor(settings_.notify_video_line, 4);
     form->addRow(app::tr("Title:"), notify_title);
     form->addRow(app::tr("Message:"), notify_message);
     form->addRow(app::tr("Each test video:"), notify_video_line);
     layout->addLayout(form);
-    connect(notify_title, &QLineEdit::textEdited, this, [this] {
-        last_template_ = notify_title;
+    const auto edited = [this](QWidget* editor) {
+        last_template_ = editor;
         show_notification_preview();
         template_typing_->start();
-    });
+    };
+    connect(notify_title, &QLineEdit::textEdited, this, [this, edited] { edited(notify_title); });
     for (QPlainTextEdit* editor : {notify_message, notify_video_line}) {
-        connect(editor, &QPlainTextEdit::textChanged, this, [this, editor] {
-            last_template_ = editor;
-            show_notification_preview();
-            template_typing_->start();
-        });
+        connect(editor, &QPlainTextEdit::textChanged, this, [editor, edited] { edited(editor); });
     }
     last_template_ = notify_message;
 
@@ -486,13 +476,6 @@ QGroupBox* SettingsPanel::build_message_box() {
     return box;
 }
 
-void SettingsPanel::show_secret(QLineEdit* edit, const std::string& stored) {
-    const std::optional<std::string> secret = secret_of(stored);
-    edit->setText(secret ? text_of(*secret) : QString());
-    edit->setPlaceholderText(secret ? QString()
-                                    : app::tr("Saved by another Windows user or on another PC: enter it again"));
-}
-
 void SettingsPanel::read_notification_texts() {
     settings_.notify_title = notify_title->text().toStdString();
     settings_.notify_message = notify_message->toPlainText().toStdString();
@@ -506,26 +489,21 @@ void SettingsPanel::read_notification_texts() {
     settings_.notify_secrets_encrypted = encrypted;
     // Re-encode a secret only when its value or encryption mode changed; preserve an
     // undecryptable secret from another user/PC until the user types a replacement.
-    const auto store = [encrypted](std::string& stored, const QLineEdit* edit) {
-        const std::string typed = edit->text().trimmed().toStdString();
-        const std::optional<std::string> now = secret_of(stored);
-        if (!now && typed.empty()) {
-            return;
-        }
-        if (!now || *now != typed || (encrypted && !typed.empty()) != secret_is_encrypted(stored)) {
-            stored = stored_secret(typed, encrypted);
-        }
-    };
     for (const auto& [stored, edit] : secret_edits_) {
-        store(*stored, edit);
+        const std::string typed = edit->text().trimmed().toStdString();
+        const auto now = secret_of(*stored);
+        if (!now && typed.empty()) continue;
+        if (!now || *now != typed || (encrypted && !typed.empty()) != secret_is_encrypted(*stored)) {
+            *stored = stored_secret(typed, encrypted);
+        }
     }
 }
 
 void SettingsPanel::show_notification_preview() {
     const NotifiedRun run = sample_notified_run(app::tr("Finished"));
     const std::string line = notify_video_line->toPlainText().toStdString();
-    const QString title = text_of(render_notification(notify_title->text().toStdString(), run, line));
-    const QString message = text_of(render_notification(notify_message->toPlainText().toStdString(), run, line));
+    const QString title = qt_text(render_notification(notify_title->text().toStdString(), run, line));
+    const QString message = qt_text(render_notification(notify_message->toPlainText().toStdString(), run, line));
     QString html;
     if (!title.trimmed().isEmpty()) {
         html += "<b>" + title.toHtmlEscaped() + "</b>";
