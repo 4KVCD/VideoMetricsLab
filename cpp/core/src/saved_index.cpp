@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <chrono>
 #include <fstream>
+#include <functional>
 #include <iterator>
 #include <map>
 #include <memory>
@@ -442,41 +443,48 @@ std::unique_ptr<Index> index_of(const std::filesystem::path& base, bool create,
     return index->db ? std::move(index) : nullptr;
 }
 
-// Replaces or deletes a folder's rows in comparison/record/score (caller manages folder_state).
-void write_folder(sqlite3* db, const std::string& name, const std::optional<ReadFolder>& read) {
-    Statement remove(db, "DELETE FROM comparison WHERE name = ?1");
-    remove.bind(1, name).run();
-    if (!read) {
-        return;
-    }
-    const IndexedComparison& comparison = read->comparison;
-    Statement add(db,
-                  "INSERT INTO comparison(name, readable, label, source, distorted, source_identity, source_sampled, "
-                  "saved, bytes) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)");
-    add.bind(1, name)
-        .bind(2, std::int64_t{comparison.readable})
-        .bind(3, comparison.label)
-        .bind(4, comparison.source)
-        .bind(5, comparison.distorted)
-        .bind(6, comparison.source_identity)
-        .bind(7, comparison.source_sampled)
-        .bind(8, us_of(comparison.saved))
-        .bind(9, static_cast<std::int64_t>(comparison.bytes))
-        .run();
-    // Store recipe and identity JSON in a separate table so UI listings don't scan them.
-    const std::int64_t id = sqlite3_last_insert_rowid(db);
-    Statement record(db, "INSERT INTO record(comparison, recipe, identity) VALUES (?1, ?2, ?3)");
-    record.bind(1, id).bind(2, read->recipe).bind(3, read->identity).run();
-    Statement score(db, "INSERT INTO score(comparison, file, key, saved, bytes) VALUES (?1, ?2, ?3, ?4, ?5)");
-    for (const IndexedComparison::Score& file : comparison.scores) {
-        score.bind(1, id)
-            .bind(2, file.file)
-            .bind(3, file.key)
-            .bind(4, us_of(file.saved))
-            .bind(5, static_cast<std::int64_t>(file.bytes))
+constexpr auto delete_comparison = "DELETE FROM comparison WHERE name = ?1";
+
+// Prepare once per scan or update. Statement::run resets bindings between folders.
+class FolderWriter {
+public:
+    explicit FolderWriter(sqlite3* db) : db_(db) {}
+
+    void replace(const std::string& name, const std::optional<ReadFolder>& read) {
+        remove_.bind(1, name).run();
+        if (!read) return;
+        const auto& row = read->comparison;
+        add_.bind(1, name)
+            .bind(2, std::int64_t{row.readable})
+            .bind(3, row.label)
+            .bind(4, row.source)
+            .bind(5, row.distorted)
+            .bind(6, row.source_identity)
+            .bind(7, row.source_sampled)
+            .bind(8, us_of(row.saved))
+            .bind(9, static_cast<std::int64_t>(row.bytes))
             .run();
+        // Keep the large recipe and identity JSON out of the UI listing.
+        const std::int64_t id = sqlite3_last_insert_rowid(db_);
+        record_.bind(1, id).bind(2, read->recipe).bind(3, read->identity).run();
+        for (const auto& file : row.scores) {
+            score_.bind(1, id)
+                .bind(2, file.file)
+                .bind(3, file.key)
+                .bind(4, us_of(file.saved))
+                .bind(5, static_cast<std::int64_t>(file.bytes))
+                .run();
+        }
     }
-}
+
+private:
+    sqlite3* db_;
+    Statement remove_{db_, delete_comparison};
+    Statement add_{db_, "INSERT INTO comparison(name, readable, label, source, distorted, source_identity, "
+                        "source_sampled, saved, bytes) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)"};
+    Statement record_{db_, "INSERT INTO record(comparison, recipe, identity) VALUES (?1, ?2, ?3)"};
+    Statement score_{db_, "INSERT INTO score(comparison, file, key, saved, bytes) VALUES (?1, ?2, ?3, ?4, ?5)"};
+};
 
 // Folders currently marked with open > 0 in folder_state.
 struct OpenMarks {
@@ -528,23 +536,8 @@ std::set<std::string> indexed_names(sqlite3* db) {
     return indexed;
 }
 
-// Returns indexed (or stale-marked) folder names that no longer exist on disk.
-std::vector<std::string> gone_folders(const std::set<std::string>& indexed, const std::set<std::string>& folders,
-                                      const std::vector<std::string>& stale_marks) {
-    std::vector<std::string> gone;
-    for (const std::string& name : indexed) {
-        if (!folders.contains(name)) {
-            gone.push_back(name);
-        }
-    }
-    // Also clean up stale folder_state marks for unindexed folders deleted externally.
-    for (const std::string& name : stale_marks) {
-        if (!folders.contains(name) && !indexed.contains(name)) {
-            gone.push_back(name);
-        }
-    }
-    return gone;
-}
+// The directory and index sets, and any stale marks, outlive the scan.
+using FolderNames = std::vector<std::reference_wrapper<const std::string>>;
 
 // Claims any stale marker under a unique `.reading.*` filename so a full rescan runs;
 // removes claimed and pre-existing reading markers only when finished() is called.
@@ -587,7 +580,7 @@ private:
 
 // Removes deleted folders from the index under the write lock, skipping any with an
 // active (non-stale) write in progress or that reappeared on disk.
-void drop_gone(sqlite3* db, const std::filesystem::path& root, const std::vector<std::string>& gone,
+void drop_gone(sqlite3* db, const std::filesystem::path& root, const FolderNames& gone,
                std::int64_t stale_before) {
     if (gone.empty()) {
         return;
@@ -595,6 +588,7 @@ void drop_gone(sqlite3* db, const std::filesystem::path& root, const std::vector
     Transaction transaction(db);
     // Active write: open > 0 and started within stale_mark (stale/crashed marks don't block drops).
     Statement changing(db, "SELECT 1 FROM folder_state WHERE name = ?1 AND open > 0 AND since >= ?2");
+    Statement remove(db, delete_comparison);
     Statement forget(db, "DELETE FROM folder_state WHERE name = ?1");
     for (const std::string& name : gone) {
         const bool going_on = changing.bind(1, name).bind(2, stale_before).step();
@@ -604,7 +598,7 @@ void drop_gone(sqlite3* db, const std::filesystem::path& root, const std::vector
         if (going_on || std::filesystem::exists(root / platform::path_from_text(name), unknown) || unknown) {
             continue;
         }
-        write_folder(db, name, std::nullopt);
+        remove.bind(1, name).run();
         forget.bind(1, name).run();
     }
     transaction.commit();
@@ -632,6 +626,7 @@ public:
                   "INSERT INTO folder_state(name, stamp, open, since) VALUES (?1, 1, 1, 0) ON CONFLICT(name) "
                   "DO UPDATE SET stamp = stamp + 1, open = max(open, 1), "
                   "since = CASE WHEN open > 0 THEN since ELSE 0 END") {
+        read_.reserve(std::min(count, static_cast<std::size_t>(batch)));
         // Bulk-load stamps upfront for large scans (~10% faster at 20,000 folders).
         if (many_) {
             stamps_.reserve(count);
@@ -641,8 +636,6 @@ public:
             }
         }
     }
-    FolderReads(const FolderReads&) = delete;
-    FolderReads& operator=(const FolderReads&) = delete;
 
     // Scans `name` from disk and flushes when the batch fills.
     void read(const std::string& name) {
@@ -673,7 +666,7 @@ public:
 
 private:
     struct Read {
-        std::string name;
+        const std::string& name;  // Owned by the directory set until all batches finish.
         std::int64_t stamp;  // folder_state stamp captured before reading disk
         std::optional<ReadFolder> folder;
     };
@@ -703,18 +696,19 @@ private:
             }
             return;
         }
-        write_folder(db_, name, folder);
+        writer_.replace(name, folder);
         if (marked) {
             settle_.bind(1, name).bind(2, stale_before_).run();
         }
     }
 
     sqlite3* db_;
-    std::filesystem::path root_;
+    const std::filesystem::path& root_;
     const std::set<std::string>& indexed_;
     const OpenMarks& marks_;
     std::int64_t stale_before_;
     bool many_;  // true when stamps_ was bulk-loaded upfront
+    FolderWriter writer_{db_};
     Statement current_;
     Statement settle_;
     Statement unread_;
@@ -737,24 +731,33 @@ bool bring_up_to_date(Index& index, const std::filesystem::path& base, const std
         return true;
     }
     const std::set<std::string> indexed = indexed_names(db);
-    const std::vector<std::string> gone = gone_folders(indexed, *folders, marks.stale);
     const StaleReading stale_reading(base);
-    std::vector<std::string> to_read;
-    for (const std::string& name : *folders) {
-        if (stale_reading.everything() || !indexed.contains(name) || marks.all.contains(name)) {
-            to_read.push_back(name);
-        }
+    // Both name sets are sorted. Match them once without per-folder queries.
+    FolderNames gone, to_read;
+    auto current = indexed.begin();
+    for (const auto& name : *folders) {
+        while (current != indexed.end() && *current < name) gone.emplace_back(*current++);
+        const bool known = current != indexed.end() && *current == name;
+        if (!known || stale_reading.everything() || marks.all.contains(name)) to_read.emplace_back(name);
+        if (known) ++current;
+    }
+    for (; current != indexed.end(); ++current) gone.emplace_back(*current);
+    // A crashed writer can leave a stale mark without a comparison row.
+    for (const auto& name : marks.stale) {
+        if (!folders->contains(name) && !indexed.contains(name)) gone.emplace_back(name);
     }
     drop_gone(db, root, gone, stale_before);
-    FolderReads reads(db, root, indexed, marks, stale_before, to_read.size());
-    for (const std::string& name : to_read) {
-        if (stopped && stopped()) {
-            reads.flush();
-            return false;  // preserve stale markers for the next listing
+    if (!to_read.empty()) {
+        FolderReads reads(db, root, indexed, marks, stale_before, to_read.size());
+        for (const std::string& name : to_read) {
+            if (stopped && stopped()) {
+                reads.flush();
+                return false;  // Preserve stale markers for the next listing.
+            }
+            reads.read(name);
         }
-        reads.read(name);
+        reads.flush();
     }
-    reads.flush();
     stale_reading.finished();
     if (to_read.size() > batch) {
         app_log::write(app_log::Level::info, "vml.saved_index",
@@ -910,6 +913,7 @@ void changed(const std::vector<std::filesystem::path>& folders) {
     change_index(folders, [&folders](Index& index) {
         // Read folders under the write lock so concurrent edits serialize cleanly.
         Transaction transaction(index.db);
+        FolderWriter writer(index.db);
         Statement told(index.db,
                        "INSERT INTO folder_state(name, stamp, open, since) VALUES (?1, 1, 0, 0) ON CONFLICT(name) "
                        "DO UPDATE SET stamp = stamp + 1, open = max(open - 1, 0)");
@@ -927,7 +931,7 @@ void changed(const std::vector<std::filesystem::path>& folders) {
                 unread.bind(1, name).run();
                 continue;
             }
-            write_folder(index.db, name, read);
+            writer.replace(name, read);
             told.bind(1, name).run();
             // Drop folder_state for deleted folders once no concurrent edits remain.
             std::error_code unknown;
