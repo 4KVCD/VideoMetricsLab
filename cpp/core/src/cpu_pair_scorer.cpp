@@ -138,6 +138,7 @@ std::vector<double> CpuPairScorer::score(const std::uint16_t* source, const std:
     State& s = *state_;
     std::vector<double> values;
     try {
+        values.reserve(s.keys.size());
         const auto& o = s.structural;
         StructuralScores scores;
         if (o.three || o.psnr || o.ssim || o.multi) {

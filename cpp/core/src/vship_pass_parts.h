@@ -85,6 +85,6 @@ struct PassScores {
 
 // Converts raw PassScores into a MetricResultSet with provenance (`build_name`) and trimmed ranges.
 MetricResultSet pass_results(const DirectMetricRequest& request, const PassPlan& plan, const PassFrames& frames,
-                             const std::string& build_name, const PassScores& scores);
+                             const std::string& build_name, PassScores scores);
 
 }  // namespace vml::vship_parts

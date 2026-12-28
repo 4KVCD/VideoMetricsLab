@@ -809,7 +809,6 @@ MetricResultSet cpu_results(const std::vector<std::string>& keys, const std::vec
     const auto total = static_cast<long long>(by_pair.size());
     std::vector<int> frames;
     std::vector<double> times;
-    std::vector<std::size_t> kept;  // pair indices falling within [range.start, ...)
     for (long long index = 0; index < total; ++index) {
         const long long frame = range.decode_start + index * step;
         if (frame < range.start) {
@@ -817,13 +816,15 @@ MetricResultSet cpu_results(const std::vector<std::string>& keys, const std::vec
         }
         frames.push_back(static_cast<int>(frame));
         times.push_back(static_cast<double>(frame) / frame_rate_or_one(fps));
-        kept.push_back(static_cast<std::size_t>(index));
     }
+    // Only the leading pairs used to align the sampling grid were skipped.
+    const std::size_t first = by_pair.size() - frames.size();
     MetricResultSet results;
     for (std::size_t position = 0; position < keys.size(); ++position) {
         const std::string& key = keys[position];
         std::vector<float> values;
-        for (const std::size_t pair : kept) {
+        values.reserve(frames.size());
+        for (std::size_t pair = first; pair < by_pair.size(); ++pair) {
             values.push_back(static_cast<float>(by_pair[pair][position]));
         }
         // Record provenance matching Vship's color tags, Butteraugli 3-norm, and intensity target.

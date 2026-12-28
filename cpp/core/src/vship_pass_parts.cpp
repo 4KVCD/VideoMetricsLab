@@ -172,34 +172,41 @@ std::pair<long long, long long> pairs_in_range(const PassFrames& frames, long lo
 }
 
 MetricResultSet pass_results(const DirectMetricRequest& request, const PassPlan& plan, const PassFrames& frames,
-                             const std::string& build_name, const PassScores& scores) {
-    const auto [first, last] = pairs_in_range(frames, scores.pairs);
-    std::vector<int> frame_numbers;
-    std::vector<double> times;
-    for (long long index = first; index < last; ++index) {
-        const auto number = static_cast<int>(frames.range.decode_start + index * frames.step);
-        frame_numbers.push_back(number);
-        times.push_back(static_cast<double>(number) / frame_rate_or_one(request.source.fps));
-    }
-    // Provenance metadata describing frame transport and color tag handling (JSON-encoded values).
-    const std::map<std::string, std::string> parameters{
-        {"gpu_backend", nlohmann::json(plan.device.backend).dump()},
-        {"gpu_name", nlohmann::json(plan.device.name).dump()},
-        {"input", nlohmann::json("ffmpeg frames (hardware-decoded NV12/P010 split into planes); "
-                                 "native range/transfer and primaries")
-                      .dump()},
-        {"coverage_step", std::to_string(frames.step)},
-        {"butteraugli_norm", nlohmann::json("3-norm").dump()},
-        {"color_tags", nlohmann::json(score_identity::vship_colour_tags).dump()},
-    };
+                             const std::string& build_name, PassScores scores) {
     MetricResultSet found;
-    for (const auto& [key, values] : scores.by_metric) {
-        MetricProvenance provenance{"Vship/" + key, build_name, "gpu", score_id(plan.build, key), parameters,
-                                    build_stamp()};
-        mark_range(provenance, frames.range);
-        found.add(FrameMetricResult{key, frame_numbers, times,
-                                    std::vector<float>(values.begin() + first, values.begin() + last),
-                                    std::move(provenance)});
+    if (!scores.by_metric.empty()) {
+        const auto [first, last] = pairs_in_range(frames, scores.pairs);
+        FrameMetricResult timeline;
+        timeline.frame.reserve(static_cast<std::size_t>(last - first));
+        timeline.time.reserve(static_cast<std::size_t>(last - first));
+        for (long long index = first; index < last; ++index) {
+            const auto number = static_cast<int>(frames.range.decode_start + index * frames.step);
+            timeline.frame.push_back(number);
+            timeline.time.push_back(static_cast<double>(number) / frame_rate_or_one(request.source.fps));
+        }
+        const std::map<std::string, std::string> parameters{
+            {"gpu_backend", nlohmann::json(plan.device.backend).dump()},
+            {"gpu_name", nlohmann::json(plan.device.name).dump()},
+            {"input", nlohmann::json("ffmpeg frames (hardware-decoded NV12/P010 split into planes); "
+                                     "native range/transfer and primaries")
+                          .dump()},
+            {"coverage_step", std::to_string(frames.step)},
+            {"butteraugli_norm", nlohmann::json("3-norm").dump()},
+            {"color_tags", nlohmann::json(score_identity::vship_colour_tags).dump()},
+        };
+        for (std::size_t i = 0; i < scores.by_metric.size(); ++i) {
+            auto& [key, values] = scores.by_metric[i];
+            // Each metric owns its timeline. The last one can take the original.
+            auto series = i + 1 == scores.by_metric.size() ? std::move(timeline) : timeline;
+            series.key = key;
+            series.values = first == 0 && last == static_cast<long long>(values.size())
+                                ? std::move(values)
+                                : std::vector<float>(values.begin() + first, values.begin() + last);
+            series.provenance = {"Vship/" + key, build_name, "gpu", score_id(plan.build, key), parameters,
+                                 build_stamp()};
+            mark_range(series.provenance, frames.range);
+            found.add(std::move(series));
+        }
     }
     if (scores.cvvdp) {
         found.add(cvvdp_result(request, plan, frames.cvvdp_range, build_name, *scores.cvvdp));
