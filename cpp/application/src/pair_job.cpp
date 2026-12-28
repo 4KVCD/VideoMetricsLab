@@ -65,9 +65,8 @@ PairSetup pair_setup(const VideoInfo& source, const VideoInfo& test, VmafOptions
     // Probe hardware decoders only when GPU decoding is enabled (cached per FFmpeg path).
     const DecodingCapabilities capabilities =
         options.gpu_decode ? DecodingCapabilities::remembered(ffmpeg) : DecodingCapabilities{};
-    const bool share_decode = shares_decode(source, test, options, capabilities);
-    const bool share_side_scorers = can_host_side_scorers(source, test, options, capabilities);
-    return {std::move(options), share_decode, share_side_scorers};
+    const auto sharing = decode_sharing(source, test, options, capabilities, Size{width, height});
+    return {std::move(options), sharing.cpu_metrics, sharing.side_scorers};
 }
 
 VmafJob pair_job(const VideoInfo& source, const VideoInfo& test, PairSetup setup,

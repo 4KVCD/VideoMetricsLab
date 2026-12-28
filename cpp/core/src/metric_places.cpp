@@ -49,41 +49,15 @@ bool cpu_metrics_need_every_frame(const std::vector<std::string>& keys, int n_su
     return PassSampling(keys, n_subsample).requires_full_input();
 }
 
-namespace run_parts {
+namespace {
 
-// True if the GPU pass can feed decoded frames to co-scheduled CPU metrics via either
-// in-app decoders or shared FFmpeg pipes.
-bool pass_feeds_cpu_metrics(const VideoInfo& source, const VideoInfo& distorted, const HardwareDecoding& decoding) {
-    const auto ffmpeg_decodes = [](const std::optional<std::string>& hwaccel) {
+bool ffmpeg_decodes(const HardwareDecoding& decoding) {
+    const auto external = [](const std::optional<std::string>& hwaccel) {
         const GpuDecoder* decoder = hwaccel ? decoder_of_hwaccel(*hwaccel) : nullptr;
         return decoder && decoder->library.empty();
     };
-    if (ffmpeg_decodes(decoding.source) || ffmpeg_decodes(decoding.distorted)) {
-        return true;
-    }
-    return app_decoders(source, distorted, decoding).has_value();
+    return external(decoding.source) || external(decoding.distorted);
 }
-
-}  // namespace run_parts
-
-bool shares_decode(const VideoInfo& source, const VideoInfo& test, const VmafOptions& options,
-                   const DecodingCapabilities& capabilities) {
-    if (!cpu_metrics_in_app()) {
-        return false;
-    }
-    if (!options.gpu_decode) {
-        return true;
-    }
-    for (const VideoInfo* video : {&source, &test}) {
-        if (decoded_by_the_app(*video)) {
-            return true;
-        }
-    }
-    const HardwareDecoding decoding = plan_hardware_decoding(capabilities, options.gpu_vendor, source, test);
-    return !decoding.source || !decoding.distorted || pass_feeds_cpu_metrics(source, test, decoding);
-}
-
-namespace {
 
 // Whether `video` is scaled to be compared at `size`. With black-bar cropping enabled, exact post-crop sizes are only
 // known at runtime (the side scorers check again): here both dimensions must differ from it.
@@ -111,25 +85,35 @@ bool decodes_on_vvdec_vulkan(const VideoInfo& video, const VmafOptions& options)
     return ascii_lower(video.codec_name) == "vvc" && vvdec_wanted(options.gpu_decode, options.vvc_on_gpu);
 }
 
-bool can_host_side_scorers(const VideoInfo& source, const VideoInfo& test, const VmafOptions& options,
-                 const DecodingCapabilities& capabilities) {
-    if (options.resample_test) {
-        return false;
-    }
-    const Size size = analysis_dimensions(source, test, options);
-    const int depth = bit_depth(analysis_pix_fmt({source.pix_fmt, test.pix_fmt}));
-    for (const VideoInfo* video : {&source, &test}) {
-        const bool scaled = counts_as_scaled(*video, size, options.crop_mode);
-        if (decodes_on_vvdec_vulkan(*video, options) || vship_parts::vmaf_form_refusal(*video, scaled, depth)) {
-            return false;
+bool run_parts::pass_feeds_cpu_metrics(const VideoInfo& source, const VideoInfo& test, const HardwareDecoding& decoding) {
+    return ffmpeg_decodes(decoding) || app_decoders(source, test, decoding).has_value();
+}
+
+SharedDecodeEligibility decode_sharing(const VideoInfo& source, const VideoInfo& test, const VmafOptions& options,
+                             const DecodingCapabilities& capabilities, std::optional<Size> side_size) {
+    const bool cpu = cpu_metrics_in_app();
+    bool check_cpu = cpu && options.gpu_decode && !decoded_by_the_app(source) && !decoded_by_the_app(test);
+    bool check_sides = side_size && !options.resample_test;
+    if (check_sides) {
+        const int depth = bit_depth(analysis_pix_fmt({source.pix_fmt, test.pix_fmt}));
+        for (const VideoInfo* video : {&source, &test}) {
+            const bool scaled = counts_as_scaled(*video, *side_size, options.crop_mode);
+            if (decodes_on_vvdec_vulkan(*video, options) || vship_parts::vmaf_form_refusal(*video, scaled, depth)) {
+                check_sides = false;
+                break;
+            }
         }
     }
+    if (!check_cpu && !check_sides) return {cpu, false};
     const HardwareDecoding decoding = options.gpu_decode
                                           ? plan_hardware_decoding(capabilities, options.gpu_vendor, source, test)
                                           : HardwareDecoding{};
-    const std::optional<std::pair<std::string, std::string>> decoders = app_decoders(source, test, decoding);
-    return decoders && gpu_decoder(decoders->first).feeds_two_libraries &&
-           gpu_decoder(decoders->second).feeds_two_libraries;
+    check_cpu = check_cpu && decoding.source && decoding.distorted && !ffmpeg_decodes(decoding);
+    if (!check_cpu && !check_sides) return {cpu, false};
+    const auto decoders = app_decoders(source, test, decoding);
+    return {cpu && (!check_cpu || decoders),
+            check_sides && decoders && gpu_decoder(decoders->first).feeds_two_libraries &&
+                gpu_decoder(decoders->second).feeds_two_libraries};
 }
 
 bool follows_vulkan_engine(std::string_view key) {

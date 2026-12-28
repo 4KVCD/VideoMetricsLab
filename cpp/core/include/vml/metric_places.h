@@ -2,11 +2,13 @@
 // VMAF onto the GPU, and when passes share a single decode.
 #pragma once
 
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
 
 #include "vml/cancel.h"
+#include "vml/geometry.h"
 #include "vml/hardware_decoding.h"
 #include "vml/options.h"
 #include "vml/video.h"
@@ -25,19 +27,22 @@ bool is_cpu_metric(std::string_view key);
 // (XPSNR requires a full-rate side scorer on a sampled pass).
 bool cpu_metrics_need_every_frame(const std::vector<std::string>& keys, int n_subsample);
 
-// Returns true if GPU VMAF and in-app CPU metrics should share a single decode
-// pass (beneficial when either video decodes on CPU or both share a bottlenecked
-// GPU decoder at 4K).
-bool shares_decode(const VideoInfo& source, const VideoInfo& test, const VmafOptions& options,
-                   const DecodingCapabilities& capabilities);
+struct SharedDecodeEligibility {
+    bool cpu_metrics;
+    bool side_scorers;
+};
+
+// With comparison dimensions, also check whether both decoders can feed Vship.
+SharedDecodeEligibility decode_sharing(const VideoInfo& source, const VideoInfo& test, const VmafOptions& options,
+                             const DecodingCapabilities& capabilities, std::optional<Size> side_size);
+
+inline bool shares_decode(const VideoInfo& source, const VideoInfo& test, const VmafOptions& options,
+                          const DecodingCapabilities& capabilities) {
+    return decode_sharing(source, test, options, capabilities, std::nullopt).cpu_metrics;
+}
 
 // True if `video` is a VVC that the GPU VVC decoder (vvdec-vulkan) decodes for this comparison.
 bool decodes_on_vvdec_vulkan(const VideoInfo& video, const VmafOptions& options);
-
-// Returns true if Vship metrics can share GPU VMAF's decoded frames bit-for-bit
-// (non-resolution test, compatible format, and decoder supports feeds_two_libraries).
-bool can_host_side_scorers(const VideoInfo& source, const VideoInfo& test, const VmafOptions& options,
-                 const DecodingCapabilities& capabilities);
 
 // Returns true if those of `keys` that are 3-SSIM or HDR metrics can be scored from the pictures of another metric's
 // pass. The pass refuses the same videos (StructuralBeside), but by then it is too late to run both side by side.

@@ -190,6 +190,12 @@ bool plan_asks_vulkan_engine(const VmafOptions& options, const std::vector<std::
 
 namespace {
 
+bool task_shares(const MetricTask& task, int depth) {
+    return !task.metric_keys.empty() && std::ranges::all_of(task.metric_keys, [depth](const std::string& key) {
+        return can_share_decode(key, depth);
+    });
+}
+
 // Returns whether VMAF and Vship can share one process on `device` (GpuDecoder::feeds_two_libraries).
 // Apple GPUs lack a GpuVendor enum value and are identified by their "Apple " name prefix.
 bool takes_two_libraries(const VshipDevice& device) {
@@ -600,15 +606,13 @@ std::vector<MetricTask> plan_tasks(const PlanInputs& inputs) {
     plan_chroma(gpu, gpu.beside_vmaf, routes);
     // Allow GPU VMAF, Vulkan engine lane, HDR VMAF, or a light CPU pass to host Vship, Vulkan
     // engine, and structural metrics in one decode pass (governed by MetricDefinition::decode_sharing).
-    const auto all_share = [depth = context.depth](const std::vector<std::string>& metric_keys) {
-        return !metric_keys.empty() &&
-               std::ranges::all_of(metric_keys, [depth](const std::string& key) { return can_share_decode(key, depth); });
-    };
     const auto fast_vship = std::ranges::find(direct.vship, VshipBuild::fast, &MetricTask::vship_build);
     const bool vship_fits =
-        inputs.gpu.vship_beside && fast_vship != direct.vship.end() && all_share(fast_vship->metric_keys);
+        inputs.gpu.vship_beside && fast_vship != direct.vship.end() && task_shares(*fast_vship, context.depth);
     const bool structural_fits =
-        std::ranges::any_of(direct.structural, all_share, &MetricTask::metric_keys) &&
+        std::ranges::any_of(direct.structural, [&](const MetricTask& task) {
+            return task_shares(task, context.depth);
+        }) &&
         structural_can_share(inputs.metric_keys, inputs.source, inputs.test, inputs.options);
     // HDR VMAF's features or VMAF YUV's U and V: a pass of the CPU's that decodes for the GPU as well.
     const bool ffmpeg_feeds_vulkan = ffmpeg.reserve_hdr || (!ffmpeg.gpu_planned.empty() && !ffmpeg.heavy_cpu);
@@ -694,27 +698,26 @@ std::vector<MetricTask> merge_shared_passes(std::vector<MetricTask> tasks, bool 
     const int base_mb = gpu_task_cost(false, {}, width, height, false, 0, deep).memory_mb;
     GpuCost& cost = host->gpu_cost;
     int heaviest = cost.weight;
-    const auto task_shares = [bit_depth](const MetricTask& task) {
-        return !task.metric_keys.empty() &&
-               std::ranges::all_of(task.metric_keys, [bit_depth](const std::string& key) {
-                   return can_share_decode(key, bit_depth);
-               });
+    const auto share = [&](MetricTask& task, int extra_mb) {
+        task.memory_beside_mb = extra_mb;
+        task.stands_by_for = std::exchange(task.metric_keys, {});
+        append(host->metric_keys, task.stands_by_for);
+        if (task.kind == TaskKind::direct_builtin && task.gpu_cost.weight <= 0) return;
+        heaviest = std::max(heaviest, task.gpu_cost.weight);
+        cost.weight += task.gpu_cost.weight;
+        cost.memory_mb += extra_mb;
+        cost.beside = cost.weight - heaviest;
     };
     // Only Vship-fast: a pass loads no other Vship.
     if (can_share && host->hosts_side_scorers && (host->kind == TaskKind::gpu_vmaf || host->reserves_gpu())) {
         for (MetricTask& vship : tasks) {
-            if (vship.kind != TaskKind::vship_gpu || vship.vship_build != VshipBuild::fast || !task_shares(vship) ||
+            if (vship.kind != TaskKind::vship_gpu || vship.vship_build != VshipBuild::fast ||
+                !task_shares(vship, bit_depth) ||
                 (contains(vship.metric_keys, "cvvdp") && !cvvdp_joins)) {
                 continue;
             }
-            vship.memory_beside_mb = vship.gpu_cost.memory_mb - process_mb;
-            vship.stands_by_for = std::exchange(vship.metric_keys, {});
+            share(vship, vship.gpu_cost.memory_mb - process_mb);
             append(host->vship_beside, vship.stands_by_for);
-            append(host->metric_keys, vship.stands_by_for);
-            heaviest = std::max(heaviest, vship.gpu_cost.weight);
-            cost.weight += vship.gpu_cost.weight;
-            cost.memory_mb += vship.memory_beside_mb;
-            cost.beside = cost.weight - heaviest;
         }
     }
     // The side scorer can also feed a Vulkan metric lane from the same pictures (including 12-bit).
@@ -722,20 +725,14 @@ std::vector<MetricTask> merge_shared_passes(std::vector<MetricTask> tasks, bool 
     if (share_engine && host->hosts_engine_lane) {
         const auto lane = std::ranges::find_if(tasks, &MetricTask::engine_lane);
         if (lane != tasks.end()) {
-            lane->memory_beside_mb = lane->gpu_cost.memory_mb - base_mb;
-            lane->stands_by_for = std::exchange(lane->metric_keys, {});
-            append(host->metric_keys, lane->stands_by_for);
+            share(*lane, lane->gpu_cost.memory_mb - base_mb);
             append(host->gpu_planned, lane->gpu_planned);
-            heaviest = std::max(heaviest, lane->gpu_cost.weight);
-            cost.memory_mb += lane->memory_beside_mb;
-            cost.weight += lane->gpu_cost.weight;
-            cost.beside = cost.weight - heaviest;
         }
     }
     // Structural metrics (3-SSIM, HDR PU21) share decoded frames whenever their sharing policy allows.
     if (share_structural && host->hosts_side_scorers) {
-        const auto is_structural_task = [&task_shares](const MetricTask& task) {
-            return task.kind == TaskKind::direct_builtin && task_shares(task) &&
+        const auto is_structural_task = [bit_depth](const MetricTask& task) {
+            return task.kind == TaskKind::direct_builtin && task_shares(task, bit_depth) &&
                    std::ranges::all_of(task.metric_keys, [](const std::string& key) {
                        return scorer_of(key) == MetricScorer::structural;
                    });
@@ -746,17 +743,9 @@ std::vector<MetricTask> merge_shared_passes(std::vector<MetricTask> tasks, bool 
             }
             // A pass of CPU metrics alone counts no GPU memory yet, so the first GPU metrics bring the base with them.
             const int counted_mb = cost.memory_mb > 0 ? base_mb : 0;
-            structural.memory_beside_mb = std::max(0, structural.gpu_cost.memory_mb - counted_mb);
-            structural.stands_by_for = std::exchange(structural.metric_keys, {});
+            share(structural, std::max(0, structural.gpu_cost.memory_mb - counted_mb));
             append(host->structural_beside, structural.stands_by_for);
-            append(host->metric_keys, structural.stands_by_for);
             append(host->gpu_planned, structural.gpu_planned);
-            if (structural.gpu_cost.weight > 0) {
-                heaviest = std::max(heaviest, structural.gpu_cost.weight);
-                cost.memory_mb += structural.memory_beside_mb;
-                cost.weight += structural.gpu_cost.weight;
-                cost.beside = cost.weight - heaviest;
-            }
         }
     }
     return tasks;

@@ -32,8 +32,8 @@ MetricResultSet kept_scores(const ComparisonResult& saved, const std::vector<Met
 // Pre-cache setup resolved for a reference/test pair.
 struct PairSetup {
     VmafOptions options;        // With VMAF model resolved.
-    bool share_decode = false;  // Result of shares_decode (ffmpeg_run.h).
-    bool share_side_scorers = false;   // Result of can_host_side_scorers (metric_places.h).
+    bool share_decode = false;        // CPU metrics can use the main pass's pictures.
+    bool share_side_scorers = false;  // Both decoders can also feed Vship.
 };
 
 // Validates comparability between `source` and `test` (skipped for resolution
