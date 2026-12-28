@@ -9,7 +9,6 @@
 #include <iterator>
 #include <limits>
 #include <map>
-#include <mutex>
 #include <set>
 #include <span>
 #include <thread>
@@ -49,32 +48,26 @@ public:
         : stop_(cancel.child()) {
         run_ = std::thread([this, run = std::move(run)] {
             try {
-                ParsedScores found = run(stop_);
-                const std::lock_guard lock(mutex_);
-                scores_ = std::move(found);
+                scores_ = run(stop_);
             } catch (...) {
-                const std::lock_guard lock(mutex_);
                 error_ = std::current_exception();
             }
         });
     }
     ~ScoresBeside() {
-        stop();
-        join();
-    }
-    ScoresBeside(const ScoresBeside&) = delete;
-    ScoresBeside& operator=(const ScoresBeside&) = delete;
-
-    void stop() { stop_.cancel(); }
-    // Waits for the background thread to finish.
-    void join() {
+        stop_.cancel();
         if (run_.joinable()) {
             run_.join();
         }
     }
-    // Returns collected scores after join(). Non-fatal errors are recorded under
-    // `keys` in `failed` so peer scores survive; run-ending errors are rethrown.
-    ParsedScores scores_or_failed(const std::vector<std::string>& keys) {
+    ScoresBeside(const ScoresBeside&) = delete;
+    ScoresBeside& operator=(const ScoresBeside&) = delete;
+
+    // Joining publishes the companion's result. Cancellation takes precedence
+    // over its errors, and only non-fatal failures leave peer scores intact.
+    ParsedScores collect(const CancelToken& parent, const std::vector<std::string>& keys) {
+        run_.join();
+        parent.throw_if_cancelled();
         try {
             if (error_) {
                 std::rethrow_exception(error_);
@@ -90,13 +83,12 @@ public:
             }
             return none;
         }
-        return std::move(scores_).value_or(ParsedScores{});
+        return std::move(scores_);
     }
 
 private:
     CancelToken stop_;
-    std::mutex mutex_;
-    std::optional<ParsedScores> scores_;
+    ParsedScores scores_;
     std::exception_ptr error_;
     std::thread run_;
 };
@@ -180,22 +172,21 @@ std::optional<ParsedScores> run_cpu_metrics(const RunFrames& run, const VmafOpti
         }
         return std::nullopt;
     }
-    if (xpsnr) {
-        xpsnr->join();
-    }
-    run.cancel.throw_if_cancelled();
-    if (xpsnr) {
-        const ParsedScores found = xpsnr->scores_or_failed({"xpsnr"});
-        if (found.has("xpsnr") && !frames->frame.empty() && found.frame.back() < frames->frame.back()) {
-            frames->failed["xpsnr"] = "XPSNR's FFmpeg stopped at frame " + std::to_string(found.frame.back()) +
-                                      " of " + std::to_string(frames->frame.back());
-        } else if (found.has("xpsnr")) {
-            merge_xpsnr(*frames, found);
-        } else {
-            frames->failed.insert(found.failed.begin(), found.failed.end());
+    if (!xpsnr) {
+        run.cancel.throw_if_cancelled();
+        if (left_to_ffmpeg) {
+            frames->failed["xpsnr"] = xpsnr_refusal;
         }
-    } else if (left_to_ffmpeg) {
-        frames->failed["xpsnr"] = xpsnr_refusal;
+        return frames;
+    }
+    const ParsedScores found = xpsnr->collect(run.cancel, {"xpsnr"});
+    if (found.has("xpsnr") && !frames->frame.empty() && found.frame.back() < frames->frame.back()) {
+        frames->failed["xpsnr"] = "XPSNR's FFmpeg stopped at frame " + std::to_string(found.frame.back()) +
+                                  " of " + std::to_string(frames->frame.back());
+    } else if (found.has("xpsnr")) {
+        merge_xpsnr(*frames, found);
+    } else {
+        frames->failed.insert(found.failed.begin(), found.failed.end());
     }
     return frames;
 }
@@ -356,11 +347,12 @@ std::optional<RunScores> score_app_only_beside(const RunFrames& run, const VmafO
     }
     SlowerProgress progress(on_progress, 2);
     bool in_app = false;  // written on companion thread, read after join()
+    const auto app_keys = app_only.requested_metrics();
     ScoresBeside app_part(
         progress.ending(
             1,
             [&, app_progress = progress.part(1),
-             app_status = progress.restarts(1, app_only.requested_metrics(), on_status)](const CancelToken& stop) {
+             app_status = progress.restarts(1, app_keys, on_status)](const CancelToken& stop) {
                 std::string failure;
                 std::optional<ParsedScores> scored =
                     run_cpu_metrics(run.with_cancel(stop), app_only, *plan, app_progress, app_status, &failure);
@@ -379,9 +371,7 @@ std::optional<RunScores> score_app_only_beside(const RunFrames& run, const VmafO
     RunScores scores;
     scores.parts.push_back(
         execute_run(run, others, model, progress.part(0), progress.statuses(0, others.requested_metrics(), on_status)));
-    app_part.join();
-    run.cancel.throw_if_cancelled();
-    scores.parts.push_back(app_part.scores_or_failed(app_only.requested_metrics()));
+    scores.parts.push_back(app_part.collect(run.cancel, app_keys));
     if (in_app) {
         insert_keys(scores.cpu_keys, *plan);
     }
@@ -489,11 +479,12 @@ RunScores score_apart(const RunFrames& run, const VmafOptions& gpu_options, cons
                       const ProgressCallback& on_progress, const StatusCallback& on_status) {
     SlowerProgress progress(on_progress, 2);
     bool in_app = false;  // written on CPU thread, read after join()
+    const auto cpu_keys = cpu_options.requested_metrics();
     ScoresBeside cpu_part(
         progress.ending(
             1,
             [&, cpu_progress = progress.part(1),
-             cpu_status = progress.restarts(1, cpu_options.requested_metrics(), on_status)](const CancelToken& stop) {
+             cpu_status = progress.restarts(1, cpu_keys, on_status)](const CancelToken& stop) {
                 if (cpu) {
                     if (std::optional<ParsedScores> scored =
                             run_cpu_metrics(run.with_cancel(stop), cpu_options, *cpu, cpu_progress, cpu_status)) {
@@ -522,9 +513,7 @@ RunScores score_apart(const RunFrames& run, const VmafOptions& gpu_options, cons
     } else {
         gpu_scores = execute_run(run, gpu_options, model, progress.part(0), gpu_status);
     }
-    cpu_part.join();
-    run.cancel.throw_if_cancelled();
-    scores.parts.push_back(cpu_part.scores_or_failed(cpu_options.requested_metrics()));
+    scores.parts.push_back(cpu_part.collect(run.cancel, cpu_keys));
     if (in_app) {
         insert_keys(scores.cpu_keys, *cpu);
     }
