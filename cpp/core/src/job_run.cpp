@@ -197,7 +197,6 @@ JobRun::JobRun(Scheduler& scheduler, std::size_t index, const VmafJob& job)
       job_(job),
       plan_(arranged_tasks(job, scheduler.gpu_metrics_together, scheduler.gpu_capacity)),
       cancel_(scheduler.job_cancels.at(index)),
-      options_(job.options),
       tasks_(plan_.size()),
       video_(passes_of(plan_, job, scheduler.gpu_metrics_together)),
       progress_(scheduler.events.recorded_speed, pixels_of(job.source_info),
@@ -321,7 +320,6 @@ bool JobRun::begin() {
     if (!claimed_) {
         return false;
     }
-    options_ = job_.options;
     began_ = scheduler_.cancel.now();
     paused_before_ = scheduler_.cancel.paused_seconds();
     started_utc_ = utc_text(std::chrono::system_clock::now());
@@ -361,25 +359,26 @@ bool JobRun::has_task_result() const {
 }
 
 ComparisonResult JobRun::execute_task(std::size_t task) {
-    const bool is_direct = plan_[task].is_direct();
-    VmafOptions options = options_;
+    const MetricTask& planned = plan_[task];
+    const bool is_direct = planned.is_direct();
+    VmafOptions options = is_direct ? job_.options : job_.options.with_only([&planned](const std::string& key) {
+        return contains(planned.metric_keys, key);
+    });
     if (!is_direct) {
-        options =
-            options_.with_only([this, task](const std::string& key) { return contains(plan_[task].metric_keys, key); });
-        for (const std::string& key : plan_[task].metric_keys) {
+        for (const std::string& key : planned.metric_keys) {
             if (metric_definition(key).is_plane()) {
                 options.set_metric_enabled(key, true);  // Enable implicitly planned plane metrics.
             }
         }
-        const PassSampling sampling(plan_[task].metric_keys, options.n_subsample);
+        const PassSampling sampling(planned.metric_keys, options.n_subsample);
         if (sampling.xpsnr) options.ssim_step = sampling.output_step("ssim");
-        options.n_subsample = sampling.lane_step(plan_[task].on_gpu());
-        options.vship_beside = plan_[task].vship_beside;
+        options.n_subsample = sampling.lane_step(planned.on_gpu());
+        options.vship_beside = planned.vship_beside;
         options.cvvdp_beside = job_.cvvdp;
-        options.structural_beside = plan_[task].structural_beside;
+        options.structural_beside = planned.structural_beside;
     }
     // The plan leaves metrics to the CPU where the GPU was chosen but found missing.
-    options.devices = devices_in(plan_[task], options.devices);
+    options.devices = devices_in(planned, options.devices);
     TaskHooks hooks;
     hooks.on_progress = [this, task](long long current, long long total) { report_progress(task, current, total); };
     hooks.on_status = [this, task](const RunStatus& status) { report_status(task, status); };
@@ -394,7 +393,7 @@ ComparisonResult JobRun::execute_task(std::size_t task) {
         };
         hooks.on_cpu = [this, task](const std::vector<std::string>& keys) { report_cpu(task, keys); };
     }
-    ComparisonResult result = scheduler_.scoring_runner(job_, plan_[task], options, scheduler_.gpu_metrics_together,
+    ComparisonResult result = scheduler_.scoring_runner(job_, planned, options, scheduler_.gpu_metrics_together,
                                                         hooks, cancel_);
     if (!is_direct) {
         conform(result, job_);
@@ -756,7 +755,7 @@ std::optional<FramesShort> JobRun::check_frame_pairing(const std::optional<Compa
     }
     if (!result) return std::nullopt;
     const auto seen = frames_short_of_lengths(
-        *result, compares_to_the_end(options_, job_.source_info, job_.distorted_info), options_.n_subsample);
+        *result, compares_to_the_end(job_.options, job_.source_info, job_.distorted_info), job_.options.n_subsample);
     if (!seen) return std::nullopt;
     FramesShort short_of = *seen;
     // Reuse cached counts for the same pair count, keeping newly computed length fields.
@@ -778,7 +777,7 @@ std::optional<FramesShort> JobRun::check_frame_pairing(const std::optional<Compa
                 "lengths hold " + std::to_string(short_of.length_frames) + "; counting each video's frames");
     try {
         return count_frames_short(short_of, job_.source_info, job_.distorted_info, scheduler_.events.count_frames,
-                                  options_.leads);
+                                  job_.options.leads);
     } catch (const Cancelled&) {
         return short_of;
     }
@@ -1023,9 +1022,9 @@ SoftwareDecodingWhy JobRun::decode_why(const TaskState& state, const std::option
     if (!shown) {
         return {};
     }
-    const VideoInfo& test = options_.resample_test ? job_.source_info : job_.distorted_info;
+    const VideoInfo& test = job_.options.resample_test ? job_.source_info : job_.distorted_info;
     SoftwareDecodingWhy why =
-        software_decoding_why(shown, job_.source_info, test, options_.gpu_decode, gpu_decoding_distrusted());
+        software_decoding_why(shown, job_.source_info, test, job_.options.gpu_decode, gpu_decoding_distrusted());
     if (!shown->source && !state.plan_why.source.empty()) {
         why.source = state.plan_why.source;
     }
@@ -1045,7 +1044,7 @@ void JobRun::send_facts(const std::optional<ComparisonResult>& result, const Met
     }
     const CancelToken& cancel = scheduler_.cancel;
     RunFacts facts;
-    facts.settings = VideoSettings{job_.source_info, job_.distorted_info,      begun_ ? options_ : job_.options,
+    facts.settings = VideoSettings{job_.source_info, job_.distorted_info, job_.options,
                                    job_.metric_keys, job_.metric_backends, job_.cvvdp};
     if (claimed_) {
         facts.started_utc = started_utc_;

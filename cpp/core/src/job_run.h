@@ -205,7 +205,6 @@ private:
     std::vector<MetricTask> plan_;
     // Per-job child CancelToken (stopped by run-wide cancel or JobScheduler::cancel_job).
     const CancelToken& cancel_;
-    VmafOptions options_;  // Job options initialized in begin().
     // Guards all mutable fields below and serializes outbound callbacks so newer states cannot be overtaken.
     mutable std::mutex mutex_;
     std::vector<TaskState> tasks_;

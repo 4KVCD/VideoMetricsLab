@@ -67,7 +67,7 @@ bool JobRun::retire_suspect_results(std::optional<std::size_t> ended) {
     // The ending task can itself be replaced. Keep its crops, not its result.
     // Resolution tests deliberately represent a single crop in different ways.
     std::optional<CropPair> crops;
-    if (ended && detects_black_bars(options_.crop_mode) && !options_.resample_test) {
+    if (ended && detects_black_bars(job_.options.crop_mode) && !job_.options.resample_test) {
         if (const auto& result = tasks_[*ended].result) {
             crops.emplace(result->source_crop, result->distorted_crop);
         }
