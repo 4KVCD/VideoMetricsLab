@@ -58,8 +58,9 @@ bool native_structural_video(const VideoInfo& info, const VideoColour& colour, c
     return content_size(info, crop) == size && native_structural_format(info, colour);
 }
 
-std::optional<std::string> shared_pass_refusal(const std::vector<std::string>& keys, const VideoInfo& source,
-                                               const VideoInfo& distorted, long long first_frame, int step) {
+std::variant<StructuralColours, std::string> shared_pass_colours(const std::vector<std::string>& keys,
+                                                               const VideoInfo& source, const VideoInfo& distorted,
+                                                               long long first_frame, int step) {
     if (source.pix_fmt != distorted.pix_fmt) {
         return "mixed bit-depth structural metrics use their own native pass";
     }
@@ -78,7 +79,7 @@ std::optional<std::string> shared_pass_refusal(const std::vector<std::string>& k
     if (!pu21_takes(keys, *source_colour, *distorted_colour)) {
         return pu21_refusal;
     }
-    return std::nullopt;
+    return StructuralColours{*source_colour, *distorted_colour};
 }
 
 StructuralYuv structural_picture(const VideoColour& colour, bool wide) {

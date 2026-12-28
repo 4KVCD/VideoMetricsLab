@@ -1153,8 +1153,8 @@ DirectTaskOutput score_cpu_task(const DirectMetricRequest& request, const std::v
                            : std::min<std::size_t>(
                                  static_cast<std::size_t>(total_units / step),
                                  in_app_schedule(width, height, keys, threads, free_memory).workers);
-            const bool two_slots = use_vulkan && step == 1 && *first == nvidia_decoder && *second == nvidia_decoder &&
-                                   range.leads.shift() % 2 == 0;
+            const bool resident = *first == nvidia_decoder && *second == nvidia_decoder;
+            const bool two_slots = use_vulkan && step == 1 && resident && range.leads.shift() % 2 == 0;
             const auto open = [&](const VideoInfo& info, const std::optional<CropBox>& crop,
                                   const std::string& backend) {
                 auto plan = plan_decode(info, crop, 6, config.luma_only(), std::nullopt, std::string(default_scaler),
@@ -1163,27 +1163,18 @@ DirectTaskOutput score_cpu_task(const DirectMetricRequest& request, const std::v
                 const auto bytes = packed.bytes(config.luma_only());
                 if (plan.crop_w != width || plan.crop_h != height || plan.frame_bytes() != bytes || plan.software_only)
                     throw DirectRunError("Unexpected native plane layout");
-                auto stream = std::make_unique<GpuFrameStream>(
+                return std::make_unique<GpuFrameStream>(
                     info, plan, 0,
                     two_slots  ? 2
                     : software ? static_cast<int>(workers + 1)
                                : 6,
                     backend, request.environment.ffmpeg, request.environment.ffprobe,
                     borrow && backend == nvidia_decoder, std::nullopt, two_slots);
-                return stream;
             };
-            if (borrow) {
-                auto a = open(source, source_crop, *first);
-                auto b = open(distorted, distorted_crop, *second);
-                const std::array layout{structural_picture(source_colour, source.pix_fmt == "yuv420p10le"),
-                                        structural_picture(distorted_colour, distorted.pix_fmt == "yuv420p10le")};
-                scores = score_cpu_planes(*a, *b, keys, range, step, total_units, on_progress, cancel, config, layout,
-                                           width, height, workers);
-            } else {
-                // Compile the pipelines while the decoders open. Only bind shared
-                // allocations after both decoders have accepted the input.
-                const bool resident = *first == nvidia_decoder && *second == nvidia_decoder;
-                auto setup = std::async(std::launch::async, [&] {
+            // Overlap Vulkan setup with opening the streams. Bind only after both decoders accept the input.
+            std::future<std::unique_ptr<StructuralGpu>> setup;
+            if (use_vulkan) {
+                setup = std::async(std::launch::async, [&, resident] {
                     return std::make_unique<StructuralGpu>(
                         -1, static_cast<unsigned>(width), static_cast<unsigned>(height), config,
                         StructuralUpload::direct, false, StructuralKernel::automatic,
@@ -1191,8 +1182,15 @@ DirectTaskOutput score_cpu_task(const DirectMetricRequest& request, const std::v
                         StructuralInput{resident, distorted.pix_fmt == "yuv420p" ? 8u : 10u,
                                         distorted_colour.full_range});
                 });
-                auto a = open(source, source_crop, *first);
-                auto b = open(distorted, distorted_crop, *second);
+            }
+            auto a = open(source, source_crop, *first);
+            auto b = open(distorted, distorted_crop, *second);
+            if (borrow) {
+                const std::array layout{structural_picture(source_colour, source.pix_fmt == "yuv420p10le"),
+                                        structural_picture(distorted_colour, distorted.pix_fmt == "yuv420p10le")};
+                scores = score_cpu_planes(*a, *b, keys, range, step, total_units, on_progress, cancel, config, layout,
+                                           width, height, workers);
+            } else {
                 scores = score_planes(*a, *b, setup, keys, range, step, total_units, on_progress, cancel);
             }
         } catch (const Cancelled&) {

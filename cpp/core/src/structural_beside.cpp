@@ -57,7 +57,8 @@ void StructuralBeside::open(const PairRequest& pair, GpuFrameStream& source, Gpu
     if (work_.keys.empty()) {
         return;
     }
-    if (const auto refusal = shared_pass_refusal(work_.keys, pair.source, pair.distorted, pair.range.start, step_)) {
+    const auto colours = shared_pass_colours(work_.keys, pair.source, pair.distorted, pair.range.start, step_);
+    if (const auto* refusal = std::get_if<std::string>(&colours)) {
         throw std::runtime_error(*refusal);
     }
     const Size size{width_, height_};
@@ -65,17 +66,15 @@ void StructuralBeside::open(const PairRequest& pair, GpuFrameStream& source, Gpu
         content_size(pair.distorted, pair.distorted_crop) != size) {
         throw std::runtime_error("picture dimensions require FFmpeg structural path");
     }
-    const auto [source_read, distorted_read] = with_shared_colours(pair.source, pair.distorted);
-    const std::optional<VideoColour> source_colour = colour_of(source_read);
-    const std::optional<VideoColour> distorted_colour = colour_of(distorted_read);
-    config_ = structural_options(work_.keys, *source_colour, *distorted_colour);
+    const auto& [source_colour, distorted_colour] = std::get<StructuralColours>(colours);
+    config_ = structural_options(work_.keys, source_colour, distorted_colour);
     const bool wide = bit_depth_ > 8;
     packed_ = PackedFrame(width_, height_, bit_depth_);
     // When downloading directly from a shared stream, size for full 4:2:0 because a sibling
     // scorer (e.g. Vship or chroma PSNR) may have requested chroma planes on the same stream.
     frame_bytes_ = packed_.bytes(in_memory && config_.luma_only());
 
-    pictures_ = {structural_picture(*source_colour, wide), structural_picture(*distorted_colour, wide)};
+    pictures_ = {structural_picture(source_colour, wide), structural_picture(distorted_colour, wide)};
 
     if (work_.on_gpu) {
         const unsigned depth = wide ? 10u : 8u;
@@ -83,8 +82,8 @@ void StructuralBeside::open(const PairRequest& pair, GpuFrameStream& source, Gpu
                               source.shares_gpu_memory_with(test);
         gpu_ = std::make_unique<StructuralGpu>(-1, static_cast<unsigned>(width_), static_cast<unsigned>(height_),
                                                config_, StructuralUpload::direct, false, StructuralKernel::automatic,
-                                               StructuralInput{resident, depth, source_colour->full_range},
-                                               StructuralInput{resident, depth, distorted_colour->full_range});
+                                               StructuralInput{resident, depth, source_colour.full_range},
+                                               StructuralInput{resident, depth, distorted_colour.full_range});
         if (!in_memory) {
             gpu_->bind(source, test, false);
         }

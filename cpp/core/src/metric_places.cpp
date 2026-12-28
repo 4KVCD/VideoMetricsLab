@@ -72,10 +72,9 @@ bool counts_as_scaled(const VideoInfo& video, const Size& size, CropMode crop_mo
 
 bool structural_can_share(const std::vector<std::string>& keys, const VideoInfo& source, const VideoInfo& test,
                           const VmafOptions& options) {
-    if (options.resample_test ||
-        shared_pass_refusal(keys, source, test, run_range(options, source).start, options.n_subsample)) {
-        return false;
-    }
+    if (options.resample_test) return false;
+    const auto colours = shared_pass_colours(keys, source, test, run_range(options, source).start, options.n_subsample);
+    if (!std::holds_alternative<StructuralColours>(colours)) return false;
     const Size size = analysis_dimensions(source, test, options);
     return (options.crop_mode != CropMode::none || native_structural_size(size)) &&
            !counts_as_scaled(source, size, options.crop_mode) && !counts_as_scaled(test, size, options.crop_mode);
