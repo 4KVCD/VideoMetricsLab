@@ -103,20 +103,16 @@ void WindowShortcuts::use_settings() {
         action->setEnabled(on);
     }
     // Append each button's primary shortcut to its tooltip while shortcuts are enabled.
-    const auto tip = [on](QAbstractButton* button, const char* id) {
-        const std::vector<QKeySequence> keys = keys_for(id);
-        show_shortcut_in_tip(button, keys.empty() ? QKeySequence() : keys.front(), on && !keys.empty());
-    };
-    tip(&window_.buttons.add_files, "add_videos");
-    tip(&window_.buttons.choose_reference, "choose_reference");
-    tip(&window_.buttons.import_run, "import_run");
-    tip(&window_.buttons.calculate, "calculate");
-    tip(&window_.buttons.pause, "pause");
-    tip(&window_.buttons.cancel, "cancel");
-    tip(&window_.buttons.export_all, "export_all");
-    tip(&window_.buttons.remove_selected, "remove_selected");
+    show_shortcut_in_tip(&window_.buttons.add_files, "add_videos", on);
+    show_shortcut_in_tip(&window_.buttons.choose_reference, "choose_reference", on);
+    show_shortcut_in_tip(&window_.buttons.import_run, "import_run", on);
+    show_shortcut_in_tip(&window_.buttons.calculate, "calculate", on);
+    show_shortcut_in_tip(&window_.buttons.pause, "pause", on);
+    show_shortcut_in_tip(&window_.buttons.cancel, "cancel", on);
+    show_shortcut_in_tip(&window_.buttons.export_all, "export_all", on);
+    show_shortcut_in_tip(&window_.buttons.remove_selected, "remove_selected", on);
     if (SettingsPanel* panel = window_.built_settings_panel()) {  // lazily built on first show
-        tip(panel->shortcuts_list_button, "shortcuts");
+        show_shortcut_in_tip(panel->shortcuts_list_button, "shortcuts", on);
     }
     if (list_ != nullptr) {  // sync Go-to-tab shortcuts in open F1 dialog
         list_->set_tab_keys_on(on);

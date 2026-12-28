@@ -7,6 +7,7 @@
 #include <QString>
 
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -22,9 +23,8 @@ class QScrollArea;
 
 namespace vml::app {
 
-// Appends "Shortcut: <keys>" to `button`'s original tooltip (or strips it when `shown` is false).
-// Call after setting the button's base tooltip.
-void show_shortcut_in_tip(QAbstractButton* button, const QKeySequence& keys, bool shown = true);
+// Append the primary binding to the base tooltip, or restore the base if disabled or unbound.
+void show_shortcut_in_tip(QAbstractButton* button, std::string_view id, bool shown = true);
 // Replaces `button`'s base tooltip stored for show_shortcut_in_tip().
 void set_tip_before_shortcut(QAbstractButton* button, const QString& tip);
 

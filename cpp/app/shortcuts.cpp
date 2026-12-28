@@ -32,20 +32,20 @@ namespace {
 // Dynamic property storing a button's original tooltip before shortcut text is appended.
 const char* const kept = "vmlTipWithoutShortcut";
 
-// Formats a key sequence using platform-native names (e.g. Cmd on macOS).
-QString key_text(const QKeySequence& keys) { return keys.toString(QKeySequence::NativeText); }
-
 }  // namespace
 
-void show_shortcut_in_tip(QAbstractButton* button, const QKeySequence& keys, bool shown) {
+void show_shortcut_in_tip(QAbstractButton* button, std::string_view id, bool shown) {
     if (!button->property(kept).isValid()) {
         button->setProperty(kept, button->toolTip());
     }
     const QString before = button->property(kept).toString();
-    const QString line = app::tr("Shortcut: {keys}", {{"keys", key_text(keys)}});
-    button->setToolTip(!shown              ? before
-                       : before.isEmpty() ? line
-                                          : before + QStringLiteral("\n\n") + line);
+    const auto& keys = keys_for(id);
+    if (!shown || keys.empty()) {
+        button->setToolTip(before);
+        return;
+    }
+    const QString line = app::tr("Shortcut: {keys}", {{"keys", keys.front().toString(QKeySequence::NativeText)}});
+    button->setToolTip(before.isEmpty() ? line : before + QStringLiteral("\n\n") + line);
 }
 
 void set_tip_before_shortcut(QAbstractButton* button, const QString& tip) {

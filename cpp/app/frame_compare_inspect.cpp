@@ -441,8 +441,7 @@ void FrameComparePanel::show_worst_tips() {
     for (const auto& [button, id] :
          {std::pair{previous_worst_button, "previous_worst"}, std::pair{next_worst_button, "next_worst"}}) {
         set_tip_before_shortcut(button, tip);
-        const std::vector<QKeySequence> keys = keys_for(id);
-        show_shortcut_in_tip(button, keys.empty() ? QKeySequence() : keys.front(), !keys.empty());
+        show_shortcut_in_tip(button, id);
     }
 }
 

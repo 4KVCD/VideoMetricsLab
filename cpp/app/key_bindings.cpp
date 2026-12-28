@@ -214,20 +214,18 @@ std::vector<FixedKey> fixed_keys() {
     };
 }
 
-std::vector<QKeySequence> keys_with(std::string_view id, const KeyBindings& bindings) {
-    if (const auto changed = bindings.find(std::string(id)); changed != bindings.end()) {
-        return changed->second;
-    }
+const std::vector<QKeySequence>& keys_with(std::string_view id, const KeyBindings& bindings) {
+    if (const auto changed = bindings.find(id); changed != bindings.end()) return changed->second;
+    static const std::vector<QKeySequence> empty;
     const KeyAction* action = key_action(id);
-    return action != nullptr ? action->defaults : std::vector<QKeySequence>{};
+    return action ? action->defaults : empty;
 }
 
-std::vector<QKeySequence> keys_for(std::string_view id) { return keys_with(id, keys_in_use()); }
+const std::vector<QKeySequence>& keys_for(std::string_view id) { return keys_with(id, keys_in_use()); }
 
-bool matches(const QKeyEvent& event, std::string_view id) {
+static bool matches_any(const QKeyEvent& event, const std::vector<QKeySequence>& keys) {
     const Qt::KeyboardModifiers modifiers = event.modifiers() & ~Qt::KeypadModifier;
     const auto code = Qt::Key(event.key());
-    const std::vector<QKeySequence> keys = keys_for(id);
     const auto has = [&keys](Qt::KeyboardModifiers held, Qt::Key key) {
         return std::find(keys.begin(), keys.end(), QKeySequence(QKeyCombination(held, key))) != keys.end();
     };
@@ -236,6 +234,14 @@ bool matches(const QKeyEvent& event, std::string_view id) {
                         !(code >= Qt::Key_0 && code <= Qt::Key_9);
     return has(modifiers, code) || (symbol && modifiers.testFlag(Qt::ShiftModifier) &&
                                     has(modifiers & ~Qt::ShiftModifier, code));
+}
+
+bool matches(const QKeyEvent& event, std::string_view id) { return matches_any(event, keys_for(id)); }
+
+bool matches(const QKeyEvent& event, const KeyAction& action) {
+    const auto& bindings = keys_in_use();
+    const auto changed = bindings.find(action.id);
+    return matches_any(event, changed == bindings.end() ? action.defaults : changed->second);
 }
 
 KeyBindings parse_key_bindings(const std::string& json) {
@@ -435,7 +441,7 @@ std::optional<std::string> clashing_action(std::string_view id, const QKeySequen
         if (!same_place(other.group, action->group)) {
             continue;
         }
-        const std::vector<QKeySequence> theirs = keys_with(other.id, bindings);
+        const auto& theirs = keys_with(other.id, bindings);
         if (std::find(theirs.begin(), theirs.end(), keys) != theirs.end()) {
             return std::string(other.id);
         }

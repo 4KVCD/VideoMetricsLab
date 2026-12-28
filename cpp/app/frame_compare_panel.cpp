@@ -684,28 +684,17 @@ void FrameComparePanel::show_keys() {
         "source's soundtrack too. Video buffering also pauses audio.",
         {{"source", source_keys.empty() ? QStringLiteral("\"%1\"").arg(action_text("show_source"))
                                         : key_cap_text(source_keys.front())}}));
-    // Show shortcut key in tooltips for play and frame-step buttons.
-    for (const auto& [button, id] : {std::pair<QAbstractButton*, const char*>{play_button, "play_pause"},
-                                     std::pair<QAbstractButton*, const char*>{previous_frame_button, "previous_frame"},
-                                     std::pair<QAbstractButton*, const char*>{next_frame_button, "next_frame"}}) {
-        const std::vector<QKeySequence> keys = keys_for(id);
-        show_shortcut_in_tip(button, keys.empty() ? QKeySequence() : keys.front(), !keys.empty());
-    }
     set_tip_before_shortcut(previous_video_button, action_text("previous_video"));
     set_tip_before_shortcut(next_video_button, action_text("next_video"));
-    for (const auto& [button, id] : {std::pair{previous_video_button, "previous_video"}, std::pair{next_video_button, "next_video"}}) {
-        const std::vector<QKeySequence> keys = keys_for(id);
-        if (!keys.empty()) {
-            show_shortcut_in_tip(button, keys.front());
-        }
-    }
-    // Append shortcut keys to the worst-frame stepper and mode toggle tooltips.
-    for (const auto& [button, id] :
-         {std::pair{previous_worst_button, "previous_worst"}, std::pair{next_worst_button, "next_worst"},
-          std::pair{worst_frames_choice, "worst_or_segments"}, std::pair{weak_segments_choice, "worst_or_segments"}}) {
-        const std::vector<QKeySequence> keys = keys_for(id);
-        show_shortcut_in_tip(button, keys.empty() ? QKeySequence() : keys.front(), !keys.empty());
-    }
+    show_shortcut_in_tip(play_button, "play_pause");
+    show_shortcut_in_tip(previous_frame_button, "previous_frame");
+    show_shortcut_in_tip(next_frame_button, "next_frame");
+    show_shortcut_in_tip(previous_video_button, "previous_video");
+    show_shortcut_in_tip(next_video_button, "next_video");
+    show_shortcut_in_tip(previous_worst_button, "previous_worst");
+    show_shortcut_in_tip(next_worst_button, "next_worst");
+    show_shortcut_in_tip(worst_frames_choice, "worst_or_segments");
+    show_shortcut_in_tip(weak_segments_choice, "worst_or_segments");
 }
 
 void FrameComparePanel::make_timers() {
@@ -1190,7 +1179,8 @@ std::optional<bool> FrameComparePanel::on_compare_key(const QKeyEvent& key) {
     for (const KeyAction& action : key_actions()) {
         const std::string_view id = action.id;
         // Skip actions from other groups and the two handled above.
-        if (action.group != KeyGroup::video_compare || id == "show_source" || id == "play_pause" || !matches(key, id)) {
+        if (action.group != KeyGroup::video_compare || id == "show_source" || id == "play_pause" ||
+            !matches(key, action)) {
             continue;
         }
         // Only handle worst-frame shortcuts when the worst-frame row is visible.

@@ -21,6 +21,7 @@
 #include <limits>
 #include <optional>
 #include <span>
+#include <string_view>
 #include <vector>
 
 #include "chart_drawing.h"
@@ -1035,18 +1036,19 @@ void ChartWidget::keyPressEvent(QKeyEvent* event) {
                                        : static_cast<long long>(index);
         move_key_cursor(times[static_cast<std::size_t>(to)]);
     };
-    if (matches(*event, "graph_previous_frame") || matches(*event, "graph_next_frame")) {
-        step_to(matches(*event, "graph_previous_frame") ? -1 : 1);
-    } else if (matches(*event, "graph_back_ten") || matches(*event, "graph_forward_ten")) {
-        step_to(matches(*event, "graph_back_ten") ? -10 : 10);
-    } else if (matches(*event, "graph_first_frame") || matches(*event, "graph_last_frame")) {
-        move_key_cursor(matches(*event, "graph_first_frame") ? times.front() : times.back());
-    } else if (matches(*event, "graph_page_back") || matches(*event, "graph_page_forward")) {
-        const double width = (matches(*event, "graph_page_back") ? -1 : 1) * (view_hi - view_lo);
+    const auto pressed = [event](std::string_view id) { return matches(*event, id); };
+    if (const bool previous = pressed("graph_previous_frame"); previous || pressed("graph_next_frame")) {
+        step_to(previous ? -1 : 1);
+    } else if (const bool back = pressed("graph_back_ten"); back || pressed("graph_forward_ten")) {
+        step_to(back ? -10 : 10);
+    } else if (const bool first = pressed("graph_first_frame"); first || pressed("graph_last_frame")) {
+        move_key_cursor(first ? times.front() : times.back());
+    } else if (const bool page_back = pressed("graph_page_back"); page_back || pressed("graph_page_forward")) {
+        const double width = (page_back ? -1 : 1) * (view_hi - view_lo);
         move_key_cursor(times[nearest_point(times, at + width)]);
-    } else if (matches(*event, "graph_zoom_in") || matches(*event, "graph_zoom_out")) {
-        zoom_by(at, matches(*event, "graph_zoom_out") ? 2.0 : 0.5);
-    } else if (matches(*event, "graph_whole")) {
+    } else if (const bool out = pressed("graph_zoom_out"); out || pressed("graph_zoom_in")) {
+        zoom_by(at, out ? 2.0 : 0.5);
+    } else if (pressed("graph_whole")) {
         reset_view();
     } else if (event->key() == Qt::Key_Escape && event->modifiers() == Qt::NoModifier && key_time_) {
         key_time_.reset();

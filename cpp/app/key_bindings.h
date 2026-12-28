@@ -8,6 +8,7 @@
 #include <QObject>
 #include <QString>
 
+#include <functional>
 #include <map>
 #include <optional>
 #include <string>
@@ -71,14 +72,14 @@ struct FixedKey {
 };
 std::vector<FixedKey> fixed_keys();
 
-// Returns the active key sequences for `id` under `bindings` (user override or defaults; empty if unbound).
-using KeyBindings = std::map<std::string, std::vector<QKeySequence>>;
-std::vector<QKeySequence> keys_with(std::string_view id, const KeyBindings& bindings);
-// Returns the currently active key sequences for `id`.
-std::vector<QKeySequence> keys_for(std::string_view id);
+using KeyBindings = std::map<std::string, std::vector<QKeySequence>, std::less<>>;
+// Borrow until the bindings change. An empty override explicitly unbinds an action.
+const std::vector<QKeySequence>& keys_with(std::string_view id, const KeyBindings& bindings);
+const std::vector<QKeySequence>& keys_for(std::string_view id);
 // Returns true if `event` matches any active binding for `id` (ignores KeypadModifier;
 // treats Shift+symbol like '+' as matching the bare symbol too).
 bool matches(const QKeyEvent& event, std::string_view id);
+bool matches(const QKeyEvent& event, const KeyAction& action);
 
 // Serializes/deserializes user overrides (changed actions only; empty vector = unbound).
 // parse_key_bindings() drops unknown/invalid/refused/clashing keys (user overrides
