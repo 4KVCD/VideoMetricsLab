@@ -468,21 +468,6 @@ std::vector<SavedFolder> unscaled_folders(const std::filesystem::path& base, con
 // True if `metric` was produced by Vship (preferred over CPU for auto-device GPU requests).
 bool made_by_vship(const MetricResult& metric) { return is_vship_id(provenance_of(metric).implementation_compatibility_id); }
 
-// Picks between `own` and `load_other()` (evaluated lazily), preferring Vship over CPU for GPU auto-perceptual requests.
-std::optional<MetricResult> better_of(std::optional<MetricResult> own,
-                                      const std::function<std::optional<MetricResult>()>& load_other,
-                                      const MetricRequestSpec& spec, Device backend) {
-    const bool ranked = is_auto_direct_metric(spec) && backend == Device::gpu;
-    if (own && (!ranked || made_by_vship(*own))) {
-        return own;
-    }
-    std::optional<MetricResult> other = load_other();
-    if (other && (!own || made_by_vship(*other))) {
-        return other;
-    }
-    return own;
-}
-
 // Both lists remain owned by the caller. Requested settings take precedence over supplemental ones.
 using ScoreLists = std::array<std::span<const MetricRequestSpec>, 2>;
 
@@ -636,90 +621,88 @@ namespace {
 
 // Candidate cache folders that can supply scores for a recipe.
 struct RecipeFolders {
+    // Borrowed for one load_result or lookup_with_displays call.
+    const std::filesystem::path& base;
+    const std::filesystem::path& source;
+    const std::filesystem::path& distorted;
+    const ComparisonRecipe& recipe;
     std::filesystem::path directory;  // Also needed for older displays without a current context.
     std::optional<SavedFolder> own;
     // Auto-crop folder reusable when recipe uses Source-only crop mode.
     std::optional<SavedFolder> automatic;
     // Whole-video folders (direct and Auto-crop) sliceable for ranged recipes.
     std::optional<SavedFolder> whole, automatic_whole;
-    // Alternate scaler/direction folders reusable when no scaling occurred.
-    std::vector<SavedFolder> unscaled;
+    std::optional<std::vector<SavedFolder>> alternatives;
 
-    bool none() const { return !own && !automatic && !whole && !automatic_whole && unscaled.empty(); }
+    RecipeFolders(const std::filesystem::path& root, const std::filesystem::path& reference,
+                  const std::filesystem::path& test, const ComparisonRecipe& requested, StreamReads* reads);
+
+    // Also remember an empty search across metrics and other CVVDP displays.
+    const std::vector<SavedFolder>& unscaled() {
+        if (!alternatives) alternatives = unscaled_folders(base, source, distorted, recipe, own ? &*own : nullptr);
+        return *alternatives;
+    }
+
+    std::optional<CachedComparison> comparison(MetricResultSet results, ScoreLists loaded_for) const;
 };
 
-RecipeFolders recipe_folders(const std::filesystem::path& base, const std::filesystem::path& source,
-                             const std::filesystem::path& distorted, const ComparisonRecipe& recipe,
-                             StreamReads* reads) {
+RecipeFolders::RecipeFolders(const std::filesystem::path& root, const std::filesystem::path& reference,
+                             const std::filesystem::path& test, const ComparisonRecipe& requested, StreamReads* reads)
+    : base(root), source(reference), distorted(test), recipe(requested) {
     const auto address = [](const std::optional<SavedFolder>& folder) { return folder ? &*folder : nullptr; };
-    RecipeFolders found;
-    found.directory = recipe_directory(base, source, distorted, recipe, reads);
-    found.own = folder_of_recipe(base, source, distorted, recipe, found.directory);
-    const SavedFolder* own = address(found.own);
-    found.automatic = auto_folder_for_source_only(base, source, distorted, recipe, own);
-    found.whole = whole_video_folder(base, source, distorted, recipe, own);
+    directory = recipe_directory(base, source, distorted, recipe, reads);
+    own = folder_of_recipe(base, source, distorted, recipe, directory);
+    const SavedFolder* current = address(own);
+    automatic = auto_folder_for_source_only(base, source, distorted, recipe, current);
+    whole = whole_video_folder(base, source, distorted, recipe, current);
     // Require matching source crops when combining `whole` and `automatic` without an `own` folder.
-    if (found.whole && found.automatic &&
-        found.whole->context.value("source_crop", nlohmann::json()) !=
-            found.automatic->context.value("source_crop", nlohmann::json())) {
-        found.whole.reset();
+    if (whole && automatic &&
+        whole->context.value("source_crop", nlohmann::json()) !=
+            automatic->context.value("source_crop", nlohmann::json())) {
+        whole.reset();
     }
     if (recipe.range_start > 0 || recipe.range_end > 0) {
-        found.automatic_whole = auto_folder_for_source_only(base, source, distorted, whole_video_recipe(recipe),
-                                                            found.whole       ? address(found.whole)
-                                                            : found.automatic ? address(found.automatic)
-                                                                              : own);
+        const SavedFolder* context = whole ? address(whole) : automatic ? address(automatic) : current;
+        automatic_whole = auto_folder_for_source_only(base, source, distorted, whole_video_recipe(recipe), context);
     }
-    found.unscaled = unscaled_folders(base, source, distorted, recipe, own);
-    return found;
 }
 
-// Loads `spec` from `folders`, consulting fallback folders if `others` is true.
-std::optional<MetricResult> load_from(const RecipeFolders& folders, const MetricRequestSpec& spec, Device backend,
-                                      const ComparisonRecipe& recipe, bool others) {
+// The first hit wins, except that GPU auto-perceptual requests prefer the first Vship hit.
+std::optional<MetricResult> load_from(RecipeFolders& folders, const MetricRequestSpec& spec, Device backend, bool others) {
+    const bool prefer_vship = backend == Device::gpu && is_auto_direct_metric(spec);
     std::optional<MetricResult> metric;
-    if (folders.own) {
-        metric = load_in_range(*folders.own, spec, backend, recipe);
-    }
-    if (!others) {
-        return metric;
-    }
-    const auto or_in = [&](const SavedFolder& folder, bool whole_videos) {
-        metric = better_of(std::move(metric),
-                           [&]() -> std::optional<MetricResult> {
-                               if (!whole_videos) {
-                                   return load_in_range(folder, spec, backend, recipe);
-                               }
-                               std::optional<MetricResult> cut = load_metric(folder, spec, backend);
-                               return cut && cut_to_range(*cut, recipe, folder) ? std::move(cut) : std::nullopt;
-                           },
-                           spec, backend);
+    const auto settled = [&](std::optional<MetricResult> candidate) {
+        if (!candidate) return false;
+        const bool preferred = !prefer_vship || made_by_vship(*candidate);
+        if (!metric || preferred) metric = std::move(candidate);
+        return preferred;
     };
-    if (folders.automatic) {
-        or_in(*folders.automatic, false);
+    const auto in_range = [&](const SavedFolder& folder) {
+        return settled(load_in_range(folder, spec, backend, folders.recipe));
+    };
+    if (folders.own && in_range(*folders.own)) return metric;
+    if (!others) return metric;
+    if (folders.automatic && in_range(*folders.automatic)) return metric;
+    for (const auto* folder : {&folders.whole, &folders.automatic_whole}) {
+        if (!*folder) continue;
+        auto cut = load_metric(**folder, spec, backend);
+        if (cut && cut_to_range(*cut, folders.recipe, **folder) && settled(std::move(cut))) return metric;
     }
-    for (const std::optional<SavedFolder>* folder : {&folders.whole, &folders.automatic_whole}) {
-        if (*folder) {
-            or_in(**folder, true);
-        }
-    }
-    for (const SavedFolder& folder : folders.unscaled) {
-        or_in(folder, false);
+    for (const SavedFolder& folder : folders.unscaled()) {
+        if (in_range(folder)) break;
     }
     return metric;
 }
 
-// Builds the ComparisonResult and label from the highest-priority available folder in `folders`.
-std::optional<std::pair<ComparisonResult, std::string>> comparison_in(
-    const RecipeFolders& folders, const ComparisonRecipe& recipe, MetricResultSet results,
-    ScoreLists loaded_for) {
-    const auto& [directory, own, automatic, whole, automatic_whole, unscaled] = folders;
+// Metadata comes from the first eligible context, even if a later one supplied the score.
+std::optional<CachedComparison> RecipeFolders::comparison(MetricResultSet results, ScoreLists loaded_for) const {
     if (own) {
         return comparison_from(own->context, recipe, std::move(results), loaded_for, &*own);
     }
     if (!automatic && !whole && !automatic_whole) {
         // Reused from an unscaled alternate scaler/direction; stamp the requested scaler/direction.
-        auto found = comparison_from(unscaled.front().context, recipe, std::move(results), loaded_for, &unscaled.front());
+        const SavedFolder& first = alternatives->front();
+        auto found = comparison_from(first.context, recipe, std::move(results), loaded_for, &first);
         if (found) {
             found->first.scale_algorithm = recipe.scale_algorithm;
             found->first.scale_direction = recipe.scale_direction;
@@ -742,19 +725,15 @@ std::optional<std::pair<ComparisonResult, std::string>> comparison_in(
 }
 
 std::optional<CachedComparison> load_saved_result(
-    const RecipeFolders& folders, const std::filesystem::path& source, const std::filesystem::path& distorted,
-    const ComparisonRecipe& recipe, const std::vector<MetricRequestSpec>& specs, const MetricBackends& backends,
+    RecipeFolders& folders, const std::vector<MetricRequestSpec>& specs, const MetricBackends& backends,
     const std::vector<MetricRequestSpec>& supplemental, const std::set<std::string>& not_from_other_recipes) {
-    if (folders.none()) {
-        return std::nullopt;
-    }
     MetricResultSet results;
     const auto load = [&](const MetricRequestSpec& spec) {
         const auto chosen = backends.find(spec.key);
         const Device backend = chosen == backends.end() ? Device::gpu : chosen->second;
         // Do not borrow from fallback folders for metrics explicitly being recalculated.
         const bool others = !not_from_other_recipes.contains(spec.key);
-        if (std::optional<MetricResult> metric = load_from(folders, spec, backend, recipe, others)) {
+        if (std::optional<MetricResult> metric = load_from(folders, spec, backend, others)) {
             results.add(std::move(*metric));
         }
     };
@@ -771,14 +750,14 @@ std::optional<CachedComparison> load_saved_result(
     if (results.empty()) {
         return std::nullopt;
     }
-    auto found = comparison_in(folders, recipe, std::move(results), {specs, supplemental});
+    auto found = folders.comparison(std::move(results), {specs, supplemental});
     if (found) {
         // Update stored paths to the current file locations (folder may have been matched after a move/rename/remux).
         // Resolution tests always decode `source` for both sides.
-        found->first.source = source;
-        found->first.distorted = distorted;
-        found->first.source_info.path = source;
-        found->first.distorted_info.path = found->first.resample_target ? source : distorted;
+        found->first.source = folders.source;
+        found->first.distorted = folders.distorted;
+        found->first.source_info.path = folders.source;
+        found->first.distorted_info.path = found->first.resample_target ? folders.source : folders.distorted;
         // Missing identity.json files are backfilled later via record_saved_files().
     }
     return found;
@@ -791,8 +770,8 @@ std::optional<CachedComparison> load_result(
     const ComparisonRecipe& recipe, const std::vector<MetricRequestSpec>& specs, const MetricBackends& backends,
     const std::vector<MetricRequestSpec>& supplemental, const std::set<std::string>& not_from_other_recipes,
     StreamReads* reads) {
-    return load_saved_result(recipe_folders(base, source, distorted, recipe, reads), source, distorted, recipe,
-                             specs, backends, supplemental, not_from_other_recipes);
+    RecipeFolders folders(base, source, distorted, recipe, reads);
+    return load_saved_result(folders, specs, backends, supplemental, not_from_other_recipes);
 }
 
 void record_saved_files(const std::filesystem::path& base, const std::filesystem::path& source,
@@ -815,10 +794,9 @@ std::optional<OtherCvvdpScores> lookup_with_displays(
     const std::set<std::string>& not_from_other_recipes, StreamReads* reads,
     const std::function<void(CachedComparison&&)>& primary) {
     const auto& [recipe, specs, backends] = request;
-    const auto folders = recipe_folders(base, source, distorted, recipe, reads);
+    RecipeFolders folders(base, source, distorted, recipe, reads);
     if (primary) {
-        if (auto result = load_saved_result(folders, source, distorted, recipe, specs, backends, supplemental,
-                                            not_from_other_recipes)) {
+        if (auto result = load_saved_result(folders, specs, backends, supplemental, not_from_other_recipes)) {
             primary(std::move(*result));
         }
     }
@@ -844,7 +822,7 @@ std::optional<OtherCvvdpScores> lookup_with_displays(
     }
     if (!not_from_other_recipes.contains("cvvdp")) {
         if (folders.automatic) collect(*folders.automatic);
-        for (const auto& folder : folders.unscaled) collect(folder);
+        for (const auto& folder : folders.unscaled()) collect(folder);
     }
     OtherCvvdpScores found;
     for (const auto& [parameters, score] : saved) {
