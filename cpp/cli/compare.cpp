@@ -61,7 +61,8 @@ using Clock = std::chrono::steady_clock;
 // while videos are probed so startup latencies overlap. Results are cached
 // globally; destroying the futures waits for any probes still in flight.
 struct StartedGpuChecks {
-    std::vector<std::shared_future<void>> checks;  // Awaited before scoring starts.
+    std::shared_future<void> capabilities;
+    std::future<void> decoders;
     // Pre-warms GPU free-memory queries (~0.3 s first call) asynchronously without blocking run start.
     std::future<void> memory_reads;
     // GPU/driver warm-up flags for pre-spawned isolated worker processes (ChildrenAhead).
@@ -80,26 +81,24 @@ StartedGpuChecks start_gpu_checks(const ComparisonEntry& defaults, const std::st
     if (metrics.size() > 1) {
         add_child_warm_up(started.warm_up, gpu);
     }
-    std::shared_future<void> checked;
     if (!gpu_checks_ready(gpu)) {
-        checked = std::async(std::launch::async, [gpu] { run_gpu_checks(gpu); }).share();
-        started.checks.push_back(checked);
+        started.capabilities = std::async(std::launch::async, [gpu] { run_gpu_checks(gpu); }).share();
     }
     // A single metric normally has no competing GPU pass. If planning
     // splits it, the ledger still reads the budget on demand.
     if (gpu.gpu_kind && metrics.size() > 1) {
-        started.memory_reads = std::async(std::launch::async, [checked] {
-            if (checked.valid()) {
-                checked.wait();
-            }
-            prepare_gpu_memory_reads();
+        started.memory_reads = std::async(std::launch::async, [checked = started.capabilities] {
+            if (checked.valid()) checked.wait();
+            // A cache hit or early exit can cancel the probes while we wait.
+            if (!gpu_probes_token().cancelled()) prepare_gpu_memory_reads();
         });
     }
     if (options.gpu_decode) {
         started.warm_up.video_toolbox = platform::has_video_toolbox;
         // Probe hardware decoder capabilities (0.05-0.25 s) while videos are probed.
-        started.checks.push_back(
-            std::async(std::launch::async, [ffmpeg] { DecodingCapabilities::remembered(ffmpeg); }).share());
+        started.decoders = std::async(std::launch::async, [ffmpeg] {
+            if (!gpu_probes_token().cancelled()) DecodingCapabilities::remembered(ffmpeg);
+        });
     }
     return started;
 }
@@ -685,10 +684,9 @@ void CompareCommand::run_jobs(const StartedGpuChecks& gpu_checks, RunRequest req
             remove_leftovers(folder);
         }
     });
-    // Wait for background GPU/decoder probes before building RunEnvironment and RunRequest.
-    for (const std::shared_future<void>& check : gpu_checks.checks) {
-        check.wait();
-    }
+    // Memory warmup may continue alongside the first task.
+    if (gpu_checks.capabilities.valid()) gpu_checks.capabilities.wait();
+    if (gpu_checks.decoders.valid()) gpu_checks.decoders.wait();
     request.gpu_metrics_together = arguments_.vship_one_pass;
     request.more_gpu_metrics_at_once = arguments_.more_gpu_at_once.value_or(settings_.more_gpu_metrics_at_once);
     // Enable full-file packet counting on short-frame mismatches only when requested.
