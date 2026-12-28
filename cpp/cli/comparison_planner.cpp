@@ -130,17 +130,13 @@ bool ComparisonPlanner::queue(TestVideo& video, PairSetup setup, const CvvdpSett
         std::copy_if(planes.begin(), planes.end(), std::back_inserter(lumas),
                      [](const MetricRequestSpec& spec) { return spec.key == "psnr_yuv_y" || spec.key == "ssim_yuv_y"; });
         if (auto found = load_result(cache_folder_, source.path, video.saved_path(), video.request.recipe,
-                                     video.request.metrics, backends, lumas, {}, &stream_reads_)) {
+                                     video.request.metrics, backends, lumas, {}, &stream_reads_, save_)) {
             saved = std::move(found->first);
             // Refresh metadata from the current probe (matching the GUI's `on_saved_found`): older
             // cache entries lack lead-in metadata or stored container bitrate instead of stream bitrate.
             // For resolution tests, the test video is the reference itself.
             saved->source_info.take_current_reading(source);
             saved->distorted_info.take_current_reading(*video.info);
-            // Backfill file paths for cache entries saved by an older version so they survive file moves (skipped with --no-save).
-            if (save_) {
-                record_saved_files(cache_folder_, source.path, video.saved_path(), video.request.recipe, &stream_reads_);
-            }
         }
     }
     // Filter cached scores using the same rules as the GUI.

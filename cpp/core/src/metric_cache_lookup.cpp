@@ -10,6 +10,7 @@
 #include <optional>
 #include <string>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 #include "known_files.h"
@@ -84,9 +85,9 @@ bool reference_remuxed(const RecordedComparison& candidate, const std::filesyste
 
 // Selects the matching comparison from `candidates` (pre-filtered by test path/sampled hash), trying cheapest
 // reference checks first: exact path, sampled hash + stream/mtime, then remux stream match.
-std::optional<RecordedComparison> same_files(const std::vector<RecordedComparison>& candidates,
-                                             const std::filesystem::path& source,
-                                             const std::filesystem::path& distorted, StreamReads& reads) {
+std::optional<RecordedComparison> same_files(const RecordedList& candidates, const std::filesystem::path& source,
+                                             const std::filesystem::path& distorted, StreamReads& reads,
+                                             const auto& reference_sample) {
     const std::string source_path = file_identity(source);
     const std::string distorted_path = file_identity(distorted);
     const auto test_at_path = [&](const RecordedComparison& candidate) {
@@ -122,7 +123,8 @@ std::optional<RecordedComparison> same_files(const std::vector<RecordedCompariso
     // Searches path-matched test candidates first, then sample-matched ones; `by_samples` applies timestamp tie-breaking to reference.
     const auto first = [&](const auto& same_reference, bool by_samples) -> std::optional<RecordedComparison> {
         std::vector<const RecordedComparison*> at_path;
-        for (const RecordedComparison& candidate : candidates) {
+        for (const auto& entry : candidates) {
+            const RecordedComparison& candidate = *entry;
             if (test_at_path(candidate) && same_reference(candidate)) {
                 if (!by_samples) {
                     return candidate;
@@ -137,7 +139,8 @@ std::optional<RecordedComparison> same_files(const std::vector<RecordedCompariso
             return std::nullopt;
         }
         std::vector<const RecordedComparison*> passed;
-        for (const RecordedComparison& candidate : candidates) {
+        for (const auto& entry : candidates) {
+            const RecordedComparison& candidate = *entry;
             if (!test_at_path(candidate) && same_reference(candidate) &&
                 same_by_samples(distorted, candidate.folder, VideoSide::test, candidate.test, reads)) {
                 passed.push_back(&candidate);
@@ -162,7 +165,7 @@ std::optional<RecordedComparison> same_files(const std::vector<RecordedCompariso
     if (auto found = first(of_source, false)) {
         return found;
     }
-    const std::string source_sampled = sampled_of(source).value_or("");
+    const std::string& source_sampled = reference_sample();
     if (!source_sampled.empty()) {
         if (auto found = first(
                 [&](const RecordedComparison& candidate) {
@@ -180,37 +183,34 @@ std::optional<RecordedComparison> same_files(const std::vector<RecordedCompariso
 // Finds a cached comparison saved for a remux of `distorted` with the same reference, recipe, and frame rate.
 // Checks cheap head-packet hash and reference identity before reading the full test stream.
 std::optional<RecordedComparison> folder_of_same_stream(const RecordedList& recorded_list,
-                                                          const std::filesystem::path& source,
-                                                          const std::filesystem::path& distorted,
-                                                          const ComparisonRecipe& recipe, StreamReads& reads) {
+                                                        const std::filesystem::path& source,
+                                                        const std::filesystem::path& distorted,
+                                                        nlohmann::json identity, double test_rate, StreamReads& reads,
+                                                        const auto& reference_sample) {
     // Raw streams carry `test_rate` in recipe while container remuxes do not; compare rates via identity.json instead.
-    const auto without_rate = [](nlohmann::json identity) {
-        if (identity.is_object()) {
-            identity.erase("test_rate");
-        }
-        return identity;
+    identity.erase("test_rate");
+    const auto matches = [&](const nlohmann::json& saved) {
+        if (!saved.contains("test_rate")) return saved == identity;
+        auto raw = saved;
+        raw.erase("test_rate");
+        return raw == identity;
     };
-    const nlohmann::json identity = without_rate(recipe.identity());
-    const std::string rate = rate_text(recipe.test_rate);
-    RecordedList same_recipe;
-    for (const std::shared_ptr<const RecordedComparison>& recorded : recorded_list) {
+    const std::string rate = rate_text(test_rate);
+    if (rate.empty()) return std::nullopt;
+    // Read the head only when a recipe could match. Reject it before opening any full stream.
+    std::string head;
+    RecordedList candidates;
+    for (const auto& recorded : recorded_list) {
         const SavedVideo& test = recorded->test;
-        if (!rate.empty() && test.rate == rate && !test.stream_head.empty() && !test.stream_text().empty() &&
-            without_rate(recorded->recipe) == identity) {
-            same_recipe.push_back(recorded);
+        if (test.rate != rate || test.stream_head.empty() || !test.stream || test.stream->empty() ||
+            !matches(recorded->recipe)) continue;
+        if (head.empty()) {
+            head = stream_of(distorted, head_packets, true, reads.cancel).value_or("");
+            if (head.empty()) return std::nullopt;
         }
-    }
-    if (same_recipe.empty()) {
-        return std::nullopt;
-    }
-    const std::string head = stream_of(distorted, head_packets, true, reads.cancel).value_or("");
-    std::vector<RecordedComparison> candidates;
-    for (const std::shared_ptr<const RecordedComparison>& recorded : same_recipe) {
-        if (head.empty() || recorded->test.stream_head != head) {
-            continue;
-        }
-        if (const auto checked = checked_for_covers(recorded); checked && !checked->test.stream_text().empty()) {
-            candidates.push_back(*checked);
+        if (test.stream_head != head) continue;
+        if (auto checked = checked_for_covers(recorded); checked && checked->test.stream && !checked->test.stream->empty()) {
+            candidates.push_back(std::move(checked));
         }
     }
     if (candidates.empty()) {
@@ -218,11 +218,12 @@ std::optional<RecordedComparison> folder_of_same_stream(const RecordedList& reco
     }
     // Filter to candidates whose reference matches `source` (by path, samples, or remux).
     const std::string source_path = file_identity(source);
-    std::erase_if(candidates, [&](const RecordedComparison& candidate) {
+    std::erase_if(candidates, [&](const auto& entry) {
+        const RecordedComparison& candidate = *entry;
         if (candidate.reference.is_file(source_path)) {
             return false;
         }
-        const std::string sampled = sampled_of(source).value_or("");
+        const std::string& sampled = reference_sample();
         if (!sampled.empty() && candidate.reference.sampled == sampled &&
             same_by_samples(source, candidate.folder, VideoSide::reference, candidate.reference, reads)) {
             return false;
@@ -234,16 +235,16 @@ std::optional<RecordedComparison> folder_of_same_stream(const RecordedList& reco
     }
     // Verify the full test stream against remaining candidates.
     const auto of_stream = [&candidates](const std::optional<std::string>& stream) -> const RecordedComparison* {
-        const auto same = std::find_if(candidates.begin(), candidates.end(), [&stream](const RecordedComparison& c) {
-            return c.test.stream_text() == stream.value_or("");  // Candidates always have non-empty stream hashes.
-        });
-        return same != candidates.end() ? &*same : nullptr;
+        for (const auto& candidate : candidates) {
+            if (candidate->test.stream == stream) return candidate.get();
+        }
+        return nullptr;
     };
     std::optional<std::string> whole = known_stream_of(distorted, 0);
     if (!whole) {
         whole = read_whole_stream(distorted, reads, "a remux of a scored test video",
                                   [&of_stream](const std::optional<std::string>& stream) {
-                                      return stream.value_or("").empty() ? "not read"
+                                      return !stream || stream->empty() ? "not read"
                                              : of_stream(stream)         ? "a remux"
                                                                          : "another encode";
                                   });
@@ -313,10 +314,15 @@ std::optional<RecordedComparison> folder_of_same_files_in(const RecordedList& re
                                                             const std::filesystem::path& source,
                                                             const std::filesystem::path& distorted,
                                                             const ComparisonRecipe& recipe, StreamReads& reads) {
-    const nlohmann::json identity = recipe.identity();
+    auto identity = recipe.identity();
+    std::optional<std::string> source_sampled;
+    const auto reference_sample = [&]() -> const std::string& {
+        if (!source_sampled) source_sampled = sampled_of(source).value_or("");
+        return *source_sampled;
+    };
     const std::string distorted_path = file_identity(distorted);
     std::optional<std::string> distorted_sampled;
-    std::vector<RecordedComparison> candidates;
+    RecordedList candidates;
     const auto same_file = [&](const RecordedComparison& recorded) {
         if (recorded.test.is_file(distorted_path)) {
             return true;
@@ -335,12 +341,12 @@ std::optional<RecordedComparison> folder_of_same_files_in(const RecordedList& re
             continue;
         }
         // Re-check after stripping cover-art streams in case a confirmed entry depended on one.
-        if (const auto checked = checked_for_covers(recorded); checked && same_file(*checked)) {
-            candidates.push_back(*checked);
+        if (auto checked = checked_for_covers(recorded); checked && same_file(*checked)) {
+            candidates.push_back(std::move(checked));
         }
     }
     if (!candidates.empty()) {
-        if (std::optional<RecordedComparison> same = same_files(candidates, source, distorted, reads)) {
+        if (auto same = same_files(candidates, source, distorted, reads, reference_sample)) {
             return same;
         }
     }
@@ -349,7 +355,8 @@ std::optional<RecordedComparison> folder_of_same_files_in(const RecordedList& re
         return named;
     }
     // Fall back to stream-based remux matching.
-    return folder_of_same_stream(recorded_list, source, distorted, recipe, reads);
+    return folder_of_same_stream(recorded_list, source, distorted, std::move(identity), recipe.test_rate, reads,
+                                 reference_sample);
 }
 
 // Resolves a moved/renamed/remuxed comparison folder, retrying briefly if another process modifies it concurrently.

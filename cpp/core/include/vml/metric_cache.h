@@ -153,11 +153,12 @@ using CachedComparison = std::pair<ComparisonResult, std::string>;
 // scores) and the saved label, or std::nullopt if none exist. Also checks
 // equivalent recipes (e.g., Auto when Source-only matches full frame, or other
 // scalers when unscaled) except for metrics in `not_from_other_recipes`.
+// On a hit, `backfill_identity` records the files in the requested directory before returning.
 std::optional<CachedComparison> load_result(
     const std::filesystem::path& base, const std::filesystem::path& source, const std::filesystem::path& distorted,
     const ComparisonRecipe& recipe, const std::vector<MetricRequestSpec>& specs, const MetricBackends& backends,
     const std::vector<MetricRequestSpec>& supplemental = {}, const std::set<std::string>& not_from_other_recipes = {},
-    StreamReads* reads = nullptr);
+    StreamReads* reads = nullptr, bool backfill_identity = false);
 
 // Backfills `identity.json` (sampled hash, reference video fingerprint, and
 // newly confirmed paths/remuxes) for an existing saved comparison. Called after

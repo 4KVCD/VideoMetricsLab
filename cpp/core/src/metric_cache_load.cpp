@@ -758,25 +758,12 @@ std::optional<CachedComparison> load_saved_result(
         found->first.distorted = folders.distorted;
         found->first.source_info.path = folders.source;
         found->first.distorted_info.path = found->first.resample_target ? folders.source : folders.distorted;
-        // Missing identity.json files are backfilled later via record_saved_files().
     }
     return found;
 }
 
-}  // namespace
-
-std::optional<CachedComparison> load_result(
-    const std::filesystem::path& base, const std::filesystem::path& source, const std::filesystem::path& distorted,
-    const ComparisonRecipe& recipe, const std::vector<MetricRequestSpec>& specs, const MetricBackends& backends,
-    const std::vector<MetricRequestSpec>& supplemental, const std::set<std::string>& not_from_other_recipes,
-    StreamReads* reads) {
-    RecipeFolders folders(base, source, distorted, recipe, reads);
-    return load_saved_result(folders, specs, backends, supplemental, not_from_other_recipes);
-}
-
-void record_saved_files(const std::filesystem::path& base, const std::filesystem::path& source,
-                        const std::filesystem::path& distorted, const ComparisonRecipe& recipe, StreamReads* reads) {
-    const std::filesystem::path directory = recipe_directory(base, source, distorted, recipe, reads);
+void record_files_in(const std::filesystem::path& directory, const std::filesystem::path& source,
+                     const std::filesystem::path& distorted, const ComparisonRecipe& recipe) {
     // Only open a FolderEdit when identity.json is actually missing to avoid needless index updates.
     std::error_code error;
     if (std::filesystem::exists(directory / "context.json", error) &&
@@ -786,6 +773,25 @@ void record_saved_files(const std::filesystem::path& base, const std::filesystem
     }
     // Persist any stream-confirmed relocated paths so future lookups match by path directly.
     record_confirmed(directory);
+}
+
+}  // namespace
+
+std::optional<CachedComparison> load_result(
+    const std::filesystem::path& base, const std::filesystem::path& source, const std::filesystem::path& distorted,
+    const ComparisonRecipe& recipe, const std::vector<MetricRequestSpec>& specs, const MetricBackends& backends,
+    const std::vector<MetricRequestSpec>& supplemental, const std::set<std::string>& not_from_other_recipes,
+    StreamReads* reads, bool backfill_identity) {
+    RecipeFolders folders(base, source, distorted, recipe, reads);
+    auto found = load_saved_result(folders, specs, backends, supplemental, not_from_other_recipes);
+    // Record the requested recipe even if another folder supplied the scores.
+    if (found && backfill_identity) record_files_in(folders.directory, source, distorted, recipe);
+    return found;
+}
+
+void record_saved_files(const std::filesystem::path& base, const std::filesystem::path& source,
+                        const std::filesystem::path& distorted, const ComparisonRecipe& recipe, StreamReads* reads) {
+    record_files_in(recipe_directory(base, source, distorted, recipe, reads), source, distorted, recipe);
 }
 
 std::optional<OtherCvvdpScores> lookup_with_displays(
