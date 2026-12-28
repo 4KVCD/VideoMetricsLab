@@ -17,7 +17,7 @@
 #include "vml/cvvdp.h"
 #include "vml/options.h"
 #include "vml/platform/system.h"
-#include "vml/results.h"
+#include "vml/scored_part.h"
 #include "vml/settings.h"
 #include "vml/video.h"
 
@@ -45,6 +45,6 @@ std::optional<std::string> another_take_left_out(const TestVideo& video);
 
 // Returns the reason `video` was excluded from `--scores-csv` (matching the GUI
 // BD-rate tab's rate_refusal_reason), or std::nullopt if it is included.
-std::optional<std::string> not_in_scores_file(const std::string& video, const ComparisonResult& result);
+std::optional<std::string> not_in_scores_file(const std::string& video, RateRefusal refusal);
 
 }  // namespace vml::cli

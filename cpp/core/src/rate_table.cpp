@@ -225,14 +225,13 @@ RateTable read_rate_file(std::string_view text, const std::string& name, const s
         } else {
             // Single-video run file.
             const std::pair<ComparisonResult, std::string> run = run_from_json(document);
-            if (const RateRefusal refusal = rate_refusal(run.first); refusal != RateRefusal::none) {
+            auto [encode, refusal] = rate_encode(run.first, stat);
+            if (!encode) {
                 // Report the same refusal reason as `compare --scores-csv` and the BD-rate tab.
                 throw std::runtime_error(name + ": " + platform::path_text(run.first.distorted.filename()) +
                                          " not used: " + rate_refusal_reason(refusal));
             }
-            if (std::optional<RateTable::Encode> encode = rate_encode(run.first, stat)) {
-                encodes.push_back(std::move(*encode));
-            }
+            encodes.push_back(std::move(*encode));
         }
     } catch (const nlohmann::json::exception& error) {
         throw std::runtime_error(name + ": not JSON this app reads: " + error.what());
@@ -272,17 +271,15 @@ std::string rate_table_csv(const RateTable& table) {
     return text;
 }
 
-std::optional<RateTable::Encode> rate_encode(const ComparisonResult& result, const std::string& stat) {
-    const long long bits_per_second = rate_of_scores(result);
-    if (bits_per_second <= 0) {
-        return std::nullopt;
-    }
+RateEncoding rate_encode(const ComparisonResult& result, const std::string& stat) {
+    const ScoredRate rate = scored_rate(result);
+    if (rate.refusal != RateRefusal::none) return {std::nullopt, rate.refusal};
     RateTable::Encode encode;
     encode.sequence = platform::path_text(result.source.stem());
     encode.reference = platform::path_text(result.source);
-    encode.kbps = static_cast<double>(bits_per_second) / 1000;
+    encode.kbps = static_cast<double>(rate.bits_per_second) / 1000;
     // Per-range bitrates are computed from video packets only, so skip whole-file warning.
-    if (result.distorted_info.bit_rate_whole_file && !scored_test_frames(result)) {
+    if (result.distorted_info.bit_rate_whole_file && !rate.partial) {
         encode.whole_file_video = platform::path_text(result.distorted.filename());
     }
     for (const MetricDefinition& metric : metrics()) {
@@ -295,7 +292,7 @@ std::optional<RateTable::Encode> rate_encode(const ComparisonResult& result, con
             encode.scores[key] = summary && summary->contains(stat) ? summary_number(summary->at(stat)) : std::nullopt;
         }
     }
-    return encode;
+    return {std::move(encode), RateRefusal::none};
 }
 
 std::vector<std::string> whole_file_rate_warnings(const RateTable& table) {

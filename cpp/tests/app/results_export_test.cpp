@@ -107,7 +107,7 @@ TEST(ResultsExport, BdRatesImportTakesWhatRateEncodeTakes) {
     EXPECT_EQ(videos.at(3).at("variant_of"), "Y:/encodes/park_q27.mkv");
     const RateTable table = read_rate_file(python_json_dumps(document), "results.json");
     ASSERT_EQ(table.encodes.size(), 1U);
-    EXPECT_EQ(table.encodes[0], *rate_encode(*encode));
+    EXPECT_EQ(rate_encode(*encode).encode, table.encodes[0]);
 }
 
 // Issue #14: the document says which of the window's runs its videos came

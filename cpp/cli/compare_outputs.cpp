@@ -105,8 +105,7 @@ std::vector<std::string> unused_argument_notes(const Comparisons& comparisons) {
     return unused.value_or(std::vector<std::string>{});
 }
 
-std::optional<std::string> not_in_scores_file(const std::string& video, const ComparisonResult& result) {
-    const RateRefusal refusal = rate_refusal(result);
+std::optional<std::string> not_in_scores_file(const std::string& video, RateRefusal refusal) {
     if (refusal == RateRefusal::none) {
         return std::nullopt;
     }
@@ -144,11 +143,11 @@ bool write_scores_csv(const std::filesystem::path& file, const Comparisons& comp
                 progress.problem(*left_out);
                 continue;
             }
-            if (const std::optional<std::string> left_out = not_in_scores_file(video.name(), *video.result)) {
+            auto [encode, refusal] = rate_encode(*video.result);
+            if (const auto left_out = not_in_scores_file(video.name(), refusal)) {
                 progress.problem(*left_out);
                 continue;
             }
-            std::optional<RateTable::Encode> encode = rate_encode(*video.result);  // Guaranteed present after check above.
             std::erase_if(encode->scores,
                           [&video](const auto& score) { return std::ranges::count(video.metrics, score.first) == 0; });
             encode->text["test"] = platform::path_text(video.path);

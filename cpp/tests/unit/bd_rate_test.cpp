@@ -132,7 +132,8 @@ TEST(BdRate, TakesFrameAndSequenceScoresFromTheVideoAndItsRunFile) {
     result.metric_results.add(FrameMetricResult{"vmaf", {0, 1}, {0.0, 0.04}, {87.0F, 89.0F}, {}});
     result.metric_results.add(FrameMetricResult{"psnr_yuv_u", {0}, {0.0}, {NAN}, {}});
     result.metric_results.add(SequenceMetricResult{"cvvdp", 9.67, {}, {0, 25}, {0.0, 1.0}, {7, 8}});
-    const auto direct = rate_encode(result);
+    const auto [direct, refusal] = rate_encode(result);
+    EXPECT_EQ(refusal, RateRefusal::none);
     ASSERT_TRUE(direct);
     const auto text = run_file_text(result, "crf20");
     const auto run = read_rate_file(text, "crf20.metrics.json");
@@ -157,26 +158,28 @@ TEST(BdRate, APartNeedsItsOwnBitrateAndAResolutionTestHasNone) {
     auto result = scored_video();
     result.metric_results.add(psnr("[100,200]"));
     EXPECT_EQ(scored_test_frames(result), std::pair(100LL, 200LL));
-    EXPECT_EQ(rate_refusal(result), RateRefusal::range);
-    EXPECT_FALSE(rate_encode(result));
-    EXPECT_EQ(rate_of_scores(result), 0);
+    const auto missing = rate_encode(result);
+    EXPECT_EQ(missing.refusal, RateRefusal::range);
+    EXPECT_FALSE(missing.encode);
+    EXPECT_EQ(scored_rate(result).bits_per_second, 0);
     const auto partial = run_file_text(result, "crf20");
     EXPECT_EQ(test::rejection<std::runtime_error>([&] { read_rate_file(partial, "crf20.metrics.json"); }),
               "crf20.metrics.json: crf20.mkv not used: it was scored over part of its "
               "length, and that part's bitrate has not been read");
     result.scored_bit_rate = 1'500'000;
-    EXPECT_EQ(rate_refusal(result), RateRefusal::none);
+    const auto [encode, refusal] = rate_encode(result);
+    EXPECT_EQ(refusal, RateRefusal::none);
     EXPECT_EQ(rate_refusal_reason(RateRefusal::none), "");
-    EXPECT_EQ(rate_of_scores(result), 1'500'000);
-    const auto encode = rate_encode(result);
+    EXPECT_EQ(scored_rate(result).bits_per_second, 1'500'000);
     ASSERT_TRUE(encode);
     EXPECT_DOUBLE_EQ(encode->kbps, 1500.0);
 
     result.resample_target = ResampleTarget{1280, "720p"};
-    EXPECT_EQ(rate_refusal(result), RateRefusal::resolution_test);
+    const auto resized = rate_encode(result);
+    EXPECT_EQ(resized.refusal, RateRefusal::resolution_test);
     EXPECT_EQ(rate_refusal_reason(RateRefusal::resolution_test),
               "it is a resolution test, the reference resized, with no bitrate of its own");
-    EXPECT_FALSE(rate_encode(result));
+    EXPECT_FALSE(resized.encode);
     EXPECT_FALSE(scored_test_frames(result));
     nlohmann::ordered_json entry;
     add_video_record(entry, nullptr, &result, {});
@@ -189,12 +192,12 @@ TEST(BdRate, FileBitrateRequiresTheWholeTestWithinTwoFrames) {
     for (const auto* whole : {"[0,390]", "[0,388]", "[0,null]"}) {
         result.metric_results.add(psnr(whole));
         EXPECT_TRUE(scores_cover_whole_test(result)) << whole;
-        EXPECT_EQ(rate_of_scores(result), 2'000'000);
+        EXPECT_EQ(scored_rate(result).bits_per_second, 2'000'000);
     }
     for (const auto* part : {"[0,387]", "[0,300]", "[10,390]"}) {
         result.metric_results.add(psnr(part));
         EXPECT_FALSE(scores_cover_whole_test(result)) << part;
-        EXPECT_EQ(rate_refusal(result), RateRefusal::range);
+        EXPECT_EQ(scored_rate(result).refusal, RateRefusal::range);
     }
     result.metric_results.add(psnr());
     result.leads = {0, 36};
@@ -204,11 +207,12 @@ TEST(BdRate, FileBitrateRequiresTheWholeTestWithinTwoFrames) {
     result.metric_results.add(psnr());
     result.leads = {48, 0};
     EXPECT_FALSE(scored_test_frames(result));
-    EXPECT_EQ(rate_of_scores(result), 2'000'000);
+    EXPECT_EQ(scored_rate(result).bits_per_second, 2'000'000);
     result.distorted_info.bit_rate = 0;
-    EXPECT_EQ(rate_refusal(result), RateRefusal::no_bitrate);
+    const auto unknown = rate_encode(result);
+    EXPECT_EQ(unknown.refusal, RateRefusal::no_bitrate);
     EXPECT_EQ(rate_refusal_reason(RateRefusal::no_bitrate), "its bitrate is not known");
-    EXPECT_FALSE(rate_encode(result));
+    EXPECT_FALSE(unknown.encode);
 }
 
 TEST(BdRate, CvvdpRoundsOnTheReferenceTimelineButFrameMetricsSetTheRatedPart) {
@@ -217,10 +221,10 @@ TEST(BdRate, CvvdpRoundsOnTheReferenceTimelineButFrameMetricsSetTheRatedPart) {
     aligned.metric_results.add(psnr("[0,1930]"));
     aligned.metric_results.add(cvvdp("[0,1920]"));  // nearest whole second at 24 fps
     EXPECT_TRUE(scores_cover_whole_test(aligned));
-    EXPECT_EQ(rate_refusal(aligned), RateRefusal::none);
+    EXPECT_EQ(scored_rate(aligned).refusal, RateRefusal::none);
     aligned.metric_results.add(cvvdp("[0,1800]"));
     EXPECT_FALSE(metric_covers_whole_test(aligned, "cvvdp"));
-    EXPECT_EQ(rate_refusal(aligned), RateRefusal::range);
+    EXPECT_EQ(scored_rate(aligned).refusal, RateRefusal::range);
 
     // With just a sequence score, use its seconds. A frame score takes precedence in either order.
     auto part = scored_video(240, 24);
@@ -270,6 +274,10 @@ TEST(BdRate, PacketRatesExcludeHiddenFramesAndRespectStreamBoundaries) {
     EXPECT_DOUBLE_EQ(first_frame_time(cut), 0.0);
     EXPECT_EQ(part_bit_rate(cut, 0, 2, 10.0), 80000);
     EXPECT_EQ(part_bit_rate(cut, 0, 2), 80000);  // by place, past the hidden ones
+    // Decode order differs from display order. Equal timestamps retain packet order.
+    const auto reordered = bitrate_data("reordered.mkv", {0, 0.2, 0.1, 0.1}, {0.1, 0.1, 0.1, 0.1},
+                                        {100, 400, 200, 300}, {true, false, false, false});
+    EXPECT_EQ(part_bit_rate(reordered, 2, 3, 10.0), 24000);
     // Rounded Matroska durations would understate this one-second rate.
     BitrateData rounded;
     for (int frame = 0; frame < 24; ++frame) {

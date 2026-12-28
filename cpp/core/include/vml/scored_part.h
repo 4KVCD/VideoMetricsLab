@@ -19,7 +19,13 @@ enum class RateRefusal {
     range,            // scored over a partial range whose bitrate was not read (or is 0)
     no_bitrate,       // test video bitrate is unknown
 };
-RateRefusal rate_refusal(const ComparisonResult& result);
+
+struct ScoredRate {
+    RateRefusal refusal;
+    long long bits_per_second;  // Zero when refused.
+    bool partial;               // A scored range uses video packets only.
+};
+ScoredRate scored_rate(const ComparisonResult& result);
 
 // True if `result` covers the entire test video (no range, or range spans from
 // frame 0 to the end within durations_match() tolerance, e.g. content-aligned
@@ -32,11 +38,6 @@ bool metric_covers_whole_test(const ComparisonResult& result, const std::string&
 // English explanation for `refusal` (used by CLI after "<name>: not in the scores file: ");
 // empty for RateRefusal::none.
 std::string rate_refusal_reason(RateRefusal refusal);
-
-// Returns the bitrate (bits/s) corresponding to `result`'s scores: whole-file
-// bitrate for full-video runs, `scored_bit_rate` for partial ranges, or 0 if
-// refused (rate_refusal() != RateRefusal::none).
-long long rate_of_scores(const ComparisonResult& result);
 
 // Returns the test video's scored frame range [first, end) when only part of it
 // was scored (accounting for test lead), or nullopt if the full test video was

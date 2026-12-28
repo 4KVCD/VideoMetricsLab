@@ -416,9 +416,10 @@ void BdRatePanel::on_add_videos(Side& side) {
         const QString name = run.label.isEmpty() ? qt_text(platform::path_text(result.distorted.filename())) : run.label;
         // Its bitrate, or why its scores have none (left_out_text's reasons, in short)
         QString rate;
-        switch (rate_refusal(result)) {
+        const ScoredRate scored = scored_rate(result);
+        switch (scored.refusal) {
             case RateRefusal::none:
-                rate = app::tr("{rate:.0f} kb/s", {{"rate", static_cast<double>(rate_of_scores(result)) / 1000}});
+                rate = app::tr("{rate:.0f} kb/s", {{"rate", static_cast<double>(scored.bits_per_second) / 1000}});
                 break;
             case RateRefusal::range:
                 rate = app::tr("scored over part of its length");
@@ -446,10 +447,10 @@ void BdRatePanel::add_chosen_videos(Side& side, const std::vector<GraphPanel::Ru
     std::vector<LeftOut> refused;
     for (const int index : chosen) {
         const GraphPanel::Run& run = runs[static_cast<std::size_t>(index)];
-        const std::optional<RateTable::Encode> encode = rate_encode(*run.result);
+        auto [encode, refusal] = rate_encode(*run.result);
         const QString name = qt_text(platform::path_text(run.result->distorted.filename()));
         if (!encode) {
-            refused.push_back({.video = name, .reason = rate_refusal(*run.result)});
+            refused.push_back({.video = name, .reason = refusal});
             continue;
         }
         const QString key = video_source_key(run);
@@ -463,7 +464,7 @@ void BdRatePanel::add_chosen_videos(Side& side, const std::vector<GraphPanel::Ru
             refused.push_back({.video = name, .another_take = true});
             continue;
         }
-        put_source(side, {key, table_of(*encode), video});
+        put_source(side, {key, table_of(std::move(*encode)), video});
     }
     show_bitrate_note(side, refused, false);
     side_changed(side);
@@ -611,14 +612,14 @@ bool BdRatePanel::update_videos_of(Side& side, const std::vector<GraphPanel::Run
         if (source == side.sources.end()) {
             continue;
         }
-        const std::optional<RateTable::Encode> encode = rate_encode(*run.result);
+        auto [encode, refusal] = rate_encode(*run.result);
         if (!encode) {
             side.sources.erase(source);
             without_rate.push_back({.video = qt_text(platform::path_text(run.result->distorted.filename())),
-                                    .reason = rate_refusal(*run.result)});
+                                    .reason = refusal});
             changed = true;
         } else if (source->table.encodes.front() != *encode) {
-            source->table = table_of(*encode);
+            source->table = table_of(std::move(*encode));
             source->video = scored_video(*run.result);
             changed = true;
         }

@@ -69,15 +69,13 @@ bool scores_cover_whole_test(const ComparisonResult& result) {
     });
 }
 
-RateRefusal rate_refusal(const ComparisonResult& result) {
-    if (result.resample_target) {
-        return RateRefusal::resolution_test;
-    }
-    // Partial runs (range or positive test lead) require a measured scored_bit_rate.
-    if (scored_test_frames(result)) {
-        return result.scored_bit_rate.value_or(0) > 0 ? RateRefusal::none : RateRefusal::range;
-    }
-    return result.distorted_info.bit_rate > 0 ? RateRefusal::none : RateRefusal::no_bitrate;
+ScoredRate scored_rate(const ComparisonResult& result) {
+    if (result.resample_target) return {RateRefusal::resolution_test, 0, false};
+    // A partial range needs its own measured bitrate.
+    const bool partial = scored_test_frames(result).has_value();
+    const long long rate = partial ? result.scored_bit_rate.value_or(0) : result.distorted_info.bit_rate;
+    if (rate > 0) return {RateRefusal::none, rate, partial};
+    return {partial ? RateRefusal::range : RateRefusal::no_bitrate, 0, partial};
 }
 
 std::optional<std::pair<long long, long long>> scored_test_frames(const ComparisonResult& result) {
@@ -155,46 +153,40 @@ std::optional<long long> part_bit_rate(const BitrateData& data, long long first,
     if (end <= first) {
         return std::nullopt;
     }
-    const double base = first_frame_time_given.value_or(first_frame_time(data));
-    // Sort packets into presentation order starting from the first displayed frame.
-    std::vector<std::size_t> order(data.times.size());
-    std::iota(order.begin(), order.end(), std::size_t{0});
-    std::ranges::stable_sort(order, [&data](std::size_t a, std::size_t b) { return data.times[a] < data.times[b]; });
-    const auto shown = std::ranges::find_if(order, [&data, base](std::size_t i) { return data.times[i] >= base; });
-    std::vector<std::size_t> frames_shown(shown, order.end());
-    // Index packets sequentially for whole-stream data (handles VFR), or by PTS for partial reads.
-    const auto frame_of = [&](std::size_t place) {
-        return first_frame_time_given && fps > 0
-                   ? std::llround((data.times[frames_shown[place]] - base) * fps)
-                   : static_cast<long long>(place);
-    };
+    const double base = first_frame_time_given ? *first_frame_time_given : first_frame_time(data);
+    // PacketList already supplies presentation order. Only build a permutation for
+    // unordered input, keeping packets with equal timestamps in their original order.
+    std::vector<std::size_t> order;
+    if (std::ranges::adjacent_find(data.times, [](double a, double b) { return !(a <= b); }) != data.times.end()) {
+        order.resize(data.times.size());
+        std::iota(order.begin(), order.end(), std::size_t{0});
+        std::ranges::stable_sort(order, [&data](std::size_t a, std::size_t b) { return data.times[a] < data.times[b]; });
+    }
+    const auto packet = [&order](std::size_t i) { return order.empty() ? i : order[i]; };
+    const auto count = data.times.size();
+    std::size_t shown = 0;
+    while (shown < count && !(data.times[packet(shown)] >= base)) ++shown;
+
+    // Whole-stream data uses presentation indices (including VFR), partial reads use PTS.
     long long bytes = 0;
-    std::optional<std::size_t> part_first;
-    std::optional<std::size_t> after_part;  // index of the first frame past `end`
-    for (std::size_t place = 0; place < frames_shown.size(); ++place) {
-        const long long frame = frame_of(place);
-        if (frame >= end) {
-            after_part = place;
-            break;
-        }
-        if (frame >= first) {
-            part_first = part_first.value_or(place);
-            bytes += data.sizes[frames_shown[place]];
-        }
+    std::optional<double> start;
+    std::size_t i = shown;
+    for (; i < count; ++i) {
+        const auto index = packet(i);
+        const double time = data.times[index];
+        const long long frame = first_frame_time_given && fps > 0 ? std::llround((time - base) * fps)
+                                                                 : static_cast<long long>(i - shown);
+        if (frame >= end) break;
+        if (frame < first) continue;
+        if (!start) start = time;
+        bytes += data.sizes[index];
     }
-    if (!part_first) {
-        return std::nullopt;
-    }
-    // Measure span from first-frame PTS to next-frame PTS to avoid accumulating per-frame
-    // container duration rounding error (e.g. MKV 42 ms vs 41.67 ms at 24 fps -> 0.8% drift).
-    const double start = data.times[frames_shown[*part_first]];
-    double seconds = 0;
-    if (after_part) {
-        seconds = data.times[frames_shown[*after_part]] - start;
-    } else {
-        const std::size_t last = frames_shown.back();
-        seconds = data.times[last] - start + (fps > 0 ? 1.0 / fps : data.durations[last]);
-    }
+    if (!start) return std::nullopt;
+    // Use the next packet's PTS to avoid accumulating rounded container durations.
+    // At EOF only the final frame needs an estimated duration.
+    const auto last = packet(count - 1);
+    const double seconds = i < count ? data.times[packet(i)] - *start
+                                     : data.times[last] - *start + (fps > 0 ? 1.0 / fps : data.durations[last]);
     if (seconds <= 0) {
         return std::nullopt;
     }
@@ -224,13 +216,6 @@ std::string rate_refusal_reason(RateRefusal refusal) {
             break;
     }
     return {};
-}
-
-long long rate_of_scores(const ComparisonResult& result) {
-    if (rate_refusal(result) != RateRefusal::none) {
-        return 0;
-    }
-    return scored_test_frames(result) ? result.scored_bit_rate.value_or(0) : result.distorted_info.bit_rate;
 }
 
 }  // namespace vml

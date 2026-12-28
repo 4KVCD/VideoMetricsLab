@@ -923,11 +923,11 @@ TEST(CommandLine, BatchGroupsReferencesAndNamesEveryVariantFromItsOwnRow) {
     EXPECT_EQ(videos[1].file_stem(), "A-a [without film grain]");
     EXPECT_EQ(videos[2].file_name, "ref-b");
     EXPECT_EQ(videos[3].file_name, "ref-ref [downscale-160w-upscale]");
-    EXPECT_FALSE(not_in_scores_file(videos[0].name(), *videos[0].result));
+    EXPECT_FALSE(not_in_scores_file(videos[0].name(), scored_rate(*videos[0].result).refusal));
     EXPECT_EQ(another_take_left_out(videos[1]),
               "a [without film grain].mkv: not in the scores file: another take of a.mkv, one point per file");
     const auto omitted = [](const TestVideo& video, RateRefusal reason) {
-        EXPECT_EQ(not_in_scores_file(video.name(), *video.result),
+        EXPECT_EQ(not_in_scores_file(video.name(), scored_rate(*video.result).refusal),
                   video.name() + ": not in the scores file: " + rate_refusal_reason(reason));
     };
     omitted(videos[2], RateRefusal::no_bitrate);
