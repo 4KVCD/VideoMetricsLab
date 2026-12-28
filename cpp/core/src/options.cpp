@@ -11,20 +11,12 @@ namespace vml {
 
 namespace {
 
-// Bit index of `metric` in MetricSwitches (its position in the metrics() registry).
-std::size_t switch_bit(const MetricDefinition& metric) {
-    if (!metric.has_switch()) {
-        throw std::logic_error("no option called compute_" + std::string(metric.key));
-    }
-    return static_cast<std::size_t>(&metric - metrics().data());
-}
-
-// Looks up a switched metric in the registry; throws std::logic_error if unknown.
-const MetricDefinition& switched_metric(std::string_view key) {
-    if (const MetricDefinition* metric = find_metric(key)) {
-        return *metric;
-    }
-    throw std::logic_error("no option called compute_" + std::string(key));
+// Callers can pass a copy of a definition. Only registry entries have
+// addresses that can be used to index the switch bitset.
+std::size_t switch_bit(std::string_view key) {
+    const auto* metric = find_metric(key);
+    if (!metric || !metric->has_switch()) throw std::logic_error("no option called compute_" + std::string(key));
+    return static_cast<std::size_t>(metric - metrics().data());
 }
 
 // True if `options` enables `metric` via its switch.
@@ -36,13 +28,13 @@ bool asks_for(const VmafOptions& options, const MetricDefinition& metric) {
 
 MetricSwitches::MetricSwitches() { set("vmaf", true); }
 
-bool MetricSwitches::on(std::string_view key) const { return on(switched_metric(key)); }
+bool MetricSwitches::on(std::string_view key) const { return on_.test(switch_bit(key)); }
 
-bool MetricSwitches::on(const MetricDefinition& metric) const { return on_.test(switch_bit(metric)); }
+bool MetricSwitches::on(const MetricDefinition& metric) const { return on(metric.key); }
 
-void MetricSwitches::set(std::string_view key, bool on) { set(switched_metric(key), on); }
+void MetricSwitches::set(std::string_view key, bool on) { on_.set(switch_bit(key), on); }
 
-void MetricSwitches::set(const MetricDefinition& metric, bool on) { on_.set(switch_bit(metric), on); }
+void MetricSwitches::set(const MetricDefinition& metric, bool on) { set(metric.key, on); }
 
 std::filesystem::path synthetic_scale_direction_variant_path(const std::filesystem::path& distorted,
                                                              ScaleDirection direction) {

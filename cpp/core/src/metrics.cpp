@@ -317,43 +317,32 @@ std::string metric_keys_text() {
 }
 
 std::vector<const MetricDefinition*> ordered_metrics(const std::vector<std::string>& order) {
-    std::vector<const MetricDefinition*> leading;  // Non-plane metrics in user-configured order.
-    for (const std::string& key : order) {
-        const MetricDefinition* metric = find_metric(key);
-        if (metric != nullptr && !metric->is_plane() &&
-            std::find(leading.begin(), leading.end(), metric) == leading.end()) {
-            leading.push_back(metric);
-        }
-    }
-    for (const MetricDefinition& metric : registry) {
-        if (!metric.is_plane() && std::find(leading.begin(), leading.end(), &metric) == leading.end()) {
-            leading.push_back(&metric);
-        }
-    }
     std::vector<const MetricDefinition*> ordered;
     ordered.reserve(registry.size());
-    for (const MetricDefinition* metric : leading) {
-        ordered.push_back(metric);
-        for (const MetricDefinition& plane : registry) {
-            if (plane.plane_of == metric->key) {
-                ordered.push_back(&plane);
-            }
+    const auto add_group = [&](const MetricDefinition& metric) {
+        if (metric.is_plane() || std::ranges::find(ordered, &metric) != ordered.end()) return;
+        ordered.push_back(&metric);
+        for (const auto& plane : registry) {
+            if (plane.plane_of == metric.key) ordered.push_back(&plane);
         }
+    };
+    for (const auto& key : order) {
+        if (const auto* metric = find_metric(key)) add_group(*metric);
     }
+    for (const auto& metric : registry) add_group(metric);
     return ordered;
 }
 
 std::vector<std::string> in_metric_order(const std::vector<std::string>& keys) {
     std::vector<std::string> ordered;
-    for (const MetricDefinition& metric : registry) {
-        if (std::find(keys.begin(), keys.end(), metric.key) != keys.end()) {
-            ordered.emplace_back(metric.key);
-        }
+    ordered.reserve(keys.size());
+    for (const auto& metric : registry) {
+        if (std::ranges::find(keys, metric.key) != keys.end()) ordered.emplace_back(metric.key);
     }
-    for (const std::string& key : keys) {
-        if (std::find(ordered.begin(), ordered.end(), key) == ordered.end()) {
-            ordered.push_back(key);
-        }
+    // The common case contains every key exactly once and no unknowns.
+    if (ordered.size() == keys.size()) return ordered;
+    for (const auto& key : keys) {
+        if (std::ranges::find(ordered, key) == ordered.end()) ordered.push_back(key);
     }
     return ordered;
 }
@@ -416,9 +405,10 @@ bool has_own_ffmpeg_filter(std::string_view key) {
 }
 
 bool scored_in_app(std::string_view key) {
-    const MetricScorer scorer = metric_definition(key).scorer;
+    const auto& metric = metric_definition(key);
+    const auto scorer = metric.scorer;
     return (scorer == libvmaf_only || scorer == libvmaf_or_engine || scorer == vmaf_of_planes) &&
-           !has_own_ffmpeg_filter(key);
+           !metric.own_ffmpeg_filter;
 }
 
 std::vector<std::string> companion_planes(const std::vector<std::string>& keys) {

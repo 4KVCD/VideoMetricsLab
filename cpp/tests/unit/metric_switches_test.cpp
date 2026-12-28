@@ -26,12 +26,19 @@ TEST(MetricSwitches, DefaultsAndIndependentSwitches) {
         SCOPED_TRACE(key);
         auto single = none;
         single.set_metric_enabled(key, true);
+        const auto copy = metric_definition(key);
+        EXPECT_TRUE(single.switches.on(copy));
+        single.switches.set(copy, false);
+        EXPECT_EQ(single, none);
+        single.switches.set(copy, true);
+        EXPECT_TRUE(single.switches.on(key));
         for (const auto& other : switches) {
             EXPECT_EQ(single.metric_enabled(other), other == key) << other;
         }
         EXPECT_EQ(options_from(options_json(single)), single);
         EXPECT_NE(single, none);
         single.set_metric_enabled(key, false);
+        EXPECT_FALSE(single.switches.on(copy));
         EXPECT_EQ(single, none);
     }
 
