@@ -460,7 +460,7 @@ QWidget* WorstFramesTab::build_details() {
     return card;
 }
 
-QTableWidget* WorstFramesTab::make_list(std::optional<ListSort>& sort, void (WorstFramesTab::*fill)()) {
+QTableWidget* WorstFramesTab::make_list(std::optional<ListSort>& sort, void (WorstFramesTab::*fill)(const SegmentRules&)) {
     QTableWidget* table = make_table(false);  // resized once per fill in fit_list()
     sortable_heading(table);
     const auto sort_by = [this, table, &sort, fill](int column) {
@@ -476,7 +476,7 @@ QTableWidget* WorstFramesTab::make_list(std::optional<ListSort>& sort, void (Wor
         } else {
             sort.reset();
         }
-        (this->*fill)();
+        (this->*fill)(rules());
         select_kept();  // keep the previously selected item selected after resorting
     };
     quick_clicks_count(table->horizontalHeader());
@@ -767,10 +767,7 @@ void WorstFramesTab::set_worst_count(int count) {
         count_spin_->setVisible(custom);
     }
     count_ = count;
-    fill_worst();
-    refresh_chart();
-    show_details();  // clear details for any row invalidated by refill
-    select_kept();
+    refresh_worst(rules());
 }
 
 // ------------------------------------------------------------------ Selection
@@ -892,7 +889,8 @@ void WorstFramesTab::choose_metric(const std::string& key) {
         }
     }
     metric_pills_->rebuild();  // rebuild explicitly since bar signals were blocked
-    refresh();
+    // Only the plotted scores changed. Segments depend on the rules and frame range.
+    if (!building_) refresh_metric(rules());
 }
 
 std::string WorstFramesTab::profile_name() const { return profile_combo_->currentData().toString().toStdString(); }
@@ -959,14 +957,10 @@ void WorstFramesTab::refresh() {
     if (building_) {
         return;
     }
-    // Always refresh SaveButton enabled states on exit.
-    const auto saves = qScopeGuard([this] {
-        for (SaveButton* save : saves_) {
-            save->refresh();
-        }
-    });
+    const SegmentRules current = rules();
     const WeakFramesVideo* video = chosen_video();
-    segments_ = video != nullptr && editor_ != nullptr ? weak_segments(*video->result, rules()) : std::vector<WeakSegment>{};
+    segments_.clear();
+    if (editor_ && video) segments_ = weak_segments(*video->result, current);
     long long frames = 0;
     for (const WeakSegment& segment : segments_) {
         frames += segment.frames();
@@ -983,41 +977,45 @@ void WorstFramesTab::refresh() {
                                  {{"first", range_->first}, {"last", range_->second}});
     }
     summary_->setText(video != nullptr ? summary : QString());
-    show_condition_counts();
+    show_condition_counts(current);
     show_saved_state();
-    fill_worst();
-    fill_segments();
-    refresh_videos_table();
-    refresh_chart();
-    show_details();
-    select_kept();
+    fill_segments(current);
+    {
+        const QSignalBlocker blocker(videos_table_);
+        for (std::size_t i = 0; i < videos_.size(); ++i) {
+            const auto& item = videos_[i];
+            const auto count = !editor_ ? 0 : &item == video ? segments_.size()
+                                                            : weak_segments(*item.result, current).size();
+            videos_table_->setItem(static_cast<int>(i), 1, cell(QString::number(count)));
+        }
+    }
+    refresh_metric(current);
 }
 
-void WorstFramesTab::refresh_videos_table() {
-    // Populate each video's segment count and worst score for the active metric.
-    const SegmentRules current = rules();
-    std::vector<FrameInterval> ranges = current.ranges;
+void WorstFramesTab::refresh_metric(const SegmentRules& current) {
+    refresh_worst(current);
     const QSignalBlocker blocker(videos_table_);
-    const WeakFramesVideo* chosen = chosen_video();
     for (std::size_t i = 0; i < videos_.size(); ++i) {
-        const WeakFramesVideo& video = videos_[i];
-        const int row = static_cast<int>(i);
-        // Reuse `segments_` for the chosen video to avoid recomputing (~3.5 ms on 2h films).
-        const std::size_t count = editor_ == nullptr  ? 0
-                                  : &video == chosen ? segments_.size()
-                                                     : weak_segments(*video.result, current).size();
-        videos_table_->setItem(row, 1, cell(QString::number(count)));
+        const auto& video = videos_[i];
         QString worst;
         if (metric_ != nullptr) {
             if (const std::optional<ScoreSamples> samples =
                     score_samples(video.result->metric_results, std::string(metric_->key))) {
-                if (const std::optional<double> score = worst_score(*samples, metric_->direction, ranges)) {
+                if (const std::optional<double> score = worst_score(*samples, metric_->direction, current.ranges)) {
                     worst = qt_text(metric_->format_value(*score));
                 }
             }
         }
-        videos_table_->setItem(row, 2, cell(worst));
+        videos_table_->setItem(static_cast<int>(i), 2, cell(worst));
     }
+    for (SaveButton* save : saves_) save->refresh();
+}
+
+void WorstFramesTab::refresh_worst(const SegmentRules& current) {
+    fill_worst(current);
+    refresh_chart();
+    show_details();
+    select_kept();
 }
 
 void WorstFramesTab::refresh_chart() {
@@ -1073,7 +1071,7 @@ void WorstFramesTab::refresh_chart() {
     chart_->set_cursor_time(std::nullopt);
 }
 
-void WorstFramesTab::fill_worst() {
+void WorstFramesTab::fill_worst(const SegmentRules& current) {
     // Always apply active sort and refit columns on exit (even when emptied).
     const auto fitted = qScopeGuard([this] {
         sort_list(worst_table_, worst_sort_);
@@ -1104,7 +1102,7 @@ void WorstFramesTab::fill_worst() {
         }
     }
     if (editor_ != nullptr) {
-        for (const WeakCondition& condition : editor_->rules().conditions) {
+        for (const WeakCondition& condition : current.conditions) {
             const MetricDefinition* definition = &metric_definition(condition.key);
             const bool listed = std::any_of(columns.begin(), columns.end(),
                                             [definition](const auto& column) { return column.first == definition; });
@@ -1122,11 +1120,7 @@ void WorstFramesTab::fill_worst() {
     worst_table_->setColumnCount(static_cast<int>(headers.size()));
     worst_table_->setHorizontalHeaderLabels(headers);
 
-    std::vector<FrameInterval> ranges;
-    if (range_) {
-        ranges.push_back({range_->first, range_->second});
-    }
-    worst_ = worst_frames(*samples, metric_->direction, static_cast<std::size_t>(count_), ranges);
+    worst_ = worst_frames(*samples, metric_->direction, static_cast<std::size_t>(count_), current.ranges);
     worst_table_->setRowCount(static_cast<int>(worst_.size()));
     for (std::size_t row = 0; row < worst_.size(); ++row) {
         const int r = static_cast<int>(row);
@@ -1158,10 +1152,9 @@ void WorstFramesTab::fill_worst() {
                                        "within 1 s of a worse one is part of its dip."));
 }
 
-void WorstFramesTab::fill_segments() {
+void WorstFramesTab::fill_segments(const SegmentRules& current) {
     filling_ = true;
     const auto filled = qScopeGuard([this] { filling_ = false; });
-    const SegmentRules current = rules();
     // Omit End time column (Last + Frames suffice) so both tables fit side-by-side.
     QStringList headers{app::tr("First"), app::tr("Last"), app::tr("Frames"), app::tr("Start")};
     // Show "Weak by" only under OR-mode with multiple conditions (under AND-mode all hold).
@@ -1222,14 +1215,13 @@ void WorstFramesTab::fill_segments() {
     fit_list(segments_table_, segments_width_);
 }
 
-void WorstFramesTab::show_condition_counts() {
+void WorstFramesTab::show_condition_counts(const SegmentRules& current) {
     // Report per-condition matching frame counts and how many survived into segments.
     const WeakFramesVideo* video = chosen_video();
     if (video == nullptr || editor_ == nullptr) {
         conditions_note_->clear();
         return;
     }
-    const SegmentRules current = rules();
     const std::vector<ConditionCount> counts = condition_counts(*video->result, current, segments_);
     QStringList lines;
     bool left_out = false;
@@ -1526,10 +1518,7 @@ void WorstFramesTab::apply_count(int count) {
         return;
     }
     count_ = count;
-    fill_worst();
-    refresh_chart();
-    show_details();  // clear details for any row invalidated by refill
-    select_kept();
+    refresh_worst(rules());
     emit count_changed(count_);
 }
 

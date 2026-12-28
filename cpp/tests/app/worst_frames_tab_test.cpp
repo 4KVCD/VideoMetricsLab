@@ -418,8 +418,13 @@ TEST_F(WorstFramesTabTest, SwitchingVideosRestoresHiddenConditionsAndPreferredMe
     EXPECT_EQ(weak.horizontalHeaderItem(4)->text(), "Weak by");
     EXPECT_EQ(weak.item(0, 0)->text(), "10");
     EXPECT_FALSE(dirty());
+    const QString previous = videos.item(1, 2)->text();
     tab.metric_bar()->setCurrentIndex(0);
+    EXPECT_NE(videos.item(1, 2)->text(), previous);
+    EXPECT_EQ(videos.item(1, 1)->text(), "1");
+    EXPECT_EQ(weak.item(0, 0)->text(), "10");
     tab.prefer_metric("ssimulacra2");
+    EXPECT_EQ(videos.item(1, 2)->text(), previous);
     EXPECT_EQ(tab.shown_metric(), find_metric("ssimulacra2"));
     EXPECT_EQ(chosen, Texts{"vmaf"});
     threshold()->setValue(threshold()->value() - 1);

@@ -145,7 +145,7 @@ private:
     QWidget* build_lists();
     struct ListSort;
     // Builds a sortable, Enter/double-click-activatable result table.
-    QTableWidget* make_list(std::optional<ListSort>& sort, void (WorstFramesTab::*fill)());
+    QTableWidget* make_list(std::optional<ListSort>& sort, void (WorstFramesTab::*fill)(const SegmentRules&));
     QWidget* build_details();
     // Updates chart cursor and Details panel on graph hover (snapping to nearby worst dots).
     void hover_at(double time);
@@ -160,11 +160,12 @@ private:
     void reorder_metrics();
     // Recomputes video summaries, chart, both tables, and condition notes.
     void refresh();
-    void refresh_videos_table();
+    void refresh_metric(const SegmentRules& current);
+    void refresh_worst(const SegmentRules& current);
     void refresh_chart();
-    void fill_worst();
-    void fill_segments();
-    void show_condition_counts();
+    void fill_worst(const SegmentRules& current);
+    void fill_segments(const SegmentRules& current);
+    void show_condition_counts(const SegmentRules& current);
     void show_saved_state();
     void start_from_profile();
     std::string profile_name() const;
