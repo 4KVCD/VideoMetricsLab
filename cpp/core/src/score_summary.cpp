@@ -19,12 +19,7 @@
 
 namespace vml {
 
-namespace {
-
-using Json = nlohmann::ordered_json;
-
-// Filters `columns` to known summary column keys in canonical order.
-std::vector<std::string> known_columns(const std::vector<std::string>& columns) {
+std::vector<std::string> score_summary_columns(const std::vector<std::string>& columns) {
     std::vector<std::string> shown;
     for (const std::string& key : score_summary_column_keys()) {
         if (std::find(columns.begin(), columns.end(), key) != columns.end()) {
@@ -33,6 +28,10 @@ std::vector<std::string> known_columns(const std::vector<std::string>& columns) 
     }
     return shown;
 }
+
+namespace {
+
+using Json = nlohmann::ordered_json;
 
 // Formats a threshold band heading (e.g. "> 90") matching Metric Graphs.
 std::string band_label(const ThresholdCount& band) {
@@ -132,7 +131,7 @@ std::vector<ScoreSummaryRow> score_summary(const ComparisonResult& result, const
 
 nlohmann::ordered_json score_summary_json(const std::vector<ScoreSummaryEntry>& entries,
                                           const std::vector<std::string>& columns) {
-    const std::vector<std::string> shown = known_columns(columns);
+    const std::vector<std::string> shown = score_summary_columns(columns);
     Json document{{"app", "VideoMetricsLab"}, {"url", project_url}, {"version", VML_VERSION},
                   {"commit", build_commit()}, {"format", score_summary_format}, {"columns", shown},
                   {"comparisons", Json::array()}};
@@ -182,7 +181,7 @@ const std::vector<std::string>& score_summary_bitrate_headings() {
 }
 
 std::string score_summary_csv(const std::vector<ScoreSummaryEntry>& entries, const std::vector<std::string>& columns) {
-    const std::vector<std::string> shown = known_columns(columns);
+    const std::vector<std::string> shown = score_summary_columns(columns);
     std::vector<std::string> headings{"Comparison", "Metric", "Score"};
     for (const std::string& key : shown) {
         headings.push_back(score_summary_heading(key));

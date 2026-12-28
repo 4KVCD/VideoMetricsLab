@@ -9,6 +9,7 @@
 #include <functional>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "popup_panel.h"
@@ -27,8 +28,7 @@ namespace vml::app {
 // (statistics, score bands, provenance, and save time).
 const std::vector<std::string>& saved_details_column_keys();
 // Localized header label and tooltip for a details column key.
-QString saved_details_heading(const std::string& key);
-QString saved_details_tip(const std::string& key);
+std::pair<QString, QString> saved_details_column(const std::string& key);
 
 // One saved score file row displayed in SavedScoresPanel.
 struct SavedScoreRow {

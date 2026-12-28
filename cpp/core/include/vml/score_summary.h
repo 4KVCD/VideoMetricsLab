@@ -29,6 +29,8 @@ inline constexpr const char* score_summary_format = "score-summary-1";
 // "worst_5", "worst_1", "worst_0_1", "bands"), provenance ("model", "made",
 // "device"), and timestamp ("saved").
 const std::vector<std::string>& score_summary_column_keys();
+// Known keys selected by the caller, once each in canonical order.
+std::vector<std::string> score_summary_columns(const std::vector<std::string>& columns);
 // English heading for a score-summary column (used in CSV and as translation source).
 std::string score_summary_heading(const std::string& key);
 // Subset of score_summary_column_keys() that are frame statistics ("median".."worst_0_1"),

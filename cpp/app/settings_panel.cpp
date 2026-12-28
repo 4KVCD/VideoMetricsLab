@@ -131,6 +131,14 @@ QString keyboard_shortcuts_tip() {
 
 QString text_of(const std::string& text) { return QString::fromStdString(text); }
 
+QHBoxLayout* control_row(const QString& label, std::initializer_list<QWidget*> controls) {
+    auto* row = new QHBoxLayout;
+    row->addWidget(new QLabel(label));
+    for (QWidget* control : controls) row->addWidget(control);
+    row->addStretch(1);
+    return row;
+}
+
 // QTabWidget subclass whose heightForWidth() queries only the active page instead of
 // the tallest page, preventing short tabs (General, Storage) from scrolling needlessly.
 class OpenPageTabs : public QTabWidget {
@@ -463,13 +471,7 @@ QGroupBox* SettingsPanel::build_saved_scores_box() {
     };
     connect(saved_pick, &QComboBox::currentIndexChanged, this, follow_pick);
     follow_pick();
-    auto* use_row = new QHBoxLayout;
-    use_row->addWidget(new QLabel(app::tr("Use:")));
-    use_row->addWidget(saved_pick);
-    use_row->addWidget(saved_device);
-    use_row->addWidget(saved_engine);
-    use_row->addStretch(1);
-    layout->addLayout(use_row);
+    layout->addLayout(control_row(app::tr("Use:"), {saved_pick, saved_device, saved_engine}));
     // Card display mode: one active card per metric vs one card per saved version.
     saved_versions_used = new QRadioButton(app::tr("One card per metric (with version count)"));
     saved_versions_used->setToolTip(
@@ -502,9 +504,10 @@ QGroupBox* SettingsPanel::build_saved_scores_box() {
     const std::vector<std::string>& keys = saved_details_column_keys();
     for (int index = 0; index < static_cast<int>(keys.size()); ++index) {
         const std::string& key = keys[static_cast<std::size_t>(index)];
-        auto* tick = new QCheckBox(saved_details_heading(key));
+        const auto [label, tip] = saved_details_column(key);
+        auto* tick = new QCheckBox(label);
         tick->setObjectName(QStringLiteral("savedDetails_") + QString::fromStdString(key));
-        tick->setToolTip(saved_details_tip(key));
+        tick->setToolTip(tip);
         saved_details_boxes[key] = tick;
         grid->addWidget(tick, index % 4, index / 4);
     }
@@ -1009,8 +1012,6 @@ QGroupBox* SettingsPanel::build_defaults_box() {
     metrics_row->addWidget(default_metrics, 1);
     defaults_layout->addLayout(metrics_row);
 
-    auto* cvvdp_row = new QHBoxLayout;
-    cvvdp_row->addWidget(new QLabel(app::tr("CVVDP display:")));
     cvvdp_default = new QComboBox;
     cvvdp_default->setSizeAdjustPolicy(QComboBox::AdjustToContents);
     cvvdp_default->setToolTip(app::tr("Default display model used by CVVDP for newly added videos. Automatic picks "
@@ -1018,13 +1019,9 @@ QGroupBox* SettingsPanel::build_defaults_box() {
                                       "the Options panel also makes it the default."));
     fill_cvvdp_default_combo();
     bind(cvvdp_default, &Settings::cvvdp_default_preset);
-    cvvdp_row->addWidget(cvvdp_default);
-    cvvdp_row->addStretch(1);
-    defaults_layout->addLayout(cvvdp_row);
+    defaults_layout->addLayout(control_row(app::tr("CVVDP display:"), {cvvdp_default}));
 
     // Item data stores Settings::film_grain_default values.
-    auto* grain_row = new QHBoxLayout;
-    grain_row->addWidget(new QLabel(app::tr("Film grain:")));
     film_grain_default = new QComboBox;
     film_grain_default->setSizeAdjustPolicy(QComboBox::AdjustToContents);
     film_grain_default->addItem(app::tr("Ask at Calculate metrics"), QString());
@@ -1036,9 +1033,7 @@ QGroupBox* SettingsPanel::build_defaults_box() {
         "prompting before calculation. Each video keeps its assigned choice, which you can override in the Options "
         "panel."));
     bind(film_grain_default, &Settings::film_grain_default);
-    grain_row->addWidget(film_grain_default);
-    grain_row->addStretch(1);
-    defaults_layout->addLayout(grain_row);
+    defaults_layout->addLayout(control_row(app::tr("Film grain:"), {film_grain_default}));
     return defaults_box;
 }
 
@@ -1048,8 +1043,6 @@ QGroupBox* SettingsPanel::build_gpu_box() {
     // Multi-GPU selector (shown only when >1 adapter is present or a saved choice exists).
     const std::vector<platform::GpuAdapter> adapters = platform::gpu_adapters();
     if (adapters.size() > 1 || !settings_.gpu.empty()) {
-        auto* choice_row = new QHBoxLayout;
-        choice_row->addWidget(new QLabel(app::tr("GPU:")));
         gpu_choice = new QComboBox;
         gpu_choice->setSizeAdjustPolicy(QComboBox::AdjustToContents);
         gpu_choice->addItem(app::tr("Automatic (a discrete GPU first)"), QString());
@@ -1071,9 +1064,7 @@ QGroupBox* SettingsPanel::build_gpu_box() {
         connect(gpu_choice, &QComboBox::currentIndexChanged, this, [this] {
             on_edited([this] { settings_.gpu = gpu_choice->currentData().toString().toStdString(); });
         });
-        choice_row->addWidget(gpu_choice);
-        choice_row->addStretch(1);
-        gpu_layout->addLayout(choice_row);
+        gpu_layout->addLayout(control_row(app::tr("GPU:"), {gpu_choice}));
     }
     more_gpu_at_once = checkbox(
         &Settings::more_gpu_metrics_at_once, app::tr("Calculate more GPU metrics at the same time"),
@@ -1093,8 +1084,6 @@ QGroupBox* SettingsPanel::build_gpu_box() {
 
 QHBoxLayout* SettingsPanel::build_vvc_decoder_row() {
     // Item data stores Settings::vvc_decode_on_gpu ("CPU" stays untranslated).
-    auto* row = new QHBoxLayout;
-    row->addWidget(new QLabel(app::tr("VVC decoder:")));
     vvc_decoder = combo(&Settings::vvc_decode_on_gpu,
                         {{app::tr("GPU (experimental)"), true}, {QStringLiteral("CPU"), false}});
     vvc_decoder->setSizeAdjustPolicy(QComboBox::AdjustToContents);
@@ -1104,9 +1093,7 @@ QHBoxLayout* SettingsPanel::build_vvc_decoder_row() {
         "CPU decoding is still used when scaling, applying AFGS1 film grain, using CUDA VMAF, detecting black bars, "
         "playing in Video Compare, or if the GPU decoder cannot start. Scores are identical. Takes effect on the "
         "next run."));
-    row->addWidget(vvc_decoder);
-    row->addStretch(1);
-    return row;
+    return control_row(app::tr("VVC decoder:"), {vvc_decoder});
 }
 
 QGroupBox* SettingsPanel::build_compare_box() {
@@ -1181,11 +1168,7 @@ QGroupBox* SettingsPanel::build_window_box() {
     language->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
     language->setToolTip(app::tr("Display language for the interface. Takes effect on next launch. Logs, saved "
                                  "results, and exported files always stay in English."));
-    auto* language_row = new QHBoxLayout;
-    language_row->addWidget(new QLabel(app::tr("Language:")));
-    language_row->addWidget(language);
-    language_row->addStretch(1);
-    window_layout->addLayout(language_row);
+    window_layout->addLayout(control_row(app::tr("Language:"), {language}));
     // Video name shortening mode for Metric Graphs, Video Compare, and Worst Frames.
     video_names = combo(&Settings::video_names,
                         {{app::tr("Unique part only"), "differs"}, {app::tr("First and last characters"), "ends"},
@@ -1216,12 +1199,7 @@ QGroupBox* SettingsPanel::build_window_box() {
     };
     connect(video_names, &QComboBox::currentIndexChanged, this, follow_names);
     follow_names();
-    auto* names_row = new QHBoxLayout;
-    names_row->addWidget(new QLabel(app::tr("Video names:")));
-    names_row->addWidget(video_names);
-    names_row->addWidget(video_name_ends);
-    names_row->addStretch(1);
-    window_layout->addLayout(names_row);
+    window_layout->addLayout(control_row(app::tr("Video names:"), {video_names, video_name_ends}));
     remember_position = checkbox(&Settings::remember_window_position, app::tr("Remember last window position"),
         app::tr("The window opens on the screen and in the place where it was last closed."));
     window_layout->addWidget(remember_position);

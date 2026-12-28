@@ -37,38 +37,26 @@ const std::vector<std::string>& saved_details_column_keys() {
     return score_summary_column_keys();  // Shared canonical column list with score_summary exports
 }
 
-QString saved_details_heading(const std::string& key) {
+std::pair<QString, QString> saved_details_column(const std::string& key) {
     if (const std::string_view share = worst_tail_share(key); !share.empty()) {
-        return app::tr("Worst {share}", {{"share", qt_text(share)}});
+        return {app::tr("Worst {share}", {{"share", qt_text(share)}}),
+                app::tr("Threshold exceeded by the worst {share} of frames (lowest values when higher is better, "
+                        "highest when lower is better; matches Metric Graphs' {share} Low/High).",
+                        {{"share", qt_text(share)}})};
     }
-    return key == "median"   ? app::tr("Median")
-           : key == "stdev"  ? app::tr("StDev")
-           : key == "min"    ? app::tr("Min")
-           : key == "max"    ? app::tr("Max")
-           : key == "bands"  ? app::tr("Score bands")
-           : key == "saved"  ? app::tr("Saved")
-           : key == "device" ? app::tr("CPU or GPU")
-           : key == "made"   ? app::tr("Engine")
-           : key == "model"  ? app::tr("Model or display")
-                             : qt_text(key);
-}
-
-QString saved_details_tip(const std::string& key) {
-    if (const std::string_view share = worst_tail_share(key); !share.empty()) {
-        return app::tr("Threshold exceeded by the worst {share} of frames (lowest values when higher is better, "
-                       "highest when lower is better; matches Metric Graphs' {share} Low/High).",
-                       {{"share", qt_text(share)}});
+    if (key == "median") return {app::tr("Median"), app::tr("Median frame score.")};
+    if (key == "stdev") return {app::tr("StDev"), app::tr("Standard deviation of frame scores around the mean.")};
+    if (key == "min") return {app::tr("Min"), app::tr("Lowest frame score.")};
+    if (key == "max") return {app::tr("Max"), app::tr("Highest frame score.")};
+    if (key == "bands") {
+        return {app::tr("Score bands"),
+                app::tr("Percentage of frames in each quality band (e.g. ≥ 95, < 70), matching Metric Graphs.")};
     }
-    return key == "median"   ? app::tr("Median frame score.")
-           : key == "stdev"  ? app::tr("Standard deviation of frame scores around the mean.")
-           : key == "min"    ? app::tr("Lowest frame score.")
-           : key == "max"    ? app::tr("Highest frame score.")
-           : key == "bands"  ? app::tr("Percentage of frames in each quality band (e.g. ≥ 95, < 70), matching Metric Graphs.")
-           : key == "saved"  ? app::tr("Date and time the score was saved.")
-           : key == "device" ? app::tr("Whether the score was calculated on the CPU or GPU.")
-           : key == "made"   ? app::tr("Scoring engine and version used.")
-           : key == "model"  ? app::tr("VMAF model or CVVDP display preset used.")
-                             : QString();
+    if (key == "saved") return {app::tr("Saved"), app::tr("Date and time the score was saved.")};
+    if (key == "device") return {app::tr("CPU or GPU"), app::tr("Whether the score was calculated on the CPU or GPU.")};
+    if (key == "made") return {app::tr("Engine"), app::tr("Scoring engine and version used.")};
+    if (key == "model") return {app::tr("Model or display"), app::tr("VMAF model or CVVDP display preset used.")};
+    return {qt_text(key), QString()};
 }
 
 SavedScoresPanel::SavedScoresPanel(const QString& title, std::vector<SavedScoreRow> rows,
@@ -83,20 +71,16 @@ SavedScoresPanel::SavedScoresPanel(const QString& title, std::vector<SavedScoreR
     head->addWidget(save_button_);
     layout->addLayout(head);
 
-    std::vector<std::string> shown;  // Filter and order by saved_details_column_keys()
-    for (const std::string& key : saved_details_column_keys()) {
-        if (std::find(columns.begin(), columns.end(), key) != columns.end()) {
-            shown.push_back(key);
-        }
-    }
+    const auto shown = score_summary_columns(columns);
     const bool several = std::any_of(rows_.begin(), rows_.end(), [](const SavedScoreRow& row) {
         return row.versions > 1;
     });
     QStringList headings{app::tr("Metric"), app::tr("Score")};
     QStringList tips{QString(), app::tr("Overall video score, as shown in Metric Graphs.")};
     for (const std::string& key : shown) {
-        headings << saved_details_heading(key);
-        tips << saved_details_tip(key);
+        const auto [label, tip] = saved_details_column(key);
+        headings << label;
+        tips << tip;
     }
     if (several) {
         used_column_ = static_cast<int>(headings.size());
