@@ -301,26 +301,27 @@ void ChildConversation::stop_if_cancelled() {
 
 // Parses and dispatches one JSON message line from the child process.
 void ChildConversation::take(const std::string& text) {
-    const nlohmann::json message = nlohmann::json::parse(text, nullptr, false);
-    const bool answer = message.is_object() && (message.contains("result") || message.contains("error"));
-    if (answer) {
-        // Raise priority to Normal for exit so an Idle-priority CLI child does not stall teardown for seconds.
+    auto message = nlohmann::json::parse(text, nullptr, false);
+    if (message.is_discarded()) return;
+    const auto reply = message.find("result");
+    if (reply != message.end() || message.contains("error")) {
+        // Let the child finish teardown at normal priority once it has replied.
         state_->child.end_at_normal_priority();
         answered = std::chrono::steady_clock::now();
-    }
-    if (message.is_object() && message.contains("result")) {
-        result = message["result"];
-    } else if (message.is_object() && message.contains("error")) {
-        error = message;
-    } else if (message.is_object() && message.contains("started")) {
+        if (reply != message.end()) {
+            result = std::move(*reply);
+        } else {
+            error = std::move(message);
+        }
+    } else if (message.contains("started")) {
         started = true;
-    } else if (message.is_object() && message.contains("log") && message["log"].is_object()) {
-        const nlohmann::json& line = message["log"];
+    } else if (const auto log = message.find("log"); log != message.end() && log->is_object()) {
+        const auto& line = *log;
         app_log::write(line.value("level", static_cast<int>(app_log::Level::info)),
                        line.value("name", std::string("vml")), line.value("text", std::string()));
-    } else if (message.is_object() && message.contains("range_proofs")) {
-        take_range_proofs(message["range_proofs"]);  // Cache for subsequent passes.
-    } else if (!message.is_discarded() && !stopped && on_message_) {
+    } else if (const auto proofs = message.find("range_proofs"); proofs != message.end()) {
+        take_range_proofs(*proofs);  // Cache for subsequent passes.
+    } else if (!stopped && on_message_) {
         on_message_(message);
     }
 }
@@ -532,7 +533,7 @@ std::optional<nlohmann::json> converse(platform::ChildProcess child, const std::
 
 }  // namespace
 
-nlohmann::json run_isolated(std::string_view task, std::string_view what, const nlohmann::json& request,
+nlohmann::json run_isolated(std::string_view task, std::string_view what, nlohmann::json request,
                             const std::function<void(const nlohmann::json&)>& on_message, const CancelToken& cancel,
                             const IsolatedFiles& on_files, ChildGpu gpu) {
     cancel.throw_if_cancelled();
@@ -540,14 +541,18 @@ nlohmann::json run_isolated(std::string_view task, std::string_view what, const 
         throw std::logic_error("no program to run " + std::string(what) + " in");
     }
     // Propagate run-wide range-seek disablement to the child process.
-    nlohmann::json sent = request;
     if (range_seek_turned_off()) {
-        sent["range_seek_off"] = true;
+        request["range_seek_off"] = true;
     }
     // Forward cached range-seek proofs so the child does not re-probe the videos.
     if (const std::vector<std::filesystem::path> videos = request_videos(request); !videos.empty()) {
         wait_range_proofs_ahead(videos, cancel);
-        sent["range_proofs"] = range_proofs_json(range_proofs_of(videos));
+        const auto proofs = range_proofs_of(videos);
+        if (proofs.empty()) {
+            request.erase("range_proofs");
+        } else {
+            request["range_proofs"] = range_proofs_json(proofs);
+        }
     }
     // Wait for any recently ended GPU child to finish releasing VRAM and hardware decoder slots.
     if (gpu != ChildGpu::none && !wait_for_ended_gpu_work(cancel, ended_gpu_work_wait)) {
@@ -559,7 +564,7 @@ nlohmann::json run_isolated(std::string_view task, std::string_view what, const 
     }
     // Shared ownership so the folder outlives a failed pre-warmed child or detached end_on_its_own() thread.
     const auto folder = std::make_shared<const ChildFolder>();
-    const std::filesystem::path request_file = write_request(folder->path(), sent, what);
+    const std::filesystem::path request_file = write_request(folder->path(), request, what);
     if (is_pass_task(task)) {
         const std::unique_ptr<WaitingChild> waiting = take_child_ahead();
         app_log::Logger("vml.isolated").mark(std::string(task) + (waiting ? " standby handoff" : " fresh launch"));

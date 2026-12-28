@@ -462,6 +462,12 @@ void plan_pair_seek(std::vector<DecodePlan>& plans, const VideoInfo& test, const
     test_seek.get();
 }
 
+std::size_t range_proof_count() {
+    Proofs& kept = proofs();
+    const std::lock_guard lock(kept.mutex);
+    return kept.grids.size() + kept.landings.size();
+}
+
 RangeProofs range_proofs_of(const std::vector<std::filesystem::path>& files) {
     const auto wanted = [&files](const FileKey& file) {
         return std::find(files.begin(), files.end(), std::get<0>(file)) != files.end();

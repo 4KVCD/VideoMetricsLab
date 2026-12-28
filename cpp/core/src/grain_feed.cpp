@@ -421,13 +421,13 @@ void PictureFeed::start(nlohmann::json request, const std::string& decoder, Chil
     state.file_name = platform::path_text(video_from(request.at("video")).path.filename());
     request["pipe"] = state.pipe_path;
     request["decoder"] = decoder;
-    state.feeding = std::thread([&state, request = std::move(request), &cancel, gpu] {
+    state.feeding = std::thread([&state, request = std::move(request), &cancel, gpu]() mutable {
         nlohmann::json result;
         std::exception_ptr failure;
         const auto take = [&state](const nlohmann::json& message) { state.take(message); };
         try {
             if (isolation_program()) {
-                result = run_isolated("grain-feed", "The app's decoder", request, take, cancel, {}, gpu);
+                result = run_isolated("grain-feed", "The app's decoder", std::move(request), take, cancel, {}, gpu);
             } else {
                 result = picture_feed_task(request, take);  // In-process fallback for unit tests.
             }

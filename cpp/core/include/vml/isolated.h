@@ -64,7 +64,7 @@ enum class ChildGpu { none, decoder, pass };
 // `on_files` before temp cleanup. Recreates typed child exceptions via
 // child_errors.cpp, or throws IsolatedCrashError / Cancelled. Waits briefly
 // (child_end_waits) for GPU child teardown before returning.
-nlohmann::json run_isolated(std::string_view task, std::string_view what, const nlohmann::json& request,
+nlohmann::json run_isolated(std::string_view task, std::string_view what, nlohmann::json request,
                             const std::function<void(const nlohmann::json&)>& on_message, const CancelToken& cancel,
                             const IsolatedFiles& on_files = {}, ChildGpu gpu = ChildGpu::none);
 

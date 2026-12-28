@@ -626,7 +626,7 @@ ParsedScores run_plan_child(std::string_view task, const RunFrames& run, const V
     add_pair_facts(request, run.environment.ffprobe, run.source, run.distorted);
     ParsedScores scores;
     run_isolated(
-        task, "libvmaf", request,
+        task, "libvmaf", std::move(request),
         [&](const nlohmann::json& message) { take_child_report(message, on_progress, on_status, vvdec_used); },
         run.cancel,
         [&](const nlohmann::json& result, const std::filesystem::path& folder) {

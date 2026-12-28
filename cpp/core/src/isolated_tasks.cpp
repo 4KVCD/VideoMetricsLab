@@ -14,6 +14,7 @@
 #include <span>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <string_view>
 #include <vector>
 
@@ -223,6 +224,7 @@ int run_task(std::string_view task, const std::filesystem::path& request_file,
         std::ifstream file(request_file, std::ios::binary);
         const nlohmann::json request = nlohmann::json::parse(file);
         apply_parent_notes(request);
+        const auto imported = range_proof_count();
         if (is_pass_task(task)) {
             app_log::Logger("vml.isolated").mark(std::string(task) + " worker ready");
         }
@@ -231,12 +233,13 @@ int run_task(std::string_view task, const std::filesystem::path& request_file,
             throw std::invalid_argument("there is no task " + std::string(task));
         }
         stop_token().throw_if_cancelled();  // Honor stop signal received before task execution began.
-        const nlohmann::json result = found->run(request, request_file.parent_path());
-        // Send newly discovered range-seek proofs before the final result message.
-        if (const std::vector<std::filesystem::path> videos = request_videos(request); !videos.empty()) {
-            send_isolated_message({{"range_proofs", range_proofs_json(range_proofs_of(videos))}});
+        nlohmann::json result = found->run(request, request_file.parent_path());
+        // Most workers only reuse proofs supplied by the parent.
+        if (range_proof_count() != imported) {
+            const auto proofs = range_proofs_of(request_videos(request));
+            if (!proofs.empty()) send_isolated_message({{"range_proofs", range_proofs_json(proofs)}});
         }
-        send_isolated_message({{"result", result}});
+        send_isolated_message({{"result", std::move(result)}});
     } catch (const std::exception& error) {
         send_isolated_message(child_error_json(error));
         exit_code = 1;

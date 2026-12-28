@@ -82,7 +82,7 @@ nlohmann::json direct_output_json(const DirectTaskOutput& output, const std::fil
         file.write(reinterpret_cast<const char*>(&result.score), sizeof result.score);
     }
     ScorePayload::close(file);
-    return {{"metrics", metrics},
+    return {{"metrics", std::move(metrics)},
             {"source_crop", crop_json(output.source_crop)},
             {"distorted_crop", crop_json(output.distorted_crop)},
             {"compared_frame_count", output.compared_frame_count},

@@ -6,6 +6,7 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "splot_api.h"
@@ -246,10 +247,10 @@ VideoInfo av2_info_from(const std::filesystem::path& path, const nlohmann::json&
 }
 
 VideoInfo probe_av2(const std::filesystem::path& path, const CancelToken& cancel) {
-    const nlohmann::json request{{"path", platform::path_text(path)}};
+    nlohmann::json request{{"path", platform::path_text(path)}};
     nlohmann::json result;
     try {
-        result = isolation_program() ? run_isolated("av2-probe", "splot", request, {}, cancel)
+        result = isolation_program() ? run_isolated("av2-probe", "splot", std::move(request), {}, cancel)
                                      : av2_probe_task(request);  // unit tests without isolation helper
     } catch (const Cancelled&) {
         throw;

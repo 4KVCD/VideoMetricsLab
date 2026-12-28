@@ -72,7 +72,11 @@ struct LandingProof {
 struct RangeProofs {
     std::vector<GridProof> grids;
     std::vector<LandingProof> landings;
+
+    bool empty() const { return grids.empty() && landings.empty(); }
 };
+// Proofs are insert-only. An unchanged count means a worker has nothing new to report.
+std::size_t range_proof_count();
 // Exports cached proofs for `files` / imports proofs computed by the parent process.
 RangeProofs range_proofs_of(const std::vector<std::filesystem::path>& files);
 void note_range_proofs(const RangeProofs& proofs);
