@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -27,10 +28,9 @@ float butteraugli_intensity_of(const VideoColour& source, const VideoColour& tes
 double as_printed_by_ssimulacra2(double score);
 
 // Reusable per-worker CPU scorer for `width` x `height` frame pairs.
-// Evaluates requested `keys` ("ssimulacra2", "butteraugli") sequentially using
-// all `threads` per metric (running both concurrently on split threads was
-// slower due to LLC contention and straggler wait). Throws DirectRunError
-// on allocation failure.
+// Scores the requested structural metrics together. SSIMULACRA2 and Butteraugli
+// run sequentially with all threads per metric to avoid cache contention.
+// Scratch allocation failures throw DirectRunError.
 class CpuPairScorer {
 public:
     CpuPairScorer(const std::vector<std::string>& keys, const VideoColour& source_colour,
@@ -39,11 +39,10 @@ public:
     CpuPairScorer(const CpuPairScorer&) = delete;
     CpuPairScorer& operator=(const CpuPairScorer&) = delete;
 
-    // Scores a pair of pictures: packed 16-bit RGB (FFmpeg rgb48le), top row
-    // first, `width * 3` samples per row. Returns results in `keys` order:
-    // SSIMULACRA2 rounded to CLI precision, Butteraugli as the 3-norm of the
-    // distortion map (butteraugli_norm3_top_row_first).
-    std::vector<double> score(const std::uint16_t* source, const std::uint16_t* test);
+    // Packed RGB48LE, top row first, width * 3 samples per row. The worker owns
+    // the scores in key order until the next call or destruction of the scorer.
+    // SSIMULACRA2 uses CLI precision and Butteraugli uses the 3-norm of the distortion map.
+    std::span<const double> score(const std::uint16_t* source, const std::uint16_t* test);
 
 private:
     struct State;

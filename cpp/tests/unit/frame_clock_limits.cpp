@@ -4,6 +4,7 @@
 
 #include "vml/decode_facts.h"
 #include "vml/direct_builtin.h"
+#include "vml/structural.h"
 #include "vml/ffprobe.h"
 #include "vml/geometry.h"
 #include "vml/grain_feed.h"
@@ -26,7 +27,10 @@ TEST(FrameClock, HalfFpsKeepsOriginalSecondsForEveryScorer) {
     scores.cvvdp.emplace();
     scores.cvvdp->windows = {{2, 1, 7}, {3, 1, 8}, {4, 1, 9}, {5, 1, 10}};
     const auto shared = pass_results(request, PassPlan{}, frames, "synthetic", scores);
-    const auto cpu = cpu_results({"3ssim"}, {{1}, {.9}}, 1, 0.5, false, {3, 5, 3, 5}, {});
+    DirectScores direct({"3ssim"});
+    direct.keep(0, StructuralScores{.three = 1});
+    direct.keep(1, StructuralScores{.three = .9});
+    const auto cpu = std::move(direct).take_results(1, 0.5, false, {3, 5, 3, 5}, {});
     const std::vector<double> seconds{6, 8};
     ASSERT_TRUE(shared.frame("ssimulacra2") && shared.sequence("cvvdp") && cpu.frame("3ssim"));
     EXPECT_EQ(shared.frame("ssimulacra2")->time, seconds);

@@ -225,18 +225,15 @@ private:
 // Thread-safe collector for per-pair CPU metric scores, progress reporting, and first failure.
 class ScoreBook {
 public:
-    ScoreBook(int step, long long total_units, ProgressCallback on_progress)
-        : step_(step), total_units_(total_units), on_progress_(std::move(on_progress)) {}
+    ScoreBook(const std::vector<std::string>& keys, int step, long long total_units, ProgressCallback on_progress)
+        : step_(step), total_units_(total_units), on_progress_(std::move(on_progress)), scores_(keys) {}
     ScoreBook(const ScoreBook&) = delete;
     ScoreBook& operator=(const ScoreBook&) = delete;
 
     // Stores scores for pair `number` (in metric key order) and throttles progress updates.
-    void keep(long long number, std::vector<double> values) {
+    void keep(long long number, const auto& values) {
         const std::lock_guard lock(mutex_);
-        if (by_pair_.size() <= static_cast<std::size_t>(number)) {
-            by_pair_.resize(static_cast<std::size_t>(number) + 1);
-        }
-        by_pair_[static_cast<std::size_t>(number)] = std::move(values);
+        scores_.keep(static_cast<std::size_t>(number), values);
         ++finished_;
         const auto now = std::chrono::steady_clock::now();
         if (on_progress_ && (finished_ == 1 || now - reported_ >= progress_interval)) {
@@ -264,14 +261,14 @@ public:
     }
 
     // Transfers collected per-pair scores once all workers have joined.
-    std::vector<std::vector<double>> take() { return std::move(by_pair_); }
+    DirectScores take() { return std::move(scores_); }
 
 private:
     const int step_;
     const long long total_units_;
     const ProgressCallback on_progress_;
     mutable std::mutex mutex_;
-    std::vector<std::vector<double>> by_pair_;
+    DirectScores scores_;
     long long finished_ = 0;
     std::exception_ptr failure_;
     std::atomic<bool> stop_{false};
@@ -513,11 +510,10 @@ std::size_t rgb48_bytes(int width, int height) {
 }
 
 using StructuralSetup = std::shared_future<std::unique_ptr<StructuralGpu>>;
-void keep_structural(ScoreBook& book, const std::vector<std::string>& keys, long long number,
-                     const StructuralScores& result) {
+void keep_structural(ScoreBook& book, long long number, const StructuralScores& result) {
     if (!number)
         logger.mark("Structural frame zero scored");
-    book.keep(number, structural_values(keys, result));
+    book.keep(number, result);
 }
 
 // Configuration for an in-process CPU perceptual scoring pass.
@@ -634,11 +630,11 @@ private:
             test_.release(test_frame);
             source_.release(source_frame);
             if (result)
-                keep_structural(book_, scoring_.keys, completed++, *result);
+                keep_structural(book_, completed++, *result);
         }
         if (gpu) {
             if (auto last = gpu->drain())
-                keep_structural(book_, scoring_.keys, completed++, *last);
+                keep_structural(book_, completed++, *last);
         }
         if (completed != handed_)
             throw DirectRunError("Incomplete structural GPU scores");
@@ -681,11 +677,11 @@ private:
                     const auto result = structural_rgb48(*scoring_.borrowed, source_frame->data(), test_frame->data(),
                                                          scoring_.width, scoring_.height, scratch);
                     give_back();
-                    keep_structural(book_, scoring_.keys, number, result);
+                    keep_structural(book_, number, result);
                 } else {
-                    std::vector<double> scores = scorer->score(samples_of(*source_frame), samples_of(*test_frame));
+                    const auto scores = scorer->score(samples_of(*source_frame), samples_of(*test_frame));
                     give_back();
-                    book_.keep(number, std::move(scores));
+                    book_.keep(number, scores);
                 }
             } catch (...) {
                 fail(std::current_exception());
@@ -748,14 +744,15 @@ private:
 // Runs the two FFmpeg extraction commands and scores all pairs in-process.
 // Retries once on transient Windows pipe write refusal (refused_frame_write).
 // Throws Cancelled, VideoSizeChanged, or DirectRunError.
-std::vector<std::vector<double>> score_in_app(
+DirectScores score_in_app(
     const InAppScoring& scoring,
     const std::function<std::vector<std::vector<std::string>>(const std::string&, const std::string&)>& make_commands,
-    const std::vector<std::filesystem::path>& videos, const std::function<std::unique_ptr<ScoreBook>()>& new_book,
+    const std::vector<std::filesystem::path>& videos, int step, long long total_units,
+    const ProgressCallback& on_progress,
     const std::filesystem::path& folder, const StatusCallback& on_status, const CancelToken& cancel) {
     for (bool retried = false;; retried = true) {
-        const std::unique_ptr<ScoreBook> book = new_book();  // fresh progress book on retry
-        InAppPairs pairs(scoring, *book);
+        ScoreBook book(scoring.keys, step, total_units, on_progress);  // fresh progress book on retry
+        InAppPairs pairs(scoring, book);
         FfmpegOutcome outcome;
         try {
             const std::vector<std::vector<std::string>> commands =
@@ -775,7 +772,7 @@ std::vector<std::vector<double>> score_in_app(
             return last_characters(python_strip(as_text(error_lines_of(outcome.errors))), 2000);
         };
         // A worker failure closed the pipes and killed FFmpeg, so report it first.
-        if (const std::exception_ptr failure = book->failure()) {
+        if (const std::exception_ptr failure = book.failure()) {
             std::rethrow_exception(failure);
         }
         if (!succeeded) {
@@ -797,36 +794,64 @@ std::vector<std::vector<double>> score_in_app(
         if (pairs.pairs() == 0) {
             throw DirectRunError("FFmpeg produced no frame pairs for perceptual metrics.", ffmpeg_errors());
         }
-        return book->take();
+        return book.take();
     }
 }
 
 }  // namespace
 
-MetricResultSet cpu_results(const std::vector<std::string>& keys, const std::vector<std::vector<double>>& by_pair,
-                            int step, double fps, bool hdr, const FrameRange& range,
-                            const std::optional<std::pair<int, int>>& resample_via, bool gpu, bool native) {
-    const auto total = static_cast<long long>(by_pair.size());
+DirectScores::DirectScores(const std::vector<std::string>& keys) {
+    columns_.reserve(keys.size());
+    for (const auto& key : keys)
+        columns_.push_back({key, structural_field(key), {}});
+}
+
+void DirectScores::Column::set(std::size_t index, double value) {
+    if (index >= values.size())
+        values.resize(index + 1);
+    values[index] = static_cast<float>(value);
+}
+
+void DirectScores::keep(std::size_t index, std::span<const double> row) {
+    if (row.size() != columns_.size())
+        throw std::logic_error("Wrong number of direct metric scores");
+    for (std::size_t i = 0; i < row.size(); ++i)
+        columns_[i].set(index, row[i]);
+}
+
+void DirectScores::keep(std::size_t index, const StructuralScores& row) {
+    for (auto& column : columns_) {
+        if (!column.field)
+            throw std::logic_error("No structural score for " + column.key);
+        column.set(index, row.*column.field);
+    }
+}
+
+MetricResultSet DirectScores::take_results(int step, double fps, bool hdr, const FrameRange& range,
+                                            const std::optional<std::pair<int, int>>& resample_via,
+                                            bool gpu, bool native) && {
+    const auto total = static_cast<long long>(size());
     std::vector<int> frames;
     std::vector<double> times;
+    frames.reserve(size());
+    times.reserve(size());
+    const double rate = frame_rate_or_one(fps);
     for (long long index = 0; index < total; ++index) {
         const long long frame = range.decode_start + index * step;
         if (frame < range.start) {
             continue;  // pre-range frame decoded only to align the subsampling grid
         }
         frames.push_back(static_cast<int>(frame));
-        times.push_back(static_cast<double>(frame) / frame_rate_or_one(fps));
+        times.push_back(static_cast<double>(frame) / rate);
     }
     // Only the leading pairs used to align the sampling grid were skipped.
-    const std::size_t first = by_pair.size() - frames.size();
+    const std::size_t first = size() - frames.size();
     MetricResultSet results;
-    for (std::size_t position = 0; position < keys.size(); ++position) {
-        const std::string& key = keys[position];
-        std::vector<float> values;
-        values.reserve(frames.size());
-        for (std::size_t pair = first; pair < by_pair.size(); ++pair) {
-            values.push_back(static_cast<float>(by_pair[pair][position]));
-        }
+    for (auto& column : columns_) {
+        const auto& key = column.key;
+        auto& values = column.values;
+        if (first)
+            values.erase(values.begin(), values.begin() + static_cast<std::ptrdiff_t>(first));
         // Record provenance matching Vship's color tags, Butteraugli 3-norm, and intensity target.
         std::map<std::string, std::string> parameters{
             {"intermediate", nlohmann::json("png/rgb48le").dump()},
@@ -855,7 +880,9 @@ MetricResultSet cpu_results(const std::vector<std::string>& keys, const std::vec
                                     std::move(parameters),
                                     build_stamp()};
         mark_range(provenance, range);
-        results.add(FrameMetricResult{key, frames, times, std::move(values), std::move(provenance)});
+        const bool last = &column == &columns_.back();
+        results.add(FrameMetricResult{key, last ? std::move(frames) : frames, last ? std::move(times) : times,
+                                      std::move(values), std::move(provenance)});
     }
     return results;
 }
@@ -887,13 +914,13 @@ void report_gpu_feed_failed(const GpuFeedFailed& error, const VideoInfo& source,
 // Each worker holds at most one picture from each decoder. Software frames
 // stay borrowed until scoring ends. Hardware downloads reuse the worker's
 // two native-size buffers and release the decoder slots immediately.
-static std::vector<std::vector<double>> score_cpu_planes(GpuFrameStream& a, GpuFrameStream& b,
+static DirectScores score_cpu_planes(GpuFrameStream& a, GpuFrameStream& b,
                                                          const std::vector<std::string>& keys, const FrameRange& range,
                                                          int step, long long total_units,
                                                          const ProgressCallback& on_progress, const CancelToken& cancel,
                                                          StructuralOptions config, std::array<StructuralYuv, 2> layout,
                                                          std::size_t width, std::size_t height, std::size_t workers) {
-    ScoreBook book(step, total_units, on_progress);
+    ScoreBook book(keys, step, total_units, on_progress);
     std::mutex input, down_a, down_b;
     long long number = 0;
     bool ended = false;
@@ -968,7 +995,7 @@ static std::vector<std::vector<double>> score_cpu_planes(GpuFrameStream& a, GpuF
                     a.release(left);
                 if (borrow_b)
                     b.release(right);
-                keep_structural(book, keys, index, result);
+                keep_structural(book, index, result);
             }
         } catch (...) {
             book.fail(std::current_exception());
@@ -990,12 +1017,12 @@ static std::vector<std::vector<double>> score_cpu_planes(GpuFrameStream& a, GpuF
 }
 
 // The streams stay open until the scorer has released both imported buffers.
-static std::vector<std::vector<double>> score_planes(GpuFrameStream& a, GpuFrameStream& b,
+static DirectScores score_planes(GpuFrameStream& a, GpuFrameStream& b,
                                                      std::future<std::unique_ptr<StructuralGpu>>& setup,
                                                      const std::vector<std::string>& keys, const FrameRange& range,
                                                      int step, long long total_units,
                                                      const ProgressCallback& on_progress, const CancelToken& cancel) {
-    ScoreBook book(step, total_units, on_progress);
+    ScoreBook book(keys, step, total_units, on_progress);
     long long count = 0, completed = 0;
     std::unique_ptr<StructuralGpu> scorer;
     auto skipA = source_frames(range).decode_start, skipB = test_frames(range).decode_start;
@@ -1030,11 +1057,11 @@ static std::vector<std::vector<double>> score_planes(GpuFrameStream& a, GpuFrame
         }
         ++count;
         if (result)
-            keep_structural(book, keys, completed++, *result);
+            keep_structural(book, completed++, *result);
     }
     if (scorer) {
         if (auto result = scorer->drain())
-            keep_structural(book, keys, completed++, *result);
+            keep_structural(book, completed++, *result);
         if (completed != count)
             throw DirectRunError("Incomplete structural plane scores");
         return book.take();
@@ -1097,7 +1124,7 @@ DirectTaskOutput score_cpu_task(const DirectMetricRequest& request, const std::v
     StructuralSetup gpu;
     const auto [source_colour, distorted_colour] = scored_colours(source, distorted);
     StructuralOptions config = structural_options(keys, source_colour, distorted_colour);
-    std::vector<std::vector<double>> by_pair;
+    DirectScores scores;
     // Consume native decoder planes only when no resampling or geometry change is required.
     // Keep FFmpeg's existing path for other chroma locations and color matrices.
     const bool software = borrow && !options.gpu_decode && !options.range_seeks.source &&
@@ -1145,7 +1172,7 @@ DirectTaskOutput score_cpu_task(const DirectMetricRequest& request, const std::v
                 auto b = open(distorted, distorted_crop, *second);
                 const std::array layout{structural_picture(source_colour, source.pix_fmt == "yuv420p10le"),
                                         structural_picture(distorted_colour, distorted.pix_fmt == "yuv420p10le")};
-                by_pair = score_cpu_planes(*a, *b, keys, range, step, total_units, on_progress, cancel, config, layout,
+                scores = score_cpu_planes(*a, *b, keys, range, step, total_units, on_progress, cancel, config, layout,
                                            width, height, workers);
             } else {
                 // Compile the pipelines while the decoders open. Only bind shared
@@ -1161,7 +1188,7 @@ DirectTaskOutput score_cpu_task(const DirectMetricRequest& request, const std::v
                 });
                 auto a = open(source, source_crop, *first);
                 auto b = open(distorted, distorted_crop, *second);
-                by_pair = score_planes(*a, *b, setup, keys, range, step, total_units, on_progress, cancel);
+                scores = score_planes(*a, *b, setup, keys, range, step, total_units, on_progress, cancel);
             }
         } catch (const Cancelled&) {
             throw;
@@ -1172,10 +1199,10 @@ DirectTaskOutput score_cpu_task(const DirectMetricRequest& request, const std::v
         }
     }
     const bool hdr = source_colour.hdr() || distorted_colour.hdr();
-    const bool native = !by_pair.empty();
+    const bool native = scores.size() != 0;
     if (native && config.three)
         logger.info(config.luma_only() ? "3-SSIM: luma-only decoder output" : "3-SSIM: shared native luma");
-    if (by_pair.empty()) {
+    if (!native) {
         // An RGB-only pass would discard the original luma through channel
         // clipping. Split only when native shared scoring was unavailable.
         if (config.three && keys.size() > 1) {
@@ -1219,8 +1246,6 @@ DirectTaskOutput score_cpu_task(const DirectMetricRequest& request, const std::v
                                    borrow ? std::optional(config) : std::nullopt,
                                    config.gray16};
 
-        const auto new_book = [&] { return std::make_unique<ScoreBook>(step, total_units, on_progress); };
-
         // Retry once if vvdec-vulkan or a GPU decoder feed fails (falling back to software decode).
         for (bool again = true; again;) {
             again = false;
@@ -1235,7 +1260,7 @@ DirectTaskOutput score_cpu_task(const DirectMetricRequest& request, const std::v
                     // Per-task scratch directory for FFmpeg, cleaned up on scope exit.
                     const TempFolder folder = TempFolder::make<DirectRunError>(
                         "videometricslab-perceptual-", "A folder for the frame pictures could not be made.");
-                    by_pair = score_in_app(
+                    scores = score_in_app(
                         scoring,
                         [&](const std::string& test_pipe, const std::string& source_pipe) {
                             return rgb_stream_commands(request.environment.ffmpeg, source, distorted, options,
@@ -1243,7 +1268,8 @@ DirectTaskOutput score_cpu_task(const DirectMetricRequest& request, const std::v
                                                        fed_input(feeds.distorted()), fed_input(feeds.source()),
                                                        config.gray16);
                         },
-                        {distorted.path, source.path}, new_book, folder.path(), on_status, cancel);
+                        {distorted.path, source.path}, step, total_units, on_progress,
+                        folder.path(), on_status, cancel);
                 } catch (const Cancelled&) {
                     throw;
                 } catch (...) {
@@ -1264,7 +1290,7 @@ DirectTaskOutput score_cpu_task(const DirectMetricRequest& request, const std::v
             }
         }
     }
-    const auto total = static_cast<long long>(by_pair.size());
+    const auto total = static_cast<long long>(scores.size());
     if (const std::optional<std::string> short_reason = short_of_its_videos(
             expected, total * step, range.decode_start, source.fps, step, range,
             compares_to_the_end(options, source, distorted), source, &distorted, request.environment.ffprobe, cancel)) {
@@ -1282,7 +1308,7 @@ DirectTaskOutput score_cpu_task(const DirectMetricRequest& request, const std::v
         on_progress(total * step, total * step);
     }
     MetricResultSet results =
-        cpu_results(keys, by_pair, step, source.fps, hdr, range, distorted.resample_via, use_vulkan, native);
+        std::move(scores).take_results(step, source.fps, hdr, range, distorted.resample_via, use_vulkan, native);
     const long long compared = static_cast<long long>(results.frame(keys.front())->frame.size()) * step;
     return DirectTaskOutput{std::move(results), source_crop, distorted_crop, compared, {}};
 }

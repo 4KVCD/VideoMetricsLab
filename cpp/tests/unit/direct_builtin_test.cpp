@@ -1,5 +1,7 @@
 // Direct scoring plans, result metadata and retries, without opening decoders or scorers.
 #include "vml/direct_builtin.h"
+#include "vml/structural.h"
+#include <array>
 
 #include <gtest/gtest.h>
 
@@ -226,8 +228,13 @@ TEST(PerceptualCpu, ResolutionAndSampleRangeFollowTheScoredPictures) {
     ASSERT_LT(up, graph.find(";[1:"));
     EXPECT_EQ(graph.find("scale=960:540", up), std::string::npos);
     const auto range = cpu_range(request.options, request.source, 1);
-    const auto scaled = cpu_results(both, {{80, 1.5}}, 1, 24, false, range, resized.resample_via);
-    const auto plain = cpu_results(both, {{80, 1.5}}, 1, 24, true, range, {});
+    const auto results = [&](bool hdr, const std::optional<std::pair<int, int>>& via) {
+        DirectScores scores(both);
+        scores.keep(0, std::array{80., 1.5});
+        return std::move(scores).take_results(1, 24, hdr, range, via);
+    };
+    const auto scaled = results(false, resized.resample_via);
+    const auto plain = results(true, {});
     const std::string via(score_identity::cpu_resample_via);
     for (const auto& key : both) {
         ASSERT_TRUE(scaled.frame(key) && plain.frame(key));
@@ -243,8 +250,11 @@ TEST(StructuralScheduling, KeepsAbsoluteTimestampsAndRecordsInputLayout) {
     EXPECT_EQ(expected_frames(request.source, request.distorted, range), 8);
     const auto check = [&](bool gpu, bool native) {
         SCOPED_TRACE(::testing::Message() << "gpu=" << gpu << ", native=" << native);
-        const auto result = cpu_results({"3ssim", "hdr_psnr"}, {{0, 0}, {.5, 40}, {.75, 41}},
-                                        3, 24, true, range, {}, gpu, native);
+        DirectScores scores({"hdr_psnr", "3ssim"});
+        scores.keep(2, StructuralScores{.three = .75, .psnr = 41});
+        scores.keep(0, StructuralScores{});
+        scores.keep(1, StructuralScores{.three = .5, .psnr = 40});
+        const auto result = std::move(scores).take_results(3, 24, true, range, {}, gpu, native);
         const auto verify = [&](const char* key, const char* format, const std::vector<float>& values) {
             SCOPED_TRACE(key);
             const auto* metric = result.frame(key);

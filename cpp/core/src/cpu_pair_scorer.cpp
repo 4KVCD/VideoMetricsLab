@@ -9,14 +9,15 @@
 #include <stdexcept>
 #include <string>
 #include <system_error>
+#include <utility>
 
+#include "structural_native.h"
 #include "vml/butteraugli.h"
 #include "vml/jxl_linear.h"
 #include "vml/direct_metrics.h"
 #include "vml/direct_builtin.h"
 #include "vml/python_text.h"
 #include "vml/ssimulacra2.h"
-#include "vml/structural.h"
 
 namespace vml {
 namespace {
@@ -74,7 +75,9 @@ double as_printed_by_ssimulacra2(double score) {
 }
 
 struct CpuPairScorer::State {
-    std::vector<std::string> keys;
+    // A null field selects a libjxl score (true for SSIMULACRA2, false for Butteraugli).
+    std::vector<std::pair<StructuralField, bool>> fields;
+    std::vector<double> values;
     std::size_t width = 0;
     std::size_t height = 0;
     std::optional<Ssimulacra2> ssimulacra2;
@@ -97,33 +100,27 @@ CpuPairScorer::CpuPairScorer(const std::vector<std::string>& keys, const VideoCo
                              const VideoColour& test_colour, int width, int height, std::size_t threads)
     : state_(std::make_unique<State>()) {
     State& s = *state_;
-    s.keys = keys;
     s.width = static_cast<std::size_t>(width);
     s.height = static_cast<std::size_t>(height);
     const std::size_t rows = s.height;
-    s.structural.matrix = source_colour.matrix;
-    s.structural.test_matrix = test_colour.matrix;
-    s.structural.primaries = source_colour.primaries;
+    s.structural = structural_options(keys, source_colour, test_colour);
     const JxlLinearRgb source_reading = reading_of(source_colour);
     const JxlLinearRgb test_reading = reading_of(test_colour);
     try {
+        s.fields.reserve(keys.size());
+        s.values.reserve(keys.size());
         for (const std::string& key : keys) {
-            if (key == "ssimulacra2") {
+            const StructuralField field = structural_field(key);
+            const bool is_ssimulacra2 = key == "ssimulacra2";
+            if (is_ssimulacra2) {
                 s.ssimulacra2.emplace(source_reading, test_reading, s.width, rows, Ssimulacra2::Terms::weighted, threads);
             } else if (key == "butteraugli") {
                 s.butteraugli.emplace(source_reading, test_reading, s.width, rows,
                                       butteraugli_intensity_of(source_colour, test_colour), threads);
-            } else if (key == "3ssim") {
-                s.structural.three = true;
-            } else if (key == "hdr_psnr") {
-                s.structural.psnr = true;
-            } else if (key == "hdr_ssim") {
-                s.structural.ssim = true;
-            } else if (key == "hdr_ms_ssim") {
-                s.structural.multi = true;
-            } else {
+            } else if (!field) {
                 throw std::invalid_argument("the in-app engines do not score " + key);
             }
+            s.fields.emplace_back(field, is_ssimulacra2);
         }
     } catch (const std::bad_alloc&) {
         throw out_of_memory(s.width, s.height);
@@ -134,27 +131,23 @@ CpuPairScorer::CpuPairScorer(const std::vector<std::string>& keys, const VideoCo
 
 CpuPairScorer::~CpuPairScorer() = default;
 
-std::vector<double> CpuPairScorer::score(const std::uint16_t* source, const std::uint16_t* test) {
+std::span<const double> CpuPairScorer::score(const std::uint16_t* source, const std::uint16_t* test) {
     State& s = *state_;
-    std::vector<double> values;
+    s.values.clear();
     try {
-        values.reserve(s.keys.size());
         const auto& o = s.structural;
         StructuralScores scores;
         if (o.three || o.psnr || o.ssim || o.multi) {
             scores = structural_scores(o, source, test, s.width, s.height, s.scratch);
         }
-        for (const std::string& key : s.keys) {
-            if (key == "3ssim") values.push_back(scores.three);
-            else if (key == "hdr_psnr") values.push_back(scores.psnr);
-            else if (key == "hdr_ssim") values.push_back(scores.ssim);
-            else if (key == "hdr_ms_ssim") values.push_back(scores.multi);
-            else values.push_back(key == "ssimulacra2" ? s.ssimulacra2_score(source, test) : s.butteraugli_score(source, test));
+        for (const auto& [field, ssimulacra2] : s.fields) {
+            if (field) s.values.push_back(scores.*field);
+            else s.values.push_back(ssimulacra2 ? s.ssimulacra2_score(source, test) : s.butteraugli_score(source, test));
         }
     } catch (const std::bad_alloc&) {
         throw out_of_memory(s.width, s.height);  // per-thread scratch growth failed
     }
-    return values;
+    return s.values;
 }
 
 }  // namespace vml

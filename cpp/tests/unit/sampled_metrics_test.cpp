@@ -45,9 +45,9 @@ TEST(Structural, TenBitReferenceEdgesUseTheVisibleStudioRange) {
     FramePlanes planes{};
     planes[0] = {reinterpret_cast<const std::uint8_t*>(source.data()), 2 * pitch};
     point_at(pair[0], planes, options.luma_only());
-    const auto scores = structural_values(keys, structural_yuv420(options, pair, w, h, scratch));
-    ASSERT_EQ(scores.size(), 1u);
-    EXPECT_NEAR(scores.front(), expected, 1e-5);
+    const auto field = structural_field(keys.front());
+    ASSERT_NE(field, nullptr);
+    EXPECT_NEAR(structural_yuv420(options, pair, w, h, scratch).*field, expected, 1e-5);
 }
 
 TEST(Bitrate, Av2AccountsForSequenceHeadersAndTheLastPartialGroup) {

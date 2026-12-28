@@ -19,6 +19,7 @@
 #include "vml/cancel.h"
 #include "vml/ffmpeg_run.h"
 #include "vml/direct_metrics.h"
+#include "vml/structural.h"
 
 namespace vml {
 
@@ -52,12 +53,30 @@ FrameRange cpu_range(const VmafOptions& options, const VideoInfo& source, int st
 // Expected decoded frame count within `range` across both videos.
 long long expected_frames(const VideoInfo& source, const VideoInfo& distorted, const FrameRange& range);
 
-// Packages per-pair scores into a MetricResultSet with timestamps, range
-// provenance, and optional resolution-test `resample_via` metadata.
-MetricResultSet cpu_results(const std::vector<std::string>& keys, const std::vector<std::vector<double>>& by_pair,
-                            int step, double fps, bool hdr, const FrameRange& range,
-                            const std::optional<std::pair<int, int>>& resample_via, bool gpu = false,
-                            bool native = false);
+// Workers can finish in any order. Store each score in its final metric
+// column at the sampled pair index. The caller serializes writes.
+class DirectScores {
+public:
+    DirectScores() = default;
+    explicit DirectScores(const std::vector<std::string>& keys);
+    void keep(std::size_t index, std::span<const double> row);
+    void keep(std::size_t index, const StructuralScores& row);
+    std::size_t size() const { return columns_.empty() ? 0 : columns_.front().values.size(); }
+
+    MetricResultSet take_results(int step, double fps, bool hdr, const FrameRange& range,
+                                 const std::optional<std::pair<int, int>>& resample_via,
+                                 bool gpu = false, bool native = false) &&;
+
+private:
+    struct Column {
+        std::string key;
+        double StructuralScores::*field;
+        std::vector<float> values;
+
+        void set(std::size_t index, double value);
+    };
+    std::vector<Column> columns_;
+};
 
 // Builds the dual-input FFmpeg filtergraph producing matched 16-bit RGB48
 // `[distorted]` and `[reference]` streams using Vship's color matrix/range rules.

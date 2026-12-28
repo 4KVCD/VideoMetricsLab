@@ -30,7 +30,8 @@ StructuralBeside::StructuralBeside(StructuralWork& work, const PairRequest& pair
       bit_depth_(pair.bit_depth),
       step_(std::max(1, pair.n_subsample)),
       fps_(pair.source.fps),
-      range_(pair.range) {
+      range_(pair.range),
+      scores_(work.keys) {
     try {
         open(pair, source, test, in_memory);
     } catch (const std::exception& error) {
@@ -139,13 +140,8 @@ void StructuralBeside::stop_workers() {
 }
 
 void StructuralBeside::record_score(long long index, const StructuralScores& scores) {
-    std::vector<double> values = structural_values(work_.keys, scores);
     const std::lock_guard lock(results_mutex_);
-    const auto at = static_cast<std::size_t>(index);
-    if (by_pair_.size() <= at) {
-        by_pair_.resize(at + 1);
-    }
-    by_pair_[at] = std::move(values);
+    scores_.keep(static_cast<std::size_t>(index), scores);
 }
 
 StructuralYuv StructuralBeside::picture_of(std::size_t side, const FramePlanes& planes) const {
@@ -259,9 +255,9 @@ void StructuralBeside::finish() {
         }
         FrameRange scored = range_;
         scored.decode_start = scored.start;  // add_pair kept no frame before the range, nor one after it
-        work_.output.metrics =
-            cpu_results(work_.keys, by_pair_, step_, fps_, false, scored, std::nullopt, work_.on_gpu, true);
-        work_.output.compared_frame_count = static_cast<long long>(by_pair_.size()) * step_;
+        work_.output.compared_frame_count = static_cast<long long>(scores_.size()) * step_;
+        work_.output.metrics = std::move(scores_).take_results(step_, fps_, false, scored, std::nullopt,
+                                                               work_.on_gpu, true);
     } catch (const std::exception& error) {
         fail(error.what());
     }

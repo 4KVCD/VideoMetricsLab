@@ -48,7 +48,8 @@ std::vector<double> scores(const VideoColour& source, const VideoColour& test, s
     CpuPairScorer scorer({"ssimulacra2", "butteraugli"}, source, test, width, height, threads);
     std::vector<std::uint16_t> source_samples(width * height * 3), test_samples(source_samples.size());
     write_synthetic_pair(source_samples.data(), test_samples.data());
-    return scorer.score(source_samples.data(), test_samples.data());
+    const auto row = scorer.score(source_samples.data(), test_samples.data());
+    return {row.begin(), row.end()};
 }
 
 const VideoColour bt709{1, 1, 1, false};

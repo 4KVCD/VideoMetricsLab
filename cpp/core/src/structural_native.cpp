@@ -17,16 +17,12 @@ StructuralOptions structural_options(const std::vector<std::string>& keys, const
             .test_matrix = distorted.matrix};
 }
 
-std::vector<double> structural_values(const std::vector<std::string>& keys, const StructuralScores& scores) {
-    std::vector<double> values;
-    values.reserve(keys.size());
-    for (const std::string& key : keys) {
-        values.push_back(key == "3ssim"      ? scores.three
-                         : key == "hdr_psnr" ? scores.psnr
-                         : key == "hdr_ssim" ? scores.ssim
-                                             : scores.multi);
-    }
-    return values;
+StructuralField structural_field(std::string_view key) {
+    if (key == "3ssim") return &StructuralScores::three;
+    if (key == "hdr_psnr") return &StructuralScores::psnr;
+    if (key == "hdr_ssim") return &StructuralScores::ssim;
+    if (key == "hdr_ms_ssim") return &StructuralScores::multi;
+    return nullptr;
 }
 
 bool pu21_takes(const std::vector<std::string>& keys, const VideoColour& source, const VideoColour& distorted) {

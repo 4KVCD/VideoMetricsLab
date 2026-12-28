@@ -12,6 +12,7 @@
 #include <thread>
 #include <vector>
 
+#include "vml/direct_builtin.h"
 #include "vml/gpu_frames.h"
 #include "vml/gpu_plan.h"
 #include "vml/pair_pass.h"
@@ -102,7 +103,7 @@ private:
     Channel<CpuJob> jobs_;
     std::vector<std::jthread> workers_;
     std::mutex results_mutex_;
-    std::vector<std::vector<double>> by_pair_;
+    DirectScores scores_;
     std::exception_ptr worker_error_;
     SideThread download_side_;
 };

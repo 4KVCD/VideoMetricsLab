@@ -4,6 +4,7 @@
 
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "vml/colour.h"
@@ -17,8 +18,9 @@ namespace vml {
 StructuralOptions structural_options(const std::vector<std::string>& keys, const VideoColour& source,
                                      const VideoColour& distorted);
 
-// A frame's scores in the order of `keys`.
-std::vector<double> structural_values(const std::vector<std::string>& keys, const StructuralScores& scores);
+// Resolve the score member once per requested key. Nonstructural keys return nullptr.
+using StructuralField = double StructuralScores::*;
+StructuralField structural_field(std::string_view key);
 
 // False where `keys` holds an HDR metric and PU21 does not take the videos' colours (pu21_refusal says why).
 bool pu21_takes(const std::vector<std::string>& keys, const VideoColour& source, const VideoColour& distorted);
