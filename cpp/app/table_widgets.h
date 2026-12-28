@@ -13,6 +13,7 @@
 
 #include <functional>
 #include <optional>
+#include <set>
 #include <tuple>
 #include <vector>
 
@@ -129,6 +130,8 @@ public:
 
     // Disables drops while a scoring run is in progress.
     bool drops_allowed = true;
+
+    std::set<int> selected_rows() const;
 
     // Selects `row` only if nothing is currently selected, so selection-driven
     // panels (e.g. Options) populate immediately without overriding user selection.

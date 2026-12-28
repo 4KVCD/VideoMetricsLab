@@ -157,16 +157,8 @@ BitrateLookup WindowExports::bitrate_lookup() const {
 
 bool WindowExports::rows_selected() const { return window_.table.selectionModel()->hasSelection(); }
 
-std::set<int> WindowExports::selected_table_rows() const {
-    std::set<int> selected;
-    for (const QModelIndex& index : window_.table.selectionModel()->selectedIndexes()) {
-        selected.insert(index.row());
-    }
-    return selected;
-}
-
 std::vector<int> WindowExports::export_menu_rows() const {
-    const auto selected = selected_table_rows();
+    const auto selected = window_.table.selected_rows();
     std::vector<int> rows;
     for (std::size_t row = 0; row < window_.rows.size(); ++row) {
         const bool chosen = selected.empty() || selected.contains(static_cast<int>(row));
@@ -466,7 +458,7 @@ ExportPanel::Videos WindowExports::videos() const {
     std::set<std::string> lines;
     if (current == tab_videos && rows_selected()) {
         selected = true;
-        rows = selected_table_rows();
+        rows = window_.table.selected_rows();
     } else if (current == tab_graph) {
         const auto identities = window_.graph.selected_identities();
         lines.insert(identities.begin(), identities.end());

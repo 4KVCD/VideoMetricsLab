@@ -6,6 +6,7 @@
 #include <QPushButton>
 
 #include <algorithm>
+#include <filesystem>
 #include <numeric>
 #include <utility>
 
@@ -153,15 +154,13 @@ void MainWindow::on_yuv_planes_toggled(bool shown) {
 }
 
 void MainWindow::refresh_shown_metrics(bool more_shown) {
-    std::vector<int> every_row;
-    for (int row = 0; row < static_cast<int>(rows_.size()); ++row) {
-        set_row_metrics(row);
-        every_row.push_back(row);
-    }
-    if (more_shown) {
-        // Reload saved scores so newly unhidden metrics populate immediately.
-        reload_saved_scores(every_row);
-    }
+    if (!rows_.empty()) refresh_metric_cells();
+    if (!more_shown) return;
+    // Reload saved scores only when metrics or their planes became visible.
+    std::vector<std::filesystem::path> paths;
+    paths.reserve(rows_.size());
+    for (const auto& row : rows_) paths.push_back(row->path);
+    start_cache_lookup(paths);
 }
 
 void MainWindow::show_metrics_hint() {
@@ -190,30 +189,19 @@ void MainWindow::apply_metric_selection(const std::vector<int>& rows, int column
     }
     const std::string key = metric_column_of(column)->key;
     const bool ffmpeg = metric_definition(key).ffmpeg_binding.has_value();
+    const auto set_tick = [&](VmafOptions& options, std::set<std::string>& extras) {
+        if (ffmpeg) options.set_metric_enabled(key, checked);
+        else if (checked) extras.insert(key);
+        else extras.erase(key);
+    };
     for (const int row : rows) {
         RowData& row_data = *rows_[static_cast<std::size_t>(row)];
-        if (!ffmpeg) {
-            if (checked) {
-                row_data.extra_metric_keys.insert(key);
-            } else {
-                row_data.extra_metric_keys.erase(key);
-            }
-        } else {
-            row_data.options.set_metric_enabled(key, checked);
-        }
+        set_tick(row_data.options, row_data.extra_metric_keys);
         row_data.analysis_status.reset();
         set_row_metrics(row);
     }
     if (set_default) {
-        if (!ffmpeg) {
-            if (checked) {
-                default_extra_metric_keys_.insert(key);
-            } else {
-                default_extra_metric_keys_.erase(key);
-            }
-        } else {
-            default_options_.set_metric_enabled(key, checked);
-        }
+        set_tick(default_options_, default_extra_metric_keys_);
         // Mirror into Settings > Default metrics.
         *settings_.default_compute(key) = checked;
         settings_changed();

@@ -114,7 +114,6 @@ private:
     // Builds a BundleVideo for a finished (non-partial, non-companion-display) row.
     std::optional<BundleVideo> exportable_video(const RowData& row_data) const;
     bool rows_selected() const;
-    std::set<int> selected_table_rows() const;
     // Exports an archive for the settled subset of `rows`.
     void export_rows_of(const std::vector<int>& rows, const std::optional<std::filesystem::path>& folder,
                         bool automatic = false);

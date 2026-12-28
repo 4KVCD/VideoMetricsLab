@@ -260,6 +260,15 @@ FillColumnTable::FillColumnTable(int rows, int columns, int fill_column, std::ve
     setTabKeyNavigation(false);
 }
 
+std::set<int> FillColumnTable::selected_rows() const {
+    std::set<int> rows;
+    // A partial row counts too. Avoid materializing an index for every selected cell.
+    for (const auto& range : selectionModel()->selection()) {
+        for (int row = range.top(); row <= range.bottom(); ++row) rows.insert(row);
+    }
+    return rows;
+}
+
 void FillColumnTable::select_row_if_none_is(int row) {
     if (row < 0 || row >= rowCount() || selectionModel()->hasSelection()) {
         return;

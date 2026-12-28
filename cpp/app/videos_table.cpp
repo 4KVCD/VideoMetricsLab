@@ -12,7 +12,6 @@
 #include <algorithm>
 #include <cmath>
 #include <map>
-#include <numeric>
 #include <tuple>
 #include <utility>
 #include <variant>
@@ -119,47 +118,20 @@ void write_foreground(QTableWidgetItem& item, const CellForeground& foreground) 
 QString warned_text(const QString& text) { return QString::fromUtf8("\xE2\x9A\xA0 ") + text; }
 
 void apply(QTableWidgetItem& item, const MetricCellLook& look) {
-    // Clearing CheckStateRole with an invalid QVariant removes Qt's checkbox.
-    switch (look.kind) {
-    case MetricCellLook::Kind::score: {
-        item.setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable);
-        item.setData(Qt::CheckStateRole, QVariant());
-        item.setText(look.text);
-        item.setData(score_role, look.score ? QVariant(*look.score) : QVariant());
-        item.setToolTip(look.tooltip);
-        QFont font;
-        font.setBold(true);
-        item.setFont(font);
-        write_foreground(item, look.foreground);
-        break;
-    }
-    case MetricCellLook::Kind::plane:
-        item.setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable);
-        item.setData(Qt::CheckStateRole, QVariant());
-        item.setText(look.text);
-        item.setToolTip(look.tooltip);
-        item.setData(score_role, QVariant());
-        item.setFont(QFont());
-        break;
-    case MetricCellLook::Kind::unavailable:
-        item.setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable);
-        item.setData(Qt::CheckStateRole, QVariant());
-        item.setText(look.text);
-        item.setToolTip(look.tooltip);
-        write_foreground(item, look.foreground);
-        item.setData(score_role, QVariant());
-        item.setFont(QFont());
-        break;
-    case MetricCellLook::Kind::tick:
-        item.setFlags(Qt::ItemIsUserCheckable | Qt::ItemIsEnabled | Qt::ItemIsSelectable);
-        item.setCheckState(look.ticked ? Qt::Checked : Qt::Unchecked);
-        item.setText(look.text);
-        item.setToolTip(look.tooltip);
-        write_foreground(item, look.foreground);
-        item.setData(score_role, QVariant());
-        item.setFont(QFont());
-        break;
-    }
+    const bool tick = look.kind == MetricCellLook::Kind::tick;
+    const bool score = look.kind == MetricCellLook::Kind::score;
+    auto flags = Qt::ItemIsEnabled | Qt::ItemIsSelectable;
+    if (tick) flags |= Qt::ItemIsUserCheckable;
+    item.setFlags(flags);
+    if (tick) item.setCheckState(look.ticked ? Qt::Checked : Qt::Unchecked);
+    else item.setData(Qt::CheckStateRole, QVariant());
+    item.setText(look.text);
+    item.setToolTip(look.tooltip);
+    item.setData(score_role, score && look.score ? QVariant(*look.score) : QVariant());
+    QFont font;
+    if (score) font.setBold(true);
+    item.setFont(font);
+    write_foreground(item, look.foreground);
 }
 
 void apply(QTableWidgetItem& item, const NameLook& look) {
@@ -464,53 +436,49 @@ void VideosTable::clear() {
 }
 
 bool VideosTable::reorder(const std::vector<int>& order) {
-    // Permute RowsModel and QTableWidget items together while preserving
-    // selection and current row by RowData identity.
-    RowsModel& rows = window_.rows;
-    std::set<const RowData*> selected;
-    for (const QModelIndex& index : table_->selectionModel()->selectedRows()) {
-        selected.insert(rows[static_cast<std::size_t>(index.row())].get());
+    if (!window_.rows.reorder(order)) return false;  // invalid or no-op permutation
+
+    // Table indices still refer to the old order. Restore only fully selected rows.
+    auto* selection = table_->selectionModel();
+    std::vector<bool> selected(order.size());
+    for (const QModelIndex& index : selection->selectedRows()) {
+        selected[static_cast<std::size_t>(index.row())] = true;
     }
     const QModelIndex current = table_->currentIndex();
-    const RowData* current_row = current.isValid() ? rows[static_cast<std::size_t>(current.row())].get() : nullptr;
-    if (!rows.reorder(order)) {
-        return false;  // invalid or no-op permutation
-    }
     const int columns = table_->columnCount();
     table_->blockSignals(true);
-    table_->selectionModel()->blockSignals(true);
+    selection->blockSignals(true);
     syncing_ = true;
-    std::vector<std::vector<QTableWidgetItem*>> cells(order.size());
+    // Detach every moving item before filling any destination. Fixed rows stay in place.
+    std::vector<QTableWidgetItem*> cells;
+    cells.reserve(order.size() * static_cast<std::size_t>(columns));
+    QItemSelection restored;
+    int current_row = -1;
     for (int row = 0; row < static_cast<int>(order.size()); ++row) {
+        const int old = order[static_cast<std::size_t>(row)];
+        if (selected[static_cast<std::size_t>(old)]) {
+            restored.select(table_->model()->index(row, 0), table_->model()->index(row, columns - 1));
+        }
+        if (old == current.row()) current_row = row;
+        if (old == row) continue;
         for (int column = 0; column < columns; ++column) {
-            cells[static_cast<std::size_t>(row)].push_back(table_->takeItem(row, column));
+            cells.push_back(table_->takeItem(old, column));
         }
     }
-    for (int position = 0; position < static_cast<int>(order.size()); ++position) {
-        const int old = order[static_cast<std::size_t>(position)];
+    auto next = cells.begin();
+    for (int row = 0; row < static_cast<int>(order.size()); ++row) {
+        if (order[static_cast<std::size_t>(row)] == row) continue;
         for (int column = 0; column < columns; ++column) {
-            if (QTableWidgetItem* item = cells[static_cast<std::size_t>(old)][static_cast<std::size_t>(column)]) {
-                table_->setItem(position, column, item);
-            }
+            if (auto* item = *next++) table_->setItem(row, column, item);
         }
     }
     table_->clearSelection();
-    QItemSelection selection;
-    for (int row = 0; row < static_cast<int>(rows.size()); ++row) {
-        if (selected.contains(rows[static_cast<std::size_t>(row)].get())) {
-            selection.select(table_->model()->index(row, 0), table_->model()->index(row, columns - 1));
-        }
-    }
-    table_->selectionModel()->select(selection, QItemSelectionModel::Select);
-    if (current_row != nullptr) {
-        const auto found = std::find_if(rows.begin(), rows.end(),
-                                        [current_row](const auto& row) { return row.get() == current_row; });
-        table_->selectionModel()->setCurrentIndex(
-            table_->model()->index(static_cast<int>(found - rows.begin()), current.column()),
-            QItemSelectionModel::NoUpdate);
+    selection->select(restored, QItemSelectionModel::Select);
+    if (current_row >= 0) {
+        selection->setCurrentIndex(table_->model()->index(current_row, current.column()), QItemSelectionModel::NoUpdate);
     }
     syncing_ = false;
-    table_->selectionModel()->blockSignals(false);
+    selection->blockSignals(false);
     table_->blockSignals(false);
     table_->viewport()->update();
     emit list_changed(ListChange::reordered);
@@ -530,11 +498,7 @@ bool VideosTable::move_rows(const QList<int>& rows, int target) {
     std::vector<int> order(rest.begin(), rest.begin() + at);
     vml::append(order, moved);
     order.insert(order.end(), rest.begin() + at, rest.end());
-    std::vector<int> identity(order.size());
-    std::iota(identity.begin(), identity.end(), 0);
-    if (order != identity) {
-        clear_sort();
-    }
+    if (!std::ranges::is_sorted(order)) clear_sort();  // Only the identity permutation is sorted.
     return reorder(order);
 }
 
@@ -696,13 +660,7 @@ void VideosTable::set_header_tick(int column, bool ticked) { header_->set_checke
 
 // ---------------------------------------------------------------- Selection
 
-std::set<int> VideosTable::selected_rows() const {
-    std::set<int> rows;
-    for (const QModelIndex& index : table_->selectionModel()->selectedIndexes()) {
-        rows.insert(index.row());
-    }
-    return rows;
-}
+std::set<int> VideosTable::selected_rows() const { return table_->selected_rows(); }
 
 void VideosTable::select_if_none(int row) { table_->select_row_if_none_is(row); }
 
@@ -766,19 +724,25 @@ void VideosTable::apply_best_worst() {
     const QColor none(0, 0, 0, 0);
     // Suppress itemChanged while writing cell backgrounds.
     const bool syncing = std::exchange(syncing_, true);
+    std::vector<QTableWidgetItem*> items;
+    std::vector<std::optional<double>> scores;
     for (const MetricColumn& column : metric_columns()) {
         if (table_->isColumnHidden(column.column)) continue;
-        std::vector<QTableWidgetItem*> items;
-        std::vector<std::optional<double>> scores;
+        items.clear();
+        scores.clear();
         for (int row = 0; row < table_->rowCount(); ++row) {
             if (QTableWidgetItem* item = table_->item(row, column.column)) {
+                if (!on) {
+                    item->setData(Qt::BackgroundRole, none);
+                    continue;
+                }
                 const QVariant score = item->data(score_role);
                 items.push_back(item);
                 scores.push_back(score.isValid() ? std::optional(score.toDouble()) : std::nullopt);
             }
         }
-        const std::vector<ScoreMark> marks = on ? metric_definition(column.key).best_and_worst(scores)
-                                                : std::vector<ScoreMark>(items.size(), ScoreMark::none);
+        if (items.empty()) continue;
+        const auto marks = metric_definition(column.key).best_and_worst(scores);
         for (std::size_t index = 0; index < items.size(); ++index) {
             items[index]->setData(Qt::BackgroundRole, marks[index] == ScoreMark::best    ? theme::color("best")
                                                       : marks[index] == ScoreMark::worst ? theme::color("worst")
