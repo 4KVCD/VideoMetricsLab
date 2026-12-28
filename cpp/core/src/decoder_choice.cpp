@@ -298,27 +298,24 @@ std::future<void> warm_apple_decoder(std::string_view decoder) {
 }
 
 std::future<void> warm_apple_decoder(const HardwareDecoding& decoding) {
-    const bool apple =
-        decoder_here(decoding.source) == apple_decoder || decoder_here(decoding.distorted) == apple_decoder;
-    return warm_apple_decoder(apple ? apple_decoder : std::string_view());
+    const auto& apple = gpu_decoder(apple_decoder);
+    if (apple.library.empty() || (decoding.source != apple.hwaccel && decoding.distorted != apple.hwaccel)) {
+        return {};
+    }
+    return warm_apple_decoder(apple_decoder);
 }
 
 std::optional<std::pair<std::string, std::string>> decoders_here(const HardwareDecoding& decoding) {
-    std::vector<std::string> decoders;
-    for (const std::optional<std::string>& accel : {decoding.source, decoding.distorted}) {
-        const std::optional<std::string> decoder = decoder_here(accel);
-        if (!decoder) {
-            return std::nullopt;
-        }
-        decoders.push_back(*decoder);
-    }
-    const auto no_makers = [](const std::string& decoder) {
+    auto source = decoder_here(decoding.source);
+    if (!source) return std::nullopt;
+    auto test = decoding.uses_gpu() ? decoder_here(decoding.distorted) : source;
+    const auto neutral = [](const std::string& decoder) {
         return decoder == software_decoder || decoder == vulkan_decoder;
     };
-    if (decoders[0] != decoders[1] && !no_makers(decoders[0]) && !no_makers(decoders[1])) {
-        return std::nullopt;  // cannot mix two different GPU vendors' decoders
+    if (!test || (*source != *test && !neutral(*source) && !neutral(*test))) {
+        return std::nullopt;  // A pair cannot mix two different GPU vendors.
     }
-    return std::pair(decoders[0], decoders[1]);
+    return std::pair(std::move(*source), std::move(*test));
 }
 
 std::optional<std::pair<std::string, std::string>> app_decoders(const VideoInfo& source, const VideoInfo& distorted,

@@ -66,14 +66,6 @@ void raise_to_12(DecodePlan& plan, const VideoInfo& info);
 DecodePlan plan_at_depth(const VideoInfo& info, const std::optional<CropBox>& crop, std::pair<int, int> size,
                          int bit_depth, bool luma_only, const std::string& scale_algorithm, std::string_view decoder);
 
-// Builds DecodePlans for {distorted, source} at `size` and `bit_depth` (low-bit
-// aligned 10-bit). Throws GpuDecodeUnavailableError if a decoder refuses its plan.
-std::vector<DecodePlan> plan_pair(const VideoInfo& source, const VideoInfo& distorted,
-                                  const std::optional<CropBox>& source_crop,
-                                  const std::optional<CropBox>& distorted_crop, std::pair<int, int> size,
-                                  int bit_depth, bool luma_only, const std::string& scale_algorithm,
-                                  const std::pair<std::string, std::string>& decoders);
-
 // Optional custom slot-release callbacks (defaults to GpuFrameStream::release();
 // overridden by deferred GPU release in VMAF v1 texture mode).
 struct SlotReleases {

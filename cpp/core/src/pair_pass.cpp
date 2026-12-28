@@ -33,26 +33,6 @@ void require_same_range(const VideoInfo& source, const VideoInfo& distorted) {
     }
 }
 
-std::vector<DecodePlan> plan_pair(const VideoInfo& source, const VideoInfo& distorted,
-                                  const std::optional<CropBox>& source_crop,
-                                  const std::optional<CropBox>& distorted_crop, std::pair<int, int> size,
-                                  int bit_depth, bool luma_only, const std::string& scale_algorithm,
-                                  const std::pair<std::string, std::string>& decoders) {
-    std::vector<DecodePlan> plans;
-    for (const bool test_video : {true, false}) {
-        const VideoInfo& info = test_video ? distorted : source;
-        const std::string& decoder = test_video ? decoders.second : decoders.first;
-        DecodePlan plan = plan_at_depth(info, test_video ? distorted_crop : source_crop, size, bit_depth, luma_only,
-                                        scale_algorithm, decoder);
-        const auto [supported, refusal] = decoder_supports(0, plan, decoder);
-        if (!supported) {
-            throw GpuDecodeUnavailableError(refusal);
-        }
-        plans.push_back(plan);
-    }
-    return plans;
-}
-
 DecodePlan plan_at_depth(const VideoInfo& info, const std::optional<CropBox>& crop, std::pair<int, int> size,
                          int bit_depth, bool luma_only, const std::string& scale_algorithm, std::string_view decoder) {
     const bool twelve = bit_depth == 12;
@@ -269,9 +249,18 @@ PassRequirements pass_requirements(const PairRequest& request, const GpuPlan& pl
 
 std::vector<DecodePlan> pair_plans(const PairRequest& request, bool luma_only) {
     require_same_range(request.source, request.distorted);
-    std::vector<DecodePlan> plans =
-        plan_pair(request.source, request.distorted, request.source_crop, request.distorted_crop, request.size,
-                  request.bit_depth, luma_only, request.scale_algorithm, request.decoders);
+    std::vector<DecodePlan> plans;
+    plans.reserve(2);
+    const auto add = [&](const VideoInfo& info, const std::optional<CropBox>& crop, const std::string& decoder) {
+        DecodePlan plan = plan_at_depth(info, crop, request.size, request.bit_depth, luma_only,
+                                        request.scale_algorithm, decoder);
+        if (const auto [supported, refusal] = decoder_supports(0, plan, decoder); !supported) {
+            throw GpuDecodeUnavailableError(refusal);
+        }
+        plans.push_back(std::move(plan));
+    };
+    add(request.distorted, request.distorted_crop, request.decoders.second);
+    add(request.source, request.source_crop, request.decoders.first);
     if (request.vship != nullptr) {  // VshipBeside needs each video's own chroma planes
         for (DecodePlan& plan : plans) {
             if (plan.chroma == ChromaLayout::yuv420) {

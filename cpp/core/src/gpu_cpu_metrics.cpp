@@ -445,7 +445,7 @@ void GpuMetricsScorer::add_shared(GpuFrameStream& reference, int reference_slot,
     const SharedSlots::Next next = s.shared->next();
     if (s.shared_chroma) {
         // Copy only the planes read by active metrics into the shared GPU slot (source U/V first,
-        // then test U/V). Decoders always provide chroma unless opened luma-only in plan_pair().
+        // then test U/V). Decoders always provide chroma unless opened luma-only.
         const SharedChroma& chroma = *s.shared_chroma;
         const std::array<std::int64_t, 3> pitches{next.pitch, chroma.stride, chroma.stride};
         // Returns the GPU address for chroma plane `plane` (1=U, 2=V) at slot offset `index`, or 0 to skip copying.
