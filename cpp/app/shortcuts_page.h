@@ -9,6 +9,7 @@
 #include <functional>
 #include <map>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "key_bindings.h"
@@ -66,7 +67,7 @@ private:
     void fill_table(Card& card);
     void show_row(QTableWidget* table, int row);
     // Chains dynamically created per-row reset buttons in tab order right after their table.
-    void order_resets();
+    void order_resets(QTableWidget* table);
     void fit_height(QTableWidget* table);
     void refit();
     // Scrolls the outer QScrollArea so `table`'s active cell is visible.
@@ -76,7 +77,11 @@ private:
     void filter(const QString& text);
     void start_editing(QTableWidget* table, int row, int column);
     void finish_editing(bool take);
-    void reset_row(const std::string& id);
+    std::pair<QTableWidget*, int> row_of(const std::string& id) const;
+    void update_row(QTableWidget* table, int row);
+    void restore_focus(QTableWidget* table, int row, bool ringed);
+    void refresh_mouse();
+    void filter_mouse(const QString& wanted);
     void save();
     void say(const QString& text);
     // Reads or updates a mouse gesture override (erased when reset to default).

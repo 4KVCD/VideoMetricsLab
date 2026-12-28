@@ -37,6 +37,33 @@ bool on_the_right(KeyGroup group) { return group == KeyGroup::graphs || group ==
 
 QString fixed_text() { return app::tr("Keys in italics are the window's own and can't be changed."); }
 
+// The outer scroll area handles both keyboard and mouse tables.
+void prepare_table(QTableWidget* table) {
+    make_read_only(table);
+    table->setTabKeyNavigation(false);
+    table->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    table->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    auto* header = table->horizontalHeader();
+    header->setSectionResizeMode(0, QHeaderView::Fixed);  // Sized by fit_height()
+    for (int column = 1; column < table->columnCount() - 1; ++column) {
+        header->setSectionResizeMode(column, QHeaderView::ResizeToContents);
+    }
+    header->setSectionResizeMode(table->columnCount() - 1, QHeaderView::Stretch);
+    header->setDefaultAlignment(Qt::AlignLeading | Qt::AlignVCenter);
+    table->verticalHeader()->setSectionResizeMode(QHeaderView::Fixed);
+    table->setSizeAdjustPolicy(QAbstractScrollArea::AdjustToContents);
+    table->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+}
+
+std::string gesture_default(const std::string& id) {
+    for (const MouseGesture& gesture : mouse_gestures()) {
+        if (gesture.id == id) {
+            return gesture.default_action;
+        }
+    }
+    return {};
+}
+
 }  // namespace
 
 ShortcutsPage::ShortcutsPage(Settings& settings, std::vector<QWidget*> top, std::function<void()> changed,
@@ -98,18 +125,8 @@ ShortcutsPage::ShortcutsPage(Settings& settings, std::vector<QWidget*> top, std:
     mouse_table->setAccessibleName(mouse_box->title());
     mouse_table->setHorizontalHeaderLabels({app::tr("Mouse"), app::tr("Action"), QString()});
     mouse_table->setSelectionMode(QAbstractItemView::NoSelection);
-    make_read_only(mouse_table);
-    mouse_table->setTabKeyNavigation(false);
+    prepare_table(mouse_table);
     mouse_table->setFocusPolicy(Qt::NoFocus);  // Let Tab move directly between combo boxes
-    mouse_table->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    mouse_table->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    mouse_table->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Fixed);  // Sized by fit_height()
-    mouse_table->horizontalHeader()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
-    mouse_table->horizontalHeader()->setSectionResizeMode(2, QHeaderView::Stretch);
-    mouse_table->horizontalHeader()->setDefaultAlignment(Qt::AlignLeading | Qt::AlignVCenter);
-    mouse_table->verticalHeader()->setSectionResizeMode(QHeaderView::Fixed);
-    mouse_table->setSizeAdjustPolicy(QAbstractScrollArea::AdjustToContents);
-    mouse_table->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     mouse_layout->addWidget(mouse_table);
     int row = 0;
     for (const MouseGesture& gesture : mouse_gestures()) {
@@ -118,6 +135,7 @@ ShortcutsPage::ShortcutsPage(Settings& settings, std::vector<QWidget*> top, std:
         for (const std::string& action : mouse_actions()) {
             choice->addItem(action_text(action), QString::fromStdString(action));
         }
+        choice->setToolTip(app::tr("Default: {keys}", {{"keys", action_text(gesture.default_action)}}));
         const std::string id = gesture.id;
         connect(choice, &QComboBox::activated, this, [this, id, choice] {
             const std::string action = choice->currentData().toString().toStdString();
@@ -134,7 +152,8 @@ ShortcutsPage::ShortcutsPage(Settings& settings, std::vector<QWidget*> top, std:
             }
             mouse_note_->setVisible(cleared);
             save();
-            fill_tables();  // Update bold styling on modified combo boxes
+            refresh_mouse();
+            filter_mouse(search_->text().trimmed());
         });
         auto* name = new QTableWidgetItem(gesture_text(id));
         name->setFlags(Qt::ItemIsEnabled);
@@ -204,20 +223,7 @@ QGroupBox* ShortcutsPage::make_card(KeyGroup group) {
     card.table->setHorizontalHeaderLabels({app::tr("Action"), app::tr("Key"), app::tr("Other keys"), QString()});
     card.table->setSelectionBehavior(QAbstractItemView::SelectItems);
     card.table->setSelectionMode(QAbstractItemView::SingleSelection);
-    make_read_only(card.table);  // Editing is handled via start_editing()
-    card.table->setTabKeyNavigation(false);  // Tab leaves the table; arrow keys move between cells
-    card.table->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);  // Sized to full row height in fit_height()
-    card.table->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    // Size Action to its widest label, Key/Other to contents, and let the trailing Reset column absorb slack.
-    card.table->horizontalHeader()->setSectionResizeMode(action_column, QHeaderView::Fixed);
-    card.table->horizontalHeader()->setSectionResizeMode(keys_column, QHeaderView::ResizeToContents);
-    card.table->horizontalHeader()->setSectionResizeMode(other_column, QHeaderView::ResizeToContents);
-    card.table->horizontalHeader()->setSectionResizeMode(reset_column, QHeaderView::Stretch);
-    card.table->horizontalHeader()->setDefaultAlignment(Qt::AlignLeading | Qt::AlignVCenter);
-    card.table->verticalHeader()->setSectionResizeMode(QHeaderView::Fixed);
-    // Grow to full content height so the outer QScrollArea handles all scrolling.
-    card.table->setSizeAdjustPolicy(QAbstractScrollArea::AdjustToContents);
-    card.table->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    prepare_table(card.table);
     card.table->installEventFilter(this);
     QTableWidget* table = card.table;
     connect(table, &QTableWidget::cellDoubleClicked, this,
@@ -266,36 +272,59 @@ std::string ShortcutsPage::id_of(const QTableWidget* table, int row) {
     return item != nullptr ? item->data(Qt::UserRole).toString().toStdString() : std::string();
 }
 
-QTableWidget* ShortcutsPage::table_of(const std::string& id) const {
+std::pair<QTableWidget*, int> ShortcutsPage::row_of(const std::string& id) const {
     for (const Card& card : cards_) {
         for (int row = 0; row < card.table->rowCount(); ++row) {
             if (id_of(card.table, row) == id) {
-                return card.table;
+                return {card.table, row};
             }
         }
     }
-    return nullptr;
+    return {nullptr, -1};
 }
 
+QTableWidget* ShortcutsPage::table_of(const std::string& id) const { return row_of(id).first; }
+
 void ShortcutsPage::fill_tables() {
-    // Preserve keyboard focus across table rebuilds (rebuilding destroys per-row reset buttons).
+    // A reset changes bindings, never the action order.
     QWidget* focus = QApplication::focusWidget();
-    std::string focused_id;
+    QTableWidget* focused = nullptr;
+    int row = -1;
+    const bool ringed = keyboard::focus_visible();
     for (const Card& card : cards_) {
         QTableWidget* table = card.table;
         if (focus != nullptr && (focus == table || table->isAncestorOf(focus))) {
+            focused = table;
             const QModelIndex at = focus == table ? table->currentIndex()
                                                   : table->indexAt(focus->mapTo(table->viewport(), QPoint(1, 1)));
-            focused_id = id_of(table, at.isValid() ? at.row() : table->currentRow());
+            row = at.isValid() ? at.row() : table->currentRow();
+            break;
         }
     }
-    const bool ringed = !focused_id.empty() && keyboard::focus_visible();
-    // Close any open key editor before clearing rows to avoid focus-out re-entrancy.
     finish_editing(false);
     for (Card& card : cards_) {
         fill_table(card);
     }
-    order_resets();
+    refresh_mouse();
+    filter(search_->text());
+    if (focused != nullptr && row >= 0) {
+        restore_focus(focused, row, ringed);
+    }
+}
+
+void ShortcutsPage::restore_focus(QTableWidget* table, int row, bool ringed) {
+    if (table->isVisible() && !table->isRowHidden(row)) {
+        table->setCurrentCell(row, keys_column);
+        table->setFocus(Qt::OtherFocusReason);
+    } else {
+        search_->setFocus(Qt::OtherFocusReason);
+    }
+    if (ringed) {
+        keyboard::set_focus_visible(true);
+    }
+}
+
+void ShortcutsPage::refresh_mouse() {
     for (const MouseGesture& gesture : mouse_gestures()) {
         QComboBox* choice = gestures_.at(gesture.id);
         const auto changed = mouse_.find(gesture.id);
@@ -304,27 +333,8 @@ void ShortcutsPage::fill_tables() {
         QFont font = choice->font();
         font.setBold(changed != mouse_.end());
         choice->setFont(font);
-        choice->setToolTip(app::tr("Default: {keys}", {{"keys", action_text(gesture.default_action)}}));
     }
-    fit_height(mouse_table_);  // Re-measure after toggling bold font on combo boxes
-    filter(search_->text());
-    if (QTableWidget* table = focused_id.empty() ? nullptr : table_of(focused_id)) {
-        for (int row = 0; row < table->rowCount(); ++row) {
-            if (id_of(table, row) != focused_id) {
-                continue;
-            }
-            // Fall back to the search box if the focused row was filtered out after reset.
-            QWidget* to = table->isVisible() && !table->isRowHidden(row) ? static_cast<QWidget*>(table) : search_;
-            if (to == table) {
-                table->setCurrentCell(row, keys_column);
-            }
-            to->setFocus(Qt::OtherFocusReason);
-            if (ringed) {
-                keyboard::set_focus_visible(true);
-            }
-            break;
-        }
-    }
+    fit_height(mouse_table_);
 }
 
 void ShortcutsPage::refit() {
@@ -375,6 +385,7 @@ void ShortcutsPage::fill_table(Card& card) {
         table->setItem(row, action_column, name);
         show_row(table, row);
     }
+    order_resets(table);
     fit_height(table);
 }
 
@@ -397,16 +408,28 @@ void ShortcutsPage::show_row(QTableWidget* table, int row) {
         item->setToolTip(app::tr("Default: {keys}", {{"keys", defaults}}));
         table->setItem(row, column, item);
     }
-    if (changed) {
+    if (!changed) {
+        table->removeCellWidget(row, reset_column);
+    } else if (!table->cellWidget(row, reset_column)) {
         auto* reset = new QToolButton;
         reset->setText(QString::fromUtf8("\xE2\x86\xBA"));  // ↺
         reset->setToolTip(app::tr("Reset to the default"));
         reset->setAccessibleName(reset->toolTip());  // Speak tooltip instead of "↺"
         reset->setAutoRaise(true);
-        connect(reset, &QToolButton::clicked, this, [this, id] { reset_row(id); });
+        connect(reset, &QToolButton::clicked, this, [this, id, table, row, reset] {
+            const bool focused = reset->hasFocus() || (table->hasFocus() && table->currentRow() == row);
+            const bool ringed = focused && keyboard::focus_visible();
+            keys_.erase(id);
+            save();
+            update_row(table, row);
+            if (!search_->text().trimmed().isEmpty()) {
+                filter(search_->text());
+            }
+            if (focused) {
+                restore_focus(table, row, ringed);
+            }
+        });
         table->setCellWidget(row, reset_column, reset);
-    } else {
-        table->removeCellWidget(row, reset_column);
     }
 }
 
@@ -468,7 +491,11 @@ void ShortcutsPage::filter(const QString& text) {
         card.table->updateGeometry();
         card.box->setVisible(rows || fixed);
     }
-    // Filter mouse-gesture rows by card title, gesture name, or assigned action.
+    filter_mouse(wanted);
+}
+
+void ShortcutsPage::filter_mouse(const QString& wanted) {
+    const auto has = [&wanted](const QString& in) { return in.contains(wanted, Qt::CaseInsensitive); };
     const bool whole = wanted.isEmpty() || has(mouse_box_->title());
     bool any = false;
     for (int row = 0; row < mouse_table_->rowCount(); ++row) {
@@ -524,34 +551,27 @@ bool ShortcutsPage::bind(const std::string& id, int slot, const QKeySequence& ke
     }
     say(QString());
     save();
-    for (const Card& card : cards_) {
-        for (int row = 0; row < card.table->rowCount(); ++row) {
-            if (id_of(card.table, row) == id) {
-                show_row(card.table, row);
-                fit_height(card.table);  // Account for added/removed reset button
-            }
-        }
+    const auto [table, row] = row_of(id);
+    if (table != nullptr) {
+        update_row(table, row);
     }
-    order_resets();
     return true;
 }
 
-void ShortcutsPage::order_resets() {
-    for (const Card& card : cards_) {
-        QWidget* before = card.table;
-        for (int row = 0; row < card.table->rowCount(); ++row) {
-            if (QWidget* reset = card.table->cellWidget(row, reset_column)) {
-                QWidget::setTabOrder(before, reset);
-                before = reset;
-            }
-        }
-    }
+void ShortcutsPage::update_row(QTableWidget* table, int row) {
+    show_row(table, row);
+    order_resets(table);
+    fit_height(table);
 }
 
-void ShortcutsPage::reset_row(const std::string& id) {
-    keys_.erase(id);
-    save();
-    fill_tables();
+void ShortcutsPage::order_resets(QTableWidget* table) {
+    QWidget* before = table;
+    for (int row = 0; row < table->rowCount(); ++row) {
+        if (QWidget* reset = table->cellWidget(row, reset_column)) {
+            QWidget::setTabOrder(before, reset);
+            before = reset;
+        }
+    }
 }
 
 void ShortcutsPage::reset_all() {
@@ -567,18 +587,11 @@ std::string ShortcutsPage::gesture_action(const std::string& id) const {
     if (const auto changed = mouse_.find(id); changed != mouse_.end()) {
         return changed->second;
     }
-    const auto& gestures = mouse_gestures();
-    const auto known =
-        std::find_if(gestures.begin(), gestures.end(), [&id](const MouseGesture& one) { return one.id == id; });
-    return known != gestures.end() ? known->default_action : std::string();
+    return gesture_default(id);
 }
 
 void ShortcutsPage::set_gesture(const std::string& id, const std::string& action) {
-    // Store only non-default overrides in mouse_.
-    const auto& gestures = mouse_gestures();
-    const auto known =
-        std::find_if(gestures.begin(), gestures.end(), [&id](const MouseGesture& one) { return one.id == id; });
-    if (known != gestures.end() && action == known->default_action) {
+    if (action == gesture_default(id)) {
         mouse_.erase(id);
     } else {
         mouse_[id] = action;
@@ -647,9 +660,7 @@ void ShortcutsPage::finish_editing(bool take) {
 }
 
 bool ShortcutsPage::eventFilter(QObject* watched, QEvent* event) {
-    const auto card_table = std::find_if(cards_.begin(), cards_.end(),
-                                         [watched](const Card& card) { return card.table == watched; });
-    QTableWidget* table = card_table != cards_.end() ? card_table->table : nullptr;
+    auto* table = qobject_cast<QTableWidget*>(watched);
     if (table != nullptr && event->type() == QEvent::FocusIn) {
         current_in(table);  // Clear other cards' active cells when tabbing into this table
     }
