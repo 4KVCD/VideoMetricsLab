@@ -103,8 +103,7 @@ std::vector<ScoreSummaryRow> score_summary(const ComparisonResult& result, const
         ScoreSummaryRow detail;
         detail.key = key;
         const MetricProvenance& provenance = frames != nullptr ? frames->provenance : sequence->provenance;
-        const std::vector<float>& values = frames != nullptr ? frames->values : sequence->values;
-        if (!values.empty()) detail.stats = compute_stats(values, metric);
+        if (const auto stats = result.metric_results.statistics(key)) detail.stats = *stats;
         if (sequence) {
             detail.score = sequence->score;
         } else if (detail.stats && detail.stats->count) {

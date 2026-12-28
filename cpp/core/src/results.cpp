@@ -87,6 +87,8 @@ struct MetricResultSet::Entry {
     MetricResult result;
     mutable std::once_flag computed;
     mutable MetricSummary summary;
+    mutable std::once_flag stats_computed;
+    mutable std::shared_ptr<const ScoreStats> stats;
 };
 
 void MetricResultSet::store(std::shared_ptr<const Entry> item) {
@@ -149,6 +151,20 @@ MetricSummary MetricResultSet::summary(std::string_view key) const {
         }
     });
     return entry->summary;
+}
+
+std::shared_ptr<const ScoreStats> MetricResultSet::statistics(std::string_view key) const {
+    const auto* entry = find(key);
+    if (!entry) return {};
+    std::call_once(entry->stats_computed, [entry] {
+        std::visit([entry](const auto& series) {
+            if (!series.values.empty()) {
+                const auto& metric = metric_definition(series.key);
+                entry->stats = std::make_shared<const ScoreStats>(compute_stats(series.values, metric));
+            }
+        }, entry->result);
+    });
+    return entry->stats;
 }
 
 std::span<const int> MetricResultSet::frame_axis() const {

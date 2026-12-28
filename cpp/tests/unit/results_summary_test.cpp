@@ -5,11 +5,13 @@
 
 #include <gtest/gtest.h>
 
+#include <limits>
 #include <string>
 #include <vector>
 
 #include "vml/csv_rows.h"
 #include "vml/results_document.h"
+#include "vml/stats.h"
 
 namespace vml {
 namespace {
@@ -21,12 +23,26 @@ TEST(ResultsSummary, ReplacingASeriesLeavesThePreviousGraphsScoresIntact) {
     live.add(SequenceMetricResult{"cvvdp", 8.5, {}, {0, 1}, {0.0, 1.0}, {7, 8}});
     EXPECT_EQ(live.summary("vmaf").score, 92.0);
     const auto graph = live;
+    const auto stats = live.statistics("vmaf");
+    ASSERT_TRUE(stats);
+    EXPECT_EQ(graph.statistics("vmaf"), stats);
     live.add(FrameMetricResult{"vmaf", {0}, {0.0}, {70}, {}});
     live.remove("cvvdp");
     EXPECT_FALSE(live.summary("cvvdp").score);
     EXPECT_EQ(live.summary("vmaf").score, 70.0);
     EXPECT_EQ(graph.summary("vmaf").score, 92.0);
     EXPECT_EQ(graph.summary("cvvdp").score, 8.5);
+    EXPECT_FALSE(live.statistics("cvvdp"));
+    ASSERT_TRUE(live.statistics("vmaf"));
+    ASSERT_TRUE(graph.statistics("cvvdp"));
+    EXPECT_EQ(live.statistics("vmaf")->mean, 70.0);
+    EXPECT_EQ(stats->mean, 92.0);
+    EXPECT_EQ(graph.statistics("cvvdp")->mean, 7.5);
+    live.add(FrameMetricResult{"vmaf", {}, {}, {}, {}});
+    EXPECT_FALSE(live.statistics("vmaf"));
+    live.add(FrameMetricResult{"vmaf", {0}, {0.0}, {std::numeric_limits<float>::quiet_NaN()}, {}});
+    ASSERT_TRUE(live.statistics("vmaf"));
+    EXPECT_EQ(live.statistics("vmaf")->count, 0U);
 }
 
 TEST(ResultsSummary, HasTheBandsAndSecondsAndCsvColumnsOfEveryVideo) {

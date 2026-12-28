@@ -20,6 +20,8 @@
 
 namespace vml {
 
+struct ScoreStats;
+
 // Records how a metric score was computed; cache compatibility is governed by
 // `implementation_compatibility_id`.
 struct MetricProvenance {
@@ -120,6 +122,8 @@ public:
 
     // Computed once per immutable series, shared by all views and snapshots.
     MetricSummary summary(std::string_view key) const;
+    // All frames or seconds with the metric's default bands. Missing or empty series have no stats.
+    std::shared_ptr<const ScoreStats> statistics(std::string_view key) const;
 
     // The first frame metric in registry order determines the displayed frame axis.
     std::span<const int> frame_axis() const;

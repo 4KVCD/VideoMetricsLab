@@ -34,8 +34,7 @@ constexpr std::size_t summary_worst_frames = 10;
 // Populates summary statistics, threshold percentages, and worst-dip frames for `samples`
 // (`unit` is "frames" for per-frame metrics or "seconds" for CVVDP's timeline).
 void add_statistics(Json& summary, const ScoreSamples& samples, const MetricDefinition& definition,
-                    const std::string& unit) {
-    const auto stats = compute_stats(samples.values, definition);
+                    const ScoreStats& stats, const std::string& unit) {
     const auto statistic = [&stats](double value) { return stats.count == 0 ? Json(nullptr) : json_number(value); };
     if (!samples.per_second) summary["score"] = statistic(stats.mean);
     summary[unit] = stats.count;
@@ -132,24 +131,26 @@ const std::vector<std::string>& summary_statistics() {
 
 std::optional<Json> metric_summary(const ComparisonResult& result, const std::string& key) {
     const MetricDefinition& definition = metric_definition(key);
+    const auto stats = result.metric_results.statistics(key);
     if (const SequenceMetricResult* sequence = result.metric_results.sequence(key)) {
         // Sequence metrics (CVVDP) always evaluate every frame without subsampling.
         Json summary{{"score", json_number(sequence->score)}, {"frames", result.compared_frame_count}};
-        if (sequence->has_timeline()) {
+        if (stats) {
             Json per_second = Json::object();
             const ScoreSamples seconds{sequence->frame, sequence->time, sequence->values, true};
-            add_statistics(per_second, seconds, definition, "seconds");
+            add_statistics(per_second, seconds, definition, *stats, "seconds");
             summary["per_second"] = std::move(per_second);
         }
         add_provenance(summary, sequence->provenance);
         return summary;
     }
     const FrameMetricResult* metric = result.metric_results.frame(key);
-    if (metric == nullptr || metric->values.empty()) {
+    if (!metric || !stats) {
         return std::nullopt;
     }
     Json summary = Json::object();
-    add_statistics(summary, ScoreSamples{metric->frame, metric->time, metric->values, false}, definition, "frames");
+    const ScoreSamples frames{metric->frame, metric->time, metric->values, false};
+    add_statistics(summary, frames, definition, *stats, "frames");
     add_provenance(summary, metric->provenance);
     return summary;
 }
