@@ -611,14 +611,14 @@ TEST(MetricCache, DeleteAllKeepsBitrateWhenIdentityIsLocked) {
 
 // An unavailable junction target is temporary. The index must survive without a rescan.
 TEST(MetricCache, AJunctionAwayForOneListingKeepsTheIndex) {
-    const Cache scores;
+    const Cache scores(Strings{});
     const auto& folder = scores.folder;
     const auto& cache = scores.cache;
-    scores.save("a.mp4");
-    ASSERT_EQ(scores.list().size(), 1U);
+    const auto saved = scores.save("a.mp4");
+    ASSERT_EQ(scores.index().size(), 1U);
     const auto target = folder / "elsewhere";
     fs::rename(cache / "v2", target);
-    const string link = "cmd /c mklink /J \"" + (cache / "v2").string() + "\" \"" + target.string() + "\" >nul";
+    const string link = "mklink /J \"" + (cache / "v2").string() + "\" \"" + target.string() + "\" >nul";
     ASSERT_EQ(std::system(link.c_str()), 0);
     ASSERT_EQ(scores.list().size(), 1U);
     fs::rename(target, folder / "away");
@@ -631,7 +631,8 @@ TEST(MetricCache, AJunctionAwayForOneListingKeepsTheIndex) {
     });
     fs::remove(cache / "v2");  // the link only
     ASSERT_TRUE(listed);
-    EXPECT_EQ(listed->size(), 1U);
+    ASSERT_EQ(listed->size(), 1U);
+    EXPECT_EQ(listed->front().name, platform::path_text(saved.filename()));
     EXPECT_EQ(read, 0) << "folders read again: the index was emptied";
 }
 #endif

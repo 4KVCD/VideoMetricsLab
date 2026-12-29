@@ -42,6 +42,29 @@ TEST(MetricCache, FilesAreKnownByTheirContent) {
 struct StreamPair : Cache {
     using Cache::Cache;
     fs::path put_pair() const { return save("t.mkv", "s.mkv"); }
+
+    // These candidates participate in folder selection, but no score is read from them.
+    fs::path save_for_lookup(const string& test, const string& ref) {
+        auto requested = std::exchange(request.metrics, {});
+        const auto path = save(test, ref);
+        request.metrics = std::move(requested);
+        EXPECT_TRUE(fs::is_regular_file(path / "context.json")) << path;
+        EXPECT_TRUE(fs::is_regular_file(path / "identity.json")) << path;
+        return path;
+    }
+
+    // A missing score archive or a deleted folder can mask an incorrect match.
+    void expect_fresh(const fs::path& base, const string& test, const string& ref, bool whole) const {
+        const auto ref_path = folder / ref;
+        const auto test_path = folder / test;
+        ASSERT_TRUE(fs::is_regular_file(ref_path)) << ref_path;
+        ASSERT_TRUE(fs::is_regular_file(test_path)) << test_path;
+        StreamReads reads{.whole = whole};
+        const auto path = recipe_directory(base, ref_path, test_path, request.recipe, &reads);
+        EXPECT_EQ(path, base / "v2" / recipe_hash(ref_path, test_path, request.recipe));
+        EXPECT_FALSE(fs::exists(path)) << path;
+    }
+
     bool record(const string& test = "t.mkv") const { return record_streams(cache, folder / test); }
     bool wanted(const string& test = "t.mkv") const { return streams_wanted(cache, folder / test); }
     void confirm(const string& test, const string& ref = "s.mkv") const {
@@ -278,7 +301,7 @@ TEST(MetricCache, AcceptRoundedTimeOnlyWhenUnambiguous) {
     StreamPair scores;
     const auto test = fine_time(scores.folder.write("t.mkv", "the test video"));
     const auto reference = fine_time(scores.folder.write("s.mkv", "the reference"));
-    scores.put_pair();
+    const auto first = scores.put_pair();
     const auto copy_at = [&](const string& from, const string& to, fs::file_time_type stamp) {
         fs::copy_file(scores.folder / from, scores.folder / to);
         fs::last_write_time(scores.folder / to, stamp);
@@ -289,14 +312,16 @@ TEST(MetricCache, AcceptRoundedTimeOnlyWhenUnambiguous) {
     EXPECT_TRUE(scores.with_stream("fat.mkv"));
     EXPECT_FALSE(scores.with_stream("later.mkv"));
     EXPECT_FALSE(scores.with_stream("next.mkv"));
-    scores.save("later.mkv", "s.mkv");
+    ASSERT_NE(scores.save_for_lookup("later.mkv", "s.mkv"), first);
     EXPECT_FALSE(scores.with_stream("fat.mkv"));
+    scores.expect_fresh(scores.cache, "fat.mkv", "s.mkv", true);
 
     copy_at("s.mkv", "ref later.mkv", reference + 1s);
     copy_at("s.mkv", "ref fat.mkv", on_fat(reference));
     EXPECT_TRUE(scores.load("t.mkv", "ref fat.mkv"));
-    scores.save("t.mkv", "ref later.mkv");
+    ASSERT_NE(scores.save_for_lookup("t.mkv", "ref later.mkv"), first);
     EXPECT_FALSE(scores.load("t.mkv", "ref fat.mkv"));
+    scores.expect_fresh(scores.cache, "t.mkv", "ref fat.mkv", false);
 
     copy_at("t.mkv", "exact.mkv", test);
     EXPECT_TRUE(scores.with_stream("exact.mkv"));
@@ -355,15 +380,15 @@ void check_lookups(const StreamPair& scores, const vector<LookupCase>& cases) {
         SCOPED_TRACE(platform::path_text(base));
         for (const auto& [ref, test, expected] : cases) {
             SCOPED_TRACE(ref + " / " + test);
+            if (expected.empty()) {
+                scores.expect_fresh(base, test, ref, true);
+                continue;
+            }
             StreamReads whole{.whole = true};
             const auto path = recipe_directory(base, scores.folder / ref, scores.folder / test,
                                                scores.request.recipe, &whole);
-            if (expected.empty()) {
-                EXPECT_FALSE(fs::exists(path)) << path;
-            } else {
-                EXPECT_EQ(path, base / "v2" / expected.filename());
-                EXPECT_TRUE(fs::exists(path / "context.json"));
-            }
+            EXPECT_EQ(path, base / "v2" / expected.filename());
+            EXPECT_TRUE(fs::is_regular_file(path / "context.json"));
         }
     };
     check(scores.cache);
@@ -384,7 +409,7 @@ TEST(MetricCache, IndexedAndScannedLookupsDistinguishRemuxesAndRenamedPairs) {
     scores.result.source_info.path = scores.folder / "s.mkv";
     scores.result.distorted_info.path = scores.folder / "t.mkv";
     scores.folder.write("s2.mkv", "S/ref|mkv");
-    const auto first = scores.put_pair();
+    const auto first = scores.save_for_lookup("t.mkv", "s.mkv");
     scores.result.source_info.path = scores.folder / "s2.mkv";
     const auto second = scores.save("t.mkv", "s2.mkv");
     ASSERT_NE(first, second);
