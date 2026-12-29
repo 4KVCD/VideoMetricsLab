@@ -92,8 +92,8 @@ struct MetricResultSet::Entry {
 };
 
 void MetricResultSet::store(std::shared_ptr<const Entry> item) {
-    const auto& key = std::visit([](const auto& series) -> const std::string& { return series.key; }, item->result);
-    const auto [entry, inserted] = entries_.insert_or_assign(key, std::move(item));
+    const auto* key = std::visit([](const auto& series) { return &series.key; }, item->result);
+    const auto [entry, inserted] = entries_.insert_or_assign(*key, std::move(item));
     if (inserted) keys_.push_back(entry->first);
 }
 

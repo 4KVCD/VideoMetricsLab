@@ -169,6 +169,16 @@ inline void convert(const std::uint8_t* input, float* out, Size count, const Tab
     for (; i < count; ++i)
         out[i] = scalar::luminance(input + 6 * i, lut, c.red, c.blue);
 }
+#if VML_WIDTH
+template <class Sample>
+inline I read_samples(const std::uint8_t* p, Size i) {
+    using Bytes = std::uint8_t __attribute__((vector_size(VML_WIDTH / 4)));
+    using Words = std::uint16_t __attribute__((vector_size(VML_WIDTH / 2)));
+    using Samples = std::conditional_t<sizeof(Sample) == 1, Bytes, Words>;
+    return __builtin_convertvector(load<Samples>(p + i * sizeof(Sample)), I);
+}
+#endif
+
 // Match the shader's chroma siting, fixed-point rounding and RGB clipping.
 // One chroma vector supplies two adjacent pixel vectors. Only the resulting
 // luminance rows survive this loop, even for PQ.
@@ -197,12 +207,6 @@ void native_row(const StructuralYuv& picture, Size row, Size width, Size height,
     const int bias = 8192 - 536870912 - (picture.full ? 0 : 8192 * 9539);
     Size x = 0;
 #if VML_WIDTH == 32
-    using Bytes = std::uint8_t __attribute__((vector_size(8)));
-    using Words = std::uint16_t __attribute__((vector_size(16)));
-    using Samples = std::conditional_t<sizeof(Sample) == 1, Bytes, Words>;
-    const auto read = [](const std::uint8_t* p, Size i) {
-        return __builtin_convertvector(load<Samples>(p + i * sizeof(Sample)), I);
-    };
     const auto load_chroma = [](const std::uint8_t* p, Size i) -> __m128i {
         if constexpr (sizeof(Sample) == 1)
             return _mm_cvtepu8_epi16(_mm_loadl_epi64(reinterpret_cast<const __m128i*>(p + i)));
@@ -227,7 +231,7 @@ void native_row(const StructuralYuv& picture, Size row, Size width, Size height,
         const I r = cr * coeff[0], g = cb * coeff[2] + cr * coeff[3], b = cb * coeff[1];
         const auto pixel = [&](auto half) {
             const Size at = x + half.value * floats;
-            const I y = (read(luma, at) << (12 - shift)) * gain + bias;
+            const I y = (read_samples<Sample>(luma, at) << (12 - shift)) * gain + bias;
             const auto clip = [&](I z) {
                 const auto repeat = [&]<Size... k>(std::index_sequence<k...>) {
                     return __builtin_shufflevector(z, z, (half.value * floats / 2 + k / 2)...);
@@ -243,24 +247,18 @@ void native_row(const StructuralYuv& picture, Size row, Size width, Size height,
         pixel(std::integral_constant<Size, 1>{});
     }
 #elif VML_WIDTH
-    using Bytes = std::uint8_t __attribute__((vector_size(VML_WIDTH / 4)));
-    using Words = std::uint16_t __attribute__((vector_size(VML_WIDTH / 2)));
-    using Samples = std::conditional_t<sizeof(Sample) == 1, Bytes, Words>;
-    const auto read = [](const std::uint8_t* p, Size i) {
-        return __builtin_convertvector(load<Samples>(p + i * sizeof(Sample)), I);
-    };
     for (; x + 2 * floats <= width; x += 2 * floats) {
         const auto filter = [&](const auto& p) {
             I sum{};
             for (int j = 0; j < 4; ++j)
-                sum += read(p[j], x / 2) * taps[j];
+                sum += read_samples<Sample>(p[j], x / 2) * taps[j];
             return (sum >> shift) - 65536;
         };
         I cb = filter(u), cr = filter(v);
         I r = cr * coeff[0], g = cb * coeff[2] + cr * coeff[3], b = cb * coeff[1];
         const auto pixel = [&](auto half) {
             const Size at = x + half.value * floats;
-            const I y = (read(luma, at) << (12 - shift)) * gain + bias;
+            const I y = (read_samples<Sample>(luma, at) << (12 - shift)) * gain + bias;
             const auto clip = [&](I z) {
                 const auto repeat = [&]<Size... k>(std::index_sequence<k...>) {
                     return __builtin_shufflevector(z, z, (half.value * floats / 2 + k / 2)...);
