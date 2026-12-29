@@ -120,77 +120,78 @@ TEST(FlowLayout, ASeparatorIsDrawnOnlyBetweenGroupsOnOneLine) {
     EXPECT_LT(other_line->geometry().right(), third->x());
 }
 
-// The Bitrate Viewer's Reset zoom and Save graph: kept at the right end of
-// the last line, narrowed down to their least (Save graph without its words)
-// before they go to a line of their own, as a box layout after a stretch
-// narrowed them. Going to another line sooner made the tab taller than the
-// window at 150 % and its least size.
-TEST(FlowLayout, AnEndGroupStaysAtTheRightAndNarrowsBeforeItWraps) {
+// Both the graph button and the Videos footer occupy the trailing group.
+struct EndGroup {
     QWidget window;
-    auto* row = new FlowLayout;
-    window.setLayout(row);
-    auto* group = new QWidget;
-    group->setFixedSize(200, 20);
-    row->addWidget(group);
-    auto* end = new QHBoxLayout;
-    auto* button = new QPushButton(QStringLiteral("Save the graph shown"));  // wider than 40
+    FlowLayout* row = new FlowLayout;
+    QWidget* group = new QWidget;
+    QHBoxLayout* end = new QHBoxLayout;
+
+    EndGroup() {
+        window.setLayout(row);
+        row->setSpacing(8);
+        group->setFixedSize(200, 20);
+        row->addWidget(group);
+        end->setContentsMargins(0, 0, 0, 0);
+        row->add_end(end);
+    }
+
+    void fit(int available) {
+        const QMargins margins = row->contentsMargins();
+        const int width = margins.left() + group->width() + row->spacing() + available + margins.right();
+        window.resize(width, 200);
+        EXPECT_EQ(window.width(), width);
+        EXPECT_EQ(end->geometry().right(), width - margins.right() - 1);
+    }
+};
+
+TEST(FlowLayout, AnEndGroupStaysAtTheRightAndNarrowsBeforeItWraps) {
+    EndGroup layout;
+    auto* button = new QPushButton(QStringLiteral("Save the graph shown"));
     button->setMinimumWidth(40);
-    end->addWidget(button);
-    end->setContentsMargins(0, 0, 0, 0);
-    row->add_end(end);
-    const QMargins margins = row->contentsMargins();
-    const int sides = margins.left() + margins.right();
-    const int wide = end->sizeHint().width();
-    ASSERT_GT(wide, 40);
-    window.resize(1000, 200);
-    window.show();
-    QApplication::processEvents();
-    const auto right_end = [&] { return window.width() - margins.right() - 1; };
-    EXPECT_EQ(button->geometry().right(), right_end());
-    EXPECT_NEAR(button->geometry().center().y(), group->geometry().center().y(), 1);  // one line
+    layout.end->addWidget(button);
+    layout.window.show();
+    const int wide = layout.end->sizeHint().width();
+    const int least = layout.end->minimumSize().width();
+    ASSERT_GT(wide, least);
+
+    layout.fit(wide + 80);
+    EXPECT_EQ(layout.end->geometry().width(), wide);
+    EXPECT_NEAR(button->geometry().center().y(), layout.group->geometry().center().y(), 1);
+    EXPECT_EQ(button->geometry().right(), layout.end->geometry().right());
     EXPECT_EQ(button->width(), wide);
 
-    // Room for its least only: narrowed, on the same line.
-    window.resize(200 + 60 + sides, 200);  // the gap and less than its whole width
-    QApplication::processEvents();
-    EXPECT_NEAR(button->geometry().center().y(), group->geometry().center().y(), 1);  // one line
+    layout.fit(least);
+    EXPECT_EQ(layout.end->geometry().width(), least);
     EXPECT_LT(button->width(), wide);
     EXPECT_GE(button->width(), 40);
-    EXPECT_EQ(button->geometry().right(), right_end());
+    EXPECT_NEAR(button->geometry().center().y(), layout.group->geometry().center().y(), 1);
+    EXPECT_EQ(button->geometry().right(), layout.end->geometry().right());
 
-    // No room: a line of its own, at its right end.
-    window.resize(200 + 20 + sides, 200);
-    QApplication::processEvents();
-    EXPECT_GT(button->y(), group->geometry().bottom());
-    EXPECT_EQ(button->geometry().right(), right_end());
+    layout.fit(least - 1);
+    EXPECT_GT(button->y(), layout.group->geometry().bottom());
+    EXPECT_EQ(button->geometry().right(), layout.end->geometry().right());
 }
 
-// An end group that stretches (the Videos tab's footer: its note, then
-// Highlight best/worst scores) takes all the room left on its line: the note
-// that room, the box at the right end, as the box layout it was gave them.
 TEST(FlowLayout, AnEndGroupThatStretchesTakesTheRoomLeftOnItsLine) {
-    QWidget window;
-    auto* row = new FlowLayout;
-    window.setLayout(row);
-    auto* group = new QWidget;
-    group->setFixedSize(200, 20);
-    row->addWidget(group);
-    auto* end = new QHBoxLayout;
-    end->setContentsMargins(0, 0, 0, 0);
+    EndGroup layout;
     auto* note = new QLabel(QStringLiteral("Click Remove all again to remove every test video."));
     note->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-    end->addWidget(note, 1);
+    layout.end->addWidget(note, 1);
     auto* box = new QCheckBox(QStringLiteral("Highlight best/worst scores"));
-    end->addWidget(box);
-    row->add_end(end);
-    const QMargins margins = row->contentsMargins();
-    window.resize(1000, 200);
-    window.show();
-    QApplication::processEvents();
-    EXPECT_EQ(box->geometry().right(), window.width() - margins.right() - 1);
-    EXPECT_NEAR(box->geometry().center().y(), group->geometry().center().y(), 1);  // one line
-    EXPECT_GT(note->width(), 300);  // the room between the group and the box
-    EXPECT_GT(note->x(), group->geometry().right());
+    layout.end->addWidget(box);
+    layout.window.show();
+    const int room = layout.end->sizeHint().width() + 320;
+    layout.fit(room);
+    EXPECT_NEAR(box->geometry().center().y(), layout.group->geometry().center().y(), 1);
+    EXPECT_GT(note->width(), 300);
+    EXPECT_GT(note->x(), layout.group->geometry().right());
+    const int before = note->width();
+    const int right = box->geometry().right();
+    EXPECT_EQ(right, layout.end->geometry().right());
+    layout.fit(room + 80);
+    EXPECT_EQ(note->width(), before + 80);
+    EXPECT_EQ(box->geometry().right(), right + 80);
 }
 
 // A WrapRow tells its parent a plain height, its lines' at its width now,
@@ -211,15 +212,18 @@ TEST(WrapRow, TellsThePlainHeightOfItsLinesAtItsWidth) {
     column->addStretch(1);
     EXPECT_FALSE(row->hasHeightForWidth());
     EXPECT_FALSE(window.hasHeightForWidth());
-    window.resize(1000, 300);
     window.show();
-    QApplication::processEvents();
-    EXPECT_EQ(row->height(), 20);  // one line
-    window.resize(250, 300);       // two a line
-    QApplication::processEvents();
-    QApplication::processEvents();
+    const auto fit = [&](int width) {
+        window.resize(width, 300);
+        QCoreApplication::sendPostedEvents(&window, QEvent::LayoutRequest);
+        EXPECT_EQ(row->minimumSizeHint().height(), row->height());
+    };
+    fit(1000);
+    EXPECT_EQ(row->height(), 20);
+    fit(250);
     EXPECT_GT(row->height(), 40);
-    EXPECT_EQ(row->minimumSizeHint().height(), row->height());
+    fit(1000);
+    EXPECT_EQ(row->height(), 20);
 }
 
 }  // namespace
