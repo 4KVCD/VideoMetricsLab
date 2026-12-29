@@ -194,6 +194,7 @@ Scores one or more test videos against a reference, prints formatted tables (plu
 | `--segments-report FILE` | Write one combined weak-segments report (JSON, or CSV if ending in `.csv`). |
 | `--require RULES` | Quality gate: comma-separated thresholds (`"vmaf>=95,vmaf.worst_1_percent>=90,butteraugli<=1.5"`). Supported stats: `score` (default), `median`, `min`, `max`, `worst_10_percent`, `worst_5_percent`, `worst_1_percent`, `worst_0.1_percent`. Repeatable. For CVVDP, every requested display must pass. Missing a bar exits with code `3`. |
 | `--fail-on-segments` | Quality gate: fail with exit code `3` if any test video has weak segments under `--segments`. |
+| `--require-evaluated` | With `--require` or `--fail-on-segments`, fail the gate if any requested check or segment condition could not be evaluated. Without this flag, inapplicable checks are reported and skipped. |
 | `--stills FOLDER` | Save PNG frame pairs (`reference`, `test`, and `side-by-side`) cropped/scaled as compared and tone-mapped to SDR. |
 | `--stills-from worst\|segments` | Choose frames from worst dips (`worst`, default) or weakest segments (`segments`). |
 | `--stills-count N` | Number of dips per metric or segments to capture (default `5`, max `100`). |
@@ -453,6 +454,8 @@ Notification credentials and active notification services are never exported or 
 ---
 
 ## Exit Codes
+
+A check without applicable data has `passed: null` and an explanation in `why`. With `--require-evaluated` it has `passed: false` and fails the gate. The segment check and segment reports include `conditions_attempted`, `conditions_evaluated`, `frames_evaluated` (distinct sampled frames), and `left_out` for omitted conditions. A measured count of zero weak segments means the evaluated frames met the rules. A null count means no frames were evaluated.
 
 All commands validate arguments in this initial order: parse/rule errors (`2`) → unreadable `--settings` file (`4`) → output path colliding with an input or another output (`2`).
 

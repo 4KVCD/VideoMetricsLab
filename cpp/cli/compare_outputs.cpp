@@ -218,8 +218,8 @@ void check_gates(const CompareArguments& arguments, std::vector<TestVideo>& vide
     const bool on_segments = arguments.fail_on_segments && !rules.conditions.empty();
     for (std::size_t v = 0; v < videos.size(); ++v) {
         TestVideo& video = videos[v];
-        video.checks =
-            gate_checks(gate_video(video), summaries[v], arguments.require, on_segments ? &rules : nullptr);
+        video.checks = gate_checks(gate_video(video), summaries[v], arguments.require,
+                                   on_segments ? video.evaluated_segments() : nullptr, arguments.require_evaluated);
         if (!display_rules.empty() && !video.other_displays.empty()) {
             for (auto& check : video.checks) {
                 if (check.metric == "cvvdp") check.display = video.display;
@@ -231,7 +231,8 @@ void check_gates(const CompareArguments& arguments, std::vector<TestVideo>& vide
                         display.emplace("cvvdp", std::move(*summary));
                     }
                 }
-                auto checks = gate_checks(gate_video(other), display, display_rules, nullptr);
+                auto checks = gate_checks(gate_video(other), display, display_rules, nullptr,
+                                          arguments.require_evaluated);
                 for (auto& check : checks) check.display = other.display;
                 append(video.checks, std::move(checks));
             }
@@ -262,6 +263,11 @@ bool write_results(const CompareArguments& arguments, const Settings& settings, 
     }
     ResultReport report{arguments, settings, stills_ffmpeg, reporter, segment_rules(arguments),
                         arguments.batch.has_value()};
+    // A saved profile can omit conditions on unselected metrics. In strict mode
+    // those conditions must be accounted for even when a fallback rule was used.
+    if (arguments.require_evaluated && arguments.fail_on_segments) {
+        append(report.rules.conditions, arguments.omitted_segments);
+    }
     Rankings rankings;
     if (arguments.detailed) report.style = TableStyle::detailed;
     else if (platform::is_terminal(platform::Stream::output)) report.style = TableStyle::compact;

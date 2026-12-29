@@ -119,7 +119,7 @@ struct ResultReport {
     bool written = true;
     nlohmann::ordered_json document{};
     std::string tables{};
-    std::vector<std::pair<const TestVideo*, std::filesystem::path>> segments{};
+    std::vector<std::pair<TestVideo*, std::filesystem::path>> segments{};
 
     void write_files(std::vector<TestVideo>& videos, const std::filesystem::path& reference, bool difference = false);
     // Returns the current entry for compare's extra metadata, or nullptr for text only.

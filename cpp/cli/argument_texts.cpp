@@ -49,7 +49,8 @@ const char* const compare_usage = R"(usage: VideoMetricsLab-cli compare [@use:-h
                                    [@use:--segment-merge-frames@ N]
                                    [@use:--segments-dir@ FOLDER]
                                    [@use:--segments-report@ FILE] [@use:--require@ RULES]
-                                   [@use:--fail-on-segments@] [@use:--stills@ FOLDER]
+                                   [@use:--fail-on-segments@] [@use:--require-evaluated@]
+                                   [@use:--stills@ FOLDER]
                                    [@--stills-from@]
                                    [@use:--stills-count@ N] [@use:--run-dir@ FOLDER]
                                    [@use:--log-file@ FILE] [@use:--name@ TEMPLATE]
@@ -602,6 +603,8 @@ R"(  --no-gpu-decode       decode all videos on CPU (including VVC)
                         exits with code 3
   @names:--fail-on-segments@    quality gate: exit with code 3 if any video has weak
                         segments under --segments
+  @names:--require-evaluated@   fail the gate if a --require rule or a condition
+                        under --fail-on-segments could not be evaluated
   @names:--stills@ FOLDER       save PNG frame pairs (.reference.png, .test.png,
                         .side-by-side.png; HDR tone-mapped to SDR) to FOLDER
   @--stills-from@

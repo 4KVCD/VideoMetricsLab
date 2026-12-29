@@ -698,11 +698,20 @@ void ResultReport::write_files(std::vector<TestVideo>& videos, const std::filesy
             written = write_difference_csv(videos, folder, reporter) && written;
         }
     }
+    if (!rules.conditions.empty()) {
+        for (TestVideo& video : videos) {
+            if (video.result) {
+                video.segment_evaluation = evaluate_segments(*video.result, rules);
+            } else {
+                video.segment_evaluation.emplace().coverage.left_out = rules.conditions;
+            }
+        }
+    }
     if (!rules.conditions.empty() && output.segments_dir) {
         written = write_segment_files(videos, rules, python_path(*output.segments_dir), reporter) && written;
     }
     if (output.segments_report) {
-        for (const TestVideo& video : videos) segments.emplace_back(&video, reference);
+        for (TestVideo& video : videos) segments.emplace_back(&video, reference);
     }
 }
 
@@ -732,6 +741,9 @@ Json* ResultReport::add(const VideoInfo& source, std::vector<TestVideo>& videos,
         constexpr std::size_t shown_segments = 20;
         const auto text = segments_text(videos, rules, terminal ? std::optional{shown_segments} : std::nullopt, entry);
         if (terminal) tables += "\n" + text;
+        if (!output.segments_report) {
+            for (TestVideo& video : videos) video.segment_evaluation.reset();
+        }
     }
     return entry;
 }
@@ -740,6 +752,7 @@ bool ResultReport::finish() {
     if (output.segments_report) {
         written = write_segments_report(segments, rules, python_path(*output.segments_report),
                                         read_from.empty() ? "every test video" : "every video", reporter) && written;
+        for (const auto& item : segments) item.first->segment_evaluation.reset();
     }
     if (output.json_path == "-") {
         return write_json_answer(*output.json_path, document) && written;

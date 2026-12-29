@@ -567,7 +567,7 @@ TEST(CommandLine, ExplicitAndSavedWeakSegmentsInTablesAndReports) {
     EXPECT_EQ(take_saved_segments(args, settings, {"vmaf", "psnr"}), Words{"ssimulacra2<60"});
 
     const test::Folder files;
-    const std::vector<std::pair<const TestVideo*, Path>> report{{&videos[0], "ref.mkv"}, {&videos[1], "ref.mkv"}};
+    const std::vector<std::pair<TestVideo*, Path>> report{{&videos[0], "ref.mkv"}, {&videos[1], "ref.mkv"}};
     const auto rules = segment_rules(args);
     for (const auto& file : {files / "r.json", files / "r.CSV"}) {
         SCOPED_TRACE(path_text(file));
@@ -748,6 +748,7 @@ TEST(CommandLine, UsageErrorsExplainTheCorrection) {
     invalid({"--threads", "129"}, "must be from 0 to 128");
     invalid({"--timeout", "0"}, "must be above 0");
     invalid({"--fail-on-segments"}, "only with --segments, whose conditions find the weak segments");
+    invalid({"--require-evaluated"}, "only with --require or --fail-on-segments");
     const Words dependent[] = {{"--segments-dir", "out"}, {"--segments-report", "r.json"}, {"--segments-any"}};
     for (const auto& flags : dependent) invalid(flags, "only with --segments, whose segments it shapes");
     invalid({"--segments", "vmaf=90"},
@@ -1488,7 +1489,8 @@ TEST(CommandLine, QualityGatesCheckEachVideo) {
         {"rule":"vmaf>=85","metric":"vmaf","statistic":"score","value":80,"passed":false},
         {"rule":"vmaf.min>65","metric":"vmaf","statistic":"min","value":70,"passed":true},
         {"rule":"cvvdp.min>=8","metric":"cvvdp","statistic":"min","value":8,"passed":true},
-        {"rule":"no weak segments","value":1,"passed":false}
+        {"rule":"no weak segments","value":1,"passed":false,
+         "conditions_attempted":1,"conditions_evaluated":1,"frames_evaluated":3}
     ])"));
     EXPECT_EQ(entries[1]["gate"]["checks"][0]["why"], "Vulkan ran out of memory.");
     EXPECT_EQ(test::read_json(files / "segments.json").at("videos").size(), 1U);
@@ -1500,6 +1502,64 @@ TEST(CommandLine, QualityGatesCheckEachVideo) {
     EXPECT_EQ(unscored[1].passed, false);
     EXPECT_FALSE(gate_passed(unscored));
     EXPECT_TRUE(gate_passed({unscored[0]}));
+}
+
+TEST(CommandLine, GatesDistinguishMissingHdrSamplesFromAHealthyVideo) {
+    const auto check = [](bool strict, const char* combine) {
+        const bool mixed = combine != nullptr;
+        SCOPED_TRACE(std::string(strict ? "strict " : "optional ") + (mixed ? combine : "no samples"));
+        const bool profile = strict && mixed && std::string_view(combine) == "--segments-any";
+        Words options{"-m", profile ? "vmaf" : "vmaf,vmaf_hdr", "--segments",
+                      profile ? "saved" : mixed ? "vmaf_hdr<95,vmaf<65" : "vmaf_hdr<95", "--fail-on-segments"};
+        if (mixed) {
+            options.push_back(combine);
+        } else {
+            options.insert(options.end(), {"--require", "vmaf_hdr>=95"});
+        }
+        if (strict) options.push_back("--require-evaluated");
+        ComparisonCase run(compare_args(options));
+        if (profile) {
+            run.settings.weak_segment_conditions = {"vmaf_hdr<95", "vmaf<65"};
+            EXPECT_EQ(take_saved_segments(run.args, run.settings, {"vmaf"}), Words{"vmaf_hdr<95"});
+        }
+        auto& videos = run.reset_plan().videos;
+        auto& video = videos.emplace_back(scored_video(false));
+        if (!profile) video.not_applicable = {{"vmaf_hdr", {metric_not_applicable, "HDR VMAF requires PQ", ""}}};
+        const test::Folder files;
+        run.args.segments_dir = path_text(files.path());
+        run.args.segments_report = path_text(files / "combined.json");
+        const auto entry = run.write(files).at("videos").at(0);
+        EXPECT_EQ(run.outcome.exit_code(), strict ? exit_gate_failed : exit_ok);
+        EXPECT_EQ(entry.at("gate").at("passed"), !strict);
+        EXPECT_EQ(entry.at("gate").at("evaluation"), mixed ? "partial" : "none");
+        const auto& checks = entry.at("gate").at("checks");
+        ASSERT_EQ(checks.size(), mixed ? 1U : 2U);
+        const auto& segments = checks.back();
+        EXPECT_EQ(segments.at("value"), mixed ? Json(0) : Json(nullptr));
+        EXPECT_EQ(segments.at("passed"), strict ? Json(false) : mixed ? Json(true) : Json(nullptr));
+        EXPECT_NE(segments.at("why").get<std::string>().find("vmaf_hdr<95"), std::string::npos);
+        if (!mixed) {
+            EXPECT_EQ(checks.front().at("passed"), strict ? Json(false) : Json(nullptr));
+            EXPECT_EQ(checks.front().at("why"), "HDR VMAF requires PQ");
+        }
+        const auto text = gate_text(videos);
+        EXPECT_NE(text.find(strict ? "quality gate FAILED" : mixed ? "passed with skipped checks"
+                                                                   : "quality gate not evaluated"), std::string::npos);
+        ASSERT_EQ(video.segment_files.size(), 2U);
+        const auto standalone = test::read_json(video.segment_files.front());
+        const auto combined = test::read_json(files / "combined.json").at("videos").at(0);
+        for (const auto* report : {&segments, &entry.at("weak_segments"), &standalone, &combined}) {
+            EXPECT_EQ(report->at("conditions_attempted"), mixed ? 2 : 1);
+            EXPECT_EQ(report->at("conditions_evaluated"), mixed ? 1 : 0);
+            EXPECT_EQ(report->at("frames_evaluated"), mixed ? 3 : 0);
+            EXPECT_EQ(report->at("left_out"), Json::array({"vmaf_hdr<95"}));
+        }
+    };
+    for (bool strict : {false, true}) {
+        check(strict, nullptr);
+        check(strict, "--segments-all");
+        check(strict, "--segments-any");
+    }
 }
 
 TEST(CommandLine, CvvdpGatesCheckEachDisplayAndOtherRulesRunOnce) {
@@ -1525,7 +1585,8 @@ TEST(CommandLine, CvvdpGatesCheckEachDisplayAndOtherRulesRunOnce) {
         {"rule":"vmaf>=75","metric":"vmaf","statistic":"score","value":80,"passed":true},
         {"rule":"cvvdp>=8","metric":"cvvdp","statistic":"score","display":"standard_4k","value":8.5,"passed":true},
         {"rule":"cvvdp.min>=7","metric":"cvvdp","statistic":"min","display":"standard_4k","value":8,"passed":true},
-        {"rule":"no weak segments","value":0,"passed":true},
+        {"rule":"no weak segments","value":0,"passed":true,
+         "conditions_attempted":1,"conditions_evaluated":1,"frames_evaluated":3},
         {"rule":"cvvdp>=8","metric":"cvvdp","statistic":"score","display":"standard_hdr_pq","value":7.5,"passed":false},
         {"rule":"cvvdp.min>=7","metric":"cvvdp","statistic":"min","display":"standard_hdr_pq","value":6,"passed":false}
     ])"));

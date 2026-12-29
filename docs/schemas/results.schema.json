@@ -160,8 +160,14 @@
           }
         },
         "from_saved_scores": {
-          "type": "boolean"
+          "type": ["boolean", "null"]
         },
+        "cvvdp_display": {"type": "string"},
+        "cvvdp_displays": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/display"}
+        },
+        "gate": {"$ref": "#/$defs/gate"},
         "compared_frames": {
           "type": "integer"
         },
@@ -346,6 +352,9 @@
                 "$ref": "#/$defs/segment"
               }
             },
+            "conditions_attempted": {"type": "integer", "minimum": 0},
+            "conditions_evaluated": {"type": "integer", "minimum": 0},
+            "frames_evaluated": {"type": "integer", "minimum": 0},
             "segment_count": {
               "type": "integer"
             },
@@ -439,12 +448,7 @@
             }
           ]
         },
-        "timings": {
-          "type": [
-            "object",
-            "null"
-          ]
-        },
+        "timings": {"$ref": "#/$defs/timings"},
         "error_code": {
           "type": "string"
         },
@@ -458,6 +462,109 @@
           "type": "object",
           "additionalProperties": {
             "type": "string"
+          }
+        }
+      }
+    },
+    "scoreValue": {
+      "anyOf": [
+        {"type": ["number", "null"]},
+        {"enum": ["inf", "-inf"]}
+      ]
+    },
+    "display": {
+      "type": "object",
+      "required": ["display", "score"],
+      "properties": {
+        "display": {"type": "string"},
+        "score": {"$ref": "#/$defs/scoreValue"},
+        "display_parameters": {
+          "type": ["object", "null"],
+          "required": ["display", "resize_to_display"],
+          "properties": {
+            "resize_to_display": {"type": "boolean"},
+            "display": {
+              "type": "object",
+              "properties": {
+                "resolution": {"type": "array", "items": {"type": "integer"}},
+                "diagonal_inches": {"type": "number"},
+                "viewing_distance_m": {"type": "number"},
+                "peak_luminance": {"type": "number"},
+                "contrast": {"type": "number"},
+                "ambient_lux": {"type": "number"},
+                "reflectivity": {"type": "number"},
+                "exposure": {"type": "number"},
+                "hdr": {"type": "boolean"}
+              }
+            }
+          }
+        },
+        "cvvdp": {"anyOf": [{"type": "null"}, {"$ref": "#/$defs/metric"}]},
+        "from_saved_scores": {"type": ["boolean", "null"]},
+        "timings": {"$ref": "#/$defs/timings"},
+        "csv": {"type": "string"},
+        "frames_json": {"type": "string"},
+        "run_file": {"type": "string"},
+        "notes": {"type": "array", "items": {"type": "string"}},
+        "note_codes": {"type": "array", "items": {"type": "string"}},
+        "error": {"type": "string"},
+        "error_code": {"type": "string"}
+      }
+    },
+    "timings": {
+      "type": ["object", "null"],
+      "properties": {
+        "started_utc": {"type": "string"},
+        "seconds": {"type": "number"},
+        "paused_seconds": {"type": "number"},
+        "passes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "task": {"type": "string"},
+              "metrics": {"type": "array", "items": {"type": "string"}},
+              "together": {"type": "boolean"},
+              "on": {"type": "string"},
+              "seconds": {"type": "number"},
+              "paused_seconds": {"type": "number"},
+              "setup_seconds": {"type": ["number", "null"]},
+              "frames": {"type": "integer"},
+              "fps": {"type": ["number", "null"]},
+              "fps_basis": {"type": "string"},
+              "end": {"type": "string"}
+            }
+          }
+        }
+      }
+    },
+    "gate": {
+      "type": "object",
+      "required": ["passed", "checks"],
+      "properties": {
+        "passed": {"type": "boolean"},
+        "evaluation": {"enum": ["none", "partial", "complete"]},
+        "checks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["rule", "value", "passed"],
+            "properties": {
+              "rule": {"type": "string"},
+              "metric": {"type": "string"},
+              "statistic": {"type": "string"},
+              "display": {"type": "string"},
+              "value": {"$ref": "#/$defs/scoreValue"},
+              "passed": {
+                "description": "False means the check failed. Null means an optional check was not evaluated.",
+                "type": ["boolean", "null"]
+              },
+              "why": {"type": "string"},
+              "conditions_attempted": {"type": "integer", "minimum": 0},
+              "conditions_evaluated": {"type": "integer", "minimum": 0},
+              "frames_evaluated": {"type": "integer", "minimum": 0},
+              "left_out": {"type": "array", "items": {"type": "string"}}
+            }
           }
         }
       }
@@ -630,19 +737,28 @@
         "worst_frames": {
           "type": "object",
           "properties": {
-            "frame": {
-              "type": "array"
-            },
-            "time": {
-              "type": "array"
-            },
-            "score": {
-              "type": "array"
-            }
+            "frame": {"type": "array", "items": {"type": "integer"}},
+            "time": {"type": "array", "items": {"$ref": "#/$defs/scoreValue"}},
+            "score": {"type": "array", "items": {"$ref": "#/$defs/scoreValue"}}
           }
         },
         "per_second": {
-          "type": "object"
+          "type": "object",
+          "properties": {
+            "seconds": {"type": "integer", "minimum": 0},
+            "identical_seconds": {"type": "integer", "minimum": 0},
+            "median": {"$ref": "#/$defs/scoreValue"},
+            "stdev": {"$ref": "#/$defs/scoreValue"},
+            "min": {"$ref": "#/$defs/scoreValue"},
+            "max": {"$ref": "#/$defs/scoreValue"},
+            "worst_is": {"enum": ["low", "high"]},
+            "worst_10_percent": {"$ref": "#/$defs/scoreValue"},
+            "worst_5_percent": {"$ref": "#/$defs/scoreValue"},
+            "worst_1_percent": {"$ref": "#/$defs/scoreValue"},
+            "worst_0.1_percent": {"$ref": "#/$defs/scoreValue"},
+            "percent_of_seconds": {"type": "object", "additionalProperties": {"$ref": "#/$defs/scoreValue"}},
+            "worst_frames": {"$ref": "#/$defs/metric/properties/worst_frames"}
+          }
         },
         "computed_on": {
           "type": [

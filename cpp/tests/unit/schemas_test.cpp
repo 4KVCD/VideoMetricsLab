@@ -26,6 +26,7 @@
 #include "vml/bd_rate_report.h"
 #include "vml/comparison_list.h"
 #include "vml/comparison_list_file.h"
+#include "vml/cvvdp.h"
 #include "vml/export_csv.h"
 #include "vml/metrics.h"
 #include "vml/platform/system.h"
@@ -250,7 +251,7 @@ TEST(Schemas, ScoredAndUnreadVideoExports) {
     EXPECT_EQ(text.find("ssimulacra2<70: no frame"), std::string::npos) << text;
     EXPECT_NE(text.find("ssimulacra2<70: left out, as it has no scores of its metric"), std::string::npos) << text;
     const SegmentRules none{{WeakCondition{"ssimulacra2", '<', 70.0}}};
-    EXPECT_NE(segments_text(videos, none, 10).find("no weak segments: it has no scores of the conditions' metrics"),
+    EXPECT_NE(segments_text(videos, none, 10).find("weak segments not evaluated: no scored frames"),
               std::string::npos);
     EXPECT_EQ(listed[0].at("stills").at(0).at("metrics"), Document::array({"vmaf", "psnr"}));
     EXPECT_EQ(results.at("reference").at("bitrate").at("average_kbps"), 8000.0);
@@ -267,9 +268,14 @@ TEST(Schemas, ScoredAndUnreadVideoExports) {
     const SegmentRules measured{{rules.conditions.front()}};
     const auto segments = weak_segments(result, measured);
     ASSERT_EQ(segments.size(), 1u);
-    checked_json("segments", segments_file_json(result, segments, measured));
-    checked_json("segments-report",
-                 weak_segment_reports({{"a.mkv", "a.mkv", "r.mkv", &result}}, measured, true, false).json);
+    checked_json("segments", segments_file_json(result, segments, measured));  // Before coverage fields.
+    auto single = checked_json("segments", Document::parse(video_segments_file(result, measured, true, false).json));
+    single.at("frames_evaluated") = "3";
+    EXPECT_FALSE(schema_errors("segments", single).empty());
+    auto combined = checked_json("segments-report",
+                                 weak_segment_reports({{"a.mkv", "a.mkv", "r.mkv", &result}}, measured, true, false).json);
+    combined.at("videos").at(0).at("conditions_evaluated") = -1;
+    EXPECT_FALSE(schema_errors("segments-report", combined).empty());
     const MetricResultSet& scores = result.metric_results;
     const std::optional<ScoreSamples> vmaf = score_samples(scores, "vmaf");
     ASSERT_TRUE(vmaf);
@@ -285,6 +291,91 @@ TEST(Schemas, ScoredAndUnreadVideoExports) {
                                         nullptr, 9, 8.5}));
 
     checked_json("bitrate", bitrate_json({{videos[1].path, {}, {}, videos[1].error}}));
+}
+
+TEST(Schemas, DisplayScoresAndGateChecksKeepTheirTypes) {
+    // Recreate the five-frame partial hit: CVVDP saved for an HDR monitor, PSNR freshly calculated.
+    std::vector<TestVideo> videos(1);
+    auto& video = videos.front();
+    video.path = "test.mkv";
+    video.display = std::string(hdr_cvvdp_preset);
+    video.metrics = {"psnr", "cvvdp"};
+    auto& facts = video.facts.emplace();
+    facts.settings.metrics = video.metrics;
+    facts.metrics = {{"psnr", {metric_calculated, ""}}, {"cvvdp", {metric_saved, ""}}};
+    const auto preset = cvvdp_preset_named(video.display, "");
+    ASSERT_TRUE(preset);
+    MetricProvenance made;
+    made.compute_backend = "gpu";
+    const auto parameters = preset->settings.parameters();
+    for (const auto& [name, value] : parameters.items()) made.parameters[name] = value.dump();
+    auto& result = video.result.emplace();
+    result.source = "ref.mkv";
+    result.distorted = video.path;
+    result.fps = 30;
+    result.compared_frame_count = 5;
+    result.metric_results.add(FrameMetricResult{"psnr", {0, 1, 2, 3, 4}, {0, .033, .067, .1, .133},
+                                                {41, 40, 39, 40, 41}, {}});
+    result.metric_results.add(SequenceMetricResult{"cvvdp", 9.453356742858887, made, {0}, {0.0}, {9.453357F}});
+    const auto summaries = summarize(videos);
+    auto single = results_document(VideoInfo{}, videos, summaries, false);
+    auto& first = single.at("videos").at(0);
+    EXPECT_EQ(first.at("from_saved_scores"), false);
+    EXPECT_EQ(first.at("cvvdp_displays").at(0).at("from_saved_scores"), true);
+    // Retained format-2 gate from before condition counts. A new optional key must also be accepted.
+    first["gate"] = Document::parse(R"({"passed":true,"checks":[{"rule":"no weak segments","value":0.0,"passed":true}]})");
+    first.at("cvvdp_displays").at(0)["future_field"] = 1;
+    checked_json("results", single);
+
+    auto& other = video.other_displays.emplace_back();
+    other.display = std::string(sdr_cvvdp_preset);
+    other.for_display_only = true;
+    other.error = "Display unavailable";
+    other.error_code = "no_gpu";
+    video.not_applicable = {{"vmaf_hdr", {metric_not_applicable, "HDR VMAF requires PQ", ""}}};
+    const auto evaluation = evaluate_segments(result, SegmentRules{{{"vmaf_hdr", '<', 95}}});
+    video.checks = gate_checks(gate_video(video), summaries.front(), read_gate_rules("cvvdp>=10,vmaf_hdr>=95"),
+                               &evaluation);
+    ASSERT_EQ(video.checks.size(), 3U);
+    video.checks.front().display = video.display;
+    const auto multi = checked_json("results", results_document(VideoInfo{}, videos, summaries, false));
+    const auto& entry = multi.at("videos").at(0);
+    EXPECT_EQ(entry.at("status"), "partial");
+    EXPECT_TRUE(entry.at("cvvdp_displays").at(1).at("score").is_null());
+    const auto& checks = entry.at("gate").at("checks");
+    ASSERT_EQ(checks.size(), 3U);
+    EXPECT_EQ(checks.at(0).at("passed"), false);
+    EXPECT_TRUE(checks.at(1).at("passed").is_null());
+    EXPECT_TRUE(checks.at(2).at("passed").is_null());
+
+    // Change one known field at a time in the valid export. at() also requires it to be present.
+    std::ifstream file(std::filesystem::path(VML_SCHEMA_DIR) / "results.schema.json");
+    const auto schema = Json::parse(file);
+    const auto original = Json::parse(multi.dump());
+    const auto reject = [&](const char* path, const Json& replacement) {
+        SCOPED_TRACE(path);
+        auto wrong = original;
+        wrong.at("videos").at(0).at(Json::json_pointer(path)) = replacement;
+        Errors errors;
+        Validator{schema, errors}.check(schema, wrong, "");
+        EXPECT_FALSE(errors.empty());
+    };
+    reject("/cvvdp_display", 1);
+    reject("/cvvdp_displays/0/from_saved_scores", "true");
+    reject("/cvvdp_displays/0/display_parameters/display/hdr", "yes");
+    reject("/cvvdp_displays/0/cvvdp/per_second/min", "9.45");
+    reject("/cvvdp_displays/1/score", false);
+    reject("/cvvdp_displays/1/error_code", 5);
+    reject("/gate/passed", nullptr);
+    reject("/gate/checks/0/display", false);
+    reject("/gate/checks/0/value", "ten");
+    reject("/gate/checks/1/passed", "skipped");
+    reject("/gate/checks/2/conditions_attempted", -1);
+    reject("/gate/checks/2/left_out/0", 1);
+
+    other.error.clear();
+    const auto cancelled = checked_json("results", results_document(VideoInfo{}, videos, summaries, true));
+    EXPECT_EQ(cancelled.at("videos").at(0).at("status"), "cancelled");
 }
 
 TEST(Schemas, DeviceRoutesAndInspectionResults) {

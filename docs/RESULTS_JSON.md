@@ -117,7 +117,7 @@ Documents how statistics are computed: `median`, `stdev` (population), `worst_pe
 | `status` | `"ok"`, `"partial"` (some metrics failed), `"failed"`, or `"cancelled"`. |
 | `error`, `error_code` | CLI only: reason a video was not compared ([Codes](#codes)). |
 | `notes`, `note_codes` | CLI only: parallel arrays of human-readable notes and stable codes. |
-| `gate` | CLI `--require` / `--fail-on-segments` only: overall `passed` bool and per-rule `checks` (`rule`, `metric`, `statistic`, `value`, `passed`, `why`). For multiple CVVDP displays, each CVVDP check also includes `display` with the preset name. |
+| `gate` | CLI `--require` / `--fail-on-segments` only: overall `passed` indicates that no rule failed under the selected policy. Check `evaluation` (`none`, `partial` or `complete`) to see how much was measured. Inapplicable checks have a null verdict unless `--require-evaluated` makes them fail. See per-rule `checks` (`rule`, `metric`, `statistic`, `value`, `passed`, `why`). For multiple CVVDP displays, each CVVDP check also includes `display` with the preset name. |
 | `failed_metrics`, `failed_metric_codes` | Map of failed metrics to human reasons and (CLI) stable codes. |
 | `from_saved_scores` | `true` if loaded from cache, `false` if freshly calculated, `null` for imported run files. |
 | `alignment` | CLI `--align on` only (when durations differ): `outcome` (`aligned`, `offset`, `drift`, `uncertain`, `no_match`), `message`, `common_length_safe`, `offset`, `end_offset`, `drift_between_test_frames`, frame counts, `common_frames`, `head_frames`, `tail_frames`, `windows`, PSNR `checks`, and `from_saved`. |
@@ -135,7 +135,7 @@ Documents how statistics are computed: `median`, `stdev` (population), `worst_pe
 | `variant_of` | Path of the primary entry when this row is a secondary variant (film grain twin, opposite scale direction, extra CVVDP display); else `null`. |
 | `cvvdp_display`, `cvvdp_displays` | Active CVVDP display name and array of all evaluated displays (`display`, `score`, `display_parameters`, `cvvdp`, `from_saved_scores`, `timings`, `error`, `error_code`). |
 | `settings`, `black_bars`, `metric_status`, `decode_plan`, `timings` | Recipe and execution provenance (below). `null` when loaded from imported `.metrics.json` run files (`decode_plan`/`timings` also `null` when fully answered from cache). |
-| `weak_segments` | CLI `--segments` only: `conditions`, `left_out`, `combine`, `min_frames`, `merge_frames`, `ranges`, `segments` (`first_frame`, `last_frame`, `start_time`, `end_time`, `frames`, per-metric `min`/`max`/`mean`, `weak_by`, `condition_frames`), `segment_count`, `weak_frames`, `weak_seconds`, `weak_percent`, and `condition_counts`. |
+| `weak_segments` | CLI `--segments` only: `conditions`, `conditions_attempted`, `conditions_evaluated`, `frames_evaluated`, `left_out`, `combine`, `min_frames`, `merge_frames`, `ranges`, `segments` (`first_frame`, `last_frame`, `start_time`, `end_time`, `frames`, per-metric `min`/`max`/`mean`, `weak_by`, `condition_frames`), `segment_count`, `weak_frames`, `weak_seconds`, `weak_percent`, and `condition_counts`. |
 
 ### `metrics.<key>`
 

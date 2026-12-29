@@ -34,10 +34,21 @@ std::string gate_text(const std::vector<TestVideo>& videos) {
             continue;
         }
         lines.emplace_back("");
-        lines.push_back(video.name() + ": quality gate " + (gate_passed(video.checks) ? "passed" : "FAILED"));
+        const auto evaluation = gate_evaluation(video.checks);
+        const char* verdict = !gate_passed(video.checks) ? "FAILED"
+                              : evaluation == "none" ? "not evaluated"
+                              : evaluation == "partial" ? "passed with skipped checks" : "passed";
+        lines.push_back(video.name() + ": quality gate " + verdict);
         std::vector<std::vector<std::string>> rows{{"Rule", "Value", "Result"}};
         for (const GateCheck& check : video.checks) {
-            const std::string result = !check.passed ? "not applicable" : *check.passed ? "passed" : "FAILED";
+            std::string result = !check.passed ? "not evaluated" : *check.passed ? "passed" : "FAILED";
+            if (check.coverage) {
+                const auto& coverage = *check.coverage;
+                const auto evaluated = coverage.conditions_evaluated;
+                result += " (" + std::to_string(evaluated) + "/" +
+                          std::to_string(evaluated + coverage.left_out.size()) + " conditions, " +
+                          std::to_string(coverage.frames_evaluated) + " frames)";
+            }
             rows.push_back({check.label(), value_text(check.value),
                             check.why.empty() ? result : result + ": " + check.why});
         }

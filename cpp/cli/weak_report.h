@@ -51,7 +51,7 @@ std::string segments_text(const std::vector<TestVideo>& videos, const SegmentRul
 
 // Writes a combined weak-segments report (JSON, or CSV if `file` ends in `.csv`)
 // across all (TestVideo, reference) pairs. Returns false on write failure.
-bool write_segments_report(const std::vector<std::pair<const TestVideo*, std::filesystem::path>>& videos,
+bool write_segments_report(const std::vector<std::pair<TestVideo*, std::filesystem::path>>& videos,
                            const SegmentRules& rules, const std::filesystem::path& file, const std::string& whose,
                            const Reporter& reporter);
 

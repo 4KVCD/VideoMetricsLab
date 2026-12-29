@@ -799,7 +799,8 @@ Parser compare_parser(CompareArguments& parsed) {
     Action require =
         option({"--require"}, [&parsed](const std::string& value) { read_require(value, parsed.require); });
     require.repeatable = true;
-    append(parser.actions, std::vector{std::move(require), flag({"--fail-on-segments"}, parsed.fail_on_segments)});
+    append(parser.actions, std::vector{std::move(require), flag({"--fail-on-segments"}, parsed.fail_on_segments),
+                                       flag({"--require-evaluated"}, parsed.require_evaluated)});
     add_stills_options(parser, parsed);
     append(parser.actions,
            std::vector{

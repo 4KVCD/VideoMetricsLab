@@ -122,6 +122,7 @@ std::vector<std::string> take_saved_segments(OutputArguments& arguments, const S
     std::vector<std::string> left_out;
     std::set<std::string> replaced;
     arguments.segments.clear();
+    arguments.omitted_segments.clear();
     for (const WeakCondition& condition : saved.conditions) {
         if (given_on(condition.key)) {
             if (replaced.insert(condition.key).second) {
@@ -132,6 +133,7 @@ std::vector<std::string> take_saved_segments(OutputArguments& arguments, const S
             arguments.segments.push_back(condition);
         } else {
             left_out.push_back(condition.text());
+            arguments.omitted_segments.push_back(condition);
         }
     }
     for (const WeakCondition& condition : given) {
@@ -288,8 +290,7 @@ void add_video_segments(std::vector<std::string>& lines, const TestVideo& video,
     }
     lines.push_back("");
     if (rules.conditions.empty()) {
-        lines.push_back(video.name() + ": no weak segments: it has no scores of the conditions' metrics (" +
-                        said_left_out + ", left out)");
+        lines.push_back(video.name() + ": weak segments not evaluated: no scored frames for " + said_left_out);
         return;
     }
     lines.push_back(segments_head(video, rules, segments, summary));
@@ -321,14 +322,17 @@ std::string segments_text(const std::vector<TestVideo>& videos, const SegmentRul
         const bool include_json = entries && v < entries->size();
         if (!video.result || (!shown && !include_json)) continue;
 
-        std::vector<WeakCondition> unscored;
-        const SegmentRules rules = scored_rules(video.result->metric_results, given, &unscored);
-        const auto segments = weak_segments(*video.result, rules);
-        // The full JSON export already contains the summary used by the terminal.
-        Json summary;
-        if (include_json) summary = video_segments_json(*video.result, segments, rules, unscored);
-        else if (!rules.conditions.empty()) summary = segments_summary_json(*video.result, rules, segments);
-        if (shown) add_video_segments(lines, video, rules, unscored, segments, summary, *shown);
+        SegmentEvaluation local;
+        const auto* evaluation = video.evaluated_segments();
+        if (!evaluation) {
+            local = evaluate_segments(*video.result, given);
+            evaluation = &local;
+        }
+        Json summary = evaluated_segments_json(*video.result, *evaluation, include_json);
+        if (shown) {
+            add_video_segments(lines, video, evaluation->used, evaluation->coverage.left_out,
+                               evaluation->segments, summary, *shown);
+        }
         if (include_json) (*entries)[v]["weak_segments"] = std::move(summary);
     }
     return join(lines, "\n");
@@ -349,7 +353,7 @@ bool write_segment_files(std::vector<TestVideo>& videos, const SegmentRules& rul
             continue;
         }
         // Match GUI exports: evaluate only conditions on scored metrics and record skipped ones in JSON.
-        const VideoSegmentsFile file = video_segments_file(*video.result, rules, true, true);
+        const auto file = video_segments_file(*video.result, rules, true, true, video.evaluated_segments());
         const std::string suffix = "." + file.suffix;
         const std::vector<std::filesystem::path> paths =
             unique_output_paths(folder, video.file_stem(), {suffix + ".json", suffix + ".csv"}, reserved);
@@ -369,14 +373,14 @@ bool write_segment_files(std::vector<TestVideo>& videos, const SegmentRules& rul
     return written;
 }
 
-bool write_segments_report(const std::vector<std::pair<const TestVideo*, std::filesystem::path>>& videos,
+bool write_segments_report(const std::vector<std::pair<TestVideo*, std::filesystem::path>>& videos,
                            const SegmentRules& rules, const std::filesystem::path& file, const std::string& whose,
                            const Reporter& reporter) {
     std::vector<SegmentsReportVideo> report;
     for (const auto& [video, reference] : videos) {
         if (video->result) {
             report.push_back({video->name(), platform::path_text(video->path), platform::path_text(reference),
-                              &*video->result});
+                              &*video->result, video->evaluated_segments()});
         }
     }
     const bool csv = ascii_lower(platform::path_text(file.extension())) == ".csv";

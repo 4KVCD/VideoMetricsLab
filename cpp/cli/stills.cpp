@@ -32,7 +32,7 @@ bool write_stills(std::vector<TestVideo>& videos, StillsFfmpeg& stills_ffmpeg, c
             continue;
         }
         video.stills.clear();
-        const std::vector<StillFrame> frames = still_frames(*video.result, from, count, rules);
+        const auto frames = still_frames(*video.result, from, count, rules, video.evaluated_segments());
         if (frames.empty()) {
             continue;
         }

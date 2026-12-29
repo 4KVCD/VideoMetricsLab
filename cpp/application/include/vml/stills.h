@@ -76,7 +76,7 @@ struct VideoStill {
 // - "worst": top `count` dips per metric (deduplicated across metrics).
 // - "segment": worst frame of the `count` weakest segments matching `rules`.
 std::vector<StillFrame> still_frames(const ComparisonResult& result, const std::string& from, std::size_t count,
-                                     const SegmentRules& rules);
+                                     const SegmentRules& rules, const SegmentEvaluation* evaluation = nullptr);
 
 // Renders PNGs for `frames` into `folder` (`<stem>.frame<NNNNNN>.reference.png`,
 // `.test.png`, `.side-by-side.png`), avoiding collisions with `reserved` and

@@ -55,11 +55,16 @@ void write_side_by_side(const std::string& ffmpeg, const std::filesystem::path& 
 }  // namespace
 
 std::vector<StillFrame> still_frames(const ComparisonResult& result, const std::string& from, std::size_t count,
-                                     const SegmentRules& rules) {
+                                     const SegmentRules& rules, const SegmentEvaluation* evaluation) {
     std::map<int, StillFrame> frames;
     if (from == "segments") {
-        const SegmentRules used = scored_rules(result.metric_results, rules);
-        const std::vector<WeakSegment> segments = weak_segments(result, used);
+        SegmentEvaluation local;
+        if (!evaluation) {
+            local = evaluate_segments(result, rules);
+            evaluation = &local;
+        }
+        const auto& used = evaluation->used;
+        const auto& segments = evaluation->segments;
         // Extract score samples once per condition.
         std::vector<std::optional<ScoreSamples>> samples_of;
         for (const WeakCondition& condition : used.conditions) {

@@ -84,6 +84,8 @@ std::vector<ArgumentRule> compare_rules() {
         not_with_options({"--difference"}, {"--batch"}, "argument --difference: not allowed with argument --batch"),
     };
     add_segment_rules(rules, true, true);
+    rules.push_back(only_with_options({"--require-evaluated"}, {"--require", "--fail-on-segments"},
+                                      "argument --require-evaluated: only with --require or --fail-on-segments"));
     add_stills_rules(rules);
     constexpr std::string_view another_offset =
         "A start offset given as a time cannot go with another start offset: it says where the "

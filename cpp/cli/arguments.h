@@ -62,6 +62,7 @@ struct OutputArguments {
     std::optional<int> worst;              // --worst N: print N worst dips per metric after tables.
     // --segments: weak-frame threshold conditions (weak_frames.h); unset options use SegmentRules defaults.
     std::vector<WeakCondition> segments;
+    std::vector<WeakCondition> omitted_segments;  // Saved profile conditions filtered by the selected metrics.
     // --segments saved: load thresholds/options from Settings > Weak segments
     // (take_saved_segments); any explicit `segments` entries override them.
     bool segments_saved = false;
@@ -163,6 +164,7 @@ struct CompareArguments : OutputArguments {
     std::vector<GateRule> require;
     // --fail-on-segments: fail the quality gate if any weak segment is detected.
     bool fail_on_segments = false;
+    bool require_evaluated = false;  // Reject any gate threshold or segment condition without observations.
     // --log-file: path template for writing the full app log (supports file_names.h fields).
     std::optional<std::string> log_file;
     // --name: output filename template replacing the test video's stem (file_names.h).

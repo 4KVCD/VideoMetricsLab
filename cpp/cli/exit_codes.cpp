@@ -13,7 +13,7 @@ constexpr ExitCodeFact compare[] = {
     {0, "all videos completed every applicable metric"},
     {1, "a video or metric failed, or an output file could not be written"},
     {2, "invalid CLI arguments, unusable FFmpeg, or unwritable --log-file (nothing compared)"},
-    {3, "quality gate failed (a video missed a --require threshold or triggered --fail-on-segments)"},
+    {3, "quality gate failed (--require, --fail-on-segments or --require-evaluated)"},
     {4, "unreadable input: reference, test video, empty glob (other videos still run), --batch, --list, or "
         "--settings file"},
     {124, "canceled by --timeout or stopped by --video-timeout"},

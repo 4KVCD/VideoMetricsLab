@@ -478,7 +478,7 @@ invalid CLI syntax or arguments (2: unknown option, bad value, or conflicting op
 | `compare` | 0 | all videos completed every applicable metric |
 | `compare` | 1 | a video or metric failed, or an output file could not be written |
 | `compare` | 2 | invalid CLI arguments, unusable FFmpeg, or unwritable --log-file (nothing compared) |
-| `compare` | 3 | quality gate failed (a video missed a --require threshold or triggered --fail-on-segments) |
+| `compare` | 3 | quality gate failed (--require, --fail-on-segments or --require-evaluated) |
 | `compare` | 4 | unreadable input: reference, test video, empty glob (other videos still run), --batch, --list, or --settings file |
 | `compare` | 124 | canceled by --timeout or stopped by --video-timeout |
 | `compare` | 130 | canceled by Ctrl+C, Ctrl+Break, console close, or stdin EOF (--cancel-on-stdin-eof) |

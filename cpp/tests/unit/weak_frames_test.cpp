@@ -319,6 +319,104 @@ TEST(WeakFrames, WorstFramesExportEveryMetricsScore) {
               R"({"rank":1,"frame":9,"time":0.9,"scores":{"vmaf":95.0,"butteraugli":5.0}}]}]})");
 }
 
+TEST(WeakFrames, MergingAndPercentagesRespectTheSelectedFrames) {
+    ComparisonResult result;
+    result.fps = fps;
+    result.compared_frame_count = 3;
+    result.metric_results.add(frame_metric("vmaf", {0, 1, 2}, 70));
+    SegmentRules rules{{{"vmaf", '<', 85}}, false, 1, 1, {{0, 0}, {2, 2}}};
+    const auto check = [&](const Spans& expected, int frames) {
+        const auto measured = evaluate_segments(result, rules);
+        const auto legacy = weak_segments(result, rules);
+        EXPECT_EQ(spans(measured.segments), expected);
+        EXPECT_EQ(spans(legacy), expected);
+        EXPECT_EQ(measured.coverage.frames_evaluated, frames);
+        ASSERT_EQ(measured.counts.size(), 1U);
+        EXPECT_EQ(measured.counts.front().in_segments, frames);
+        const auto json = evaluated_segments_json(result, measured, true);
+        EXPECT_EQ(json.at("weak_frames"), frames);
+        EXPECT_EQ(json.at("weak_percent"), 100);
+        const auto report = video_segments_json(result, legacy, rules);
+        EXPECT_EQ(report.at("weak_percent"), 100);
+        EXPECT_EQ(report.at("condition_counts"), json.at("condition_counts"));
+    };
+    check({{0, 0}, {2, 2}}, 2);
+    rules.min_frames = 2;
+    EXPECT_TRUE(evaluate_segments(result, rules).segments.empty());
+    rules.ranges = {{1, 2}, {0, 1}, {1, 1}};
+    check({{0, 2}}, 3);
+    rules.ranges = {{2, 2}, {0, 1}};
+    check({{0, 2}}, 3);
+}
+
+TEST(WeakFrames, AllNeedsJointSamplesEvenWhenWeakBridgesOverlap) {
+    ComparisonResult result;
+    result.fps = fps;
+    result.compared_frame_count = 4;
+    result.metric_results.add(frame_metric("vmaf", {0, 2}, 70));
+    result.metric_results.add(frame_metric("psnr", {1, 3}, 25));
+    SegmentRules rules{{{"vmaf", '<', 60}, {"psnr", '<', 20}}, true};
+    const auto healthy = evaluate_segments(result, rules);
+    EXPECT_TRUE(healthy.segments.empty());
+    EXPECT_EQ(healthy.coverage.frames_evaluated, 0);
+
+    rules.conditions = {{"vmaf", '<', 85}, {"psnr", '<', 30}};
+    const auto all = evaluate_segments(result, rules);
+    EXPECT_EQ(all.coverage.conditions_evaluated, 2U);
+    EXPECT_EQ(all.coverage.frames_evaluated, 0);
+    EXPECT_TRUE(all.coverage.left_out.empty());
+    EXPECT_TRUE(all.segments.empty());
+    EXPECT_TRUE(weak_segments(result, rules).empty());
+    rules.all = false;
+    const auto any = evaluate_segments(result, rules);
+    EXPECT_EQ(any.coverage.frames_evaluated, 4);
+    EXPECT_EQ(spans(any.segments), (Spans{{0, 3}}));
+
+    // Frame 0 has no usable PSNR. The only common frame is 2.
+    result.metric_results.add(frame_metric("psnr", {0, 1, 2}, 25, {{0, NAN}}));
+    rules.all = true;
+    const auto joint = evaluate_segments(result, rules);
+    EXPECT_EQ(joint.coverage.frames_evaluated, 1);
+    EXPECT_EQ(spans(joint.segments), (Spans{{1, 2}}));
+    EXPECT_EQ(spans(weak_segments(result, rules)), spans(joint.segments));
+}
+
+TEST(WeakFrames, EvaluatedFramesExcludeBridgedGapsAndMissingSamples) {
+    ComparisonResult result;
+    result.fps = fps;
+    result.compared_frame_count = 7;
+    result.metric_results.add(frame_metric("vmaf", {0, 3, 6}, 70, {{6, NAN}}));
+    SegmentRules rules{{{"vmaf", '<', 80}, {"vmaf", '<', 90}}};
+    const auto all = evaluate_segments(result, rules);
+    EXPECT_EQ(all.coverage.conditions_evaluated, 2U);
+    EXPECT_EQ(all.coverage.frames_evaluated, 2);
+    ASSERT_EQ(all.segments.size(), 1U);
+    EXPECT_EQ(all.segments.front().frames(), 4);
+    ASSERT_EQ(all.counts.size(), 2U);
+    EXPECT_EQ(all.counts.front().holds, 4);
+    EXPECT_EQ(all.counts.front().in_segments, 4);
+
+    rules.ranges = {{1, 2}, {6, 6}};
+    const auto none = evaluate_segments(result, rules);
+    EXPECT_EQ(none.coverage.frames_evaluated, 0);
+    EXPECT_EQ(none.coverage.left_out.size(), 2U);
+    EXPECT_TRUE(none.segments.empty());
+    EXPECT_TRUE(weak_segments(result, rules).empty());
+    EXPECT_EQ(condition_counts(result, rules, {}).front().holds, 0);
+
+    result.metric_results.add(SequenceMetricResult{"cvvdp", 7.5, {}, {0, 5}, {0.0, 0.5}, {7.0F, 8.0F}});
+    rules.conditions.push_back({"cvvdp", '<', 8});
+    const auto seconds = evaluate_segments(result, rules);
+    EXPECT_EQ(seconds.coverage.conditions_evaluated, 1U);
+    EXPECT_EQ(seconds.coverage.frames_evaluated, 3);
+    ASSERT_EQ(seconds.segments.size(), 1U);
+    EXPECT_EQ(seconds.segments.front().frames(), 2);
+    EXPECT_EQ(spans(weak_segments(result, rules)), spans(seconds.segments));
+    rules.ranges.clear();
+    rules.all = true;
+    EXPECT_EQ(evaluate_segments(result, rules).coverage.frames_evaluated, 2);
+}
+
 // The report of several videos: the rules once, then each video's segments
 // with its name, files and counts; as CSV, segments_csv's rows led by the
 // video and its reference (a name with a comma quoted).

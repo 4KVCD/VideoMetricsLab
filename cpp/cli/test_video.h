@@ -81,6 +81,11 @@ struct TestVideo {
     bool for_display_only = false;  // True if this entry lives inside another TestVideo's `other_displays`.
     // Quality gate evaluation results (`--require`, `--fail-on-segments`).
     std::vector<GateCheck> checks;
+    // Owned only during ResultReport output, when the scores and rules are final.
+    std::optional<SegmentEvaluation> segment_evaluation;
+    const SegmentEvaluation* evaluated_segments() const {
+        return segment_evaluation ? &*segment_evaluation : nullptr;
+    }
     // Execution metadata from RunEvents::job_facts (or cache hit); unset if not compared.
     std::optional<RunFacts> facts;
 

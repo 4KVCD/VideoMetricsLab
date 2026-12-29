@@ -57,29 +57,68 @@ std::vector<std::string> condition_keys(const SegmentRules& rules) {
     return keys;
 }
 
-// Builds a per-frame [begin, end] boolean mask marking frames where `condition` holds.
-std::vector<char> weak_mask(const ScoreSamples& samples, const WeakCondition& condition, int begin, int end) {
-    std::vector<char> mask(static_cast<std::size_t>(end - begin + 1), 0);
-    const auto mark = [&mask, begin, end](int from, int to) {
-        for (int frame = std::max(from, begin); frame <= std::min(to, end); ++frame) {
-            mask[static_cast<std::size_t>(frame - begin)] = 1;
-        }
-    };
-    const std::size_t count = samples.values.size();
-    for (std::size_t i = 0; i < count; ++i) {
-        if (!condition.is_weak(samples.values[i])) {
-            continue;
-        }
-        const bool next_exists = i + 1 < count;
-        if (samples.per_second) {
-            mark(samples.frame[i], next_exists ? samples.frame[i + 1] - 1 : end);
-        } else if (next_exists && condition.is_weak(samples.values[i + 1])) {
-            mark(samples.frame[i], samples.frame[i + 1] - 1);  // Fill unscored subsampled gap between weak frames.
+// Always operate on disjoint intervals. Keep the original selection for export.
+std::vector<FrameInterval> eligible_intervals(const SegmentRules& rules, int first, int last) {
+    if (first > last) return {};
+    if (rules.ranges.empty()) return {{first, last}};
+    std::vector<FrameInterval> ranges;
+    for (auto range : rules.ranges) {
+        range.first = std::max(range.first, first);
+        range.last = std::min(range.last, last);
+        if (range.first <= range.last) ranges.push_back(range);
+    }
+    std::ranges::sort(ranges, {}, &FrameInterval::first);
+    std::size_t used = 0;
+    for (const auto range : ranges) {
+        if (used && range.first <= static_cast<long long>(ranges[used - 1].last) + 1) {
+            ranges[used - 1].last = std::max(ranges[used - 1].last, range.last);
         } else {
-            mark(samples.frame[i], samples.frame[i]);
+            ranges[used++] = range;
         }
     }
+    ranges.resize(used);
+    return ranges;
+}
+
+// One byte records both facts. A bridge is weak but carries no observation.
+// Combining the bytes with AND or OR applies the same rule to both facts.
+constexpr char observed_bit = 1;
+constexpr char weak_bit = 2;
+using Mask = std::vector<char>;
+
+Mask weak_mask(const ScoreSamples& samples, const WeakCondition& condition, int begin,
+               const std::vector<FrameInterval>& ranges) {
+    if (ranges.empty() || samples.frame.empty() || samples.values.empty()) return {};
+    Mask mask(static_cast<std::size_t>(ranges.back().last - begin) + 1);
+    const auto frames = samples.frame.first(std::min(samples.frame.size(), samples.values.size()));
+    bool observed = false;
+    for (const auto range : ranges) {
+        auto start = std::lower_bound(frames.begin(), frames.end(), range.first);
+        // A second beginning before the selection can still cover its first frame.
+        if (samples.per_second && start != frames.begin() && (start == frames.end() || *start > range.first)) --start;
+        for (auto i = static_cast<std::size_t>(start - frames.begin()); i < frames.size() && frames[i] <= range.last; ++i) {
+            if (std::isnan(samples.values[i])) continue;
+            observed = true;
+            const int first = std::max(range.first, frames[i]);
+            const bool next = i + 1 < frames.size() && frames[i + 1] <= range.last;
+            const char value = condition.is_weak(samples.values[i]) ? observed_bit | weak_bit : observed_bit;
+            if (samples.per_second) {
+                const int last = next ? frames[i + 1] - 1 : range.last;
+                std::fill(mask.begin() + (first - begin), mask.begin() + (last - begin) + 1, value);
+            } else {
+                mask[static_cast<std::size_t>(first - begin)] = value;
+                if ((value & weak_bit) && next && frames[i + 1] > first + 1 && condition.is_weak(samples.values[i + 1])) {
+                    std::fill(mask.begin() + (first - begin) + 1, mask.begin() + (frames[i + 1] - begin), weak_bit);
+                }
+            }
+        }
+    }
+    if (!observed) return {};
     return mask;
+}
+
+long long weak_count(std::span<const char> mask) {
+    return std::count_if(mask.begin(), mask.end(), [](char value) { return (value & weak_bit) != 0; });
 }
 
 // Computes min/max/mean for `key` over `segment` (including overlapping per-second windows).
@@ -329,69 +368,107 @@ SegmentRules scored_rules(const MetricResultSet& results, const SegmentRules& ru
     return scored;
 }
 
-std::vector<WeakSegment> weak_segments(const MetricResultSet& results, const SegmentRules& rules, double fps,
-                                       int last_frame) {
-    // Determine active frame axis from earliest scored frame through `last_frame`.
-    std::vector<std::pair<const WeakCondition*, ScoreSamples>> scored;
+// The legacy entry points preserve a column for each requested condition.
+// Reports with an evaluation omit unscored columns and name them in left_out.
+static std::vector<WeakSegment> find_segments(const MetricResultSet& results, const SegmentRules& rules, double fps,
+                                              int last_frame, SegmentEvaluation* evaluation) {
     int begin = last_frame;
-    for (const WeakCondition& condition : rules.conditions) {
-        // Ignore conditions on unscored metrics (matching scored_rules()).
-        if (const std::optional<ScoreSamples> samples = score_samples(results, condition.key);
-            samples && !samples->frame.empty()) {
-            scored.emplace_back(&condition, *samples);
+    for (const auto& condition : rules.conditions) {
+        if (auto samples = score_samples(results, condition.key); samples && !samples->frame.empty()) {
             begin = std::min(begin, samples->frame.front());
         }
     }
-    if (scored.empty() || begin > last_frame) {
-        return {};
-    }
-    std::vector<char> weak;
-    // Retain per-condition masks to report which conditions triggered each segment.
-    std::vector<std::vector<char>> masks(rules.conditions.size());
-    for (const auto& [condition, samples] : scored) {
-        auto& mask = masks[static_cast<std::size_t>(condition - rules.conditions.data())];
-        mask = weak_mask(samples, *condition, begin, last_frame);
-        if (weak.empty()) {
-            weak = mask;
-            continue;
-        }
-        for (std::size_t f = 0; f < weak.size(); ++f) {
-            weak[f] = rules.all ? (weak[f] & mask[f]) : (weak[f] | mask[f]);
-        }
-    }
+    const auto ranges = eligible_intervals(rules, begin, last_frame);
+    if (!ranges.empty()) begin = ranges.front().first;
 
-    // Extract contiguous weak runs inside `rules.ranges`, merging gaps <= merge_frames.
-    std::vector<WeakSegment> segments;
-    for (int frame = begin; frame <= last_frame; ++frame) {
-        if (!weak[static_cast<std::size_t>(frame - begin)] || !inside(frame, rules.ranges)) {
+    Mask combined;
+    std::vector<Mask> masks;
+    for (const auto& condition : rules.conditions) {
+        const auto samples = score_samples(results, condition.key);
+        auto mask = samples ? weak_mask(*samples, condition, begin, ranges) : Mask{};
+        if (mask.empty()) {
+            if (evaluation) evaluation->coverage.left_out.push_back(condition);
+            else masks.emplace_back();
             continue;
         }
-        if (!segments.empty() && frame - segments.back().last_frame - 1 <= rules.merge_frames) {
-            segments.back().last_frame = frame;
-        } else {
-            segments.push_back(WeakSegment{frame, frame, 0.0, 0.0, {}, {}});
+        if (evaluation) {
+            evaluation->used.conditions.push_back(condition);
+            evaluation->counts.push_back({weak_count(mask), 0});
         }
+        if (combined.empty()) {
+            combined = mask;
+        } else if (rules.all) {
+            for (std::size_t i = 0; i < combined.size(); ++i) combined[i] &= mask[i];
+        } else {
+            for (std::size_t i = 0; i < combined.size(); ++i) combined[i] |= mask[i];
+        }
+        masks.push_back(std::move(mask));
+    }
+    if (combined.empty()) return {};
+    if (evaluation) evaluation->coverage.conditions_evaluated = masks.size();
+
+    // A merge may bridge a short strong run, never an excluded interval. Under
+    // ALL, interpolated weakness alone cannot establish a joint observation.
+    std::vector<WeakSegment> segments;
+    for (const auto range : ranges) {
+        const auto before = segments.size();
+        long long observed = 0;
+        for (auto index = static_cast<std::size_t>(range.first - begin);
+             index <= static_cast<std::size_t>(range.last - begin); ++index) {
+            const char state = combined[index];
+            observed += state & observed_bit;
+            if (!(state & weak_bit)) continue;
+            const int frame = begin + static_cast<int>(index);
+            if (segments.size() > before && frame - segments.back().last_frame - 1 <= rules.merge_frames) {
+                segments.back().last_frame = frame;
+            } else {
+                segments.push_back(WeakSegment{frame, frame, 0.0, 0.0, {}, {}});
+            }
+        }
+        if (!observed) segments.resize(before);
+        if (evaluation) evaluation->coverage.frames_evaluated += observed;
     }
     std::erase_if(segments, [&rules](const WeakSegment& segment) { return segment.frames() < rules.min_frames; });
 
-    const std::vector<std::string> keys = condition_keys(rules);
+    const auto keys = condition_keys(evaluation ? evaluation->used : rules);
     for (WeakSegment& segment : segments) {
         segment.start_time = fps > 0.0 ? segment.first_frame / fps : 0.0;
-        segment.end_time = fps > 0.0 ? (segment.last_frame + 1) / fps : 0.0;
+        segment.end_time = fps > 0.0 ? (segment.last_frame + 1.0) / fps : 0.0;
         for (const std::string& key : keys) {
-            const std::optional<ScoreSamples> samples = score_samples(results, key);
+            const auto samples = score_samples(results, key);
             segment.metrics.push_back(samples ? segment_metric(*samples, key, segment)
                                               : SegmentMetric{key, std::nullopt, std::nullopt, std::nullopt});
         }
-        for (const std::vector<char>& mask : masks) {
-            long long frames = 0;
-            for (int frame = segment.first_frame; !mask.empty() && frame <= segment.last_frame; ++frame) {
-                frames += mask[static_cast<std::size_t>(frame - begin)] && inside(frame, rules.ranges) ? 1 : 0;
-            }
+        const auto from = static_cast<std::size_t>(segment.first_frame - begin);
+        const auto length = static_cast<std::size_t>(segment.frames());
+        for (std::size_t i = 0; i < masks.size(); ++i) {
+            const auto& mask = masks[i];
+            const auto frames = mask.empty() ? 0 : weak_count(std::span<const char>(mask).subspan(from, length));
+            if (evaluation) evaluation->counts[i].in_segments += frames;
             segment.condition_frames.push_back(frames);
         }
     }
     return segments;
+}
+
+std::vector<WeakSegment> weak_segments(const MetricResultSet& results, const SegmentRules& rules, double fps,
+                                       int last_frame) {
+    return find_segments(results, rules, fps, last_frame, nullptr);
+}
+
+SegmentEvaluation evaluate_segments(const ComparisonResult& result, const SegmentRules& rules) {
+    SegmentEvaluation evaluation;
+    evaluation.used = rules;
+    evaluation.used.conditions.clear();
+    evaluation.segments = find_segments(result.metric_results, rules, result.fps, last_compared_frame(result), &evaluation);
+    return evaluation;
+}
+
+void add_segment_coverage(Json& entry, const SegmentCoverage& coverage) {
+    entry["conditions_attempted"] = coverage.conditions_evaluated + coverage.left_out.size();
+    entry["conditions_evaluated"] = coverage.conditions_evaluated;
+    entry["frames_evaluated"] = coverage.frames_evaluated;
+    if (!coverage.left_out.empty()) entry["left_out"] = condition_texts(coverage.left_out);
 }
 
 std::vector<WeakSegment> weak_segments(const ComparisonResult& result, const SegmentRules& rules) {
@@ -422,10 +499,10 @@ std::vector<ConditionCount> condition_counts(const MetricResultSet& results, con
     for (std::size_t c = 0; c < rules.conditions.size(); ++c) {
         const std::optional<ScoreSamples> samples = score_samples(results, rules.conditions[c].key);
         if (samples && !samples->frame.empty() && samples->frame.front() <= last_frame) {
-            const int begin = samples->frame.front();
-            const std::vector<char> mask = weak_mask(*samples, rules.conditions[c], begin, last_frame);
-            for (int frame = begin; frame <= last_frame; ++frame) {
-                counts[c].holds += mask[static_cast<std::size_t>(frame - begin)] && inside(frame, rules.ranges) ? 1 : 0;
+            const auto ranges = eligible_intervals(rules, samples->frame.front(), last_frame);
+            if (!ranges.empty()) {
+                const auto mask = weak_mask(*samples, rules.conditions[c], ranges.front().first, ranges);
+                counts[c].holds = weak_count(mask);
             }
         }
         for (const WeakSegment& segment : segments) {
@@ -466,45 +543,86 @@ Json segment_rules_json(const SegmentRules& rules, const std::vector<WeakConditi
     return json;
 }
 
-Json segment_rows_json(const std::vector<WeakSegment>& segments, const SegmentRules& rules) {
+// The combined report keeps every requested column, including those a
+// particular video could not supply. Project the missing cells while writing
+// instead of copying all segments and inserting blanks into each vector.
+struct SegmentColumns {
+    std::vector<std::string> keys;
+    std::vector<bool> omitted;
+
+    SegmentColumns() = default;
+    SegmentColumns(const SegmentRules& rules, const SegmentCoverage& coverage) {
+        if (coverage.left_out.empty()) return;
+        keys = condition_keys(rules);
+        for (const auto& condition : rules.conditions) {
+            omitted.push_back(std::ranges::any_of(coverage.left_out, [&](const auto& item) {
+                return item.key == condition.key;
+            }));
+        }
+    }
+
+    template <class Write>
+    void for_metrics(const WeakSegment& segment, Write write) const {
+        if (keys.empty()) {
+            for (const auto& metric : segment.metrics) write(metric);
+            return;
+        }
+        auto next = segment.metrics.begin();
+        for (const auto& key : keys) {
+            if (next != segment.metrics.end() && next->key == key) write(*next++);
+            else write(SegmentMetric{key, {}, {}, {}});
+        }
+    }
+
+    template <class T>
+    T next_value(const std::vector<T>& values, std::size_t column, std::size_t& next) const {
+        if (!omitted.empty() && omitted[column]) return {};
+        return next < values.size() ? values[next++] : T{};
+    }
+};
+
+Json segment_rows_json(const std::vector<WeakSegment>& segments, const SegmentRules& rules,
+                       const SegmentColumns& columns = {}) {
     Json list = Json::array();
+    const auto labels = condition_texts(rules.conditions);
     for (const WeakSegment& segment : segments) {
-        Json metrics = Json::object();
-        for (const SegmentMetric& metric : segment.metrics) {
-            metrics[metric.key] = Json{{"min", json_number(metric.min)},
-                                       {"max", json_number(metric.max)},
-                                       {"mean", json_number(metric.mean)}};
+        Json& row = list.emplace_back();
+        row["first_frame"] = segment.first_frame;
+        row["last_frame"] = segment.last_frame;
+        row["start_time"] = segment.start_time;
+        row["end_time"] = segment.end_time;
+        row["frames"] = segment.frames();
+        auto& metrics = row["metrics"] = Json::object();
+        columns.for_metrics(segment, [&](const SegmentMetric& metric) {
+            auto& values = metrics[metric.key];
+            values["min"] = json_number(metric.min);
+            values["max"] = json_number(metric.max);
+            values["mean"] = json_number(metric.mean);
+        });
+        row["weak_by"] = Json::array();
+        row["condition_frames"] = Json::object();
+        auto& weak_by = row["weak_by"];
+        auto& condition_frames = row["condition_frames"];
+        std::size_t next = 0;
+        for (std::size_t c = 0; c < labels.size(); ++c) {
+            const auto count = columns.next_value(segment.condition_frames, c, next);
+            condition_frames[labels[c]] = count;
+            if (count > 0) weak_by.push_back(labels[c]);
         }
-        Json weak_by = Json::array();
-        Json condition_frames = Json::object();
-        for (std::size_t c = 0; c < rules.conditions.size() && c < segment.condition_frames.size(); ++c) {
-            const std::string text = rules.conditions[c].text();
-            condition_frames[text] = segment.condition_frames[c];
-            if (segment.condition_frames[c] > 0) {
-                weak_by.push_back(text);
-            }
-        }
-        list.push_back(Json{{"first_frame", segment.first_frame},
-                            {"last_frame", segment.last_frame},
-                            {"start_time", segment.start_time},
-                            {"end_time", segment.end_time},
-                            {"frames", segment.frames()},
-                            {"metrics", std::move(metrics)},
-                            {"weak_by", std::move(weak_by)},
-                            {"condition_frames", std::move(condition_frames)}});
     }
     return list;
 }
 
-void append_segment_rows(std::string& text, const std::vector<WeakSegment>& segments, std::string_view prefix) {
+void append_segment_rows(std::string& text, const std::vector<WeakSegment>& segments, std::string_view prefix,
+                         const SegmentColumns& columns = {}) {
     for (const WeakSegment& segment : segments) {
         text += prefix;
         text += std::to_string(segment.first_frame) + "," + std::to_string(segment.last_frame) + "," +
                 python_repr(segment.start_time) + "," + python_repr(segment.end_time) + "," +
                 std::to_string(segment.frames());
-        for (const SegmentMetric& metric : segment.metrics) {
+        columns.for_metrics(segment, [&](const SegmentMetric& metric) {
             text += "," + csv_number(metric.min) + "," + csv_number(metric.max) + "," + csv_number(metric.mean);
-        }
+        });
         text += "\r\n";
     }
 }
@@ -519,8 +637,9 @@ Json segments_json(const std::vector<WeakSegment>& segments, const SegmentRules&
     return json;
 }
 
-Json segments_summary_json(const ComparisonResult& result, const SegmentRules& rules,
-                           const std::vector<WeakSegment>& segments) {
+static Json segment_totals(const ComparisonResult& result, const SegmentRules& rules,
+                           const std::vector<WeakSegment>& segments, const std::vector<ConditionCount>& held,
+                           const SegmentColumns& columns = {}) {
     long long frames = 0;
     double seconds = 0.0;
     for (const WeakSegment& segment : segments) {
@@ -528,21 +647,22 @@ Json segments_summary_json(const ComparisonResult& result, const SegmentRules& r
         seconds += segment.end_time - segment.start_time;
     }
     // Total candidate frames: full compared range, or the intersection with `rules.ranges`.
-    const long long last = last_compared_frame(result);
-    const long long first = last - result.compared_frame_count + 1;
     long long counted = result.compared_frame_count;
-    if (!rules.ranges.empty()) {
+    if (!rules.ranges.empty() && counted > 0) {
+        const int last = last_compared_frame(result);
+        const int first = static_cast<int>(std::max(0LL, last - counted + 1));
         counted = 0;
-        for (const FrameInterval& range : rules.ranges) {
-            counted += std::max(0LL, std::min<long long>(range.last, last) - std::max<long long>(range.first, first) + 1);
+        for (const auto range : eligible_intervals(rules, first, last)) {
+            counted += static_cast<long long>(range.last) - range.first + 1;
         }
     }
     Json counts = Json::array();
-    const std::vector<ConditionCount> held = condition_counts(result, rules, segments);
-    for (std::size_t c = 0; c < held.size(); ++c) {
+    std::size_t next = 0;
+    for (std::size_t c = 0; c < rules.conditions.size(); ++c) {
+        const auto count = columns.next_value(held, c, next);
         counts.push_back(Json{{"condition", rules.conditions[c].text()},
-                              {"holds", held[c].holds},
-                              {"in_segments", held[c].in_segments}});
+                              {"holds", count.holds},
+                              {"in_segments", count.in_segments}});
     }
     return Json{{"segment_count", segments.size()},
                 {"weak_frames", frames},
@@ -550,6 +670,19 @@ Json segments_summary_json(const ComparisonResult& result, const SegmentRules& r
                 {"weak_percent", counted > 0 ? Json(100.0 * static_cast<double>(frames) / static_cast<double>(counted))
                                              : Json(nullptr)},
                 {"condition_counts", std::move(counts)}};
+}
+
+Json segments_summary_json(const ComparisonResult& result, const SegmentRules& rules,
+                           const std::vector<WeakSegment>& segments) {
+    return segment_totals(result, rules, segments, condition_counts(result, rules, segments));
+}
+
+Json evaluated_segments_json(const ComparisonResult& result, const SegmentEvaluation& evaluation, bool include_rows) {
+    Json json = include_rows ? segments_json(evaluation.segments, evaluation.used, evaluation.coverage.left_out)
+                             : Json::object();
+    append_fields(json, segment_totals(result, evaluation.used, evaluation.segments, evaluation.counts));
+    add_segment_coverage(json, evaluation.coverage);
+    return json;
 }
 
 Json video_segments_json(const ComparisonResult& result, const std::vector<WeakSegment>& segments,
@@ -566,19 +699,25 @@ Json segments_file_json(const ComparisonResult& result, const std::vector<WeakSe
     return file;
 }
 
-VideoSegmentsFile video_segments_file(const ComparisonResult& result, const SegmentRules& rules, bool json, bool csv) {
-    std::vector<WeakCondition> left_out;
-    const SegmentRules used = scored_rules(result.metric_results, rules, &left_out);
-    VideoSegmentsFile file{segments_file_suffix(used.conditions.empty() ? rules : used), {}, {}};
-    if (json || csv) {
-        const std::vector<WeakSegment> segments = weak_segments(result, used);
-        if (json) {
-            file.json = python_json_dumps(segments_file_json(result, segments, used, left_out)) + "\n";
-        }
-        if (csv) {
-            file.csv = segments_csv(segments, used);
-        }
+VideoSegmentsFile video_segments_file(const ComparisonResult& result, const SegmentRules& rules, bool json, bool csv,
+                                      const SegmentEvaluation* evaluation) {
+    if (!json && !csv) {
+        const auto used = scored_rules(result.metric_results, rules);
+        return {segments_file_suffix(used.conditions.empty() ? rules : used), {}, {}};
     }
+    SegmentEvaluation local;
+    if (!evaluation) {
+        local = evaluate_segments(result, rules);
+        evaluation = &local;
+    }
+    const auto& used = evaluation->used;
+    VideoSegmentsFile file{segments_file_suffix(used.conditions.empty() ? rules : used), {}, {}};
+    if (json) {
+        Json document = document_head(segments_format);
+        append_fields(document, evaluated_segments_json(result, *evaluation, true));
+        file.json = python_json_dumps(document) + "\n";
+    }
+    if (csv) file.csv = segments_csv(evaluation->segments, used);
     return file;
 }
 
@@ -729,18 +868,23 @@ WeakFrameReports weak_segment_reports(const std::vector<SegmentsReportVideo>& vi
     }
     if (csv) reports.csv = std::string(utf8_bom) + "video,reference," + segments_csv({}, rules);
     for (const auto& video : videos) {
-        const auto segments = weak_segments(*video.result, rules);
+        SegmentEvaluation local;
+        const auto* evaluation = video.evaluation;
+        if (!evaluation) {
+            local = evaluate_segments(*video.result, rules);
+            evaluation = &local;
+        }
+        const SegmentColumns columns(rules, evaluation->coverage);
+        const auto& segments = evaluation->segments;
         if (json) {
             Json entry{{"name", video.name}, {"path", video.path}, {"reference", video.reference}};
-            append_fields(entry, segments_summary_json(*video.result, rules, segments));
-            std::vector<WeakCondition> left_out;
-            scored_rules(video.result->metric_results, rules, &left_out);
-            if (!left_out.empty()) entry["left_out"] = condition_texts(left_out);
-            entry["segments"] = segment_rows_json(segments, rules);
+            append_fields(entry, segment_totals(*video.result, rules, segments, evaluation->counts, columns));
+            add_segment_coverage(entry, evaluation->coverage);
+            entry["segments"] = segment_rows_json(segments, rules, columns);
             reports.json["videos"].push_back(std::move(entry));
         }
         if (csv) {
-            append_segment_rows(reports.csv, segments, csv_cell(video.name) + "," + csv_cell(video.reference) + ",");
+            append_segment_rows(reports.csv, segments, csv_cell(video.name) + "," + csv_cell(video.reference) + ",", columns);
         }
     }
     return reports;

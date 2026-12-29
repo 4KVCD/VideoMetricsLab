@@ -5,6 +5,7 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -41,10 +42,12 @@ struct GateCheck {
     // Measured metric statistic or weak-segment count; unset if unavailable/N/A.
     std::optional<double> value;
     // Pass/fail result; unset if not applicable (e.g., HDR VMAF on SDR), which
-    // does not fail the gate.
+    // does not fail the gate unless --require-evaluated was requested.
     std::optional<bool> passed;
     std::string why;  // Reason for missing-value failure or non-applicability.
     std::string display;  // CVVDP preset when this video has multiple displays.
+
+    std::optional<SegmentCoverage> coverage;
 
     std::string label() const { return display.empty() ? rule : rule + " (" + display + ")"; }
 };
@@ -60,12 +63,16 @@ struct GateVideo {
 // Evaluates all `rules` against `summary` (keyed by metric via metric_summary),
 // plus the weak-segments check when `segments` is non-null.
 std::vector<GateCheck> gate_checks(const GateVideo& video, const std::map<std::string, nlohmann::ordered_json>& summary,
-                                   const std::vector<GateRule>& rules, const SegmentRules* segments);
+                                   const std::vector<GateRule>& rules, const SegmentEvaluation* segments,
+                                   bool require_evaluated = false);
 
 // Returns true if no check failed (not-applicable checks are ignored).
 bool gate_passed(const std::vector<GateCheck>& checks);
 
-// Serializes `checks` as the JSON `"gate"` object (`{"passed": ..., "checks": [...]}`).
+// How much data the gate could check, independently of the exit policy.
+std::string_view gate_evaluation(const std::vector<GateCheck>& checks);
+
+// Serializes the overall policy result, coverage and individual verdicts.
 nlohmann::ordered_json gate_json(const std::vector<GateCheck>& checks);
 
 }  // namespace vml

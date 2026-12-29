@@ -94,7 +94,8 @@ std::vector<GateRule> read_gate_rules(const std::string& text) {
 }
 
 std::vector<GateCheck> gate_checks(const GateVideo& video, const std::map<std::string, Json>& summary,
-                                   const std::vector<GateRule>& rules, const SegmentRules* segments) {
+                                   const std::vector<GateRule>& rules, const SegmentEvaluation* segments,
+                                   bool require_evaluated) {
     std::vector<GateCheck> checks;
     for (const GateRule& rule : rules) {
         GateCheck& check = checks.emplace_back();
@@ -104,7 +105,8 @@ std::vector<GateCheck> gate_checks(const GateVideo& video, const std::map<std::s
         const auto not_applicable = std::find_if(video.not_applicable.begin(), video.not_applicable.end(),
                                                  [&rule](const auto& item) { return item.first == rule.metric; });
         if (not_applicable != video.not_applicable.end()) {
-            check.why = not_applicable->second.why;  // Leave `passed` unset so N/A checks don't fail the gate.
+            check.why = not_applicable->second.why;
+            if (require_evaluated) check.passed = false;
             continue;
         }
         const auto found = summary.find(rule.metric);
@@ -124,13 +126,21 @@ std::vector<GateCheck> gate_checks(const GateVideo& video, const std::map<std::s
     if (segments != nullptr) {
         GateCheck& check = checks.emplace_back();
         check.rule = no_weak_segments;
+        check.coverage = segments->coverage;
+        const auto& coverage = *check.coverage;
         if (video.result == nullptr) {
             check.passed = false;
             check.why = video.error.empty() ? "it was not scored" : video.error;
+        } else if (coverage.frames_evaluated == 0) {
+            check.why = "no scored frames for the requested conditions";
+            if (require_evaluated) check.passed = false;
         } else {
-            const std::size_t found = weak_segments(*video.result, *segments).size();
-            check.value = static_cast<double>(found);
-            check.passed = found == 0;
+            check.value = static_cast<double>(segments->segments.size());
+            check.passed = segments->segments.empty() && (!require_evaluated || coverage.left_out.empty());
+        }
+        if (!coverage.left_out.empty()) {
+            if (!check.why.empty()) check.why += ". ";
+            check.why += "Not evaluated: " + join(condition_texts(coverage.left_out), ", ");
         }
     }
     return checks;
@@ -139,6 +149,16 @@ std::vector<GateCheck> gate_checks(const GateVideo& video, const std::map<std::s
 bool gate_passed(const std::vector<GateCheck>& checks) {
     return std::none_of(checks.begin(), checks.end(),
                         [](const GateCheck& check) { return check.passed.has_value() && !*check.passed; });
+}
+
+std::string_view gate_evaluation(const std::vector<GateCheck>& checks) {
+    bool measured = false;
+    bool skipped = false;
+    for (const auto& check : checks) {
+        if (check.value) measured = true;
+        if (!check.value || (check.coverage && !check.coverage->left_out.empty())) skipped = true;
+    }
+    return !measured ? "none" : skipped ? "partial" : "complete";
 }
 
 Json gate_json(const std::vector<GateCheck>& checks) {
@@ -150,6 +170,7 @@ Json gate_json(const std::vector<GateCheck>& checks) {
             entry["statistic"] = check.statistic;
         }
         if (!check.display.empty()) entry["display"] = check.display;
+        if (check.coverage) add_segment_coverage(entry, *check.coverage);
         entry["value"] = check.value ? json_number(*check.value) : Json(nullptr);
         entry["passed"] = check.passed ? Json(*check.passed) : Json(nullptr);
         if (!check.why.empty()) {
@@ -157,7 +178,7 @@ Json gate_json(const std::vector<GateCheck>& checks) {
         }
         listed.push_back(std::move(entry));
     }
-    return Json{{"passed", gate_passed(checks)}, {"checks", std::move(listed)}};
+    return Json{{"passed", gate_passed(checks)}, {"evaluation", gate_evaluation(checks)}, {"checks", std::move(listed)}};
 }
 
 }  // namespace vml

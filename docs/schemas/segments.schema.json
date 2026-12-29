@@ -73,6 +73,9 @@
         "$ref": "#/$defs/segment"
       }
     },
+    "conditions_attempted": {"type": "integer", "minimum": 0},
+    "conditions_evaluated": {"type": "integer", "minimum": 0},
+    "frames_evaluated": {"type": "integer", "minimum": 0},
     "segment_count": {
       "type": "integer"
     },

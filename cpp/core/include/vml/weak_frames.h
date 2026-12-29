@@ -115,6 +115,24 @@ struct ConditionCount {
     long long in_segments = 0;
 };
 
+// Count the union (any) or intersection (all) of non-NaN observations on
+// conditions with data. CVVDP covers its second. A weak bridge is not a sample.
+struct SegmentCoverage {
+    std::size_t conditions_evaluated = 0;
+    long long frames_evaluated = 0;
+    std::vector<WeakCondition> left_out;
+};
+
+struct SegmentEvaluation {
+    SegmentRules used;
+    SegmentCoverage coverage;
+    std::vector<WeakSegment> segments;
+    std::vector<ConditionCount> counts;
+};
+
+SegmentEvaluation evaluate_segments(const ComparisonResult& result, const SegmentRules& rules);
+void add_segment_coverage(nlohmann::ordered_json& entry, const SegmentCoverage& coverage);
+
 // Parses persisted Settings weak-segment fields, dropping invalid/unknown
 // conditions and clamping `min_frames >= 1`, `merge_frames >= 0`.
 SegmentRules saved_segment_rules(const std::vector<std::string>& conditions, bool all, int min_frames,
@@ -131,8 +149,9 @@ bool is_worst_end(SegmentEnd end, const MetricDefinition& metric);
 std::vector<std::string> condition_texts(const std::vector<WeakCondition>& conditions);
 
 // Finds weak segments in `results` matching `rules` (ignoring conditions for
-// unscored metrics via scored_rules()). Subsampled runs bridge between adjacent
-// weak samples; per-second metrics (CVVDP) cover their full second up to `last_frame`.
+// metrics without observations in the selection). Subsampled runs bridge between
+// adjacent weak samples in one selected interval. Merges never cross exclusions.
+// Per-second metrics (CVVDP) cover their full second up to `last_frame`.
 std::vector<WeakSegment> weak_segments(const MetricResultSet& results, const SegmentRules& rules, double fps,
                                        int last_frame);
 std::vector<WeakSegment> weak_segments(const ComparisonResult& result, const SegmentRules& rules);
@@ -169,6 +188,10 @@ nlohmann::ordered_json segments_file_json(const ComparisonResult& result, const 
                                           const SegmentRules& rules,
                                           const std::vector<WeakCondition>& left_out = {});
 
+// Reuse a finalized evaluation, including its condition counts, without rebuilding masks.
+nlohmann::ordered_json evaluated_segments_json(const ComparisonResult& result, const SegmentEvaluation& evaluation,
+                                               bool include_rows);
+
 // Builds the filename suffix before ".json"/".csv" from unique condition metrics
 // (e.g. "vmaf+ssimulacra2.segments").
 std::string segments_file_suffix(const SegmentRules& rules);
@@ -179,7 +202,8 @@ struct VideoSegmentsFile {
     std::string json;    // serialized segments_file_json() with trailing newline
     std::string csv;     // serialized segments_csv()
 };
-VideoSegmentsFile video_segments_file(const ComparisonResult& result, const SegmentRules& rules, bool json, bool csv);
+VideoSegmentsFile video_segments_file(const ComparisonResult& result, const SegmentRules& rules, bool json, bool csv,
+                                      const SegmentEvaluation* evaluation = nullptr);
 
 // Serializes weak segments as CSV (first_frame, last_frame, start_time, end_time,
 // frames, and <metric>_min/_max/_mean columns).
@@ -212,6 +236,7 @@ struct SegmentsReportVideo {
     std::string path;
     std::string reference;
     const ComparisonResult* result = nullptr;
+    const SegmentEvaluation* evaluation = nullptr;  // Optional full-range evaluation of the report's rules.
 };
 
 // Find segments once per video for JSON ("segments-report-1") and/or CSV.
