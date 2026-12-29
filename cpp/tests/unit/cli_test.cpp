@@ -136,15 +136,15 @@ std::string text_printed(const std::string& what) {
 TEST(CommandLine, ReadsItsArguments) {
     const auto& reference = cli_reference();
     for (const Json& expected : test::rows(reference, "arguments", 144)) {
-        SCOPED_TRACE(expected["argv"].dump());
-        const auto argv = expected["argv"].get<Words>();
+        SCOPED_TRACE(expected.at("argv").dump());
+        const auto argv = expected.at("argv").get<Words>();
         if (expected.contains("error")) {
-            EXPECT_EQ(error_of(argv), expected["error"].get<std::string>());
+            EXPECT_EQ(error_of(argv), expected.at("error").get<std::string>());
             continue;
         }
         const auto parsed = parse_arguments(argv);
         if (expected.contains("prints")) {
-            EXPECT_EQ(parsed.print_and_exit.value_or("nothing"), text_printed(expected["prints"].get<std::string>()));
+            EXPECT_EQ(parsed.print_and_exit.value_or("nothing"), text_printed(expected.at("prints").get<std::string>()));
             continue;
         }
         EXPECT_FALSE(parsed.print_and_exit);
@@ -152,8 +152,8 @@ TEST(CommandLine, ReadsItsArguments) {
             EXPECT_EQ(parsed.command, Command::none);
             continue;
         }
-        Json values = parsed.command == Command::compare ? reference["compare_defaults"] : Json::object();
-        values.update(expected["values"]);
+        Json values = parsed.command == Command::compare ? reference.at("compare_defaults") : Json::object();
+        values.update(expected.at("values"));
         if (parsed.command == Command::compare) {
             const std::optional<double> fps = test::optional_number(values.at("fps"));
             values["fps"] = fps ? Json(*fps) : Json(nullptr);
@@ -820,13 +820,13 @@ TEST(CommandLine, VideoPatternsRespectUnicodeAndProduceAbsolutePaths) {
         }
     }
     for (const Json& expected : test::rows(reference, "cases", 16)) {
-        SCOPED_TRACE(expected["tests"].dump());
+        SCOPED_TRACE(expected.at("tests").dump());
 #ifndef _WIN32
         if (expected.value("windows", false)) {
             continue;  // names ignore case on Windows only
         }
 #endif
-        EXPECT_EQ(expand(files.path(), expected["tests"].get<Words>()), expected["found"].get<Words>());
+        EXPECT_EQ(expand(files.path(), expected.at("tests").get<Words>()), expected.at("found").get<Words>());
     }
     EXPECT_EQ(found_nothing(files / "nothing*.mkv"), "no file matches it");
     EXPECT_EQ(found_nothing(files / "missing.mkv"), std::nullopt);
@@ -928,10 +928,10 @@ TEST(CommandLine, BatchGroupsReferencesAndNamesEveryVariantFromItsOwnRow) {
     missing.error_code = codes::unreadable;
     const auto batch = run.write(files).at("batch");
     ASSERT_EQ(batch.size(), 2U);
-    EXPECT_EQ(batch[1]["error_code"], codes::unreadable);
+    EXPECT_EQ(batch.at(1).at("error_code"), codes::unreadable);
     const auto& twin = batch.at(0).at("videos").at(1);
-    EXPECT_EQ(twin["label"], "a [without film grain].mkv");
-    EXPECT_EQ(twin["variant_of"], "a.mkv");
+    EXPECT_EQ(twin.at("label"), "a [without film grain].mkv");
+    EXPECT_EQ(twin.at("variant_of"), "a.mkv");
     EXPECT_EQ(videos[0].file_name, "A-a");
     EXPECT_EQ(videos[1].file_stem(), "A-a [without film grain]");
     EXPECT_EQ(videos[2].file_name, "ref-b");
@@ -1006,10 +1006,11 @@ TEST(CommandLine, AdditionalCvvdpDisplaysReuseTheComparedRangeAndFailIndependent
     EXPECT_EQ(entry.at("csv"), path_text(files / "a_2.csv"));
     EXPECT_EQ(entry.at("run_file"), path_text(files / "a.metrics.json"));
     const auto& displays = entry.at("cvvdp_displays");
-    EXPECT_EQ(displays[0]["cvvdp"]["score"], 9.5);
-    EXPECT_EQ(displays[0]["from_saved_scores"], true);
-    EXPECT_EQ(displays[1]["error"], other.error);
-    EXPECT_EQ(displays[1]["error_code"], codes::not_comparable);
+    ASSERT_EQ(displays.size(), 2U);
+    EXPECT_EQ(displays.at(0).at("cvvdp").at("score"), 9.5);
+    EXPECT_EQ(displays.at(0).at("from_saved_scores"), true);
+    EXPECT_EQ(displays.at(1).at("error"), other.error);
+    EXPECT_EQ(displays.at(1).at("error_code"), codes::not_comparable);
     const auto& gate = entry.at("gate");
     EXPECT_EQ(gate.at("passed"), false);
     ASSERT_EQ(gate.at("checks").size(), 2U);
@@ -1047,17 +1048,18 @@ TEST(CommandLine, SeparateDisplayCsvPreservesEarlierReports) {
     EXPECT_EQ(read_whole_file(folder / "a_b.csv"), "an earlier run's");
     EXPECT_TRUE(std::filesystem::exists(folder / "a_b_standard_hdr_pq.csv"));
 
-    const auto entry = results_document(VideoInfo{}, videos, summarize(videos), false)["videos"][0];
-    EXPECT_EQ(entry["csv"], path_text(folder / "a_b_2.csv"));
-    const auto& first = entry["cvvdp_displays"][0];
-    const auto& further = entry["cvvdp_displays"][1];
+    const auto entry = results_document(VideoInfo{}, videos, summarize(videos), false).at("videos").at(0);
+    EXPECT_EQ(entry.at("csv"), path_text(folder / "a_b_2.csv"));
+    ASSERT_EQ(entry.at("cvvdp_displays").size(), 2U);
+    const auto& first = entry.at("cvvdp_displays").at(0);
+    const auto& further = entry.at("cvvdp_displays").at(1);
     EXPECT_FALSE(first.contains("csv"));
-    EXPECT_TRUE(first["display_parameters"].is_null());  // no CVVDP score
-    EXPECT_EQ(further["csv"], path_text(folder / "a_b_standard_hdr_pq.csv"));
-    EXPECT_EQ(further["notes"][0], "calculated on the CPU");
-    EXPECT_EQ(further["display_parameters"], hdr_parameters);
-    EXPECT_EQ(further["cvvdp"]["score"], 8.5);
-    EXPECT_EQ(further["cvvdp"]["per_second"]["seconds"], 1);
+    EXPECT_TRUE(first.at("display_parameters").is_null());  // no CVVDP score
+    EXPECT_EQ(further.at("csv"), path_text(folder / "a_b_standard_hdr_pq.csv"));
+    EXPECT_EQ(further.at("notes").at(0), "calculated on the CPU");
+    EXPECT_EQ(further.at("display_parameters"), hdr_parameters);
+    EXPECT_EQ(further.at("cvvdp").at("score"), 8.5);
+    EXPECT_EQ(further.at("cvvdp").at("per_second").at("seconds"), 1);
 }
 
 TEST(CommandLine, NamedReportsPreservePriorRunsAndRejectInputCollisions) {
@@ -1130,16 +1132,16 @@ TEST(CommandLine, NamedReportsPreservePriorRunsAndRejectInputCollisions) {
     EXPECT_EQ(report(request, Settings{}), exit_usage);
     EXPECT_EQ(read_whole_file(run_file), bytes);
 
-    EXPECT_EQ(entry["run_file"], path_text(run_file));
+    EXPECT_EQ(entry.at("run_file"), path_text(run_file));
     const auto frames = temporary / "scores" / (stem + ".frames.json");
-    EXPECT_EQ(entry["frames_json"], path_text(frames));
+    EXPECT_EQ(entry.at("frames_json"), path_text(frames));
     EXPECT_EQ(test::read_json(frames).at("rows").at(1).at(2), 80.0);
     const auto segments = temporary / "segments" / (stem + ".vmaf.segments.json");
-    EXPECT_EQ(entry["segment_files"][0], path_text(segments));
-    EXPECT_EQ(entry["segment_files"][1], path_text(temporary / "segments" / (stem + ".vmaf.segments.csv")));
+    EXPECT_EQ(entry.at("segment_files").at(0), path_text(segments));
+    EXPECT_EQ(entry.at("segment_files").at(1), path_text(temporary / "segments" / (stem + ".vmaf.segments.csv")));
     EXPECT_EQ(test::read_json(segments).at("segment_count"), 1);
     const auto summary = test::read_json(temporary / "scores" / "ref.score-summary.json");
-    EXPECT_EQ(summary["comparisons"][0]["scores"][0]["score"], 88.0);
+    EXPECT_EQ(summary.at("comparisons").at(0).at("scores").at(0).at("score"), 88.0);
 }
 
 TEST(CommandLine, SaysWhereEachMetricIsCalculatedAsThePythonApp) {
@@ -1149,27 +1151,27 @@ TEST(CommandLine, SaysWhereEachMetricIsCalculatedAsThePythonApp) {
         return found;
     };
     for (const Json& expected : test::load_reference("devices.json")) {
-        SCOPED_TRACE(expected["name"].get<std::string>());
+        SCOPED_TRACE(expected.at("name").get<std::string>());
         DeviceFindings found;
-        found.tools = ToolsStatus{tool(expected["tools"][0]), tool(expected["tools"][1])};
+        found.tools = ToolsStatus{tool(expected.at("tools").at(0)), tool(expected.at("tools").at(1))};
         VshipFound& vship_found = found.vships[VshipBuild::fast];
-        if (const Json& vship = expected["vship"]; !vship.is_null()) {
-            vship_found.first = VshipDevice{vship["backend"].get<std::string>(), vship["name"].get<std::string>(),
-                                      vship["gpu_id"].get<int>(), vship["version"].get<std::string>(), std::nullopt};
+        if (const Json& vship = expected.at("vship"); !vship.is_null()) {
+            vship_found.first = VshipDevice{vship.at("backend").get<std::string>(), vship.at("name").get<std::string>(),
+                                      vship.at("gpu_id").get<int>(), vship.at("version").get<std::string>(), std::nullopt};
         }
-        vship_found.second = expected["no_vship"].get<std::string>();
+        vship_found.second = expected.at("no_vship").get<std::string>();
         // The fixture's "vulkan", "cuda", or "" for the CPU.
-        const std::string api = expected["vmaf"]["backend"].get<std::string>();
+        const std::string api = expected.at("vmaf").at("backend").get<std::string>();
         found.vmaf.backend = api == "vulkan" ? GpuApi::vulkan : api == "cuda" ? GpuApi::cuda : GpuApi::none;
         ASSERT_TRUE(api.empty() || found.vmaf.backend != GpuApi::none) << api;
-        const auto& device = expected["vmaf"]["device"];
+        const auto& device = expected.at("vmaf").at("device");
         if (!device.is_null()) device.get_to(found.vmaf.device.emplace());
-        expected["vmaf"]["text"].get_to(found.vmaf.text);
-        found.v1 = V1Probe{expected["v1"]["available"], expected["v1"]["text"]};
-        expected["cpu_metrics_in_app"].get_to(found.cpu_metrics_in_app);
-        expected["libvmaf_fast_version"].get_to(found.libvmaf_fast_version);
+        expected.at("vmaf").at("text").get_to(found.vmaf.text);
+        found.v1 = V1Probe{expected.at("v1").at("available"), expected.at("v1").at("text")};
+        expected.at("cpu_metrics_in_app").get_to(found.cpu_metrics_in_app);
+        expected.at("libvmaf_fast_version").get_to(found.libvmaf_fast_version);
         // The reference was made on Windows, where FFmpeg is ffmpeg.exe.
-        auto lines = expected["lines"].get<Words>();
+        auto lines = expected.at("lines").get<Words>();
         for (auto& line : lines) {
             if (const std::size_t at = line.find("ffmpeg.exe"); at != std::string::npos) {
                 line.replace(at, 10, platform::executable_name("ffmpeg"));
@@ -1454,9 +1456,9 @@ TEST(CommandLine, GivesTheDifferenceOfTwoVideos) {
               "  CVVDP        +0.500  +0.000  -0.500  +0.500       2\n"
               "  note: scored for one video only: PSNR (a.mkv)");
     const auto document = run.write(files);
-    EXPECT_EQ(document["difference"]["first"], "a.mkv");
-    EXPECT_EQ(document["difference"]["second"], "b.mkv");
-    EXPECT_EQ(document["difference"]["metrics"], Json(*difference));
+    EXPECT_EQ(document.at("difference").at("first"), "a.mkv");
+    EXPECT_EQ(document.at("difference").at("second"), "b.mkv");
+    EXPECT_EQ(document.at("difference").at("metrics"), Json(*difference));
     const auto csv = read_whole_file(files / "a_minus_b.csv");
     for (const auto* row : {"0,0.000000,,", "1,0.500000,5.0,", "2,1.000000,-2.0,"}) {
         EXPECT_NE(csv.find(row), std::string::npos) << csv;
@@ -1481,7 +1483,7 @@ TEST(CommandLine, QualityGatesCheckEachVideo) {
     run.args.segments_report = path_text(files / "segments.json");
     const auto entries = run.write(files).at("videos");
     ASSERT_EQ(entries.size(), 2U);
-    EXPECT_EQ(entries[0]["weak_segments"]["segment_count"], 1);
+    EXPECT_EQ(entries.at(0).at("weak_segments").at("segment_count"), 1);
     EXPECT_FALSE(entries[1].contains("weak_segments"));
     const auto& gate = entries[0].at("gate");
     EXPECT_EQ(gate.at("passed"), false);
@@ -1492,7 +1494,7 @@ TEST(CommandLine, QualityGatesCheckEachVideo) {
         {"rule":"no weak segments","value":1,"passed":false,
          "conditions_attempted":1,"conditions_evaluated":1,"frames_evaluated":3}
     ])"));
-    EXPECT_EQ(entries[1]["gate"]["checks"][0]["why"], "Vulkan ran out of memory.");
+    EXPECT_EQ(entries.at(1).at("gate").at("checks").at(0).at("why"), "Vulkan ran out of memory.");
     EXPECT_EQ(test::read_json(files / "segments.json").at("videos").size(), 1U);
 
     // A failure counts against the gate. An inapplicable metric does not.
@@ -1604,8 +1606,8 @@ TEST(CommandLine, BitrateReportsInputsAndDifferencesFromEachStreamsStart) {
     EXPECT_TRUE(parsed.bitrate.no_adjust_start);
     EXPECT_FALSE(parsed.bitrate.json_path || parsed.bitrate.quiet);
 
-    auto data = bitrate_data("clip.mkv", {0.0, 0.5, 1.0, 1.5}, {0.5, 0.5, 0.5, 0.5},
-                             {1000, 500, 2000, 500}, {true, false, true, false});
+    auto data = bitrate_data("clip.mkv", {3.0, 3.5, 4.0, 4.5}, {0.5, 0.5, 0.5, 0.5},
+                             {1000, 500, 2000, 500}, {true, false, false, true});
     BitrateVideo read{"clip.mkv", VideoInfo{}, std::move(data), {}};
     read.info->codec_name = "hevc";
     const BitrateVideo missing{"gone.mkv", std::nullopt, std::nullopt, "not found"};
@@ -1613,23 +1615,40 @@ TEST(CommandLine, BitrateReportsInputsAndDifferencesFromEachStreamsStart) {
               "  File      Codec    Duration  Frames  Average Mb/s  Minimum Mb/s  Maximum Mb/s\n"
               "  clip.mkv   HEVC  0:00:02.00       4         0.016         0.012         0.020\n");
     const auto json = bitrate_json({read, missing});
-    EXPECT_EQ(json["format"], "bitrate-1");
-    EXPECT_EQ(json["videos"][0]["bytes"], 4000);
-    EXPECT_EQ(json["videos"][0]["average_kbps"], 16.0);
-    EXPECT_EQ(json["videos"][1]["error"], "not found");
+    EXPECT_EQ(json.at("format"), "bitrate-1");
+    ASSERT_EQ(json.at("videos").size(), 2U);
+    EXPECT_EQ(json.at("videos").at(0).at("bytes"), 4000);
+    EXPECT_EQ(json.at("videos").at(0).at("average_kbps"), 16.0);
+    EXPECT_EQ(json.at("videos").at(1).at("error"), "not found");
 
     const test::Folder folder;
     const Path out = folder / "out";
     std::filesystem::create_directories(out);
-    for (const std::string stem : {"clip", "clip_2"}) {
-        std::set<Path> reserved;  // a run of its own: the first run's files are on disk
-        const std::vector<Path> written = write_bitrate_csvs(read, out, true, reserved);
-        EXPECT_EQ(written, (std::vector<Path>{out / (stem + "_bitrate_frames.csv"),
+    const auto check_files = [&](const std::vector<Path>& written, const std::string& stem,
+                                 const char* frames, const char* seconds, const char* gops) {
+        SCOPED_TRACE(stem);
+        ASSERT_EQ(written, (std::vector<Path>{out / (stem + "_bitrate_frames.csv"),
                                               out / (stem + "_bitrate_seconds.csv"),
                                               out / (stem + "_bitrate_gops.csv")}));
-    }
-    EXPECT_EQ(read_whole_file(out / "clip_bitrate_seconds.csv"),
-              "start_s,end_s,kbps\r\n0.000000,1.000000,12.0\r\n1.000000,2.000000,20.0\r\n");
+        EXPECT_EQ(read_whole_file(written[0]), frames);
+        EXPECT_EQ(read_whole_file(written[1]), seconds);
+        EXPECT_EQ(read_whole_file(written[2]), gops);
+    };
+    // Two independent runs. Check both after the second write to detect overwrites.
+    std::set<Path> reserved;
+    const auto adjusted = write_bitrate_csvs(read, out, true, reserved);
+    reserved.clear();
+    const auto original = write_bitrate_csvs(read, out, !parsed.bitrate.no_adjust_start, reserved);
+    check_files(adjusted, "clip",
+                "frame,time_s,size_bytes,keyframe\r\n0,0.000000,1000,1\r\n1,0.500000,500,0\r\n"
+                "2,1.000000,2000,0\r\n3,1.500000,500,1\r\n",
+                "start_s,end_s,kbps\r\n0.000000,1.000000,12.0\r\n1.000000,2.000000,20.0\r\n",
+                "start_s,end_s,frames,bytes,kbps\r\n0.000000,1.500000,3,3500,18.7\r\n1.500000,2.000000,1,500,8.0\r\n");
+    check_files(original, "clip_2",
+                "frame,time_s,size_bytes,keyframe\r\n0,3.000000,1000,1\r\n1,3.500000,500,0\r\n"
+                "2,4.000000,2000,0\r\n3,4.500000,500,1\r\n",
+                "start_s,end_s,kbps\r\n3.000000,4.000000,12.0\r\n4.000000,5.000000,20.0\r\n",
+                "start_s,end_s,frames,bytes,kbps\r\n3.000000,4.500000,3,3500,18.7\r\n4.500000,5.000000,1,500,8.0\r\n");
 
     EXPECT_TRUE(parse_arguments({"bitrate", "clip.mkv", "b.mkv", "--difference"}).bitrate.difference);
     // Clip averages 16 kb/s, b starts 10 s into its file and averages 8 kb/s.
@@ -1643,22 +1662,21 @@ TEST(CommandLine, BitrateReportsInputsAndDifferencesFromEachStreamsStart) {
     EXPECT_NE(table.find("Average Mb/s  Average %  Mean Mb/s  Min Mb/s  Max Mb/s  Seconds"), std::string::npos);
     EXPECT_NE(table.find("\n  +0.008          +100.00     +0.004    +0.004    +0.004        1\n"), std::string::npos)
         << table;
-    const auto delta = bitrate_json({read, b}, difference)["difference"];
-    EXPECT_EQ(delta["second"], "b.mkv");
-    EXPECT_EQ(delta["average_kbps"], 8.0);
-    EXPECT_EQ(delta["average_percent"], 100.0);
-    EXPECT_EQ(delta["seconds"]["maximum_kbps"], 4.0);
-    EXPECT_EQ(delta["seconds"]["paired"], 1);
+    const auto delta = bitrate_json({read, b}, difference).at("difference");
+    EXPECT_EQ(delta.at("first"), "clip.mkv");
+    EXPECT_EQ(delta.at("second"), "b.mkv");
+    EXPECT_EQ(delta.at("average_kbps"), 8.0);
+    EXPECT_EQ(delta.at("average_percent"), 100.0);
+    EXPECT_EQ(delta.at("seconds").at("maximum_kbps"), 4.0);
+    EXPECT_EQ(delta.at("seconds").at("paired"), 1);
     EXPECT_FALSE(bitrate_difference({read, missing}));
     EXPECT_FALSE(bitrate_difference({read}));
 
-    std::set<Path> reserved;
-    const auto written = write_difference_csvs(read, b, out, true, reserved);
-    ASSERT_EQ(written.size(), 3U);
-    EXPECT_EQ(written[0], out / "clip_minus_b_bitrate_frames.csv");
-    EXPECT_EQ(read_whole_file(written[0]),
-              "frame,time_s,size_bytes\r\n0,0.000000,500\r\n1,0.500000,0\r\n2,1.000000,\r\n3,1.500000,\r\n");
-    EXPECT_EQ(read_whole_file(written[1]), "start_s,end_s,kbps\r\n0.000000,1.000000,4.0\r\n1.000000,2.000000,\r\n");
+    reserved.clear();
+    check_files(write_difference_csvs(read, b, out, true, reserved), "clip_minus_b",
+                "frame,time_s,size_bytes\r\n0,0.000000,500\r\n1,0.500000,0\r\n2,1.000000,\r\n3,1.500000,\r\n",
+                "start_s,end_s,kbps\r\n0.000000,1.000000,4.0\r\n1.000000,2.000000,\r\n",
+                "start_s,end_s,kbps\r\n0.000000,1.000000,10.7\r\n1.000000,1.500000,\r\n1.500000,2.000000,\r\n");
 }
 
 // s1 halves the bitrate, s2 is unchanged with one missing score, s3 has no match.
@@ -1695,15 +1713,15 @@ TEST(CommandLine, CalculatesBdRatesFromTwoCsvFiles) {
     EXPECT_TRUE(csv.starts_with("\xEF\xBB\xBFrow,class,anchor_encodes,test_encodes,vmaf,psnr\r\nmean,,,,")) << csv;
     EXPECT_NE(csv.find("\r\ns2,C,4,4,0.0,\r\n"), std::string::npos) << csv;
     const auto json = bd_rate_json(report, "x/a.csv", "x/b.csv", "a.csv", "b.csv");
-    EXPECT_EQ(json["format"], "bdrate-1");
-    EXPECT_EQ(json["anchor"], "x/a.csv");
-    EXPECT_EQ(json["test_name"], "b.csv");
-    EXPECT_NEAR(json["mean"]["bd_rate"]["vmaf"].get<double>(), -25, 1e-9);
-    EXPECT_FALSE(json["mean"].contains("W"));
-    EXPECT_NEAR(json["sequences"][0]["bd_rate"]["vmaf"].get<double>(), -50, 1e-9);
-    EXPECT_TRUE(json["sequences"][1]["bd_rate"]["psnr"].is_null());
-    EXPECT_EQ(json["sequences"][1]["why"]["psnr"], "not scored at every encode");
-    EXPECT_EQ(json["groups"][0]["group"], "A, B");
+    EXPECT_EQ(json.at("format"), "bdrate-1");
+    EXPECT_EQ(json.at("anchor"), "x/a.csv");
+    EXPECT_EQ(json.at("test_name"), "b.csv");
+    EXPECT_NEAR(json.at("mean").at("bd_rate").at("vmaf").get<double>(), -25, 1e-9);
+    EXPECT_FALSE(json.at("mean").contains("W"));
+    EXPECT_NEAR(json.at("sequences").at(0).at("bd_rate").at("vmaf").get<double>(), -50, 1e-9);
+    EXPECT_TRUE(json.at("sequences").at(1).at("bd_rate").at("psnr").is_null());
+    EXPECT_EQ(json.at("sequences").at(1).at("why").at("psnr"), "not scored at every encode");
+    EXPECT_EQ(json.at("groups").at(0).at("group"), "A, B");
 
     arguments.group_by = "vmaf";  // a score column, not a group
     const auto bad_group = rejection<std::runtime_error>(
@@ -1771,7 +1789,7 @@ TEST(CommandLine, DeadlinesCancellationAndExitCodePrecedence) {
     say_timed_out_videos({&stopped, &unaffected, &partial}, {true, false, true}, parsed.video_timeout.value());
     EXPECT_EQ(stopped.error_code, codes::timed_out);
     EXPECT_TRUE(unaffected.error.empty());
-    const auto entry = results_document(VideoInfo{}, scored, summarize(scored), false)["videos"][0];
+    const auto entry = results_document(VideoInfo{}, scored, summarize(scored), false).at("videos").at(0);
     EXPECT_EQ(entry.at("metrics").at("vmaf").at("score"), 80.0);
     EXPECT_EQ(entry.at("failed_metric_codes"), (nlohmann::ordered_json{{"psnr", codes::timed_out}}));
     EXPECT_EQ(entry.at("metric_status").at("psnr").at("status"), metric_failed);
@@ -1835,26 +1853,26 @@ TEST(CommandLine, ErrorsNotesAndWhysComeWithCodes) {
     scored.facts = facts;
 
     const auto document = results_document(run.group.source, videos, summarize(videos), false);
-    EXPECT_EQ(document["videos"][0]["error_code"], "unreadable");
-    const auto& entry = document["videos"][1];
-    EXPECT_EQ(entry["notes"].size(), 2u);
-    EXPECT_EQ(entry["note_codes"], (nlohmann::ordered_json{"colours_guessed", "gpu_fallback"}));
-    EXPECT_EQ(entry["failed_metric_codes"]["cvvdp"], "needs_every_frame");
-    EXPECT_EQ(entry["failed_metric_codes"]["vmaf"], "calculation_failed");  // the run's own failure
-    const auto& status = entry["metric_status"];
-    EXPECT_FALSE(status["psnr"].contains("code"));
-    EXPECT_EQ(status["vmaf"]["code"], "calculation_failed");
-    EXPECT_EQ(status["vmaf_hdr"]["status"], "not applicable");
-    EXPECT_EQ(status["vmaf_hdr"]["code"], "hdr_vmaf_colours");
-    EXPECT_EQ(status["cvvdp"]["code"], "not_planned");
-    EXPECT_TRUE(entry["variant_of"].is_null());
+    EXPECT_EQ(document.at("videos").at(0).at("error_code"), "unreadable");
+    const auto& entry = document.at("videos").at(1);
+    EXPECT_EQ(entry.at("notes").size(), 2u);
+    EXPECT_EQ(entry.at("note_codes"), (nlohmann::ordered_json{"colours_guessed", "gpu_fallback"}));
+    EXPECT_EQ(entry.at("failed_metric_codes").at("cvvdp"), "needs_every_frame");
+    EXPECT_EQ(entry.at("failed_metric_codes").at("vmaf"), "calculation_failed");  // the run's own failure
+    const auto& status = entry.at("metric_status");
+    EXPECT_FALSE(status.at("psnr").contains("code"));
+    EXPECT_EQ(status.at("vmaf").at("code"), "calculation_failed");
+    EXPECT_EQ(status.at("vmaf_hdr").at("status"), "not applicable");
+    EXPECT_EQ(status.at("vmaf_hdr").at("code"), "hdr_vmaf_colours");
+    EXPECT_EQ(status.at("cvvdp").at("code"), "not_planned");
+    EXPECT_TRUE(entry.at("variant_of").is_null());
     const auto unread =
         error_document(std::string("Y:/v/reference.mkv"), "The reference could not be read", "reference_unreadable");
-    EXPECT_EQ(unread["format"], document["format"]);
-    EXPECT_EQ(unread["reference"]["path"], "Y:/v/reference.mkv");
-    EXPECT_EQ(unread["error_code"], "reference_unreadable");
-    EXPECT_TRUE(unread["videos"].empty());
-    EXPECT_TRUE(error_document(std::nullopt, "--batch: no such file", "batch_unreadable")["batch"].empty());
+    EXPECT_EQ(unread.at("format"), document.at("format"));
+    EXPECT_EQ(unread.at("reference").at("path"), "Y:/v/reference.mkv");
+    EXPECT_EQ(unread.at("error_code"), "reference_unreadable");
+    EXPECT_TRUE(unread.at("videos").empty());
+    EXPECT_TRUE(error_document(std::nullopt, "--batch: no such file", "batch_unreadable").at("batch").empty());
 
     const test::Folder folder;
     const Path temporary = folder / "not there yet";
@@ -1862,8 +1880,8 @@ TEST(CommandLine, ErrorsNotesAndWhysComeWithCodes) {
     EXPECT_EQ(bdrate(parse_arguments({"bdrate", "--anchor", missing, "--test", missing, "--json",
                                       path_text(temporary / "bdrate.json"), "-q"}).bdrate), exit_input);
     const Json written = test::read_json(temporary / "bdrate.json");
-    EXPECT_EQ(written["format"], "bdrate-1");
-    EXPECT_EQ(written["error_code"], "rates_unreadable");
+    EXPECT_EQ(written.at("format"), "bdrate-1");
+    EXPECT_EQ(written.at("error_code"), "rates_unreadable");
 }
 
 TEST(CommandLine, AnOutputCannotReplaceAnInput) {
@@ -1931,7 +1949,7 @@ TEST(CommandLine, AnOutputCannotReplaceAnInput) {
     }
     direct.json_path = path_text(folder / "error.json");
     write_error_json(direct, "--settings: s.json: it could not be read", "settings_unreadable");
-    EXPECT_EQ(test::read_json(folder / "error.json")["error_code"], "settings_unreadable");
+    EXPECT_EQ(test::read_json(folder / "error.json").at("error_code"), "settings_unreadable");
 
     // Protect the list's relative model path in normal validation and in early error reporting.
     const std::string model = R"model({
@@ -1978,7 +1996,7 @@ TEST(CommandLine, AnOutputCannotReplaceAnInput) {
         for (const auto* name : {"old.json", "new.json"}) {
             unreadable->json_path = path_text(folder / name);
             write_error_json(*unreadable, "it cannot be read", code);
-            EXPECT_EQ(test::read_json(folder / name)["error_code"], code) << name;
+            EXPECT_EQ(test::read_json(folder / name).at("error_code"), code) << name;
         }
     }
     recipe["entries"][0]["subsample"] = 0;
