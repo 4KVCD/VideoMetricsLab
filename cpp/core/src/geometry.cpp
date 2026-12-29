@@ -164,15 +164,22 @@ std::pair<VideoInfo, std::optional<CropBox>> at_own_size(const VideoInfo& info, 
         return {own, crop};
     }
     // Each edge at its place in the video's own pixels, the nearest even one.
-    const auto edge = [](int at, int own_length, int scaled_length) {
-        return 2 * static_cast<int>(std::lround(static_cast<double>(at) * own_length / scaled_length / 2));
+    const auto span = [](int start, int length, int pixels, int scaled) {
+        if (pixels < 2) return std::pair{0, 2};  // Preserve the minimum for unknown dimensions.
+        // Imported coordinates need not fit the picture. Bound the sum before converting
+        // to native pixels, leaving room for at least two pixels at the near edge.
+        const auto edge = [=](long long at) {
+            const auto bounded = std::clamp<long long>(at, 0, scaled);
+            const double position = static_cast<double>(bounded) * pixels / scaled;
+            return static_cast<int>(std::min<long long>(pixels, 2 * std::llround(position / 2)));
+        };
+        const int first = std::min(edge(start), (pixels / 2 - 1) * 2);
+        const int last = edge(static_cast<long long>(start) + length);
+        return std::pair{first, std::max(2, last - first)};
     };
-    const auto [scaled_width, scaled_height] = *info.scaled_to;
-    const int left = edge(crop->x, info.width, scaled_width);
-    const int top = edge(crop->y, info.height, scaled_height);
-    const int right = std::min(info.width, edge(crop->x + crop->w, info.width, scaled_width));
-    const int bottom = std::min(info.height, edge(crop->y + crop->h, info.height, scaled_height));
-    return {own, CropBox{std::max(2, right - left), std::max(2, bottom - top), left, top}};
+    const auto [left, width] = span(crop->x, crop->w, info.width, info.scaled_to->first);
+    const auto [top, height] = span(crop->y, crop->h, info.height, info.scaled_to->second);
+    return {own, CropBox{width, height, left, top}};
 }
 
 Size compared_dimensions(const VideoInfo& source, const VideoInfo& distorted, ScaleDirection scale_direction,

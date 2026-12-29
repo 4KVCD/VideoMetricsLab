@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cstdlib>
 #include <filesystem>
+#include <limits>
 #include <optional>
 #include <set>
 #include <string>
@@ -597,6 +598,17 @@ TEST(Decisions, ACropEnteredByHandIsCutAsEntered) {
     ASSERT_TRUE(box);
     EXPECT_EQ(box, (CropBox{852, 476, 0, 2}));
     EXPECT_EQ(edges_of_box(*box, odd), (CropEdges{2, 2, 0, 0}));
+}
+
+TEST(Decisions, ScaledCropsStayInsideTheOriginalPicture) {
+    auto info = video(1920, 1080);
+    info.scaled_to = Size{960, 540};
+    const auto original = [&](CropBox box) { return at_own_size(info, box).second; };
+    EXPECT_EQ(original({400, 200, 12, 8}), (CropBox{800, 400, 24, 16}));
+    // A saved extent may exceed the scaled picture or overflow an int when added to its origin.
+    constexpr int huge = (std::numeric_limits<int>::max)();
+    EXPECT_EQ(original({huge, huge, 12, 8}), (CropBox{1896, 1064, 24, 16}));
+    EXPECT_EQ(original({32, 32, huge, huge}), (CropBox{2, 2, 1918, 1078}));
 }
 
 TEST(Decisions, ResolutionTestsUseTheCroppedSourceOnBothSides) {
