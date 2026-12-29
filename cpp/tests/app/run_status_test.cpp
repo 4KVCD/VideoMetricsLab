@@ -11,6 +11,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "video_lines.h"
@@ -52,7 +53,13 @@ protected:
         });
     }
     void starts(const std::vector<VideoState>& states) {
-        run_.start(std::vector<std::shared_ptr<RowData>>(states.size(), std::make_shared<RowData>()), {}, 0, 0.0, {});
+        std::vector<std::shared_ptr<RowData>> rows;
+        for (std::size_t i = 0; i < states.size(); ++i) {
+            auto row = std::make_shared<RowData>();
+            row->path = "clip" + std::to_string(i) + ".mkv";
+            rows.push_back(std::move(row));
+        }
+        run_.start(std::move(rows), {}, 0, now_, {});
         status_.begin();
         for (int video = 0; video < static_cast<int>(states.size()); ++video) {
             run_.job_started(video);
@@ -61,21 +68,24 @@ protected:
         }
     }
     void says(int video, const VideoState& state) {
-        run_.set_state(video, state, 0.0);
+        run_.set_state(video, state, now_);
         status_.video_changed(video);
     }
     void cancel() {
         run_.request_cancel();
+        status_.hold("Canceling...");
         status_.canceling();
     }
 
     VideoLines lines_{2};
     WindowRun run_;
-    const std::function<double()> clock_ = [] { return 0.0; };
+    double now_ = 0.0;
+    QString queue_;
+    const std::function<double()> clock_ = [this] { return now_; };
     RunStatus status_{{.book = run_,
                        .lines = lines_,
                        .clock = clock_,
-                       .show_status = [](const QString&) {},
+                       .show_status = [this](const QString& text) { queue_ = text; },
                        .badge = []() -> TitleButtons* { return nullptr; },
                        .run_active = [] { return true; },
                        .row_index_of = [](const RowData*) { return std::nullopt; },
@@ -91,12 +101,28 @@ TEST_F(RunStatusTest, EveryVideoSaysCancelingAtTheClick) {
     EXPECT_EQ(shown("0:00:05 remaining"), 2);
     EXPECT_EQ(shown("Waiting for its turn"), 1);
 
+    EXPECT_EQ(shown("clip0"), 1);
+    EXPECT_EQ(shown("clip1"), 1);
+    now_ = 3.0;
+    run_.pause(now_);
+    status_.paused(true);
+    EXPECT_TRUE(queue_.startsWith("Paused"));
+    EXPECT_TRUE(queue_.contains("2 videos in progress, 0:00:03 elapsed")) << queue_.toStdString();
+    const auto frozen = queue_;
+    now_ += 60.0;
+    status_.update();
+    EXPECT_EQ(queue_, frozen);
+    run_.resume(now_);
+    status_.paused(false);
+    EXPECT_EQ(queue_, "2 videos in progress, 0:00:03 elapsed");
     cancel();
+    EXPECT_EQ(queue_, "Canceling...");
     EXPECT_EQ(shown("Canceling..."), 2);
     says(0, plays);
     status_.update();
     EXPECT_EQ(shown("Canceling..."), 2);
     EXPECT_EQ(shown("remaining"), 0);
+    EXPECT_EQ(queue_, "Canceling...");
 }
 
 // After a run canceled before any score, one that only counts saved videos' frames has no videos on the lines: its Cancel

@@ -8,6 +8,7 @@
 #include <QSpinBox>
 #include <QTest>
 #include <QTimer>
+#include <QTimerEvent>
 
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
@@ -33,6 +34,7 @@
 #include "main_window.h"
 #include "options_panel.h"
 #include "result_tabs.h"
+#include "run_status.h"
 #include "saved_scores.h"
 #include "series_colors.h"
 #include "table_widgets.h"
@@ -174,16 +176,24 @@ protected:
         window_->recompute_rows({0, 1}, false);
         return window_->graph_panel_->runs();
     }
-    static void select(int row) {
-        auto& table = window_->videos_->table();
-        table.selectRow(row);
-        settle();
+    static void select(int row) { window_->videos_->table().selectRow(row); }
+    static void finish_exports() {
+        auto* writes = window_->file_writes_;
+        ASSERT_TRUE(writes->wait_until_idle(std::chrono::seconds(10)));
+        QCoreApplication::sendPostedEvents(writes, QEvent::MetaCall);
     }
-    static void settle() {
-        for (int pass = 0; pass < 3; ++pass) {
-            QApplication::processEvents();
-        }
+    // Removal waits one event turn so replacing a row keeps its colour.
+    static void finish_removal() {
+        auto& timer = window_->rows_removed_timer_;
+        ASSERT_TRUE(timer.isActive());
+        QTimerEvent event(timer.timerId());
+        QCoreApplication::sendEvent(&timer, &event);
+        EXPECT_FALSE(timer.isActive());
     }
+    static void sync_comparison() {
+        QCoreApplication::sendPostedEvents(window_->result_tabs_.get(), QEvent::MetaCall);
+    }
+    static void check_summary() { QCoreApplication::sendPostedEvents(window_->status_.get(), QEvent::MetaCall); }
     static void reorder(const std::vector<int>& order) { EXPECT_TRUE(window_->videos_->reorder(order)); }
     static void another_reference(const std::filesystem::path& path) {
         reference_read(start_reading_reference(path), path);
@@ -215,12 +225,12 @@ protected:
         reading.probed(Probed{QString::fromStdString(path.string()), window_clip(path), {}});
         reading.lane_probed();
         reading.finished();
-        settle();
+        QCoreApplication::sendPostedEvents(window_, QEvent::MetaCall);
     }
     static void start_run() {
         window_->fake_run_ = FakeRun::endless;
         window_->run_button_->click();
-        settle();
+        QCoreApplication::sendPostedEvents(window_, QEvent::MetaCall);
         ASSERT_TRUE(window_->run_ != nullptr && window_->run_active_);
     }
     static void run_came_and_went() { ++window_->run_number_; }
@@ -230,14 +240,20 @@ protected:
         window_->start_count_run({place(row)});
         ASSERT_TRUE(window_->run_active_);
     }
+    static void counting_started() { window_->on_run_event(run_events::CountingSaved{1}); }
     static void counted() {
         // Deliver on the GUI thread before draining the simulated worker's queued end.
         window_->on_run_event(run_events::SavedCounted{0, FramesShort{2, 3, 2, 3}, 850000});
     }
-    static void cancel_counting() {
+    static void cancel_counting(bool late_count = false) {
         window_->cancel_button_->click();
         ASSERT_TRUE(window_->run_book_.cancel_requested());
         EXPECT_EQ(status(), "Canceling...");
+        if (late_count) {
+            // The worker posted this before the click but the GUI received it afterwards.
+            counting_started();
+            EXPECT_EQ(status(), "Canceling...");
+        }
         // Fake runs skip saved counts. Supply the worker's acknowledgement before draining its queued end.
         window_->on_run_event(run_events::RunCancelled{});
     }
@@ -310,7 +326,6 @@ protected:
 
     static void add_resolution_test() {
         window_->add_resample_test({320, "320p", "bicubic"});
-        settle();
     }
     static void remove(int row) { window_->remove_distorted_rows({row}); }
     static void score_on_another_display(int row) {
@@ -516,8 +531,7 @@ TEST_F(WindowAskingTest, SelectingAPartialRunCannotExportAnotherVideosResults) {
         QScopedValueRollback<std::vector<std::string>> formats(settings().export_formats, {"json"});
         QScopedValueRollback<bool> zip(settings().export_zip, false);
         exports().export_videos(true);
-        test_session().writes().wait_until_idle();
-        QCoreApplication::sendPostedEvents();
+        finish_exports();
     };
 
     score(add_psnr_row("a.mkv"));
@@ -589,16 +603,16 @@ TEST_F(WindowAskingTest, AReadingAfterSavedScoresKeepsTheScoredSize) {
 TEST_F(WindowAskingTest, VideoCompareTracksVariantsReorderAndRemoval) {
     add_row("C:/clips/a.mkv");
     score_on_another_display(0);
-    settle();
+    sync_comparison();
     const auto labels = compared();
     ASSERT_EQ(labels.size(), 2);
     EXPECT_EQ(labels[0], "a");
     ASSERT_NE(labels[0], labels[1]);
     reorder({1, 0});
-    settle();
+    sync_comparison();
     EXPECT_EQ(compared(), (QStringList{labels[1], labels[0]}));
     remove(0);
-    settle();
+    finish_removal();
     EXPECT_EQ(compared(), QStringList{labels[0]});
 }
 
@@ -637,6 +651,30 @@ TEST_F(WindowAskingTest, RecalculateKeepsUntickedScoresWithoutChangingThePriorGr
     ASSERT_TRUE(row->completed_run->result.has_metric("ssim"));
     EXPECT_EQ(row->completed_run->result.metric_results.frame("ssim")->values,
               snapshot->result.metric_results.frame("ssim")->values);
+}
+
+TEST_F(WindowAskingTest, CancelingTheModelPickerRestoresTheSelectedVideosModelAndScores) {
+    const auto a = add_row("C:/clips/a.mkv");
+    const auto b = add_row("C:/clips/b.mkv");
+    select(0);
+    b->options.model_choice = uhd_model;
+    score(b);
+    const auto run = b->completed_run;
+    const auto options = b->options;
+    ASSERT_NE(a->options.model_choice, options.model_choice);
+    select(1);
+    ASSERT_EQ(shown_model(), uhd_model);
+
+    int opened = 0;
+    dialogs().open_file = [&](const QString&, const QString&) {
+        ++opened;
+        return QString{};
+    };
+    choose_custom_model();
+    EXPECT_EQ(opened, 1);
+    EXPECT_EQ(shown_model(), uhd_model);
+    EXPECT_EQ(b->options, options);
+    EXPECT_EQ(b->completed_run, run);
 }
 
 TEST_F(WindowAskingTest, AnEditOfARowThatWentChangesNoOther) {
@@ -705,7 +743,7 @@ TEST_F(WindowAskingTest, NothingAskedBeforeARunChangesItsVideos) {
     for (const auto& [name, way] : ways) {
         SCOPED_TRACE(name);
         way();
-        settle();
+        QCoreApplication::sendPostedEvents(window_, QEvent::MetaCall);
         EXPECT_EQ(said(), not_during_a_run_text());
         EXPECT_EQ(listed(), std::vector<std::string>{"a"});
         EXPECT_EQ(reference(), "C:/clips/reference.mkv");
@@ -739,14 +777,14 @@ TEST_F(WindowAskingTest, ADisplayTypedBeforeARunIsStillSaved) {
 TEST_F(WindowAskingTest, AVideoKeepsItsColourAsARunIsImportedInItsPlace) {
     add_row("C:/clips/a.mkv");
     add_row("C:/clips/b.mkv");
-    settle();
+    sync_comparison();
     const QColor colour = colour_of("C:/clips/b.mkv");
     ASSERT_NE(colour, colour_of("C:/clips/a.mkv"));
     remove(0);
-    settle();
+    finish_removal();
     dialogs().ask = [](const QString&, const QString&) { return true; };
     import_result(result_of(reference(), "C:/clips/b.mkv"));
-    settle();
+    sync_comparison();
     EXPECT_TRUE(listed_with_scores("b"));
     EXPECT_EQ(colour_of("C:/clips/b.mkv"), colour);
 }
@@ -862,6 +900,8 @@ TEST_F(WindowAskingTest, SavedCountsBelongToTheOriginalListedRow) {
     EXPECT_TRUE(saved->result.frames_short->to_count());
 
     start_counting(scored);
+    counting_started();
+    EXPECT_TRUE(status().startsWith("Counting the frames of the 1 video scored already"));
     counted();
     join_run();
     const auto updated = scored->completed_run;
@@ -890,7 +930,7 @@ TEST_F(WindowAskingTest, WhatWaitsForARunIsDoneAtItsEnd) {
     const auto before = status();
     said();  // Clear the previous notice.
     start_counting(scored);
-    cancel_counting();
+    cancel_counting(true);
     join_run();
     EXPECT_EQ(status(), before);
     EXPECT_EQ(said(), nothing_said);
@@ -925,7 +965,8 @@ TEST_F(WindowAskingTest, WhatWaitsForARunIsDoneAtItsEnd) {
     join_run();
     EXPECT_EQ(said(), "All scores were already calculated.");
     EXPECT_EQ(a->video_info->with_film_grain, std::optional(false));
-    settle();
+    // Deliver the deferred omission notice without repainting the entire window.
+    QCoreApplication::sendPostedEvents(window_, QEvent::MetaCall);
     EXPECT_TRUE(left_out.contains("unreadable.mkv"));
 }
 
@@ -933,7 +974,7 @@ TEST_F(WindowAskingTest, TheRunSummarySurvivesARemuxCheckUntilTheSelectionChange
     const auto row = add_row("C:/clips/a.mkv");
     start_run();
     finish_run();
-    settle();
+    check_summary();
     const auto summary = status();
     ASSERT_FALSE(summary.isEmpty());
     show_remux_check();
@@ -941,7 +982,7 @@ TEST_F(WindowAskingTest, TheRunSummarySurvivesARemuxCheckUntilTheSelectionChange
     finish_remux_check();
     EXPECT_EQ(status(), summary);
     check(row, false);
-    settle();
+    check_summary();
     EXPECT_TRUE(status().isEmpty());
 }
 
