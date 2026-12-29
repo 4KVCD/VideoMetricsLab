@@ -73,6 +73,8 @@ TEST(RowsModel, AReusedPathDoesNotMakeAnOldJobCurrent) {
     EXPECT_EQ(rows.index_of("DIR\\A.MKV"), 1);
 #else
     EXPECT_EQ(rows.index_of("dir//a.mkv"), 1);
+    EXPECT_FALSE(rows.index_of("dir/./a.mkv"));
+    EXPECT_FALSE(rows.index_of("dir/a.mkv/"));
     EXPECT_FALSE(rows.index_of("dir/A.mkv"));
 #endif
     rows.clear();

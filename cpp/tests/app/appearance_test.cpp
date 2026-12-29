@@ -9,6 +9,7 @@
 #include <QDir>
 #include <QBoxLayout>
 #include <QFontDatabase>
+#include <QFontInfo>
 #include <QHelpEvent>
 #include <QAbstractItemView>
 #include <QGroupBox>
@@ -101,6 +102,8 @@ protected:
     static void SetUpTestSuite() {
         // Let Qt report its offscreen font directory before we check stylesheet diagnostics.
         (void)QFontDatabase::families();
+        // The offscreen Mac platform resolves its "Sans Serif" alias on first use.
+        (void)QFontInfo(QApplication::font()).family();
         const StyleDiagnostics diagnostics;
         theme::apply_theme("light");
         theme::apply_appearance(accent);

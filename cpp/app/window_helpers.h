@@ -124,7 +124,15 @@ inline std::filesystem::path::string_type same_path_key(const std::filesystem::p
 #ifdef _WIN32
     return QString::fromStdWString(std::filesystem::path(path).make_preferred().native()).toCaseFolded().toStdWString();
 #else
-    return path.generic_string();
+    // libc++ preserves repeated separators in generic_string(), unlike path equality.
+    const auto& bytes = path.native();
+    if (bytes.find("//") == std::string::npos) return bytes;
+    std::string key;
+    key.reserve(bytes.size());
+    for (char ch : bytes) {
+        if (ch != '/' || key.empty() || key.back() != '/') key.push_back(ch);
+    }
+    return key;
 #endif
 }
 
