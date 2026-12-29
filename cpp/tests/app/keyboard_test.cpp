@@ -18,7 +18,6 @@
 #include <QKeySequenceEdit>
 #include <QTableWidget>
 #include <QTest>
-#include <QTimeEdit>
 #include <QVBoxLayout>
 #include <QWheelEvent>
 
@@ -770,18 +769,24 @@ TEST(Keyboard, TabLeavesATimeBoxAtOnce) {
     panel.show_options(options, {options});
     panel.show();
     ASSERT_TRUE(focus_window(&panel));
-    QTimeEdit* start = panel.range_start_edit;
+    auto* start = panel.range_start_edit;
     ASSERT_TRUE(start->isVisible());
     start->setFocus(Qt::TabFocusReason);
-    start->setCurrentSection(QDateTimeEdit::HourSection);
     QTest::keyClick(start, Qt::Key_Tab);
     EXPECT_NE(QApplication::focusWidget(), start);
     start->setFocus(Qt::TabFocusReason);
-    start->setCurrentSection(QDateTimeEdit::HourSection);
+    auto* editor = start->findChild<QLineEdit*>();
+    ASSERT_NE(editor, nullptr);
+    editor->setCursorPosition(0);
     for (int i = 0; i < 3; ++i) {
         QTest::keyClick(start, Qt::Key_Right);
     }
-    EXPECT_EQ(start->currentSection(), QDateTimeEdit::MinuteSection);  // past "00:" to the minutes
+    QTest::keyClick(start, Qt::Key_Up);  // past "00:" to the minutes
+    EXPECT_EQ(start->text(), "00:01:00.000");
+    start->selectAll();
+    QTest::keyClicks(start, "24:03:01.004");
+    QTest::keyClick(start, Qt::Key_Tab);
+    EXPECT_EQ(panel.read_options().range_start, 86581004);
 }
 
 void check_focus_ring() {

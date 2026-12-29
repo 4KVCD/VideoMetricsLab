@@ -17,8 +17,8 @@
 #include <QSignalBlocker>
 #include <QSpinBox>
 #include <QStringList>
-#include <QTime>
-#include <QTimeEdit>
+#include <QStyle>
+#include <QStyleOptionSpinBox>
 #include <QVBoxLayout>
 
 #include <algorithm>
@@ -88,6 +88,96 @@ FilmGrainControl film_grain_control(const std::vector<FilmGrainVideo>& videos) {
 
 namespace {
 
+// Range times are elapsed durations. QTime wraps at midnight and its
+// millisecond arithmetic narrows long imported ranges to int.
+QString range_text(qint64 milliseconds) {
+    QString text = QString::fromStdString(range_time_text(milliseconds));
+    if (text.indexOf(':') == 1) text.prepend('0');
+    return text;
+}
+
+std::optional<qint64> read_range_time(const QString& text) {
+    static const QRegularExpression format(
+        QStringLiteral(R"(^([0-9]{1,13}):([0-5]?[0-9]):([0-5]?[0-9])(?:[.,]([0-9]{1,3}))?$)"));
+    const auto parts = format.match(text);
+    if (!parts.hasMatch()) return std::nullopt;
+    const auto hours = parts.captured(1).toLongLong();
+    const int rest = (parts.captured(2).toInt() * 60 + parts.captured(3).toInt()) * 1000 +
+                     parts.captured(4).leftJustified(3, '0').toInt();
+    if (hours > (std::numeric_limits<qint64>::max() - rest) / 3600000) return std::nullopt;
+    return hours * 3600000 + rest;
+}
+
+}  // namespace
+
+RangeTimeEdit::RangeTimeEdit() {
+    setLayoutDirection(Qt::LeftToRight);
+    setKeyboardTracking(false);
+    set_milliseconds(0);
+    connect(this, &QAbstractSpinBox::editingFinished, this, &RangeTimeEdit::commit);
+}
+
+QSize RangeTimeEdit::sizeHint() const {
+    QStyleOptionSpinBox option;
+    initStyleOption(&option);
+    const auto metrics = fontMetrics();
+    // Leave room for a wide pair of hour digits. Longer durations grow as needed.
+    const auto hours = range_text(value_).indexOf(':');
+    const int width = metrics.horizontalAdvance(QString(hours, '8') + QStringLiteral(":88:88.888"));
+    return style()->sizeFromContents(QStyle::CT_SpinBox, &option, {width + 6, metrics.height()}, this);
+}
+
+QValidator::State RangeTimeEdit::validate(QString& input, int&) const {
+    if (read_range_time(input)) return QValidator::Acceptable;
+    // Allow an unfinished section while typing. A failed commit restores the old value.
+    static const QRegularExpression editing(QStringLiteral(R"(^[0-9:.,]{0,23}$)"));
+    return editing.match(input).hasMatch() ? QValidator::Intermediate : QValidator::Invalid;
+}
+
+void RangeTimeEdit::fixup(QString& input) const { input = range_text(value_); }
+
+void RangeTimeEdit::set_milliseconds(qint64 ms) {
+    ms = std::max<qint64>(0, ms);
+    const auto old = std::exchange(value_, ms);
+    const auto text = range_text(ms);
+    if (text != lineEdit()->text()) lineEdit()->setText(text);
+    if (old == ms) return;
+    if (text.size() != range_text(old).size()) updateGeometry();
+    update();  // the spin arrows may have changed at either limit
+    emit changed();
+}
+
+void RangeTimeEdit::commit() {
+    set_milliseconds(read_range_time(text()).value_or(value_));
+}
+
+QAbstractSpinBox::StepEnabled RangeTimeEdit::stepEnabled() const {
+    StepEnabled directions = StepNone;
+    if (!isReadOnly()) {
+        if (value_ > 0) directions |= StepDownEnabled;
+        if (value_ < std::numeric_limits<qint64>::max()) directions |= StepUpEnabled;
+    }
+    return directions;
+}
+
+void RangeTimeEdit::stepBy(int steps) {
+    // Arrow keys and the spin buttons change the section under the caret.
+    const auto* edit = lineEdit();
+    const auto at = edit->hasSelectedText() ? edit->selectionStart() : edit->cursorPosition();
+    const QString left = text().left(at);
+    const int section = left.contains('.') || left.contains(',') ? 3 : std::min(2, int(left.count(':')));
+    constexpr qint64 unit[] = {3600000, 60000, 1000, 1};
+    const auto change = steps * unit[section];
+    const auto current = read_range_time(text()).value_or(value_);
+    set_milliseconds(change > std::numeric_limits<qint64>::max() - current
+                         ? std::numeric_limits<qint64>::max() : current + change);
+    const int hours = static_cast<int>(text().indexOf(':'));
+    const int offsets[] = {0, hours + 1, hours + 4, hours + 7};
+    lineEdit()->setSelection(offsets[section], section == 0 ? hours : section == 3 ? 3 : 2);
+}
+
+namespace {
+
 // GPU vendor entries in dropdown order (macOS always uses VideoToolbox).
 #ifdef __APPLE__
 const std::vector<GpuVendor> gpu_vendor_entries{GpuVendor::automatic};
@@ -112,25 +202,6 @@ bool vmaf_gpu_possible(const std::vector<GpuVendor>& gpu_vendors) {
 #else
     return !gpu_vendors.empty();
 #endif
-}
-
-// QTimeEdit where Tab leaves the control immediately instead of stepping
-// through HH/mm/ss/zzz sections (arrow keys and typing still navigate sections).
-class TimeBox : public QTimeEdit {
-protected:
-    bool focusNextPrevChild(bool next) override { return QAbstractSpinBox::focusNextPrevChild(next); }
-};
-
-// Create an HH:mm:ss.zzz time box with keyboardTracking disabled so partial
-// typing doesn't immediately invalidate scores.
-QTimeEdit* new_seconds_edit() {
-    auto* edit = new TimeBox;
-    // Keep time fields LTR even in RTL locales (must precede setDisplayFormat).
-    edit->setLayoutDirection(Qt::LeftToRight);
-    edit->setDisplayFormat("HH:mm:ss.zzz");
-    edit->setTime(QTime(0, 0));
-    edit->setKeyboardTracking(false);
-    return edit;
 }
 
 QSpinBox* option_spin(IntRange range) {
@@ -270,13 +341,13 @@ void OptionsPanel::build_preparation(QFormLayout* form) {
         show_range_unit();
         emit field_edited(PanelField::range_in_frames);
     });
-    range_start_edit = new_seconds_edit();
-    range_end_edit = new_seconds_edit();
-    connect(range_start_edit, &QTimeEdit::timeChanged, this, [this] {
+    range_start_edit = new RangeTimeEdit;
+    range_end_edit = new RangeTimeEdit;
+    connect(range_start_edit, &RangeTimeEdit::changed, this, [this] {
         show_range_unit();
         emit field_edited(PanelField::range_start);
     });
-    connect(range_end_edit, &QTimeEdit::timeChanged, this, [this] {
+    connect(range_end_edit, &RangeTimeEdit::changed, this, [this] {
         show_range_unit();
         emit field_edited(PanelField::range_end);
     });
@@ -624,13 +695,15 @@ void OptionsPanel::show_range_unit() {
     range_end_edit->setVisible(!frames);
     range_first_spin->setVisible(frames);
     range_last_spin->setVisible(frames);
-    const bool part_of_a_second = range_start_edit->time().msec() != 0 || range_end_edit->time().msec() != 0;
+    const bool part_of_a_second =
+        range_start_edit->milliseconds() % 1000 != 0 || range_end_edit->milliseconds() % 1000 != 0;
     range_frames_note->setVisible(frames || part_of_a_second);
 }
 
 void OptionsPanel::commit_typed_values() {
     for (QAbstractSpinBox* box : findChildren<QAbstractSpinBox*>()) {
-        box->interpretText();
+        if (auto* time = qobject_cast<RangeTimeEdit*>(box)) time->commit();
+        else box->interpretText();
     }
     // Commit any modified lead inputs (for F5 / auto-start where focus didn't leave the field).
     commit_lead(source_lead_spin);
@@ -705,10 +778,10 @@ void OptionsPanel::show_options(const VmafOptions& options, Selection selected) 
     const long long time_start = in_frames ? 0 : options.range_time_ms(options.range_start);
     const long long time_end = in_frames ? 0 : options.range_time_ms(options.range_end);
     if (can_show(range_start_edit)) {
-        range_start_edit->setTime(QTime(0, 0).addMSecs(static_cast<int>(time_start)));
+        range_start_edit->set_milliseconds(time_start);
     }
     if (can_show(range_end_edit)) {
-        range_end_edit->setTime(QTime(0, 0).addMSecs(static_cast<int>(time_end)));
+        range_end_edit->set_milliseconds(time_end);
     }
     if (can_show(range_first_spin)) {
         const long long first = in_frames ? options.range_start : 0;
@@ -1072,8 +1145,7 @@ VmafOptions OptionsPanel::read_options() const {
         options.range_start = range_first_spin->value();
         options.range_end = range_last_spin->value() + 1LL;  // Exclusive end; -1 ("End") maps to 0.
     } else {
-        options.set_time_range(QTime(0, 0).msecsTo(range_start_edit->time()),
-                               QTime(0, 0).msecsTo(range_end_edit->time()));
+        options.set_time_range(range_start_edit->milliseconds(), range_end_edit->milliseconds());
     }
     // Parse integer frame count or approximate timestamp (for content alignment).
     const auto read_lead = [](const QLineEdit* edit, long long& frames, double& near) {

@@ -3,6 +3,7 @@
 // metric checkboxes (which live in the table column headers).
 #pragma once
 
+#include <QAbstractSpinBox>
 #include <QGroupBox>
 #include <QString>
 
@@ -27,7 +28,6 @@ class QLabel;
 class QPushButton;
 class QLineEdit;
 class QSpinBox;
-class QTimeEdit;
 
 namespace vml::app {
 
@@ -48,6 +48,29 @@ struct FilmGrainControl {
     QString tooltip;
 };
 FilmGrainControl film_grain_control(const std::vector<FilmGrainVideo>& videos);
+
+// An elapsed timestamp with the usual hour, minute, second and millisecond steps.
+class RangeTimeEdit : public QAbstractSpinBox {
+    Q_OBJECT
+
+public:
+    RangeTimeEdit();
+    qint64 milliseconds() const { return value_; }
+    void set_milliseconds(qint64 ms);
+    void commit();
+    QSize sizeHint() const override;
+    QSize minimumSizeHint() const override { return sizeHint(); }
+
+signals:
+    void changed();
+
+private:
+    QValidator::State validate(QString& input, int& position) const override;
+    void fixup(QString& input) const override;
+    StepEnabled stepEnabled() const override;
+    void stepBy(int steps) override;
+    qint64 value_ = 0;
+};
 
 class OptionsPanel : public QGroupBox {
     Q_OBJECT
@@ -99,8 +122,8 @@ public:
     std::array<QSpinBox*, 4> source_crop_spins{};
     std::array<QSpinBox*, 4> test_crop_spins{};
     QComboBox* range_unit_combo = nullptr;
-    QTimeEdit* range_start_edit = nullptr;
-    QTimeEdit* range_end_edit = nullptr;
+    RangeTimeEdit* range_start_edit = nullptr;
+    RangeTimeEdit* range_end_edit = nullptr;
     QSpinBox* range_first_spin = nullptr;
     QSpinBox* range_last_spin = nullptr;  // -1 ("End"): through video end.
     QLabel* range_frames_note = nullptr;

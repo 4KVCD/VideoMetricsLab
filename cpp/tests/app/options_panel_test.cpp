@@ -14,7 +14,7 @@
 #include <QSignalSpy>
 #include <QSize>
 #include <QSpinBox>
-#include <QTimeEdit>
+#include <QTest>
 #include <QValidator>
 #include <QWidgetAction>
 
@@ -108,23 +108,44 @@ TEST(OptionsPanel, ARangeOfFramesIsShownAndReadInFrames) {
 // in milliseconds, with the note on CVVDP's whole seconds.
 TEST(OptionsPanel, ARangeOfTimeIsShownAndReadToTheMillisecond) {
     OptionsPanel panel({});
-    EXPECT_EQ(panel.range_start_edit->displayFormat(), QStringLiteral("HH:mm:ss.zzz"));
+    EXPECT_EQ(panel.range_start_edit->text(), QStringLiteral("00:00:00.000"));
     VmafOptions ms;
     ms.set_time_range(62500, 5576279);
     panel.show_options(ms, {ms});
     EXPECT_EQ(panel.range_unit_combo->currentIndex(), 0);
-    EXPECT_EQ(panel.range_start_edit->time(), QTime(0, 1, 2, 500));
-    EXPECT_EQ(panel.range_end_edit->time(), QTime(1, 32, 56, 279));
+    EXPECT_EQ(panel.range_start_edit->text(), QStringLiteral("00:01:02.500"));
+    EXPECT_EQ(panel.range_end_edit->text(), QStringLiteral("01:32:56.279"));
     EXPECT_TRUE(panel.range_frames_note->isVisibleTo(&panel));
     VmafOptions read = panel.read_options();
     EXPECT_EQ(read.compared_range(), (ComparedRange{62500, 5576279, RangeUnit::milliseconds}));
 
     // Typed back to whole seconds: a range of seconds again, without the note.
-    panel.range_start_edit->setTime(QTime(0, 1, 2));
-    panel.range_end_edit->setTime(QTime(0, 1, 30));
+    panel.range_start_edit->set_milliseconds(62000);
+    panel.range_end_edit->set_milliseconds(90000);
     EXPECT_FALSE(panel.range_frames_note->isVisibleTo(&panel));
     read = panel.read_options();
     EXPECT_EQ(read.compared_range(), (ComparedRange{62, 90, RangeUnit::seconds}));
+
+    // Midnight is a real endpoint, distinct from zero meaning "through the end".
+    ms.set_time_range(86399999, 86400000);
+    panel.show_options(ms, {ms});
+    EXPECT_EQ(panel.range_end_edit->text(), "24:00:00.000");
+    EXPECT_EQ(panel.read_options().compared_range(), ms.compared_range());
+    // A range past 32-bit milliseconds must survive editing the other endpoint.
+    ms.set_time_range(86400123, 2160000456LL);
+    panel.show_options(ms, {ms});
+    EXPECT_EQ(panel.range_start_edit->text(), "24:00:00.123");
+    EXPECT_EQ(panel.range_end_edit->text(), "600:00:00.456");
+    EXPECT_EQ(panel.read_options().compared_range(), ms.compared_range());
+    panel.range_start_edit->selectAll();
+    QTest::keyClicks(panel.range_start_edit, "25:00:03.012");
+    EXPECT_EQ(panel.read_options().compared_range(), ms.compared_range());  // still typing
+    panel.commit_typed_values();
+    EXPECT_EQ(panel.read_options().compared_range(), (ComparedRange{90003012, 2160000456LL, RangeUnit::milliseconds}));
+    panel.range_start_edit->selectAll();
+    QTest::keyClicks(panel.range_start_edit, "25:60:00.000");
+    panel.commit_typed_values();
+    EXPECT_EQ(panel.range_start_edit->text(), "25:00:03.012");
 }
 
 // An end typed with several videos selected is copied alone (apply_field):
