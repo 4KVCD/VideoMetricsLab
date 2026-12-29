@@ -385,16 +385,18 @@ TEST(WeakFrames, EvaluatedFramesExcludeBridgedGapsAndMissingSamples) {
     ComparisonResult result;
     result.fps = fps;
     result.compared_frame_count = 7;
-    result.metric_results.add(frame_metric("vmaf", {0, 3, 6}, 70, {{6, NAN}}));
+    result.metric_results.add(frame_metric("vmaf", {0, 3, 6}, 70, {{3, 85.0F}, {6, NAN}}));
     SegmentRules rules{{{"vmaf", '<', 80}, {"vmaf", '<', 90}}};
     const auto all = evaluate_segments(result, rules);
     EXPECT_EQ(all.coverage.conditions_evaluated, 2U);
     EXPECT_EQ(all.coverage.frames_evaluated, 2);
-    ASSERT_EQ(all.segments.size(), 1U);
-    EXPECT_EQ(all.segments.front().frames(), 4);
+    EXPECT_EQ(spans(all.segments), (Spans{{0, 3}}));
+    // Only the less restrictive threshold bridges the gap between the two scores.
     ASSERT_EQ(all.counts.size(), 2U);
-    EXPECT_EQ(all.counts.front().holds, 4);
-    EXPECT_EQ(all.counts.front().in_segments, 4);
+    EXPECT_EQ(all.counts[0].holds, 1);
+    EXPECT_EQ(all.counts[0].in_segments, 1);
+    EXPECT_EQ(all.counts[1].holds, 4);
+    EXPECT_EQ(all.counts[1].in_segments, 4);
 
     rules.ranges = {{1, 2}, {6, 6}};
     const auto none = evaluate_segments(result, rules);
@@ -402,7 +404,12 @@ TEST(WeakFrames, EvaluatedFramesExcludeBridgedGapsAndMissingSamples) {
     EXPECT_EQ(none.coverage.left_out.size(), 2U);
     EXPECT_TRUE(none.segments.empty());
     EXPECT_TRUE(weak_segments(result, rules).empty());
-    EXPECT_EQ(condition_counts(result, rules, {}).front().holds, 0);
+    const auto excluded = condition_counts(result, rules, {});
+    ASSERT_EQ(excluded.size(), 2U);
+    for (const auto& count : excluded) {
+        EXPECT_EQ(count.holds, 0);
+        EXPECT_EQ(count.in_segments, 0);
+    }
 
     result.metric_results.add(SequenceMetricResult{"cvvdp", 7.5, {}, {0, 5}, {0.0, 0.5}, {7.0F, 8.0F}});
     rules.conditions.push_back({"cvvdp", '<', 8});
