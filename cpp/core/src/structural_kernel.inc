@@ -956,7 +956,9 @@ StructuralScores score(const StructuralOptions& o, const std::uint8_t* a, const 
                       o.matrix,
                       o.test_matrix ? o.test_matrix : o.matrix,
                       o.gray16 ? gray.data() : o.yuv ? o.yuv->data() : nullptr};
-    Scale scales[5]{};
+    // Aligned for GCC's address checker: its stack frames are aligned to 32 bytes only, while GCC clears this with
+    // 64-byte stores that need their own alignment (AVX-512).
+    alignas(64) Scale scales[5]{};
     if (o.three || o.ssim || o.multi) {
         Size space = 0;
         for (int i = 0; i < (o.multi ? 5 : 1); ++i) {
