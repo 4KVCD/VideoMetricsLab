@@ -174,13 +174,22 @@ add_subdirectory(frozen)  # temporary, until the refactor ends
 # not as one process per test: starting a process (and loading Qt) costs
 # more than most tests do (2026-11-02: 39 of the suite's 42 s of process
 # time). A shard that fails prints the failing tests by name.
+# A CTest run owns its selection. Ambient Google Test filters, sharding
+# or a zero repeat count must not turn a required group into an empty pass.
+# Use ctest --repeat or run the binary directly for custom repetitions.
+function(vml_add_test_shard name target shards index filter)
+    add_test(NAME ${name} COMMAND ${target} --gtest_filter=${filter} --gtest_repeat=1
+             --gtest_fail_if_no_test_linked --gtest_fail_if_no_test_selected)
+    set_tests_properties(${name} PROPERTIES
+        ENVIRONMENT "GTEST_TOTAL_SHARDS=${shards};GTEST_SHARD_INDEX=${index}"
+        ENVIRONMENT_MODIFICATION "GTEST_SHARD_STATUS_FILE=unset:"
+        LABELS unit ${ARGN})
+endfunction()
+
 function(vml_add_test_shards name target shards filter)
     math(EXPR last "${shards} - 1")
     foreach(index RANGE ${last})
-        add_test(NAME ${name}_${index} COMMAND ${target} --gtest_filter=${filter})
-        set_tests_properties(${name}_${index} PROPERTIES
-            ENVIRONMENT "GTEST_TOTAL_SHARDS=${shards};GTEST_SHARD_INDEX=${index}"
-            LABELS unit ${ARGN})
+        vml_add_test_shard(${name}_${index} ${target} ${shards} ${index} "${filter}" ${ARGN})
     endforeach()
 endfunction()
 
@@ -212,8 +221,7 @@ if(WIN32)
         VML_REPLY_TOOL="$<TARGET_FILE:vml_picture_source>"
         VML_SIM_ROOT="${CMAKE_CURRENT_BINARY_DIR}/sim/$<CONFIG>")
     add_dependencies(vml_decoder_tests vml_sim_decoder vml_picture_source)
-    add_test(NAME decoder_stream COMMAND vml_decoder_tests)
-    set_tests_properties(decoder_stream PROPERTIES TIMEOUT 30 LABELS unit)
+    vml_add_test_shard(decoder_stream vml_decoder_tests 1 0 "*" TIMEOUT 30)
 endif()
 
 # The bundled libraries are those docs/THIRD_PARTY.md names.
