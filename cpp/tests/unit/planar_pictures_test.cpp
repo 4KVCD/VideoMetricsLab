@@ -214,6 +214,20 @@ TEST(PlanarPictures, ATwelveBitPictureIsScaledAtItsOwnDepth) {
     }
 }
 
+void expect_plane_starts(const Params& p, const std::vector<std::uint8_t>& bytes, std::size_t luma_bytes) {
+    ASSERT_GE(bytes.size(), luma_bytes + 2 * sizeof(std::uint16_t));
+    const auto sample_at = [&](std::size_t offset) {
+        std::uint16_t value;
+        std::memcpy(&value, bytes.data() + offset, sizeof(value));
+        return value;
+    };
+    // A shift of zero requests the high ten bits, as used by P016.
+    const int shift = p.shift ? 0 : 6;
+    EXPECT_EQ(sample_at(0), 257 << shift);
+    EXPECT_EQ(sample_at(luma_bytes), 514 << shift);
+    EXPECT_EQ(sample_at((bytes.size() + luma_bytes) / 2), 1023 << shift);
+}
+
 // Intel's packed pictures (YUY2, Y210, AYUV, Y410) and VideoToolbox's of two planes (NV16, P210, NV24, P410; 4:4:4's
 // chroma rows twice as long) as the planar ones their samples are from: whole and cropped, the luma alone, 4:2:0 and
 // their own chroma, as they are and scaled; 8 bits widened or not, 10 bits in either alignment. And their own U and V
@@ -223,18 +237,28 @@ void expect_as_planar(int chroma) {
     EqualSized<Sample> planar(false);
     constexpr bool deep = sizeof(Sample) == 2;
     constexpr int up = deep ? 6 : 0;
+    // EqualSized widens 8-bit values by four for the cross-depth tests.
+    // Exercise the two low bits as well, at both possible crop origins.
+    if constexpr (deep) {
+        for (int y : {0, 4}) {
+            const int x = y == 0 ? 0 : 6;
+            const int uv = chroma == CHROMA_422 ? x / 2 : x;
+            planar.planes[0][y * width + x] = 257;
+            planar.planes[1][y * width + uv] = 514;
+            planar.planes[2][y * width + uv] = 1023;
+        }
+    }
     const bool y410 = deep && chroma == CHROMA_444;
     const int pixel_samples = chroma == CHROMA_444 ? 4 : 2;
     const std::size_t pitch = static_cast<std::size_t>(width * pixel_samples + 8) * sizeof(Sample);  // padded rows
-    std::vector<Sample> packed(pitch / sizeof(Sample) * height);
-    std::vector<std::uint32_t> pixels(width * height);  // Y410's
+    std::vector<Sample> packed(y410 ? 0 : pitch / sizeof(Sample) * height);
+    std::vector<std::uint32_t> pixels(y410 ? width * height : 0);
     const std::size_t luma_row = width + 16, uv_row = chroma == CHROMA_444 ? 2 * luma_row : luma_row;  // samples
     std::vector<Sample> luma(luma_row * height), uv(uv_row * height);
     for (int y = 0; y < height; y++) {
-        Sample* const row = packed.data() + y * (pitch / sizeof(Sample));
+        Sample* const row = y410 ? nullptr : packed.data() + y * (pitch / sizeof(Sample));
         for (int x = 0; x < width; x++) {
             const auto sample = [&](int c, int column) { return planar.planes[c][y * width + column]; };
-            pixels[y * width + x] = static_cast<std::uint32_t>(sample(1, x) | sample(0, x) << 10 | sample(2, x) << 20);
             luma[static_cast<std::size_t>(y) * luma_row + static_cast<std::size_t>(x)] =
                 static_cast<Sample>(sample(0, x) << up);
             if (x < chroma_columns(width, chroma)) {
@@ -242,7 +266,10 @@ void expect_as_planar(int chroma) {
                 pair[0] = static_cast<Sample>(sample(1, x) << up);
                 pair[1] = static_cast<Sample>(sample(2, x) << up);
             }
-            if (chroma == CHROMA_444) {
+            if (y410) {
+                pixels[y * width + x] =
+                    static_cast<std::uint32_t>(sample(1, x) | sample(0, x) << 10 | sample(2, x) << 20);
+            } else if (chroma == CHROMA_444) {
                 row[4 * x] = sample(2, x);
                 row[4 * x + 1] = sample(1, x);
                 row[4 * x + 2] = sample(0, x);
@@ -254,7 +281,8 @@ void expect_as_planar(int chroma) {
     }
     for (const bool cropped : {false, true}) {
         for (const int steps : {0, 1}) {
-            for (const int alignment : {0, 1, 2}) {
+            // 10-bit has two alignments. Only 8-bit has three widening modes.
+            for (int alignment = 0; alignment < (deep ? 2 : 3); ++alignment) {
                 for (const int form : {0, 1, 2}) {
                     Params p = whole(deep ? 10 : 8, steps);
                     if (cropped) {
@@ -270,9 +298,10 @@ void expect_as_planar(int chroma) {
                     }
                     p.luma_only = form == 0;
                     const int out_chroma = form == 2 ? chroma : CHROMA_420;
-                    std::vector<std::uint16_t> unpacked(static_cast<std::size_t>(p.crop_w) * p.crop_h * 3);
+                    std::vector<std::uint16_t> unpacked;
                     CroppedPicture crop;
                     if (y410) {
+                        unpacked.resize(static_cast<std::size_t>(p.crop_w) * p.crop_h * 3);
                         unpack_y410(p, reinterpret_cast<const std::uint8_t*>(pixels.data()), width * 4, true, 0,
                                     unpacked.data());
                         crop = unpacked_picture(p, unpacked.data(), true);
@@ -298,6 +327,10 @@ void expect_as_planar(int chroma) {
                     }
                     const std::size_t luma_bytes = expected.size() - 2 * static_cast<std::size_t>(
                         chroma_columns(p.crop_w, chroma) * chroma_rows(p.crop_h, chroma) * (deep || p.widen ? 2 : 1));
+                    if constexpr (deep) {
+                        SCOPED_TRACE(which);
+                        expect_plane_starts(p, expected, luma_bytes);
+                    }
                     const std::vector<std::uint8_t> own(
                         expected.begin() + static_cast<std::ptrdiff_t>(luma_bytes), expected.end());
                     EXPECT_EQ(chroma_alone(p, two_planes, own.size()), own) << "two planes, " << which;
