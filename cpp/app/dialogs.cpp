@@ -1,11 +1,14 @@
 #include "dialogs.h"
 
+#include <QApplication>
 #include <QCheckBox>
 #include <QFileDialog>
+#include <QFutureWatcher>
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
 #include <QRadioButton>
+#include <QScopeGuard>
 #include <QVBoxLayout>
 
 #include "app_dialog.h"
@@ -13,6 +16,7 @@
 #include "theme.h"
 #include "vml/ffprobe.h"
 #include "vml/option_values.h"
+#include "vml/platform/blocking_calls.h"
 #include "vml/platform/system.h"
 #include "window_helpers.h"
 
@@ -136,6 +140,13 @@ std::filesystem::path default_export_folder() { return platform::home_directory(
 
 QString export_folder_in_use(const std::string& export_dir) {
     return typed_folder(text_of(export_dir), default_export_folder());
+}
+
+void wait_with_cursor(QFutureWatcherBase& read, const char* operation) {
+    QApplication::setOverrideCursor(Qt::WaitCursor);
+    const auto restore = qScopeGuard([] { QApplication::restoreOverrideCursor(); });
+    platform::blocking_call(operation);
+    read.waitForFinished();
 }
 
 Dialogs standard_dialogs(QWidget* parent, std::function<std::string()> export_dir) {

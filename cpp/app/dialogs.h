@@ -12,6 +12,7 @@
 #include <optional>
 #include <string>
 
+class QFutureWatcherBase;
 class QWidget;
 
 namespace vml::app {
@@ -33,7 +34,11 @@ struct CloseAnswer {
     bool dont_ask_again = false;  // Settings' confirm_close_during_run turned off
 };
 
+// Synchronous wait before a modal question whose contents depend on a file read.
+void wait_with_cursor(QFutureWatcherBase& read, const char* operation);
+
 struct Dialogs {
+    std::function<void(QFutureWatcherBase&, const char*)> wait_for_read = wait_with_cursor;
     // Single-OK notifications (info, error, warning) and custom Message dialogs.
     std::function<void(const QString& title, const QString& text)> inform;
     std::function<void(const QString& title, const QString& text)> alert;

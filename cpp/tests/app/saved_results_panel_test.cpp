@@ -3,6 +3,7 @@
 #include <QLayout>
 #include <QLineEdit>
 #include <QMenu>
+#include <QPromise>
 #include <QRadioButton>
 #include <QScrollArea>
 #include <QScrollBar>
@@ -78,6 +79,15 @@ protected:
     void select(std::vector<SavedComparison> list) {
         panel.show_list(std::move(list));
         table.selectRow(0);
+    }
+    // Hold the genuine worker's answer until the UI requests it, regardless
+    // of whether file existence checks ran before or after the table was sorted.
+    auto hold_references(QPromise<std::vector<bool>>& pending) {
+        auto* check = panel.checking_;
+        auto answer = check->future();
+        pending.start();
+        check->setFuture(pending.future());
+        return answer;
     }
     void wait_for_reads() {
         for (auto* read : panel.findChildren<QFutureWatcherBase*>()) read->waitForFinished();
@@ -441,8 +451,11 @@ TEST_F(SavedResultsPanelTest, MissingReferencesAppearAfterListingAndBeforeDelete
     EXPECT_TRUE(missing(1));
 
     int confirmations = 0;
+    int waits = 0;
     dialogs.message = [&](const Message& message) {
         ++confirmations;
+        EXPECT_EQ(waits, 1);
+        EXPECT_EQ(checked.size(), 2);
         EXPECT_TRUE(message.text.contains("1 of them cannot be recalculated"));
         EXPECT_TRUE(message.text.contains("not found"));
         EXPECT_FALSE(missing(0));
@@ -451,7 +464,20 @@ TEST_F(SavedResultsPanelTest, MissingReferencesAppearAfterListingAndBeforeDelete
     };
     panel.show_list({gone, here});
     table.selectAll();
+    QPromise<std::vector<bool>> pending;
+    const auto answer = hold_references(pending);
+    dialogs.wait_for_read = [&](QFutureWatcherBase& read, const char* operation) {
+        ++waits;
+        EXPECT_TRUE(read.isRunning());
+        EXPECT_EQ(confirmations, 0);
+        EXPECT_EQ(checked.size(), 1);
+        EXPECT_FALSE(missing(1));
+        pending.addResult(answer.result());
+        pending.finish();
+        wait_with_cursor(read, operation);
+    };
     panel.delete_selected();
+    ASSERT_EQ(waits, 1);  // Avoid waiting on an unreleased promise on failure.
     EXPECT_EQ(confirmations, 1);
     wait_for_reads();
     EXPECT_EQ(checked.size(), 2);

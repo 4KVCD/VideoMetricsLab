@@ -57,7 +57,6 @@
 #include "vml/metric_cache.h"
 #include "vml/metrics.h"
 #include "vml/model_select.h"
-#include "vml/platform/blocking_calls.h"
 #include "vml/results_summary.h"
 #include "vml/segment_presets.h"
 #include "vml/segment_profiles.h"
@@ -1339,10 +1338,7 @@ void SavedResultsPanel::delete_selected() {
     // Wait for any in-flight reference existence check so the confirmation accurately
     // reports how many selected results cannot be rescored.
     if (checking_->isRunning()) {
-        QApplication::setOverrideCursor(Qt::WaitCursor);
-        platform::blocking_call("saved list's reference check");
-        checking_->waitForFinished();
-        QApplication::restoreOverrideCursor();
+        dialogs_.wait_for_read(*checking_, "saved list's reference check");
     }
     show_references();
     // Index by folder to avoid O(N*M) lookup when thousands of rows are selected.
