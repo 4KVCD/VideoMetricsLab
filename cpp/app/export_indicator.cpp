@@ -20,6 +20,7 @@
 #include <QTextDocumentFragment>
 #include <QTimer>
 #include <QToolTip>
+#include <QtMath>
 #include <QUrl>
 
 #include <algorithm>
@@ -360,8 +361,13 @@ void ExportIndicator::show_text() {
     budget = std::max(budget, metrics.horizontalAdvance(QStringLiteral("...")) * 2);
     int file_width = budget;
     if (state_ == State::saved && !outcome_.note.isEmpty()) {
-        const int name = metrics.horizontalAdvance(saved_text(outcome_.files).simplified());
-        const int note = metrics.horizontalAdvance(outcome_.note.simplified());
+        // Rounded up: QFontMetrics rounds to the nearest pixel, but elidedText()
+        // compares the exact width and would cut a text given half a pixel less.
+        const auto room_for = [exact = QFontMetricsF(metrics)](const QString& words) {
+            return qCeil(exact.horizontalAdvance(words.simplified()));
+        };
+        const int name = room_for(saved_text(outcome_.files));
+        const int note = room_for(outcome_.note);
         file_width = std::min(name, budget - std::min(note, budget / 2));
     }
     const QString text = compose([&, width = file_width](const QString& words) mutable {
