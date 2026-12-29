@@ -6,9 +6,7 @@
 #include <QDir>
 #include <QFile>
 #include <QTemporaryDir>
-#include <QTest>
 #include <QThread>
-#include <QTimer>
 #include <gtest/gtest.h>
 
 #include <atomic>
@@ -55,6 +53,13 @@ struct ExportsUnderTest {
                          held = std::move(then);
                          return true;
                      }}};
+
+    bool finish_writes() {
+        // Completion is posted before the writer goes idle. The timeout only guards a deadlock.
+        if (!writes.wait_until_idle(std::chrono::seconds(10))) return false;
+        QCoreApplication::sendPostedEvents(&writes, QEvent::MetaCall);
+        return true;
+    }
 
     ExportsUnderTest() {
         dialogs.save_file = [this](const QString&, const QString&, const QString&) {
@@ -130,9 +135,7 @@ TEST(Exports, WeakSegmentsWithoutConditionsUseTheSameDipAndPlainNote) {
     };
     const auto check = [&](const QString& name, bool report, bool automatic) {
         SCOPED_TRACE(name.toStdString());
-        // The timeout is only a deadlock guard. The writer posts its callback before becoming idle.
-        ASSERT_TRUE(test.writes.wait_until_idle(std::chrono::seconds(10)));
-        QCoreApplication::sendPostedEvents(&test.writes);
+        ASSERT_TRUE(test.finish_writes());
         EXPECT_EQ(test.save_dialogs, 1);
         EXPECT_FALSE(test.indicator.failed());
         EXPECT_EQ(test.indicator.text().contains("Saved"), !automatic);
@@ -164,15 +167,17 @@ TEST(Exports, WeakSegmentsWithoutConditionsUseTheSameDipAndPlainNote) {
 // It is prepared once the bitrate is read and made once, as it is written,
 // off the window's thread.
 TEST(Exports, ResultsWaitingForTheirBitrateAreMadeOnce) {
+    QTemporaryDir folder;
+    ASSERT_TRUE(folder.isValid());
+    int prepared = 0;
+    std::atomic<int> made = 0;
+    std::atomic<bool> made_on_window = false;
     ExportsUnderTest test;
     test.reading = true;
     test.settings.export_items = {"results"};
     test.settings.export_formats = {"json"};
     test.settings.export_zip = false;
     const ExportItem video = item_of("Y:/a.mkv", "Y:/ref.mkv", true);
-    int prepared = 0;
-    std::atomic<int> made = 0;
-    std::atomic<bool> made_on_window = false;
     Exports::Plan planned = test.exports.plan(
         {video.video}, video.reference,
         [&](SummaryReadings) {
@@ -180,16 +185,20 @@ TEST(Exports, ResultsWaitingForTheirBitrateAreMadeOnce) {
             return MakeDocument([&] {
                 ++made;
                 made_on_window = QThread::currentThread() == QCoreApplication::instance()->thread();
-                return nlohmann::ordered_json::object();
+                return nlohmann::ordered_json{{"test", "a.mkv"}};
             });
         },
         SegmentRules{}, false, QStringLiteral("a"));
-    QTemporaryDir folder;
     test.exports.save(std::move(planned), path_of(folder.path()));
     ASSERT_TRUE(test.held);
     EXPECT_EQ(prepared, 0);
     std::exchange(test.held, {})();  // the bitrate is read
-    EXPECT_TRUE(QTest::qWaitFor([&folder] { return QDir(folder.path()).entryList(QDir::Files).size() == 1; }));
+    ASSERT_TRUE(test.finish_writes());
+    EXPECT_FALSE(test.indicator.failed());
+    ASSERT_EQ(QDir(folder.path()).entryList(QDir::Files), QStringList{"a - results.json"});
+    QFile file(folder.filePath("a - results.json"));
+    ASSERT_TRUE(file.open(QIODevice::ReadOnly));
+    EXPECT_EQ(nlohmann::json::parse(file.readAll().toStdString()).at("test"), "a.mkv");
     EXPECT_EQ(prepared, 1);
     EXPECT_EQ(made, 1);
     EXPECT_FALSE(made_on_window);
@@ -222,13 +231,15 @@ TEST(Exports, WhatAnExportLacksIsSaidWithItsOutcomeAndKeptAfterARun) {
         "Graphs exported to a.zip, without a bitrate graph for b.mkv: their bitrate couldn't be read.";
     const auto written = [] { return QStringList{"Y:/out/a.zip"}; };
     test.exports.submit("export a.zip", written, false, {}, lacking);
-    EXPECT_TRUE(QTest::qWaitFor([&test] { return test.indicator.text().contains("Saved a.zip"); }));
+    ASSERT_TRUE(test.finish_writes());
+    EXPECT_TRUE(test.indicator.text().contains("Saved a.zip"));
     EXPECT_TRUE(test.indicator.text().contains("without a bitrate graph")) << test.indicator.text().toStdString();
     test.indicator.show_note("Settings saved.");
     EXPECT_FALSE(test.indicator.text().contains("without a bitrate graph"));  // went with "Saved"
 
     test.exports.submit("export a.zip", written, true, "a note", lacking);
-    EXPECT_TRUE(QTest::qWaitFor([&test] { return test.indicator.text().contains("without a bitrate graph"); }));
+    ASSERT_TRUE(test.finish_writes());
+    EXPECT_TRUE(test.indicator.text().contains("without a bitrate graph"));
     EXPECT_TRUE(test.indicator.text().contains("a note"));
     EXPECT_FALSE(test.indicator.text().contains("Saved"));
     test.indicator.show_note("Settings saved.");
@@ -244,28 +255,31 @@ TEST(Exports, WhatAnExportLacksIsSaidWithItsOutcomeAndKeptAfterARun) {
 // results are prepared once, then made off the window's thread.
 // (The window wires the queue's submit to Exports::submit as here.)
 TEST(Exports, TheAfterRunExportKeepsWhatItsGraphsLackUntilClicked) {
+    QTemporaryDir folder;
+    ASSERT_TRUE(folder.isValid());
+    int prepared = 0;
+    std::atomic<bool> made_on_window = true;  // until made
     ExportsUnderTest test;
     test.indicator.show();
     VideoColors colors;
     FakeExports chart_exports;
     FakeBitrateHost bitrate_host;
     BitratePanel bitrate(&colors, test_session().work(), chart_exports, bitrate_host);
-    bool quiet = false;
+    int submissions = 0;
     ExportQueue queue({
         .parent = nullptr,
         .bitrate = bitrate,
         .style = [&colors] { return BundleStyle{&colors, theme::chart_colours(false), {320, 120}}; },
-        .submit = [&test, &quiet](const QString& description, std::function<QStringList()> write, bool automatic,
+        .submit = [&test, &submissions](const QString& description, std::function<QStringList()> write, bool automatic,
                                   const QString& note, const QString& lacking) {
-            quiet = automatic;
+            ++submissions;
+            EXPECT_TRUE(automatic);
             test.exports.submit(description, std::move(write), automatic, note, lacking);
         },
         .show_saving = [](const QString&) {},
         .go_on_saving = [] {},
     });
     const ExportItem video = item_of("a.mkv", "ref.mkv", true);
-    QTemporaryDir folder;
-    ASSERT_TRUE(folder.isValid());
     PendingBundle bundle;
     bundle.videos = {video.video};
     bundle.reference = video.reference;
@@ -273,8 +287,6 @@ TEST(Exports, TheAfterRunExportKeepsWhatItsGraphsLackUntilClicked) {
     bundle.automatic = true;
     bundle.output.numbered = true;
     bundle.saved_bitrate = {{video.reference, std::nullopt}, {video.video.path, std::nullopt}};
-    int prepared = 0;
-    std::atomic<bool> made_on_window = true;  // until made
     bundle.prepare = [&] {
         ++prepared;
         return MakeFiles([&made_on_window] {
@@ -283,8 +295,13 @@ TEST(Exports, TheAfterRunExportKeepsWhatItsGraphsLackUntilClicked) {
         });
     };
     queue.queue(std::move(bundle));
-    EXPECT_TRUE(QTest::qWaitFor([&test] { return test.indicator.text().contains("without a bitrate graph"); }));
-    EXPECT_TRUE(quiet);
+    ASSERT_TRUE(queue.drawing());
+    EXPECT_EQ(submissions, 0);
+    QCoreApplication::sendPostedEvents(&queue, QEvent::MetaCall);
+    EXPECT_FALSE(queue.drawing());
+    ASSERT_EQ(submissions, 1);
+    ASSERT_TRUE(test.finish_writes());
+    EXPECT_TRUE(test.indicator.text().contains("without a bitrate graph"));
     // The whole note (the line shown is cut to a width of average characters, which some fonts reach first).
     EXPECT_TRUE(test.indicator.accessibleName().contains("ref.mkv, a.mkv"))
         << test.indicator.accessibleName().toStdString();
@@ -326,18 +343,22 @@ TEST(Exports, GraphsAreDrawnOneATurnAndFinishedAsTheWindowCloses) {
     };
     queue.queue(graphs_of({"a.mkv", "b.mkv"}));
     EXPECT_EQ(written, 0);
-    int turns = 0;  // of the window's own, until the export is written
-    QTimer others;
-    QObject::connect(&others, &QTimer::timeout, [&turns, &written] { turns += written == 0 ? 1 : 0; });
-    others.start(0);
-    EXPECT_TRUE(QTest::qWaitFor([&written] { return written == 1; }));
-    EXPECT_GE(turns, 1);  // between the two
+    // One PSNR graph per video. Deliver just the queued turn, leaving any
+    // follow-up posted during the draw for the next turn.
+    ASSERT_TRUE(queue.drawing());
+    QCoreApplication::sendPostedEvents(&queue, QEvent::MetaCall);
+    EXPECT_EQ(written, 0);
+    ASSERT_TRUE(queue.drawing());
+    QCoreApplication::sendPostedEvents(&queue, QEvent::MetaCall);
+    EXPECT_FALSE(queue.drawing());
+    EXPECT_EQ(written, 1);
 
     queue.queue(graphs_of({"a.mkv"}));
     queue.write_ready(true);
     EXPECT_EQ(written, 1);  // nor drawn while the window starts to close
     EXPECT_TRUE(queue.drawing());
-    EXPECT_TRUE(QTest::qWaitFor([&queue] { return !queue.drawing(); }));
+    QCoreApplication::sendPostedEvents(&queue, QEvent::MetaCall);
+    EXPECT_FALSE(queue.drawing());
     EXPECT_EQ(written, 2);
 }
 
