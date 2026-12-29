@@ -12,6 +12,7 @@
     "exit_codes_order_before",
     "commands",
     "metrics",
+    "metric_groups",
     "codes",
     "documents"
   ],
@@ -37,6 +38,17 @@
       "type": "array",
       "items": {
         "$ref": "#/$defs/command"
+      }
+    },
+    "metric_groups": {
+      "description": "Names accepted alongside individual keys in a comma-separated --metrics list. Expand groups, remove duplicates and follow the order of metrics.",
+      "type": "object",
+      "required": ["all", "fast", "perceptual", "hdr", "comprehensive"],
+      "additionalProperties": {
+        "type": "array",
+        "minItems": 1,
+        "uniqueItems": true,
+        "items": { "type": "string" }
       }
     },
     "metrics": {
@@ -289,6 +301,11 @@
                 "description": "An option whose every value is kept when it is given more than once (compare's --require, stills' --at); any other keeps the last.",
                 "type": "boolean"
               },
+              "implies": {
+                "description": "Whole argument values that also enable a flag. For each occurrence, strip whitespace and lowercase the value, then treat the matching flag as given when checking rules.",
+                "type": "object",
+                "additionalProperties": { "type": "string" }
+              },
               "hidden": {
                 "description": "Taken, but left out of the usage and the help on purpose: an old option kept so scripts that give it keep working.",
                 "type": "boolean"
@@ -400,7 +417,7 @@
                 ]
               },
               "message": {
-                "description": "What the command says after \"error: \" when it is broken; {action} is the action given. Required arguments missing together are named together: \"the following arguments are required: REFERENCE, TEST\".",
+                "description": "What the command says after \"error: \" when it is broken; {action} is the action given and {option} is the first entry in options that was given. Required arguments missing together are named together: \"the following arguments are required: REFERENCE, TEST\".",
                 "type": "string"
               }
             },

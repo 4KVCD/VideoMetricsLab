@@ -4,6 +4,7 @@
 #include <optional>
 #include <sstream>
 
+#include "cli_guide.h"
 #include "common.h"
 #include "compare.h"
 #include "exit_codes.h"
@@ -272,6 +273,9 @@ Json describe_json() {
             described["required"] = argument.required;
             described["repeatable"] = argument.repeatable;
             described["hidden"] = argument.hidden;
+            if (name == "compare" && argument.names.front() == metric_picker.argument) {
+                described["implies"][metric_picker.value] = metric_picker.flag;
+            }
             described["help"] = entry != nullptr ? Json(entry->text) : Json(nullptr);
             arguments.push_back(std::move(described));
         }
@@ -331,6 +335,7 @@ Json describe_json() {
         });
     }
     document["metrics"] = std::move(metric_list);
+    document["metric_groups"] = metric_groups();
 
     Json code_list = Json::array();
     for (const CodeFact& code : all_codes()) {

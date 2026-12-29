@@ -41,26 +41,16 @@ namespace {
 
 // ---------------------------------------------------------------- the values
 
-// Parses `--metrics` into metric keys in registry order. "all" expands to all
-// non-plane metrics except `vmaf_hdr` (which requires PQ HDR10 input and would
-// fail on SDR videos).
+// Expand groups in place, then keep each selected metric once in registry order.
 std::vector<std::string> metric_list(const std::string& text) {
-    std::vector<std::string> keys;
-    const auto name = ascii_lower(python_strip(text));
-    if (auto preset = metric_preset(name)) return *preset;
-    if (name == "all") {
-        for (const MetricDefinition& metric : metrics()) {
-            if (metric.key != "vmaf_hdr" && !metric.is_plane()) {
-                keys.emplace_back(metric.key);
-            }
-        }
-        return keys;
-    }
+    const auto& groups = metric_groups();
     std::vector<std::string> named;
     std::string unknown;
     for (const std::string& part : comma_parts(text)) {
         const std::string key = ascii_lower(part);
-        if (std::find(named.begin(), named.end(), key) == named.end()) {
+        if (const auto group = groups.find(key); group != groups.end()) {
+            append(named, group->second);
+        } else if (std::ranges::find(named, key) == named.end()) {
             named.push_back(key);
             if (find_metric(key) == nullptr) {
                 unknown += (unknown.empty() ? "" : ", ") + key;
@@ -71,12 +61,7 @@ std::vector<std::string> metric_list(const std::string& text) {
         throw ArgumentError{"unknown metric " + (unknown.empty() ? text : unknown) +
                             "; choose from: all, " + metric_keys_text()};
     }
-    for (const MetricDefinition& metric : metrics()) {
-        if (std::find(named.begin(), named.end(), metric.key) != named.end()) {
-            keys.emplace_back(metric.key);
-        }
-    }
-    return keys;
+    return in_metric_order(named);
 }
 
 // Parses a positive integer (> 0) using Python int() rules.
@@ -256,19 +241,7 @@ std::pair<int, std::string> resolution_test(const std::string& text) {
 // `--scaler`, deduplicates resolution tests, and validates `--name` template.
 void finish_compare(CompareArguments& parsed) {
     if (parsed.plan) {
-        if (parsed.csv || parsed.frames_json || parsed.score_summary || parsed.run_dir || parsed.json_path ||
-            parsed.segments_dir || parsed.segments_report || parsed.stills || parsed.save_list || parsed.scores_csv ||
-            parsed.log_file || parsed.notify || parsed.controls || parsed.rank || parsed.detailed || parsed.benchmark) {
-            throw ArgumentError{"--plan cannot write outputs, send notifications or run scoring controls and reports"};
-        }
         parsed.profile.no_save = true;
-    }
-    if ((parsed.controls || parsed.interactive) &&
-        (parsed.cancel_on_stdin_eof || parsed.progress == "jsonl" || parsed.json_path == "-" || parsed.quiet)) {
-        throw ArgumentError{"keyboard input conflicts with --cancel-on-stdin-eof, --progress jsonl, --json - or --quiet"};
-    }
-    if ((parsed.rank || parsed.benchmark || parsed.detailed) && parsed.json_path == "-") {
-        throw ArgumentError{"text reports cannot share stdout with --json -"};
     }
     std::vector<std::pair<int, std::string>> tests;
     for (auto [width, scaler] : parsed.resolution_tests) {
@@ -705,15 +678,15 @@ Parser compare_parser(CompareArguments& parsed) {
         // Required unless `--batch` or `--list` is given (enforced in rules.cpp).
         optional(positional_text("REFERENCE", parsed.reference)),
         optional(positional_texts("TEST", parsed.tests)),
-        option({"-m", "--metrics"}, [&parsed](const std::string& value) {
-            if (ascii_lower(python_strip(value)) == "select") {
+        option({metric_picker.argument, "--metrics"}, [&parsed](const std::string& value) {
+            if (ascii_lower(python_strip(value)) == metric_picker.value) {
                 parsed.interactive = true;
                 parsed.metrics.reset();
             } else {
                 parsed.metrics = metric_list(value);
             }
         }),
-        flag({"--interactive"}, parsed.interactive),
+        flag({metric_picker.flag}, parsed.interactive),
         flag({"--plan"}, parsed.plan),
         flag({"--controls"}, parsed.controls),
         flag({"--benchmark"}, parsed.benchmark),
@@ -816,7 +789,7 @@ Parser compare_parser(CompareArguments& parsed) {
                flag({"--cancel-on-stdin-eof"}, parsed.cancel_on_stdin_eof),
            });
     parser.exclusive.emplace_back("--batch", "--save-list");
-    parser.exclusive.emplace_back("--list", "--interactive");
+    parser.exclusive.emplace_back("--list", metric_picker.flag);
     // `--list` supplies all measurement options, so reject conflicting CLI overrides.
     for (const char* name :
          {"-m", "--model", "--model-v1", "--model-hdr", "--black-bars", "--source-crop", "--test-crop", "--scale-to",
@@ -1222,6 +1195,10 @@ std::vector<std::string> read_command(const CommandRow& row, const std::vector<s
     try {
         GivenArguments given;
         std::vector<std::string> extras = parse_known(parser, strings, &given);
+        if (row.command == Command::compare && parsed.compare.interactive) {
+            // The picker can also be enabled by -m select.
+            given.try_emplace(metric_picker.flag);
+        }
         std::string action;  // Sub-action name (for `saved` / `settings`) checked by rules.
         for (const Action& each : parser.actions) {
             if (each.positional && !each.choices.empty()) {

@@ -26,14 +26,20 @@ Use `vml metrics` to list metrics and `vml metrics KEY` to see input and device 
 | `-m comprehensive` | VMAF, VMAF NEG, VMAF v1, PSNR, SSIM, XPSNR, SSIMULACRA2, Butteraugli, MS-SSIM, PSNR-HVS-M, CAMBI, CIEDE2000, 3-SSIM |
 | `-m all` | All non-plane metrics except HDR VMAF |
 
-In a terminal, use `--interactive` or `-m select`. Move with the arrow keys, toggle with Space,
-accept with Enter or cancel with Escape. Add `--controls` to pause and resume scoring with P
-or Space. These modes require interactive input and text progress. For scripts, pass keys directly.
+Mix presets and keys in one list for `compare`, `bdrate` or `saved audit`. For example,
+`-m fast,vmaf,psnr` selects VMAF, PSNR, SSIM and XPSNR. VML keeps each metric once,
+in the order shown by `vml metrics`.
 
-Use `--plan` to preview a comparison without scoring or writing results. Omit output destinations
-and notifications. On actual runs, `--detailed` expands the table, `--rank` compares successful
-results and `--benchmark` reports measured performance. Use `vml devices --diagnose` to investigate
-unexpected device choices.
+In a terminal, use `--interactive` or give `-m select` on its own. Move with the arrow keys, toggle with Space,
+accept with Enter or cancel with Escape. Add `--controls` to pause and resume scoring with P
+or Space. Both keyboard modes require a terminal and conflict with `--cancel-on-stdin-eof`,
+`--quiet`, `--progress jsonl` and `--json -`. For scripts, pass keys directly.
+
+Use `--plan` to preview a comparison without scoring or writing results. Omit output destinations,
+`--notify`, `--controls`, `--detailed`, `--rank` and `--benchmark`. On actual runs, `--detailed` expands
+the table, `--rank` compares successful results and `--benchmark` reports measured performance.
+To combine these text reports with JSON, use `--json FILE` so stdout stays available for text.
+Use `vml devices --diagnose` to investigate unexpected device choices.
 
 To load completion for this session, put the executable on PATH and run the matching command.
 Zsh needs `compinit` enabled.
@@ -120,7 +126,7 @@ Scores one or more test videos against a reference, prints formatted tables (plu
 
 | Option | Meaning |
 | --- | --- |
-| `-m`, `--metrics LIST` | Comma-separated keys: `vmaf`, `vmaf_neg`, `vmaf_v1`, `vmaf_hdr`, `psnr`, `ssim`, `xpsnr`, `ssimulacra2`, `butteraugli`, `cvvdp`, `psnr_yuv`, `psnr_yuv_mse`, `ssim_yuv`, `ms_ssim`, `ms_ssim_yuv`, `psnr_hvs`, `cambi`, `ciede2000`, `vmaf_yuv`, `3ssim`, `hdr_psnr`, `hdr_ssim`, `hdr_ms_ssim` (the three HDR keys require PQ on both inputs); individual planes via `_y`, `_u`, `_v` suffixes (`psnr_yuv_u`, etc.); or `all` (every metric except `vmaf_hdr` and individual planes). Default: the app's configured default metrics. |
+| `-m`, `--metrics LIST` | Comma-separated keys: `vmaf`, `vmaf_neg`, `vmaf_v1`, `vmaf_hdr`, `psnr`, `ssim`, `xpsnr`, `ssimulacra2`, `butteraugli`, `cvvdp`, `psnr_yuv`, `psnr_yuv_mse`, `ssim_yuv`, `ms_ssim`, `ms_ssim_yuv`, `psnr_hvs`, `cambi`, `ciede2000`, `vmaf_yuv`, `3ssim`, `hdr_psnr`, `hdr_ssim`, `hdr_ms_ssim` (the three HDR keys require PQ on both inputs); individual planes via `_y`, `_u`, `_v` suffixes (`psnr_yuv_u`, etc.); mix in presets such as `fast` or `all` (every metric except `vmaf_hdr` and individual planes). Default: the app's configured default metrics. |
 | `--model auto\|standard\|4k\|FILE` | VMAF v0.6.1 model (`auto` selects 4K for 4K comparisons). |
 | `--model-v1 MODEL` | VMAF v1 model: `auto` or a bundled name (`vmaf_v1_3d0h`, `vmaf_v1_5d0h`, `vmaf_v1_1d5h_2160`, `vmaf_v1_3d0h_2160`, or `vmaf_v1_hfr_*` HFR variants). |
 | `--model-hdr MODEL` | HDR VMAF model: `auto` or a bundled name (`hdr_vmaf_3d0h`, `hdr_vmaf_5d0h`, `hdr_vmaf_1d5h_2160`, `hdr_vmaf_3d0h_2160`, or `hdr_vmaf_hfr_*` HFR variants). |
@@ -311,7 +317,7 @@ Calculates Bjontegaard Delta Rate (PCHIP monotone cubic interpolation of `ln(kbp
 | Option | Meaning |
 | --- | --- |
 | `--anchor FILE`, `--test FILE` | Anchor and test encoder score files (CSV or JSON). |
-| `-m`, `--metrics LIST` | Metrics to include, or `all` (default: all metric columns present). |
+| `-m`, `--metrics LIST` | Comma-separated metric keys and presets (default: all metric columns present). |
 | `--group-by COLUMN` | Add per-group mean and median rows for values of `COLUMN` in the anchor CSV. |
 | `--json FILE` | Write full-precision JSON (`format: "bdrate-1"`, or `-` for stdout). |
 | `-q`, `--quiet` | Suppress warnings. |
@@ -438,6 +444,9 @@ Notification credentials and active notification services are never exported or 
 
 - **`devices`:** Reports FFmpeg version and where each metric will run on this PC (`devices --json -`, format `devices-1`). Respects `--settings` and `--no-settings`.
 - **`describe`:** Outputs a machine-readable JSON specification (`describe-1`, `docs/schemas/describe.schema.json`) of every CLI command, argument, validation rule (`only_with`, `not_with`, `required_unless`, `count`), metric key, JSON error/note code, and document schema—so wrappers never need to parse `--help` text.
+  `metric_groups` lists the keys in each preset. Apply an argument's `implies` mapping before
+  checking rules. For example, `compare -m select` enables `--interactive`. A rule with a
+  `value` applies only to that value, so `--json -` and `--json FILE` can have different conflicts.
 
 ```powershell
 .\VideoMetricsLab-cli.exe devices

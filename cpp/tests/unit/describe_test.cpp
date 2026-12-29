@@ -194,6 +194,21 @@ void check_rules(const std::string& name, const Json& published, const std::set<
     }
 }
 
+TEST(Describe, MetricGroupsMatchTheParserAndAllFollowsTheRegistry) {
+    const auto& groups = description().at("metric_groups");
+    std::vector<std::string> all;
+    for (const auto& metric : metrics()) {
+        if (!metric.is_plane() && metric.key != "vmaf_hdr") all.emplace_back(metric.key);
+    }
+    EXPECT_EQ(groups.at("all"), Json(all));
+    for (const auto* name : {"all", "fast", "perceptual", "hdr", "comprehensive"}) {
+        SCOPED_TRACE(name);
+        const auto parsed = parse_arguments({"compare", "r", "t", "-m", name});
+        ASSERT_TRUE(parsed.compare.metrics);
+        EXPECT_EQ(groups.at(name), Json(*parsed.compare.metrics));
+    }
+}
+
 // A help entry may group several parser options. Every visible alias must point to its own option's entry.
 void check_arguments(const std::string& name, const CommandFacts& facts, const Json& command) {
     const auto help = read_help(facts.help);
@@ -234,6 +249,9 @@ void check_arguments(const std::string& name, const CommandFacts& facts, const J
         names.insert(key);
         if (key == "--stat") found_stat = !arg.choices.empty();
         EXPECT_EQ(printed.at("names"), Json(arg.names));
+        if (name == "compare" && key == "-m") {
+            EXPECT_EQ(printed.at("implies").at("select"), "--interactive");
+        }
         EXPECT_EQ(printed.at("positional"), arg.positional);
         EXPECT_EQ(printed.at("choices"), arg.choices.empty() ? Json(nullptr) : Json(arg.choices));
         if (arg.positional && key.starts_with('{')) actions.insert(arg.choices.begin(), arg.choices.end());

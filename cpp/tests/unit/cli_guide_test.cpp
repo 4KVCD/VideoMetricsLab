@@ -18,18 +18,37 @@ TEST(CliGuide, FileOperandsAndNamedPresetsUseTheCompareParser) {
     EXPECT_TRUE(parsed.compare.plan && parsed.compare.profile.no_save);
     EXPECT_TRUE(parse_arguments({"compare", "a", "b", "-m", "select"}).compare.interactive);
     EXPECT_TRUE(parse_arguments({"a.mkv", "b.mkv", "--controls"}).compare.controls);
-    const auto conflict = [](const std::vector<std::string>& args, const char* option) {
+    EXPECT_TRUE(parse_arguments({"devices", "--diagnose"}).devices.diagnose);
+}
+
+TEST(CliGuide, MetricGroupsMixWithKeysInRegistryOrder) {
+    const auto mixed = parse_arguments({"compare", "a", "b", "--metrics=psnr, FAST, vmaf,fast"});
+    EXPECT_EQ(mixed.compare.metrics, (std::vector<std::string>{"vmaf", "psnr", "ssim", "xpsnr"}));
+    const auto audit = parse_arguments({"saved", "audit", "-m", "fast,perceptual,psnr"});
+    EXPECT_EQ(audit.saved.metrics,
+              (std::vector<std::string>{"vmaf", "psnr", "ssim", "xpsnr", "ssimulacra2", "butteraugli"}));
+    const auto unknown = test::rejection<UsageError>([] { parse_arguments({"compare", "a", "b", "-m", "fast,select"}); });
+    EXPECT_NE(unknown.find("unknown metric select"), std::string::npos) << unknown;
+}
+
+TEST(CliGuide, PreviewKeyboardAndTextReportConflictsRespectTheOutputDestination) {
+    const auto conflict = [](const std::vector<std::string>& args, const char* option, const char* other) {
         try {
             parse_arguments(args);
             FAIL() << "accepted conflicting " << option;
         } catch (const UsageError& error) {
             EXPECT_NE(error.error().find(option), std::string::npos) << error.error();
+            EXPECT_NE(error.error().find(other), std::string::npos) << error.error();
         }
     };
-    conflict({"a.mkv", "b.mkv", "--plan", "--save-list", "list.json"}, "--plan");
-    conflict({"a.mkv", "b.mkv", "--controls", "--cancel-on-stdin-eof"}, "--cancel-on-stdin-eof");
-    conflict({"a.mkv", "b.mkv", "-m", "select", "--json", "-"}, "--json -");
-    EXPECT_TRUE(parse_arguments({"devices", "--diagnose"}).devices.diagnose);
+    conflict({"a.mkv", "b.mkv", "--plan", "--save-list", "list.json"}, "--plan", "--save-list");
+    conflict({"a.mkv", "b.mkv", "--controls", "--cancel-on-stdin-eof"}, "--controls", "--cancel-on-stdin-eof");
+    conflict({"a.mkv", "b.mkv", "-m", " SELECT ", "--json", "-"}, "--interactive", "--json -");
+    conflict({"a.mkv", "b.mkv", "-q", "--interactive"}, "--interactive", "--quiet");
+    conflict({"a.mkv", "b.mkv", "--progress=jsonl", "--controls"}, "--controls", "--progress jsonl");
+    conflict({"a.mkv", "b.mkv", "--rank", "--json=-"}, "--rank", "--json -");
+    EXPECT_NO_THROW(parse_arguments({"a.mkv", "b.mkv", "--controls", "--rank", "--progress", "jsonl",
+                                     "--progress", "text", "--json", "-", "--json", "scores.json"}));
 }
 
 TEST(CliGuide, ComparisonPlanShowsPostCropDimensionsAndTheResolutionTestRoundTrip) {

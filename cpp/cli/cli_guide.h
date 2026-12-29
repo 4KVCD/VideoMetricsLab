@@ -1,10 +1,13 @@
 #pragma once
 
+#include <map>
+
 #include "arguments.h"
 
 namespace vml::cli {
 
-std::optional<std::vector<std::string>> metric_preset(const std::string& name);
+using MetricGroups = std::map<std::string, std::vector<std::string>>;
+const MetricGroups& metric_groups();
 std::string compare_help(std::string_view topic);
 std::string concise_error(std::string error, const std::vector<std::string>& args);
 std::string metric_directory(const std::string& key);

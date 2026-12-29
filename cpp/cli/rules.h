@@ -32,11 +32,19 @@ struct ArgumentRule {
     std::string_view value;
     int min = -1;  // Minimum count for RuleKind::count (-1 = unbounded).
     int max = -1;  // Maximum count for RuleKind::count (-1 = unbounded).
-    // Error text printed after "error: " ("{action}" expands to the active action).
+    // Error text printed after "error: " ("{action}" is the active action, "{option}" the first related flag given).
     std::string_view message;
     // Optional ECMAScript regex matched against the last value given (e.g. "[:.,]" for time leads).
     std::string_view value_pattern;
 };
+
+// A whole metric argument can enable a flag as well as setting the initial selection.
+struct FlagAlias {
+    const char* argument;
+    const char* value;
+    const char* flag;
+};
+inline constexpr FlagAlias metric_picker{"-m", "select", "--interactive"};
 
 // Map from first flag name (or positional name) to the raw values parsed for it.
 using GivenArguments = std::map<std::string, std::vector<std::string>, std::less<>>;

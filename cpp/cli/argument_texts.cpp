@@ -385,10 +385,10 @@ positional arguments:
 options:
   @names:-h@            show this help message and exit
   @names:-m@ LIST    comma-separated keys: )" VML_METRIC_KEYS("                        ") R"(; individual planes
-                        via _y, _u, _v (e.g., psnr_yuv_u); or "all" (excludes
-                        vmaf_hdr and individual planes) (default: app setting)
-                        Presets: fast, perceptual, hdr, comprehensive. Use
-                        "select" for the picker or --help metrics for details.
+                        via _y, _u, _v (e.g., psnr_yuv_u). Mix keys and presets
+                        (fast, perceptual, hdr, comprehensive, all). "all" skips
+                        vmaf_hdr and planes. Use "select" alone for the picker
+                        or --help metrics for details (default: app setting).
   @names:--interactive@         choose metrics with arrows, Space and Enter (Esc cancels)
   @names:--plan@                preview inputs, cache and expected passes without scoring
   @names:--controls@            pause or resume with P or Space in a terminal
@@ -743,7 +743,8 @@ options:
                         audit: report type to generate (default: @audit@)
   @names:-m@ METRICS
                         audit: wanted metrics for Report Card's Missing column
-                        (comma-separated or "all"; default: app default metrics)
+                        (comma-separated keys and presets, e.g., fast,vmaf;
+                        default: app default metrics)
   @names:-q@           suppress progress output
   @names:--settings@ FILE       read settings from FILE instead of the app profile
   @names:--no-settings@         use factory default settings
@@ -865,8 +866,9 @@ options:
                       .metrics.json)
   @names:--test@ FILE         test encoder scores (CSV or JSON; paired by sequence name)
   @names:-m@ LIST  comma-separated keys: )" VML_METRIC_KEYS("                      ") R"(; individual planes
-                      via _y, _u, _v (e.g., psnr_yuv_u); or "all" (excludes
-                      vmaf_hdr and planes) (default: all metrics present)
+                      via _y, _u, _v (e.g., psnr_yuv_u). Mix keys and presets
+                      (fast, perceptual, hdr, comprehensive, all). "all" skips
+                      vmaf_hdr and planes (default: all metrics present).
   @names:--group-by@ COLUMN   add per-group mean and median rows for this anchor CSV
                       column (e.g., class)
   @names:--json@ FILE         also write JSON to FILE (- prints JSON to stdout)

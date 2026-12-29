@@ -17,8 +17,8 @@ ArgumentRule only_with_options(Names arguments, Names options, std::string_view 
 ArgumentRule only_with_actions(Names arguments, Names actions, std::string_view message) {
     return {RuleKind::only_with, std::move(arguments), {}, std::move(actions), {}, -1, -1, message, {}};
 }
-ArgumentRule not_with_options(Names arguments, Names options, std::string_view message) {
-    return {RuleKind::not_with, std::move(arguments), std::move(options), {}, {}, -1, -1, message, {}};
+ArgumentRule not_with_options(Names arguments, Names options, std::string_view message, std::string_view value = {}) {
+    return {RuleKind::not_with, std::move(arguments), std::move(options), {}, value, -1, -1, message, {}};
 }
 ArgumentRule not_with_actions(Names arguments, Names actions, std::string_view message) {
     return {RuleKind::not_with, std::move(arguments), {}, std::move(actions), {}, -1, -1, message, {}};
@@ -102,6 +102,22 @@ std::vector<ArgumentRule> compare_rules() {
     rules.push_back(not_with_options({"--black-bars"}, {"--source-crop", "--test-crop"},
                                      "--black-bars cannot be given with --source-crop or --test-crop: the crops given "
                                      "are cut, and no black bars are detected."));
+    rules.push_back(not_with_options(
+        {"--plan"},
+        {"--csv", "--frames-json", "--score-summary", "--run-dir", "--json", "--segments-dir", "--segments-report",
+         "--stills", "--save-list", "--scores-csv", "--log-file", "--notify", "--controls", "--rank", "--detailed",
+         "--benchmark"},
+        "--plan cannot write outputs, send notifications or run scoring controls and reports (remove {option})"));
+    const Names keyboard{"--controls", metric_picker.flag};
+    rules.push_back(not_with_options({"--cancel-on-stdin-eof"}, keyboard,
+                                     "argument {option}: keyboard input conflicts with --cancel-on-stdin-eof"));
+    rules.push_back(not_with_options({"-q"}, keyboard, "argument {option}: keyboard input conflicts with --quiet"));
+    rules.push_back(not_with_options({"--progress"}, keyboard,
+                                     "argument {option}: keyboard input conflicts with --progress jsonl", "jsonl"));
+    rules.push_back(not_with_options({"--json"}, keyboard,
+                                     "argument {option}: keyboard input conflicts with --json -", "-"));
+    rules.push_back(not_with_options({"--json"}, {"--rank", "--benchmark", "--detailed"},
+                                     "text reports cannot share stdout with --json - (remove {option})", "-"));
     return rules;
 }
 
@@ -269,6 +285,14 @@ std::optional<std::string> broken_rule(std::string_view command, const GivenArgu
         std::string message(rule.message);
         if (const std::size_t at = message.find("{action}"); at != std::string::npos) {
             message.replace(at, 8, action);
+        }
+        if (const auto at = message.find("{option}"); at != std::string::npos) {
+            for (const auto option : rule.options) {
+                if (given.contains(option)) {
+                    message.replace(at, 8, option);
+                    break;
+                }
+            }
         }
         return message;
     }

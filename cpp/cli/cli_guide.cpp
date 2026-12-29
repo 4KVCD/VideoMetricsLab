@@ -6,6 +6,7 @@
 #include <set>
 #include <thread>
 
+#include "rules.h"
 #include "vml/metrics.h"
 #include "vml/platform/console.h"
 #include "vml/platform/this_process.h"
@@ -15,20 +16,11 @@ namespace {
 
 using Words = std::vector<std::string>;
 
-const std::map<std::string, Words> presets{
-    {"fast", {"psnr", "ssim", "xpsnr"}},
-    {"perceptual", {"vmaf", "ssimulacra2", "butteraugli"}},
-    {"hdr", {"vmaf_hdr", "hdr_psnr", "hdr_ssim", "hdr_ms_ssim"}},
-    {"comprehensive", {"vmaf", "vmaf_neg", "vmaf_v1", "psnr", "ssim", "xpsnr", "ssimulacra2", "butteraugli",
-                       "ms_ssim", "psnr_hvs", "cambi", "ciede2000", "3ssim"}},
-};
-
 Words metric_names(bool lists) {
     Words names;
     for (const auto& item : metrics()) names.emplace_back(item.key);
     if (lists) {
-        names.emplace_back("all");
-        for (const auto& entry : presets) names.push_back(entry.first);
+        for (const auto& entry : metric_groups()) names.push_back(entry.first);
     }
     return names;
 }
@@ -74,10 +66,23 @@ std::string hardware(MetricScorer scorer) {
 
 }  // namespace
 
-std::optional<Words> metric_preset(const std::string& name) {
-    const auto found = presets.find(name);
-    if (found == presets.end()) return std::nullopt;
-    return in_metric_order(found->second);
+const MetricGroups& metric_groups() {
+    static const MetricGroups groups = [] {
+        MetricGroups result{
+            {"fast", {"psnr", "ssim", "xpsnr"}},
+            {"perceptual", {"vmaf", "ssimulacra2", "butteraugli"}},
+            {"hdr", {"vmaf_hdr", "hdr_psnr", "hdr_ssim", "hdr_ms_ssim"}},
+            {"comprehensive", {"vmaf", "vmaf_neg", "vmaf_v1", "psnr", "ssim", "xpsnr", "ssimulacra2",
+                               "butteraugli", "ms_ssim", "psnr_hvs", "cambi", "ciede2000", "3ssim"}},
+        };
+        for (auto& group : result) group.second = in_metric_order(group.second);
+        auto& all = result["all"];
+        for (const auto& metric : metrics()) {
+            if (!metric.is_plane() && metric.key != "vmaf_hdr") all.emplace_back(metric.key);
+        }
+        return result;
+    }();
+    return groups;
 }
 
 std::string compare_help(std::string_view topic) {
@@ -88,7 +93,7 @@ std::string compare_help(std::string_view topic) {
   vml source.mkv a.mkv b.mkv -m fast --rank
   vml compare --batch pairs.csv --scores-csv scores.csv
 
-  -m LIST          Metric keys, a preset or select for the picker
+  -m LIST          Mix keys and presets, or use select for the picker
   --plan           Preview passes, devices and cache hits
   --duration SEC   Score a short excerpt
   --cpu            Prefer CPU scoring (CVVDP requires a GPU)
@@ -100,10 +105,13 @@ std::string compare_help(std::string_view topic) {
 vml compare --help metrics | gpu | decoding | alignment | output | all
 )";
     if (topic == "metrics") {
-        std::string text = "Use -m KEY,KEY or -m select. Run vml metrics KEY for details.\n\n";
-        for (const auto& [name, keys] : presets) text += "  " + name + "    " + join(keys, ", ") + "\n";
-        return text + "  all    Every non-plane metric except vmaf_hdr\n\n"
-                      "Use hdr with PQ HDR10 video. --model, --model-v1 and --model-hdr choose VMAF models.\n";
+        std::string text = "Mix keys and presets with commas (-m fast,vmaf), or use -m select for the picker.\n"
+                           "Run vml metrics KEY for details.\n\n";
+        for (const auto& [name, keys] : metric_groups()) {
+            const auto members = name == "all" ? "Every non-plane metric except vmaf_hdr" : join(keys, ", ");
+            text += "  " + name + "    " + members + "\n";
+        }
+        return text + "\nUse hdr with PQ HDR10 video. --model, --model-v1 and --model-hdr choose VMAF models.\n";
     }
     if (topic == "gpu") return R"(vml devices --diagnose
 vml source.mkv test.mkv -m vmaf --gpu auto --vmaf-on gpu
@@ -224,7 +232,7 @@ std::string shell_completion(const std::string& shell) {
                 auto values = arg.choices;
                 if (flag == "-m" || flag == "--metrics" || flag == "--metric") {
                     values = metric_names(flag != "--metric");
-                    if (command == "compare") values.emplace_back("select");
+                    if (command == "compare") values.emplace_back(metric_picker.value);
                 }
                 if (command == "compare" && flag == "--help") {
                     values = {"metrics", "gpu", "decoding", "alignment", "output", "all"};
@@ -234,9 +242,9 @@ std::string shell_completion(const std::string& shell) {
         }
     }
     for (const auto& key : metric_names(false)) table["metrics"].push_back(key);
-    // Presets, all and select must stand alone.
+    // Only the interactive picker must stand alone.
     if (shell == "powershell") {
-        table["metrics:tail"] = metric_names(false);
+        table["metrics:tail"] = metric_names(true);
         std::string script = R"(Register-ArgumentCompleter -Native -CommandName vml,vml-cli,VideoMetricsLab-cli -ScriptBlock {
     param($wordToComplete,$commandAst,$cursorPosition)
     $choices = @{
@@ -310,7 +318,7 @@ std::string shell_completion(const std::string& shell) {
         local stem=${PREFIX%,*},
         compset -p ${#stem}
 )";
-    script += "        candidates='" + join(metric_names(false), " ") + "'\n    fi\n";
+    script += "        candidates='" + join(metric_names(true), " ") + "'\n    fi\n";
     if (bash) return script + R"(    COMPREPLY=( $(compgen -W "$candidates" -- "$word") )
     if [[ -n $prefix ]]; then COMPREPLY=( "${COMPREPLY[@]/#/$prefix}" ); fi
 }

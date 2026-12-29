@@ -48,7 +48,7 @@ using Errors = std::vector<std::string>;
 // Also inspect branches the fixtures do not exercise, so new constraints cannot go unchecked.
 void unknown_keywords(const Json& schema, const std::string& at, Errors& errors) {
     static const std::set<std::string> leaves{"$schema", "$id", "title", "description", "$ref", "type",
-                                               "const", "enum", "minimum", "required"};
+                                               "const", "enum", "minimum", "required", "minItems", "uniqueItems"};
     if (!schema.is_object()) return;
     for (const auto& [key, rule] : schema.items()) {
         const auto path = at + "/" + key;
@@ -108,6 +108,11 @@ struct Validator {
                     if (extra.is_object()) check(extra, item, path + "/" + key);
                 }
             }
+        }
+        if (value.is_array() && value.size() < schema.value("minItems", std::size_t{0})) fail("too few items");
+        if (value.is_array() && schema.value("uniqueItems", false) &&
+            std::set<Json>(value.begin(), value.end()).size() != value.size()) {
+            fail("duplicate item");
         }
         if (value.is_array() && schema.contains("items")) {
             for (const auto& [index, item] : value.items()) check(schema.at("items"), item, path + "/" + index);
@@ -379,7 +384,13 @@ TEST(Schemas, DisplayScoresAndGateChecksKeepTheirTypes) {
 }
 
 TEST(Schemas, DeviceRoutesAndInspectionResults) {
-    checked_json("describe", describe_json());
+    auto description = describe_json();
+    checked_json("describe", description);
+    auto& group = description.at("metric_groups").at("fast");
+    group = Document::array({"psnr", "psnr"});
+    EXPECT_EQ(schema_errors("describe", description).size(), 1U);
+    group.clear();
+    EXPECT_EQ(schema_errors("describe", description).size(), 1U);
     auto missing = checked_json("devices", devices_json(DeviceFindings{}, {"NVIDIA GeForce RTX 5090"}));
     EXPECT_TRUE(missing.at("metrics").at("cvvdp").at("on").is_null());
     missing["format"] = "devices-2";
