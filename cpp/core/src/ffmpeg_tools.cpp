@@ -14,6 +14,7 @@
 
 #include "vml/platform/process.h"
 #include "vml/platform/system.h"
+#include "vml/platform/this_process.h"
 #include "vml/python_text.h"
 #include "vml/translatable.h"
 
@@ -131,6 +132,12 @@ std::string locate_tool(std::string_view name, const Settings& settings) {
             return platform::path_text(candidate);
         }
     }
+#ifdef __linux__
+    // The desktop package can carry newer tools than the distribution.
+    // An explicit folder from Settings still takes precedence.
+    const auto bundled = platform::executable_path().parent_path() / "tools" / program;
+    if (is_file(bundled)) return platform::path_text(bundled);
+#endif
 #ifdef __APPLE__
     for (const std::filesystem::path& folder : mac_preferred_ffmpeg_folders()) {
         if (const std::filesystem::path candidate = folder / platform::path_from_text(program); is_file(candidate)) {

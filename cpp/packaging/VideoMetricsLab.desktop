@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=VideoMetricsLab
+Comment=Compare the visual quality of encoded videos
+Exec=VideoMetricsLab
+Icon=VideoMetricsLab
+Terminal=false
+Categories=AudioVideo;Video;Qt;

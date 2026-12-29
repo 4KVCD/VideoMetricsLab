@@ -66,6 +66,34 @@ Exact pinned versions and commits for Windows and macOS are tracked in `scripts/
 
 Checks FFmpeg, bundled libraries, hardware/software decoders, D3D11 presenter, Qt/TLS, isolated GPU worker, Vship, and Vulkan VMAF/VMAF v1. Writes the report to `~\.videometricslab\self-test.txt` (`--quiet` suppresses the UI dialog and returns an exit code). A missing DLL often silently triggers a slower fallback rather than a crash—always check the self-test output.
 
+## Ubuntu desktop
+
+Use the desktop preset when a working Qt application is required. Configuration fails if the window would be omitted. The plain `linux` preset remains available for command-line builds. Build the development package on the distribution you intend to run it on. The following example uses Ubuntu 26.04, GCC 15 and Qt 6.10.
+
+```sh
+sudo apt install build-essential cmake ninja-build qt6-base-dev qt6-translations-l10n dpkg-dev
+cd cpp
+cmake --preset linux-desktop -DVML_LINUX_FFMPEG_DIR=/absolute/path/to/ffmpeg/bin
+cmake --build --preset linux-desktop-release --parallel
+ctest --preset linux-desktop-release
+(cd build/linux-desktop && cpack -C Release -G DEB)
+```
+
+The supplied directory must contain runnable Linux builds of `ffmpeg`, `ffprobe` and `ffplay` version 9 or newer. Ubuntu 26.04 ships 8.0.1. For a local build, use the archive and checksum in `scripts/pins.json`, install `nasm pkg-config zlib1g-dev libsdl2-dev libzimg-dev` and run these commands in the extracted FFmpeg source.
+
+```sh
+./configure --prefix="$PWD/local" --disable-doc --disable-debug --disable-autodetect \
+    --enable-pthreads --enable-sdl2 --enable-ffplay --enable-libzimg --enable-zlib
+make -j"$(nproc)"
+make -j"$(nproc)" install
+```
+
+Pass that build's absolute `local/bin` path above. CPack includes the three programs privately and collects their shared-library dependencies. Settings can override this folder. Without a private build the package depends on a distribution FFmpeg 9+ package. To switch back, configure with `-DVML_LINUX_FFMPEG_DIR=` to clear the cached folder.
+
+Install the specific generated file with `sudo apt install ./build/linux-desktop/<package>.deb`. Open VideoMetricsLab from the desktop menu and run `vml-cli devices --diagnose`. Check a short comparison with `--cpu --no-gpu-decode -m 3ssim`, inspect the exported frame numbers and try playback with a local clip. Remove the package with `sudo apt remove videometricslab`.
+
+This is a development package. It includes models and translations. External scoring libraries and vendor GPU engines need independent installation and verification. A desktop launch in a VM verifies neither GPU decoding nor GPU scoring. Check distribution rights and dependencies separately before redistribution.
+
 ## Releasing
 
 Follow [RELEASING.md](RELEASING.md) and review [THIRD_PARTY.md](THIRD_PARTY.md) before publishing. Because Windows executables are unsigned, SmartScreen warns on first launch (**More info → Run anyway**); note this in release announcements.

@@ -79,7 +79,7 @@ Each run keeps separate CPU and GPU results for all four structural metrics on 1
 ## Platform Notes
 
 - **macOS:** VVC always decodes on the CPU via VVdeC (`vvdec-vulkan` is intentionally not ported because MoltenVK 1.4.2 cannot translate 14 of its 39 shaders and Metal lacks intra-dispatch barriers). Minimum target is macOS 14.4 (required by Qt 6.12; `std::to_chars` for `double` requires 13.3+).
-- **Linux:** Builds for testing only (no distributable package yet). Packaging would need distro FFmpeg discovery, statically linked `libvmaf-fast` with FMA parity checks, `SIGPIPE` ignoring in CLI, `HOME`-based test isolation, and `libvulkan.so.1` loading.
+- **Linux:** The `linux` preset permits a CLI-only build. The [desktop preset](../docs/BUILD.md#ubuntu-desktop) requires Qt and builds an installable development package. Verify the CPU and playback routes separately on the target distribution. Native GPU support and parity for external scoring engines require independent checks.
 
 ## Coding Rules
 
