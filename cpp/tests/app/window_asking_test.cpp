@@ -4,6 +4,7 @@
 #include <QLineEdit>
 #include <QMenu>
 #include <QPushButton>
+#include <QScopeGuard>
 #include <QScopedValueRollback>
 #include <QSpinBox>
 #include <QTest>
@@ -277,15 +278,23 @@ protected:
 
     static void recalculate(const std::shared_ptr<RowData>& row, const std::function<void()>& meanwhile) {
         select(place(row));
-        QTimer::singleShot(0, window_, [&meanwhile] {
+        int triggered = 0;
+        QObject lifetime;
+        QTimer::singleShot(0, &lifetime, [&] {
             auto* menu = qobject_cast<QMenu*>(QApplication::activePopupWidget());
             ASSERT_NE(menu, nullptr);
-            ASSERT_TRUE(menu->actions().front()->text().startsWith("Recalculate"));
+            const auto close = qScopeGuard([menu] { menu->close(); });
+            auto* action = menu->actions().value(0);
+            ASSERT_NE(action, nullptr);
+            ASSERT_EQ(action->text(), "Recalculate selected metrics (ignore saved scores)");
+            ASSERT_TRUE(action->isEnabled());
+            QObject::connect(action, &QAction::triggered, &lifetime, [&] { ++triggered; });
             meanwhile();
-            menu->setActiveAction(menu->actions().front());
+            menu->setActiveAction(action);
             QTest::keyClick(menu, Qt::Key_Return);
         });
         window_->show_table_menu(window_->videos_->cell_rect(place(row), col_path).center());
+        EXPECT_EQ(triggered, 1) << row->path;
     }
     static inline const QString nothing_said = QStringLiteral("-");
     static QString said() {
@@ -629,6 +638,7 @@ TEST_F(WindowAskingTest, RecalculateTracksTheMenuRowAndRejectsStaleRequests) {
     EXPECT_NE(a->completed_run, nullptr);
     EXPECT_EQ(said(), nothing_said);
     recalculate(a, [] { another_reference("C:/clips/other_reference.mkv"); });
+    EXPECT_EQ(reference(), "C:/clips/other_reference.mkv");
     EXPECT_EQ(said(), nothing_said);
 }
 
