@@ -353,6 +353,31 @@ TEST(ShortcutsLayout, ExpandingRespectsTheReadingEdgeAndScreenBounds) {
     EXPECT_FALSE(dialog.testAttribute(Qt::WA_Moved));  // centred again at the next F1
 }
 
+TEST(ShortcutsLayout, LargerTextRefitsTheOpenListWithoutReplacingItsLabels) {
+    ShortcutsDialog dialog;
+    auto font = dialog.font();
+    font.setPixelSize(8);
+    dialog.setFont(font);
+    dialog.show();
+    QApplication::processEvents();
+    dialog.show_tab({});
+    auto* scroll = dialog.findChild<QScrollArea*>();
+    ASSERT_NE(scroll, nullptr);
+    QPointer<QLabel> first = scroll->widget()->findChild<QLabel*>();
+    ASSERT_NE(first, nullptr);
+    const auto before = scroll->widget()->sizeHint();
+    // A very small initial budget makes the test independent of the monitor's dimensions.
+    dialog.fit_to(QSize(80, 60));
+    const auto small = scroll->minimumSize();
+    font.setPixelSize(18);
+    dialog.setFont(font);
+    QApplication::processEvents();
+    ASSERT_NE(first, nullptr);
+    EXPECT_GT(scroll->widget()->sizeHint().height(), before.height());
+    EXPECT_GT(scroll->minimumWidth(), small.width());
+    EXPECT_GT(scroll->minimumHeight(), small.height());
+}
+
 TEST(ShortcutsLayout, AllRowsFitInOneOrTwoColumns) {
     ShortcutsDialog list(nullptr, true);
     list.present();

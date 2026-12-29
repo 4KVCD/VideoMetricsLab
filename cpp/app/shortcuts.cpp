@@ -3,6 +3,7 @@
 #include <QAbstractButton>
 #include <QAction>
 #include <QCheckBox>
+#include <QEvent>
 #include <QGridLayout>
 #include <QScreen>
 #include <QScrollArea>
@@ -236,6 +237,22 @@ void ShortcutsDialog::fill() {
         }
     }
     arrange(false);
+}
+
+bool ShortcutsDialog::event(QEvent* event) {
+    // The content layout tracks label sizes, but the scroll area's minimum is
+    // fitted explicitly. Recompute it after the child fonts and screen settle.
+    const auto type = event->type();
+    const bool metrics_changed = type == QEvent::FontChange || type == QEvent::StyleChange ||
+                                 type == QEvent::DevicePixelRatioChange || type == QEvent::ScreenChangeInternal;
+    if (metrics_changed && scroll_ && isVisible() && !refit_pending_) {
+        refit_pending_ = true;
+        QMetaObject::invokeMethod(this, [this] {
+            refit_pending_ = false;
+            if (isVisible()) fit_to_screen();
+        }, Qt::QueuedConnection);
+    }
+    return AppDialog::event(event);  // DeferredDelete can destroy this dialog.
 }
 
 void ShortcutsDialog::fit_to_screen() {

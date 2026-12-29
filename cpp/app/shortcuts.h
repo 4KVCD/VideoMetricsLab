@@ -69,6 +69,7 @@ signals:
     void show_all_toggled(bool on);
 
 private:
+    bool event(QEvent* event) override;
     void refresh(bool rebuild = true);
     void fill();
     void fit_to_screen();
@@ -86,6 +87,7 @@ private:
     };
     std::vector<Row> rows_;
     bool stacked_ = false;
+    bool refit_pending_ = false;
     QScrollArea* scroll_ = nullptr;
     QLabel* heading_ = nullptr;
     QCheckBox* show_all_ = nullptr;
