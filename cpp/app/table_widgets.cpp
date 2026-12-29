@@ -709,11 +709,30 @@ void FillColumnTable::scrollContentsBy(int dx, int dy) {
 void FillColumnTable::scrollTo(const QModelIndex& index, ScrollHint hint) {
     QScrollBar* bar = horizontalScrollBar();
     const int before = bar->value();
+    const bool pinned = frozen_ && !frozen_->isHidden() && index.isValid() && index.model() == model() &&
+                        is_frozen(index.column());
+    // Qt would scroll to the leading edge and back. For an ordinary reveal,
+    // a fully exposed cell on the same row gives Qt the same vertical target.
+    if (pinned && before != 0 && hint == EnsureVisible && !isColumnHidden(index.column())) {
+        const int edge = frozen_strip().width();
+        const int port = viewport()->width();
+        const auto* header = horizontalHeader();
+        const int first = header->visualIndexAt(isRightToLeft() ? port - 1 - edge : edge);
+        for (int visual = first; visual >= 0 && visual < header->count(); ++visual) {
+            const int column = header->logicalIndex(visual);
+            if (isColumnHidden(column)) continue;
+            const int start = header->sectionPosition(column) - header->offset();
+            if (start < edge) continue;
+            if (columnWidth(column) > port - start) break;
+            QTableView::scrollTo(index.siblingAtColumn(column), hint);
+            return;
+        }
+    }
     QTableView::scrollTo(index, hint);
     if (frozen_ == nullptr || frozen_->isHidden() || !index.isValid()) {
         return;
     }
-    if (is_frozen(index.column())) {
+    if (pinned) {
         bar->setValue(before);  // frozen columns are always visible; only scroll vertically
         return;
     }

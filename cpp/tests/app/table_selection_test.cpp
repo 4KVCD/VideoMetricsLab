@@ -306,7 +306,7 @@ void paint_now(QWidget& window) {
 }
 
 TEST(TableSelection, FrozenColumnsStayWhileTheOthersScroll) {
-    QStandardItemModel model(4, frozen_test_columns);
+    QStandardItemModel model(20, frozen_test_columns);
     FillColumnTable table(model, 1, all_but_the_file_name());
     set_up_like_the_videos_table(table, model, QSize(500, 200));
     ASSERT_TRUE(QTest::qWaitForWindowExposed(&table));
@@ -356,6 +356,25 @@ TEST(TableSelection, FrozenColumnsStayWhileTheOthersScroll) {
     QTest::mouseClick(frozen->viewport(), Qt::LeftButton, {},
                       frozen->viewport()->mapFrom(table.viewport(), tick_rtl.center()));
     EXPECT_EQ(model.item(3, 0)->checkState(), Qt::Checked);
+
+    // A frozen target below the viewport should not move the horizontal
+    // scrollbar even temporarily, including with hidden and moved sections.
+    table.hideColumn(3);
+    table.horizontalHeader()->moveSection(5, 4);
+    for (auto direction : {Qt::LeftToRight, Qt::RightToLeft}) {
+        table.setLayoutDirection(direction);
+        table.verticalScrollBar()->setValue(0);
+        bar->setValue(bar->maximum() / 2);
+        const int before = bar->value();
+        ASSERT_GT(before, 0);
+        QSignalSpy moves(bar, &QScrollBar::valueChanged);
+        const auto target = model.index(model.rowCount() - 1, 1);
+        table.scrollTo(target);
+        paint_now(table);
+        EXPECT_TRUE(table.viewport()->rect().contains(table.visualRect(target).center()));
+        EXPECT_EQ(bar->value(), before);
+        EXPECT_TRUE(moves.isEmpty());
+    }
 }
 
 struct ScrollPaint {
