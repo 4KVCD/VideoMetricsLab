@@ -2,48 +2,81 @@
 
 #include <gtest/gtest.h>
 
+#include <atomic>
+#include <chrono>
+#include <future>
+#include <memory>
 #include <stdexcept>
 #include <string>
+#include <thread>
+#include <utility>
 #include <vector>
 
-#include "vml/write_queue.h"
 #include "vml/task_pool.h"
-#include <future>
-#include <utility>
+#include "vml/write_queue.h"
 
 namespace vml {
 namespace {
 
 TEST(WriteQueue, WorkerStartFailureRejectsOnlyTheNewSubmission) {
-    const auto reject = [](std::function<void()>) -> std::thread { throw std::runtime_error("no worker"); };
-    WriteQueue queue(reject);
-    EXPECT_THROW(queue.submit([] {}), std::runtime_error);
+    static thread_local bool refuse;
+    const auto launch = [](std::function<void()> work) {
+        if (refuse) throw std::runtime_error("no worker");
+        return std::thread(std::move(work));
+    };
+
+    refuse = true;
+    std::atomic<bool> completed = false;
+    WriteQueue queue(launch);
+    std::weak_ptr<int> retained;
+    {
+        auto owner = std::make_shared<int>();
+        retained = owner;
+        EXPECT_THROW(queue.submit([owner] { ADD_FAILURE(); }, [owner](const auto&) { ADD_FAILURE(); }),
+                     std::runtime_error);
+    }
+    EXPECT_TRUE(retained.expired());
     EXPECT_TRUE(queue.idle());
 
-    for (auto priority : {TaskPool::When::first, TaskPool::When::now, TaskPool::When::later}) {
-        TaskPool empty(1, 1, reject);
-        EXPECT_THROW(empty.submit([] { FAIL() << "rejected task ran"; }, priority), std::runtime_error);
-    }
+    refuse = false;
+    queue.submit([] {}, [&](const std::string& error) {
+        EXPECT_TRUE(error.empty());
+        EXPECT_FALSE(queue.idle());
+        completed = true;
+    });
+    queue.wait_until_idle();
+    EXPECT_TRUE(completed.load());
 
-    int ran = 0;
-    std::promise<void> started, release;
+    std::atomic<int> rejected_runs = 0;
+    std::promise<void> started;
     {
-        TaskPool pool(2, 1, [](std::function<void()> work) {
-            static thread_local bool first;
-            if (std::exchange(first, !first)) {
-                throw std::runtime_error("no worker");
-            }
-            return std::thread(std::move(work));
-        });
-        pool.submit([&] {
+        TaskPool pool(2, 1, launch);
+        const auto rejected = [&](TaskPool::When when) {
+            auto owner = std::make_shared<int>();
+            retained = owner;
+            EXPECT_THROW(pool.submit([owner, &rejected_runs] { ++rejected_runs; }, when), std::runtime_error);
+            owner.reset();
+            EXPECT_TRUE(retained.expired());
+        };
+        refuse = true;
+        for (auto when : {TaskPool::When::first, TaskPool::When::now, TaskPool::When::later}) {
+            SCOPED_TRACE(static_cast<int>(when));
+            rejected(when);
+        }
+
+        // A later success would drain any rejected task left on the queues.
+        refuse = false;
+        std::promise<void> release;
+        pool.submit([&started, gate = release.get_future().share()] {
             started.set_value();
-            release.get_future().wait();
+            gate.wait();
         }, TaskPool::When::now);
-        started.get_future().wait();
-        EXPECT_THROW(pool.submit([&] { ++ran; }, TaskPool::When::first), std::runtime_error);
+        ASSERT_EQ(started.get_future().wait_for(std::chrono::seconds(30)), std::future_status::ready);
+        refuse = true;
+        rejected(TaskPool::When::first);
         release.set_value();
     }
-    EXPECT_EQ(ran, 0);
+    EXPECT_EQ(rejected_runs.load(), 0);
 }
 
 // The writes run in the order they were queued, each followed by its own
