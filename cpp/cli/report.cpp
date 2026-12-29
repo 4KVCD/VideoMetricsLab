@@ -87,11 +87,18 @@ void add_other_display_rows(const TestVideo& video, std::vector<std::vector<std:
     }
 }
 
+// Partial cache hits are recorded per metric in the run facts.
+bool saved_score(const TestVideo& video, const std::string& key) {
+    return video.from_cache || (video.facts && std::ranges::any_of(video.facts->metrics, [&](const auto& fact) {
+        return fact.first == key && fact.second.status == metric_saved;
+    }));
+}
+
 // Builds a JSON display entry for CVVDP on one display, including any error reason.
 ResultsDisplay display_of(const TestVideo& target) {
     ResultsDisplay display{target.display, target.result ? &*target.result : nullptr};
     if (target.result) {
-        display.from_saved_scores = target.from_cache;
+        display.from_saved_scores = saved_score(target, "cvvdp");
     }
     // Additional display entries run CVVDP alone, so they carry their own timing, output paths, and notes;
     // the primary display shares the main video entry.
@@ -327,13 +334,6 @@ std::string video_status(const TestVideo& video, bool cancelled) {
         });
     return results_status(!video.metrics.empty() && have == video.metrics.size() && others_scored, have > 0,
                           !video.failures.empty() || !video.error.empty(), cancelled);
-}
-
-// Partial cache hits are recorded per metric in the run facts.
-static bool saved_score(const TestVideo& video, const std::string& key) {
-    return video.from_cache || (video.facts && std::ranges::any_of(video.facts->metrics, [&](const auto& fact) {
-        return fact.first == key && fact.second.status == metric_saved;
-    }));
 }
 
 void Rankings::add(const VideoInfo& source, const std::vector<TestVideo>& videos,

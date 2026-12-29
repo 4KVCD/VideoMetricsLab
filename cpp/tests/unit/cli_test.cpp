@@ -984,6 +984,8 @@ TEST(CommandLine, AdditionalCvvdpDisplaysReuseTheComparedRangeAndFailIndependent
     video.path = run.group.tests.front();
     video.metrics = {"cvvdp"};
     video.display = "standard_4k";
+    // A saved display can belong to a comparison that also needs fresh work.
+    video.facts.emplace().metrics.emplace_back("cvvdp", MetricOutcome{metric_saved, {}, {}});
     video.result.emplace().metric_results.add(SequenceMetricResult{"cvvdp", 9.5, {}, {0}, {0.0}, {9.5F}});
     EXPECT_EQ(video_status(video, false), "ok");
     TestVideo& other = video.other_displays.emplace_back();
@@ -1004,6 +1006,7 @@ TEST(CommandLine, AdditionalCvvdpDisplaysReuseTheComparedRangeAndFailIndependent
     EXPECT_EQ(entry.at("run_file"), path_text(files / "a.metrics.json"));
     const auto& displays = entry.at("cvvdp_displays");
     EXPECT_EQ(displays[0]["cvvdp"]["score"], 9.5);
+    EXPECT_EQ(displays[0]["from_saved_scores"], true);
     EXPECT_EQ(displays[1]["error"], other.error);
     EXPECT_EQ(displays[1]["error_code"], codes::not_comparable);
     const auto& gate = entry.at("gate");
