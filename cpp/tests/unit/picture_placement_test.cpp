@@ -325,19 +325,27 @@ TEST(PicturePlacement, OnlyBoxesInsideTheirOwnFrameAreReused) {
     EXPECT_THROW(detect_pair("", missing, cached, cancelled, {}, {}, "bicubic"), Cancelled);
 }
 
-// An encode cut to the source's bars (the usual one) decodes no pictures to be placed: its own black bars show no
-// dark lines at an edge where the source has picture. One cut a few rows off them has them (the 8 rows its rule
-// passed over), and is placed by the pictures; so is one whose answer doesn't say (kept by an older build).
-TEST(PicturePlacement, OnlyAnEncodeWhoseEdgesLookShiftedDecodesPictures) {
+struct LetterboxedPair {
     const AnswersStore store;
     const VideoInfo source = store.video_file("source.mkv", 1920, 1080);
     const VideoInfo test = store.video_file("test.mkv", 1920, 804);
     const CropBox picture{1920, 804, 0, 138};
     const CropBox whole{1920, 804, 0, 0};
-    const auto decodes = [&](bool findings, std::optional<BarEdges> passed_over) {
+
+    void keep(bool findings, std::optional<BarEdges> passed_over) const {
         store.keep(Json::array({AnswersStore::answer(source, picture, true, BarEdges{}),
                                 AnswersStore::answer(test, whole, findings, passed_over)}));
-        return placed_by_content(CropMode::automatic, source, test, picture, whole);
+    }
+};
+
+// An encode cut to the source's bars (the usual one) decodes no pictures to be placed: its own black bars show no
+// dark lines at an edge where the source has picture. One cut a few rows off them has them (the 8 rows its rule
+// passed over), and is placed by the pictures; so is one whose answer doesn't say (kept by an older build).
+TEST(PicturePlacement, OnlyAnEncodeWhoseEdgesLookShiftedDecodesPictures) {
+    const LetterboxedPair pair;
+    const auto decodes = [&](bool findings, std::optional<BarEdges> passed_over) {
+        pair.keep(findings, passed_over);
+        return crops_need_pictures(CropMode::automatic, pair.source, pair.test, pair.picture, pair.whole);
     };
     EXPECT_FALSE(decodes(true, BarEdges{}));                // cut to the bars
     EXPECT_FALSE(decodes(true, BarEdges{2, 0, 0, 0}));      // a soft edge's line or two
@@ -345,40 +353,31 @@ TEST(PicturePlacement, OnlyAnEncodeWhoseEdgesLookShiftedDecodesPictures) {
     EXPECT_TRUE(decodes(true, BarEdges{0, 8, 0, 0}));       // or from row 146
     EXPECT_TRUE(decodes(true, std::nullopt));               // an answer kept before the lines were counted
     EXPECT_TRUE(decodes(false, std::nullopt));              // or before its findings were
-    // The usual encode's crops, at once and without FFmpeg: the source's box and the test's whole frame
-    store.keep(Json::array({AnswersStore::answer(source, picture, true, BarEdges{}),
-                            AnswersStore::answer(test, whole, true, BarEdges{})}));
-    EXPECT_FALSE(crops_need_pictures(CropMode::automatic, source, test, picture, whole));
 }
 
 // Where the pictures place a test video is kept with the black-bar answers: a new session takes it from the store
 // and decodes nothing (here it could not: no FFmpeg); forgetting the test video's answer forgets it too.
 TEST(PicturePlacement, WhereThePicturesPlacedAnEncodeIsKeptBetweenSessions) {
-    const AnswersStore store;
-    const VideoInfo source = store.video_file("source.mkv", 1920, 1080);
-    const VideoInfo test = store.video_file("test.mkv", 1920, 804);
-    const CropBox picture{1920, 804, 0, 138};
-    const CropBox whole{1920, 804, 0, 0};
-    store.keep(Json::array({AnswersStore::answer(source, picture, true, BarEdges{}),
-                            AnswersStore::answer(test, whole, true, BarEdges{8, 0, 0, 0})}));
-    const std::vector<CropBox> places = shifted_places(1920, 1080, 1920, 804, picture, whole);
+    const LetterboxedPair pair;
+    pair.keep(true, BarEdges{8, 0, 0, 0});
+    const std::vector<CropBox> places = shifted_places(1920, 1080, 1920, 804, pair.picture, pair.whole);
     const auto row_130 =
         std::find_if(places.begin(), places.end(), [](const CropBox& place) { return place.y == 130; });
     ASSERT_NE(row_130, places.end());
-    const std::optional<crop_parts::PlacementKey> key = crop_parts::placement_key(source, test, whole, places);
+    const auto key = crop_parts::placement_key(pair.source, pair.test, pair.whole, places);
     ASSERT_TRUE(key.has_value());
     crop_parts::settle_placement(*key, crop_parts::Placement(row_130 - places.begin()), true);
-    EXPECT_EQ(store.read().at("placements").size(), 1U);
+    EXPECT_EQ(pair.store.read().at("placements").size(), 1U);
 
-    forget_crop_answers();  // a new session: the store read again
+    forget_crop_answers();  // a new session: read the store again
     const std::string no_ffmpeg;
     const auto [source_crop, test_crop] =
-        crops_of_files(CropMode::automatic, source, test, picture, whole, &no_ffmpeg);
+        crops_of_files(CropMode::automatic, pair.source, pair.test, pair.picture, pair.whole, &no_ffmpeg);
     EXPECT_EQ(source_crop, (CropBox{1920, 796, 0, 138}));
     EXPECT_EQ(test_crop, (CropBox{1920, 796, 0, 8}));
 
-    forget_crop_answer(test);
-    EXPECT_EQ(store.read().at("placements"), Json::array());
+    forget_crop_answer(pair.test);
+    EXPECT_EQ(pair.store.read().at("placements"), Json::array());
 }
 
 // A store that cannot be read as answers are found (a virus scan holds it) is not written over with them alone: they
@@ -417,20 +416,17 @@ TEST(PicturePlacement, AStoreThatCannotBeReadKeepsItsAnswers) {
 // What a compared pair's encode kept of the source's bars and lacks of its picture, at whichever edge it was cut
 // past, told by the source's kept box: one that another process of the app found since this one read the store too.
 TEST(PicturePlacement, AComparedEncodesShiftIsToldByTheSourcesKeptBox) {
-    const AnswersStore store;
-    const VideoInfo source = store.video_file("source.mkv", 1920, 1080);
-    const VideoInfo test = store.video_file("test.mkv", 1920, 804);
-    const CropBox picture{1920, 804, 0, 138};
+    const LetterboxedPair pair;
     const auto shift = [&](const CropBox& source_crop, const std::optional<CropBox>& test_crop) {
-        return compared_picture_shift(CropMode::automatic, source, test, source_crop, test_crop);
+        return compared_picture_shift(CropMode::automatic, pair.source, pair.test, source_crop, test_crop);
     };
     const auto cut_from_row_130 = [&] { return shift({1920, 796, 0, 138}, CropBox{1920, 796, 0, 8}); };
-    store.keep(Json::array());
+    pair.store.keep(Json::array());
     EXPECT_EQ(cut_from_row_130(), std::nullopt);  // the source's box not known
-    store.written_elsewhere(Json::array({AnswersStore::answer(source, picture, true, BarEdges{})}));
+    pair.store.written_elsewhere(Json::array({AnswersStore::answer(pair.source, pair.picture, true, BarEdges{})}));
     EXPECT_EQ(cut_from_row_130(), (PictureShift{{8, 0, 0, 0}, {0, 8, 0, 0}}));
     EXPECT_EQ(shift({1920, 796, 0, 146}, CropBox{1920, 796, 0, 0}), (PictureShift{{0, 8, 0, 0}, {8, 0, 0, 0}}));
-    EXPECT_EQ(shift(picture, std::nullopt), std::nullopt);  // cut to the bars
+    EXPECT_EQ(shift(pair.picture, std::nullopt), std::nullopt);  // cut to the bars
 }
 
 }  // namespace
