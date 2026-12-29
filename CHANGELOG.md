@@ -39,7 +39,7 @@ v3.4 adds four new metrics (3-SSIM, HDR PSNR, HDR SSIM and HDR MS-SSIM), calcula
 
 | What | Speedup | How it got faster |
 |---|---|---|
-| **PSNR + SSIM + XPSNR** | **43% faster** at 4K (422 → 606 fps), **54% less CPU use** on RTX 5090 | Scored on the GPU where the pictures are decoded, instead of being copied to the CPU |
+| **PSNR + SSIM + XPSNR** | **44% faster** at 4K (422 → 606 fps), **54% less CPU use** on RTX 5090 | Scored on the GPU where the pictures are decoded, instead of being copied to the CPU |
 | **PSNR-HVS-M** | **37% faster** at 4K (443 → 606 fps), **80% less CPU use** on RTX 5090 | Same |
 | **VMAF + PSNR + SSIM + XPSNR** | **42% faster** at 4K (420 → 596 fps) on RTX 5090 | Same, in one pass |
 | **VMAF at odd video sizes** (such as 1919×1079) | **about 60% faster** (4.70 → 2.92 s), **80% less CPU time** | Runs on the GPU instead of the CPU |
