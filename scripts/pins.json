@@ -16,14 +16,14 @@
   "meson_about": "Builds dav1d on Windows; the Mac uses Homebrew's",
   "meson_version": "1.12.1",
 
-  "splot_about": "Its main branch on 2026-12-22, version 0.16.0",
+  "splot_about": "Its main branch on 2026-12-28, version 0.19.0",
   "splot_url": "https://github.com/splotlabs/splot.git",
-  "splot_commit": "fec713327733ca4439125c22075a0eb632c9511d",
+  "splot_commit": "17469ae38d48e6760ca9ce81e8ab7d8130763492",
 
   "libvmaf_fast_about": "The release fetch_libvmaf_fast.ps1 installs; the SHA-256 is its Windows archive's",
   "libvmaf_fast_url": "https://github.com/4KVCD/libvmaf-fast.git",
-  "libvmaf_fast_release": "v1.6",
-  "libvmaf_fast_release_sha256": "9b9edafd0153c70d1ab5a4aa12d83bd0e5c0fe3cfa4bcd5c6425d2992e4f0aec",
+  "libvmaf_fast_release": "v1.7",
+  "libvmaf_fast_release_sha256": "4cd04309b70336d85a674d7664f06ee12d95024fc51175a1a1e49f43c550a464",
 
   "macos_vmaf_vulkan_about": "The commit vmaf_vulkan.dylib is built from: Windows' (libvmaf-fast.json's). Moved with it once the engine has been checked on a Mac",
   "macos_vmaf_vulkan_commit": "ecbdffb3021ec94b0edb169b4e5f62373105a29c",

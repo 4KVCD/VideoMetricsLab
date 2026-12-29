@@ -1,17 +1,16 @@
 # VideoMetricsLab
 
-**19 video quality metrics on any GPU—2x–15x faster on CPU and 10x–37x faster on GPU—with 120 fps 4K HDR frame-exact A/B playback.**
+**23 video quality metrics and frame-exact A/B playback for 4K HDR video on Windows and macOS.**
 
-[Download v3.3 (Windows & macOS)](https://github.com/4KVCD/VideoMetricsLab/releases/latest) · [Website](https://4kvcd.github.io/VideoMetricsLab/) · [User Guide](docs/USER_GUIDE.md) · [CLI Reference](docs/CLI.md) · [Changelog](CHANGELOG.md) · [Discussions](https://github.com/4KVCD/VideoMetricsLab/discussions)
+[Download v3.4 (Windows & macOS)](https://github.com/4KVCD/VideoMetricsLab/releases/latest) · [Website](https://4kvcd.github.io/VideoMetricsLab/) · [User Guide](docs/USER_GUIDE.md) · [CLI Reference](docs/CLI.md) · [Changelog](CHANGELOG.md) · [Discussions](https://github.com/4KVCD/VideoMetricsLab/discussions)
 
-VideoMetricsLab is a free, open-source native C++ app for Windows and macOS that calculates up to 19 exact video quality metrics—including VMAF, HDR VMAF, SSIMULACRA2, Butteraugli, ColorVideo VDP, MS-SSIM, CAMBI, CIEDE2000, PSNR, SSIM, and XPSNR—accelerated on NVIDIA, AMD, Intel, and Apple GPUs with zero accuracy shortcuts.
+VideoMetricsLab is a free, open-source native C++ app for Windows and macOS that calculates 23 video quality metrics—including VMAF, HDR VMAF, SSIMULACRA2, Butteraugli, ColorVideo VDP, MS-SSIM, CAMBI, CIEDE2000, PSNR, SSIM, and XPSNR—accelerated on NVIDIA, AMD, Intel, and Apple GPUs with zero accuracy shortcuts.
 
-## What's New in v3.3
+## What's New in v3.4
 
-- **Native raw video decoding** speeds up 4K H.264 and HEVC comparisons by **3.1×** in a VMAF test.
-- **Professional video formats** gain in-app DNxHD and DNxHR decoding, GPU scoring for 12-bit VMAF and NEG, and hardware decoding for ProRes 4444 and 4444 XQ comparisons on supported Macs.
-- **Shared decoding** makes a four-metric comparison **75% faster** on an RTX 3070 while keeping every XPSNR frame.
-- **Video Compare** opens videos sooner and responds faster to short jumps and rapid changes of direction.
+- **3-SSIM** scores edges, textures and smooth areas separately.
+- **HDR PSNR, HDR SSIM and HDR MS-SSIM** compare PQ video using perceptual brightness. Select them together to share the conversion work.
+- **GPU, CPU or Custom** lets you choose where to run each metric. PSNR, SSIM, XPSNR and PSNR-HVS-M now support GPU scoring.
 
 See the full [changelog](CHANGELOG.md).
 
@@ -28,9 +27,9 @@ Measured on a 4K HDR10 HEVC pair (3840×2160) on a typical gaming PC (RTX 3070 +
 
 *Measured with v3.1.1 against FFmpeg (libvmaf) once started; v3.2 CPU scoring is even faster. "Decoder-limited" means the RTX 3070's single hardware decoder (shared by both videos) is saturated—the metric itself is faster than shown.*
 
-## All 19 Metrics — Optimized for Every CPU and GPU
+## All 23 Metrics
 
-Score any number of test encodes in one run. Every CPU metric is SIMD-optimized (AVX2, AVX-512, NEON) and GPU metrics use custom Vulkan shaders across NVIDIA, AMD, Intel, and Apple GPUs. All metrics match the official reference output with no shortcuts. YUV metrics can also display separate Y, U, and V columns.
+Score any number of test encodes in one run. Every CPU metric is SIMD-optimized (AVX2, AVX-512, NEON) and GPU metrics use custom Vulkan shaders across NVIDIA, AMD, Intel, and Apple GPUs. YUV metrics can also display separate Y, U, and V columns.
 
 | Metric | Runs On | CPU vs. Stock | GPU vs. Stock | How It's Accelerated |
 |---|---|---|---|---|
@@ -41,13 +40,15 @@ Score any number of test encodes in one run. Every CPU metric is SIMD-optimized 
 | **SSIMULACRA2** | CPU & GPU | **1.8–2.7x** | **Up to 1.6x** | Optimized Vulkan compute shaders + direct VRAM handover + shared pass with VMAF; multithreaded in-app C++ CPU engine (no external tools) |
 | **Butteraugli** | CPU & GPU | **1.8–2.7x** | **1.75–2.5x** | Optimized Vulkan shaders + direct VRAM handover + shared pass with VMAF; parallelized 3-norm & vectorized CPU passes (up to 3.2 GB less RAM) |
 | **ColorVideo VDP** | GPU Only | — | **1.6–2.4x** | Optimized Vulkan compute shaders + direct VRAM handover + single-pass sharing alongside VMAF |
+| **3-SSIM** | CPU & GPU | — | — | Reads luma directly from YUV frames |
+| **HDR PSNR**, **HDR SSIM** & **HDR MS-SSIM** | CPU & GPU | — | — | Share PU21 conversion across the selected HDR metrics |
 | **MS-SSIM** & **MS-SSIM YUV** | CPU & GPU | **4.2–4.7x** | **25.3–36.8x** | Custom multi-scale Vulkan shaders + direct GPU decoder handover; AVX2/AVX-512/NEON SIMD + shared helper threads on CPU |
 | **CAMBI** | CPU & GPU | **4.7–5.1x** | **9.0–11.8x** | Rewritten Vulkan shaders with GPU-side pooling & Apple/Intel-tuned passes; run-length SIMD column counting on CPU |
 | **CIEDE2000** | CPU & GPU | **13.4–14.8x** | **100–126x** | Custom Vulkan color-difference shader + direct GPU decoder handover; AVX2/AVX-512/NEON SIMD + identical-pixel skipping on CPU |
-| **XPSNR** | CPU | **7.4–7.9x** | — | Ported in-app with AVX2/AVX-512/NEON SIMD; shares GPU VMAF's decode instead of decoding videos a second time |
-| **PSNR-HVS-M (8:1:1)** | CPU | **3.6–5.0x** | — | Custom AVX2/AVX-512/NEON SIMD kernels scaled cleanly across CPU threads |
-| **SSIM** & **SSIM YUV (6:1:1)** | CPU | **6.3–10.2x** | — | Custom AVX2/AVX-512/NEON SIMD kernels; shares GPU VMAF's decode (18% less CPU on letterboxed films) |
-| **PSNR**, **PSNR YUV (6:1:1)** & **avg. dB** | CPU | **1.2–1.7x** | — | Custom AVX2/AVX-512/NEON SIMD kernels; shares GPU VMAF's decode (supports both avg. MSE and avg. dB) |
+| **XPSNR** | CPU & GPU | **7.4–7.9x** | — | Ported in-app with AVX2/AVX-512/NEON SIMD; shares GPU VMAF's decode instead of decoding videos a second time |
+| **PSNR-HVS-M (8:1:1)** | CPU & GPU | **3.6–5.0x** | — | Custom AVX2/AVX-512/NEON SIMD kernels scaled cleanly across CPU threads |
+| **SSIM** & **SSIM YUV (6:1:1)** | CPU & GPU | **6.3–10.2x** | — | Custom AVX2/AVX-512/NEON SIMD kernels; shares GPU VMAF's decode (18% less CPU on letterboxed films) |
+| **PSNR**, **PSNR YUV (6:1:1)** & **avg. dB** | CPU & GPU | **1.2–1.7x** | — | Custom AVX2/AVX-512/NEON SIMD kernels; shares GPU VMAF's decode (supports both avg. MSE and avg. dB) |
 
 *v3.2 speedups measured on an RTX 5090 + Core Ultra 9 285K (24 threads) on 1080p & 4K lossy encodes of Big Buck Bunny (4K HDR10 for HDR VMAF), excluding startup, against FFmpeg 9.0.1's libvmaf and xpsnr filters (PSNR/SSIM: per-thread CPU time, as decoding limits whole runs), libjxl tools, and stock Vship Vulkan. Powered by [libvmaf-fast](https://github.com/4KVCD/libvmaf-fast) and [Vship-fast](https://github.com/4KVCD/Vship-fast).*
 

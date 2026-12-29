@@ -6,7 +6,7 @@ These libraries are vendored directly in the repository so builds require no net
 | --- | --- | --- | --- | --- | --- |
 | [GoogleTest](https://github.com/google/googletest) | 1.18.0 | Unit tests (not shipped) | BSD 3-Clause (`googletest/LICENSE`) | `googletest-1.18.0.tar.gz` (v1.18.0) | SHA-256 `6e3191c1455468b3fc35a417fb565c1c5071aee1b7e7f85e30cf48a98d37d8b5` |
 | [nlohmann/json](https://github.com/nlohmann/json) | 3.12.0 | JSON reading/writing | MIT (`nlohmann/LICENSE.MIT`) | `json.hpp` (v3.12.0) | SHA-256 `aaf127c04cb31c406e5b04a63f1ae89369fccde6d8fa7cdda1ed4f32dfc5de63` |
-| [libvmaf-fast](https://github.com/4KVCD/libvmaf-fast) | v1.5 | C headers for bundled `libvmaf` (`resources/tools/libvmaf`) | BSD-2-Clause-Patent (`libvmaf-fast/LICENSE`) | `libvmaf/include/libvmaf/*.h` + `LICENSE` at `87c992b0` (`libvmaf-fast-v1.5`) | Per-file SHA-256 below |
+| [libvmaf-fast](https://github.com/4KVCD/libvmaf-fast) | v1.7 | C headers for bundled `libvmaf` (`resources/tools/libvmaf`) | BSD-2-Clause-Patent (`libvmaf-fast/LICENSE`) | `libvmaf/include/libvmaf/*.h` + `LICENSE` at `ecbdffb3` (`libvmaf-fast-v1.7`) | Per-file SHA-256 below |
 | [miniz](https://github.com/richgel999/miniz) | 3.1.2 | `.npz` zip archives for saved scores (`core/npz.h`) | MIT (`miniz/LICENSE`) | `miniz-3.1.2.zip` (101,958 bytes) | SHA-256 `f0446d863f9c19926ad9483c523fdc42e42b8d4a6a431d27e09d49c79a140d9a` |
 | [SQLite](https://sqlite.org) | 3.54.1 | Shared cache index (`core/saved_index.h`) | Public domain (header notice in `sqlite3.c`) | `sqlite-amalgamation-3540100.zip` (2,990,966 bytes) | SHA3-256 `92281c86e2957f9b9305890f9ac04204caa7b677cc868dc326d942689df28e30` |
 
@@ -36,7 +36,7 @@ Only files required to build are kept:
 | `sqlite3.c` | `0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52` |
 | `sqlite3.h` | `d6c84557261893439b341d2e6c35187ae3ea24fbfd843ad94616f72d89242b8c` |
 
-**libvmaf-fast (`87c992b0`):**
+**libvmaf-fast (`ecbdffb3`):**
 
 | File | SHA-256 |
 | --- | --- |
@@ -48,4 +48,4 @@ Only files required to build are kept:
 | `include/libvmaf/picture_gpu_plan.h` | `c39811141bfc385f3538500850988b65e4eb0e43c37f22ecd38e7728f7c2945a` |
 | `LICENSE` | `a6fdb51d02b9dfe198e55534bb8047fe6d756eda117f4ff83de98f92c1952710` |
 
-When updating `libvmaf-fast` for a release, copy these headers from the new release commit and update the table above (`git diff 87c992b0 HEAD -- libvmaf/include` in `libvmaf-fast` checks whether headers changed). Shipped runtime dependencies (`nlohmann/json`, `miniz`, `SQLite`, `libvmaf`) are also tracked in `docs/THIRD_PARTY.md`; GoogleTest is test-only.
+When updating `libvmaf-fast` for a release, copy these headers from the new release commit and update the table above (`git diff ecbdffb3 HEAD -- libvmaf/include` in `libvmaf-fast` checks whether headers changed). Shipped runtime dependencies (`nlohmann/json`, `miniz`, `SQLite`, `libvmaf`) are also tracked in `docs/THIRD_PARTY.md`; GoogleTest is test-only.

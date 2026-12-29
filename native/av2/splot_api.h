@@ -12,8 +12,8 @@
 
 #include <type_traits>
 
-// splot 0.16.0 (commit fec71332, 2026-12-22).
-constexpr const char *kSplotVersion = "0.16.0";
+// splot 0.19.0 (commit 17469ae3, 2026-12-28).
+constexpr const char *kSplotVersion = "0.19.0";
 
 constexpr int kSplotOk = 0;
 // splot_send_data: full, take pictures and send the same data again;

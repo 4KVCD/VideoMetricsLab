@@ -59,6 +59,16 @@ try {
         $env:CARGO_TARGET_DIR = Join-Path $work "target-$($variant.Cpu)"
         Push-Location $source
         try {
+            # Rust 1.100.1 stalls selecting instructions for AVX-512 angular
+            # prediction in the older-CPU build. Keep its normal SSE2/AVX2 dispatch.
+            if ($variant.Cpu -eq 'x86-64-v2' -and $Commit -eq (Get-Pin 'splot_commit')) {
+                $patch = Join-Path $PSScriptRoot 'patches/splot/v2-dispatch.patch'
+                $patchLf = Join-Path $work 'v2-dispatch.patch'
+                [IO.File]::WriteAllText($patchLf, [IO.File]::ReadAllText($patch).Replace("`r`n", "`n"))
+                Invoke-Program 'applying the splot compatibility patch' {
+                    git -c gc.auto=0 -c maintenance.auto=false apply $patchLf
+                }
+            }
             Invoke-Program "building splot for $($variant.Cpu)" { cargo build --release --locked -p splot-capi }
         } finally {
             Pop-Location

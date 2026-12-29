@@ -90,12 +90,12 @@ std::vector<std::uint8_t> picture10(int width, int height, const auto& sample_at
 // The bundled libvmaf predicts the scores of reference/predict.json from its features, to the last digit: they are the
 // same library's numbers, kept to 6 decimals.
 TEST_F(BundledLibvmaf, PredictsVmafFromFeaturesAsThePythonApp) {
-    // The headers in third_party/libvmaf-fast are release v1.6's. A local
-    // build after it ("v1.6-2-g...") has the same while the fork keeps
+    // The headers in third_party/libvmaf-fast are release v1.7's. A local
+    // build after it ("v1.7-2-g...") has the same while the fork keeps
     // libvmaf's headers as they are; another release needs its own.
     const std::string bundled = libvmaf_fast_version();
-    EXPECT_TRUE(bundled == "v1.6" || bundled.starts_with("v1.6-"))
-        << bundled << ": the headers in third_party/libvmaf-fast are release v1.6's; copy this library's with it";
+    EXPECT_TRUE(bundled == "v1.7" || bundled.starts_with("v1.7-"))
+        << bundled << ": the headers in third_party/libvmaf-fast are release v1.7's; copy this library's with it";
     const nlohmann::json reference = test::load_reference("predict.json");
     ASSERT_FALSE(reference.empty());
     for (const nlohmann::json& expected : reference) {

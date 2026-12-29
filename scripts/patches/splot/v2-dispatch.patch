@@ -1,0 +1,12 @@
+diff --git a/crates/splot-core/src/simd.rs b/crates/splot-core/src/simd.rs
+--- a/crates/splot-core/src/simd.rs
++++ b/crates/splot-core/src/simd.rs
+@@ -215,7 +215,7 @@
+     #[cfg(target_arch = "x86_64")]
+     #[inline]
+     pub fn avx512_token(self) -> Option<fearless_simd::Avx512> {
+-        self.wide?.1
++        if cfg!(target_feature = "avx2") { self.wide?.1 } else { None }
+     }
+     /// The `Avx2` token of an x86-64 backend that runs AVX2.
+     #[cfg(target_arch = "x86_64")]

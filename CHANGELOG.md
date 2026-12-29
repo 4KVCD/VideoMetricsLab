@@ -2,8 +2,26 @@
 
 ## v3.4
 
+VideoMetricsLab now measures 23 metrics with the addition of 3-SSIM, HDR PSNR, HDR SSIM and HDR MS-SSIM.
+
+### Highlights
+- **3-SSIM** measures structural similarity separately in edges, textured areas and smooth areas.
+- **HDR PSNR, HDR SSIM and HDR MS-SSIM** use the PU21 perceptual encoding for HDR comparisons. Select multiple HDR metrics together to share work across them.
+- **GPU, CPU or Custom** lets you choose one device for all supported metrics or set individual preferences for each metric.
+- **AV2** decoding now uses splot 0.19.0.
+
+### Performance
+- **PSNR, SSIM, XPSNR and PSNR-HVS-M** can now run on the GPU.
+- **12-bit video** can share a single decode across VMAF, PSNR, SSIM and XPSNR on compatible paths. Radeon GPUs can also calculate 12-bit ADM directly.
+- **Video Compare** skips unneeded pictures when seeking between keyframes.
+- **ProRes** reads packets ahead of the decoder.
+- **Quick Save** reuses graph statistics and weak segments when exporting both CSV and JSON.
+
 ### Accuracy
 - **PSNR-HVS-M is now more accurate than Netflix's libvmaf:** libvmaf rounds while it adds up each frame, which makes its scores slightly too high. VideoMetricsLab now adds them up precisely on both the CPU and the GPU, so the two agree to within a few millionths of a dB. New scores are lower than v3.3's and libvmaf's by up to 0.003 dB at 1080p, 0.02 dB at 4K, and 0.06 dB at 8K in our tests. Saved scores are kept; recalculate them if you compare them with new ones that closely.
+
+### Bug fixes
+- Fixed a hang when decoding some widths of 10-bit HEVC on Intel graphics.
 
 ## v3.3
 
