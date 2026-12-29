@@ -14,10 +14,12 @@
 
 #include "align.h"
 #include "bitrate.h"
+#include "common.h"
 #include "describe.h"
 #include "devices.h"
 #include "inspect.h"
 #include "loop.h"
+#include "reference.h"
 #include "report.h"
 #include "saved.h"
 #include "test_data.h"
@@ -488,6 +490,51 @@ TEST(Schemas, RateComparisonsAndTargets) {
     checked_json("target", crf.document);
 }
 
+Document written_answer(const std::string& command, const std::filesystem::path& path) {
+    return checked_json(command, Document::parse(read_whole_file(path)));
+}
+
+TEST(Schemas, TargetCombinesFilesAndReportsIncompleteSequences) {
+    using platform::path_text;
+    const test::Folder folder;
+    // Neither file alone brackets 95. Halfway between the scores means the
+    // geometric mean of the bitrates and the arithmetic mean of the CRFs.
+    const auto low = path_text(folder.write("low.csv", "sequence,kbps,vmaf,crf\npark,1000,90,30\ntree,800,91,31\n"));
+    const std::string high_csv = "sequence,kbps,vmaf,crf\npark,4000,100,20\n";
+    const auto high = path_text(folder.write("high.csv", high_csv));
+    const auto run = [&](const std::string& second, const std::string& output, std::vector<std::string> options) {
+        std::vector<std::string> args{"target", "--scores", low, "--scores", second, "--value", "95",
+                                      "--json", path_text(folder / output)};
+        args.insert(args.end(), options.begin(), options.end());
+        return target(parse_arguments(args).target);
+    };
+    ASSERT_EQ(run(high, "both.json", {"--metric", "vmaf"}), exit_failed);
+    const auto both = written_answer("target", folder / "both.json").at("sequences");
+    ASSERT_EQ(both.size(), 2U);
+    EXPECT_EQ(both.at(0).at("sequence"), "park");
+    EXPECT_NEAR(both.at(0).at("setting").get<double>(), 2000.0, 1e-8);
+    EXPECT_EQ(both.at(1).at("sequence"), "tree");
+    EXPECT_EQ(both.at(1).at("why_code"), "too_few_encodes");
+
+    ASSERT_EQ(run(high, "crf.json", {"--metric", "vmaf", "--sequence", "park", "--by", "crf"}), exit_ok);
+    const auto park = written_answer("target", folder / "crf.json").at("sequences");
+    ASSERT_EQ(park.size(), 1U);
+    EXPECT_DOUBLE_EQ(park.at(0).at("setting").get<double>(), 25.0);
+
+    ASSERT_EQ(run(path_text(folder / "missing.csv"), "missing.json", {"--metric", "vmaf"}), exit_input);
+    const auto missing = written_answer("target", folder / "missing.json");
+    EXPECT_EQ(missing.at("error_code"), "rates_unreadable");
+    EXPECT_NE(missing.at("error").get<std::string>().find("missing.csv"), std::string::npos);
+    ASSERT_EQ(run(high, "metric.json", {"--metric", "psnr"}), exit_input);
+    EXPECT_EQ(written_answer("target", folder / "metric.json").at("error_code"), "no_metric_scores");
+    ASSERT_EQ(run(high, "sequence.json", {"--metric", "vmaf", "--sequence", "absent"}), exit_input);
+    EXPECT_EQ(written_answer("target", folder / "sequence.json").at("error_code"), "no_sequence");
+    EXPECT_EQ(run(high, "unknown.json", {"--metric", "vmaf", "--by", "absent"}), exit_usage);
+    EXPECT_FALSE(std::filesystem::exists(folder / "unknown.json"));
+    EXPECT_EQ(run(high, "high.csv", {"--metric", "vmaf"}), exit_usage);
+    EXPECT_EQ(read_whole_file(folder / "high.csv"), high_csv);
+}
+
 TEST(Schemas, ComparisonListsAndAlignment) {
     auto reference = test::video(1920, 1080, "r.mkv");
     ComparisonEntry entry;
@@ -549,22 +596,13 @@ TEST(Schemas, ComparisonListsAndAlignment) {
     EXPECT_EQ(results.at("videos").at(0).at("alignment").at("outcome"), "aligned");
 }
 
-void check_saved_presets(const ComparisonResult& scored) {
+void check_saved_presets() {
     std::vector<std::string> notes;
     const auto message = [&notes](const std::string& text) { notes.push_back(text); };
     OutputArguments wrong;
     wrong.segments_saved = true;
     wrong.segments_preset = "no-such-preset";
     EXPECT_THROW(take_saved_segments_of_scores(wrong, Settings{}, {"vmaf"}, message), UsageError);
-    const test::Folder folder;
-    const std::filesystem::path run = folder / "a.metrics.json";
-    save_run(scored, run, "a");
-    SavedArguments arguments;
-    arguments.action = "diff";
-    arguments.items = {platform::path_text(run), platform::path_text(run)};
-    arguments.output = wrong;
-    arguments.output.quiet = true;
-    EXPECT_THROW(diff(arguments, Settings{}), UsageError);
 
     Settings settings;
     settings.weak_segment_conditions = {"ssimulacra2<70"};
@@ -581,6 +619,61 @@ void check_saved_presets(const ComparisonResult& scored) {
         << notes[1];
 }
 
+TEST(Schemas, DiffReadsBothRunsInOrderAndProtectsItsInputs) {
+    using platform::path_text;
+    check_saved_presets();
+    const test::Folder folder;
+    const auto before = *scored_video().result;
+    auto after = before;
+    after.distorted = "b.mkv";
+    after.metric_results.remove("cvvdp");
+    after.metric_results.add(FrameMetricResult{"ssim", {0}, {0.0}, {0.9F}, {}});
+    after.metric_results.add(FrameMetricResult{"vmaf", {0, 1, 2}, {0.0, 1 / 24.0, 2 / 24.0}, {75, 90, 90}, {}});
+    const auto old_file = folder / "a.metrics.json";
+    const auto new_file = folder / "b.metrics.json";
+    save_run(before, old_file, "a");
+    save_run(after, new_file, "b");
+    const auto run = [&](const std::filesystem::path& newer, const std::filesystem::path& output,
+                         const std::string& segments = "vmaf<85") {
+        const auto args = parse_arguments({"diff", path_text(old_file), path_text(newer), "--segments", segments,
+                                           "--json", path_text(output), "--no-settings", "-q"});
+        return diff(args.saved, Settings{});
+    };
+
+    ASSERT_EQ(run(new_file, folder / "diff.json"), exit_ok);
+    const auto document = written_answer("diff", folder / "diff.json");
+    EXPECT_EQ(document.at("only_old"), Document::array({"cvvdp"}));
+    EXPECT_EQ(document.at("only_new"), Document::array({"ssim"}));
+    const auto& median = document.at("metrics").at("vmaf").at("stats").at("median");
+    EXPECT_EQ(median.at("old"), 80);
+    EXPECT_EQ(median.at("new"), 90);
+    EXPECT_EQ(median.at("change"), 10);
+    const auto& segments = document.at("segments");
+    EXPECT_EQ(segments.at("fixed"), Document::array({0}));
+    EXPECT_EQ(segments.at("appeared"), Document::array({0}));
+    const auto& fixed = segments.at("old").at("segments").at(0);
+    EXPECT_EQ(fixed.at("first_frame"), 1);
+    EXPECT_EQ(fixed.at("last_frame"), 2);
+    const auto& appeared = segments.at("new").at("segments").at(0);
+    EXPECT_EQ(appeared.at("first_frame"), 0);
+    EXPECT_EQ(appeared.at("last_frame"), 0);
+
+    ASSERT_EQ(run(folder / "missing.metrics.json", folder / "missing.json"), exit_input);
+    const auto missing = written_answer("diff", folder / "missing.json");
+    EXPECT_EQ(missing.at("error_code"), "run_unreadable");
+    EXPECT_NE(missing.at("error").get<std::string>().find("missing.metrics.json"), std::string::npos);
+    const auto refused = [&](const char* condition, const char* output, const char* why) {
+        const auto error = test::rejection<UsageError>([&] { run(new_file, folder / output, condition); });
+        EXPECT_NE(error.find(why), std::string::npos) << error;
+        EXPECT_FALSE(std::filesystem::exists(folder / output));
+    };
+    refused("preset:no-such-preset", "preset.json", "preset:no-such-preset");
+    refused("xpsnr<30", "unscored.json", "xpsnr is not one of the metrics compared");
+    const auto original = read_whole_file(new_file);
+    EXPECT_EQ(run(new_file, new_file), exit_usage);
+    EXPECT_EQ(read_whole_file(new_file), original);
+}
+
 TEST(Schemas, DiffsDistinguishFixedFromUnverifiedSegments) {
     const auto segment = [](int first, int last) { return WeakSegment{first, last, 0, 0, {}, {}}; };
     const SegmentMatch match = match_segments({segment(0, 3), segment(10, 12), segment(20, 22)},
@@ -593,7 +686,6 @@ TEST(Schemas, DiffsDistinguishFixedFromUnverifiedSegments) {
 
     const ComparisonResult before = *scored_video().result;
     ComparisonResult after = before;
-    check_saved_presets(before);
     const SegmentRules rules{{WeakCondition{"vmaf", '<', 85.0}}};
     const auto compare = [&] {
         return checked_json("diff", diff_json(before, "a.metrics.json", after, "3fa9c1", rules));
