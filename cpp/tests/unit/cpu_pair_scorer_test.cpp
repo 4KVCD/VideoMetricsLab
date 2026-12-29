@@ -174,6 +174,7 @@ TEST(Structural, ThreeRegionsWithIndependentTwoDimensionalGaussian) {
         const StructuralOptions options{.three = true, .gray16 = gray};
         // 28 edge, 42 smooth and 21 textured windows.
         EXPECT_NEAR(structural_scores(options, a.data(), b.data(), 23, 17, s).three, .9973421242767123, 1e-7);
+        EXPECT_NEAR(structural_scores(options, a.data(), b.data(), 23, 17, s, true).three, .9973421242767123, 1e-7);
     }
 }
 
@@ -191,7 +192,7 @@ TEST(Structural, ConstantPatchesHaveUnitContrastAtEveryScale) {
 }
 
 TEST(Structural, OddPicturesAndIndividualScoresMatchTheSharedPass) {
-    std::vector<std::uint16_t> a(177 * 179 * 3), b(a.size());
+    std::vector<std::uint16_t> a(191 * 179 * 3), b(a.size());
     for (std::size_t i = 0; i < a.size(); ++i) {
         a[i] = static_cast<std::uint16_t>(i * 257);
         b[i] = static_cast<std::uint16_t>(i * 251);
@@ -199,7 +200,14 @@ TEST(Structural, OddPicturesAndIndividualScoresMatchTheSharedPass) {
     StructuralScratch s;
     const StructuralOptions all{true, true, true, true};
     const auto r = structural_scores(all, a.data(), b.data(), 177, 179, s);
-    expect_scalar_agreement(r, structural_scores(all, a.data(), b.data(), 177, 179, s, true));
+    const auto scalar = structural_scores(all, a.data(), b.data(), 177, 179, s, true);
+    expect_scalar_agreement(r, scalar);
+    EXPECT_EQ(scalar.psnr, structural_scores({false, true}, a.data(), b.data(), 177, 179, s, true).psnr);
+    // A partial float vector can still contain complete double vectors.
+    for (int tail_width : {188, 191}) {
+        const auto shared = structural_scores({false, true, true}, a.data(), b.data(), tail_width, 179, s);
+        EXPECT_EQ(shared.psnr, structural_scores({false, true}, a.data(), b.data(), tail_width, 179, s).psnr);
+    }
     EXPECT_EQ(r.psnr, structural_scores({false, true}, a.data(), b.data(), 177, 179, s).psnr);
     EXPECT_EQ(r.ssim, structural_scores({false, false, true}, a.data(), b.data(), 177, 179, s).ssim);
     EXPECT_EQ(r.multi, structural_scores({false, false, false, true}, a.data(), b.data(), 177, 179, s).multi);
