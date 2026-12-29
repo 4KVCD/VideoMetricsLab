@@ -30,7 +30,10 @@ Each case runs with a fresh profile (no saved scores, and no settings but
 the case's own "settings"; a case with "seeds" has scores saved in it first)
 and keeps the app's exit code, its output (the tables), its --json results,
 its --csv per-frame scores, what it saved in the saved scores and its log
-(--log-file, app.log). The GPU checks, seconds at each start of the app, run
+(--log-file, app.log). A rerun replaces only the selected cases. golden-run.json
+records that selection so old folders are ignored and interrupted runs are
+rejected. Older runs without this file still use all case folders.
+The GPU checks, seconds at each start of the app, run
 once for all cases, and each profile starts with their answers; but for the
 cases marked "cold", which check the GPU themselves, as do those whose
 environment steers the GPUs. `compare` asks for the same exit codes, the
@@ -261,7 +264,7 @@ class CaseRun(NamedTuple):
     seconds: float
     seeds_failed: int
     memory_short: bool
-    route_failed: bool
+    failed: bool
 
 
 #: What the log says when the app scores a pass's metrics in two passes, for lack of memory: what else ran on the PC
@@ -332,14 +335,9 @@ def run_case(case: dict, out: Path, app: str, seeder: str, gpu_checks: str) -> C
     before = f" + {own_start - started:.1f} s of runs before it" if case.get("seeds") else ""
     lines.append(f"{case['name']}: exit {result.returncode}, {ended - own_start:.1f} s{before}")
     memory_short = log.exists() and MEMORY_SHORT in log.read_text(encoding="utf-8", errors="replace")
-    problem = None
-    if case.get("require_gpu"):
-        try:
-            problem = gpu_route_error(case, _json(folder / "results.json") or {})
-        except (KeyError, TypeError, ValueError, AttributeError) as error:
-            problem = f"invalid result ({error})"
-        if problem:
-            lines.append(f"{case['name']}: {problem}")
+    _, problem = case_output(folder, _read(folder / "results.json"))
+    if problem:
+        lines.append(f"{case['name']}: {problem}")
     return CaseRun(lines, ended - started, seeds_failed, memory_short, bool(problem))
 
 
@@ -350,6 +348,29 @@ def has_resources(program: Path) -> bool:
     return bool(os.environ.get("VML_RESOURCES")) or any(
         (place / "models").is_dir() for place in (folder / "resources", folder.parent / "Resources/resources")) or any(
         (above / "cpp/CMakeLists.txt").is_file() and (above / "resources/models").is_dir() for above in folder.parents)
+
+
+RUN_FILE = "golden-run.json"
+
+
+def run_names(root: Path) -> set[str]:
+    """Only this invocation counts, including when reusing a previous output directory."""
+    path = root / RUN_FILE
+    if not path.exists():
+        return {folder.name for folder in root.iterdir() if folder.is_dir()}
+    record = _json(path)
+    if not isinstance(record, dict) or record.get("complete") is not True or not record.get("cases"):
+        raise ValueError(f"{root}: incomplete golden run")
+    cases = record["cases"]
+    if not isinstance(cases, list) or not all(isinstance(name, str) and name.strip() for name in cases):
+        raise ValueError(f"{root}: invalid case names")
+    names = set(cases)
+    if len(names) != len(cases):
+        raise ValueError(f"{root}: duplicate case names")
+    for name in names:
+        if not (root / name).is_dir():
+            raise ValueError(f"{root}: missing case {name}")
+    return names
 
 
 def run_cases(out: Path, app: Path, names: list[str], seed_app: Path | None = None, jobs: int = 1,
@@ -382,6 +403,9 @@ def run_cases(out: Path, app: Path, names: list[str], seed_app: Path | None = No
                 print(f"{case['name']}: left out, no metric without {', '.join(without)}")
             else:
                 cases.append(left)
+    if not cases:
+        print("No cases selected")
+        return 2
     # A clip not made yet: without it a case exits 4 with either build, and two such runs compare the same.
     # (A pattern stands for the clips it finds; a file meant to be missing is none.)
     clips = clips_folder()
@@ -400,6 +424,11 @@ def run_cases(out: Path, app: Path, names: list[str], seed_app: Path | None = No
         if not has_resources(program):
             print(f"{program} was copied out of its package or repository: name a resources folder in VML_RESOURCES")
             return 2
+    # A previous result may still exist for every pending case when interrupted.
+    out.mkdir(parents=True, exist_ok=True)
+    record = {"cases": [case["name"] for case in cases], "complete": False}
+    manifest = out / RUN_FILE
+    manifest.write_text(json.dumps(record), encoding="utf-8")
     started = time.perf_counter()
     gpu_checks = gpu_checks_of([str(app), seeder]) if not all(case.get("cold") for case in cases) else ""
     total = time.perf_counter() - started
@@ -410,7 +439,7 @@ def run_cases(out: Path, app: Path, names: list[str], seed_app: Path | None = No
         nonlocal total, failures
         print("\n".join(done.lines), flush=True)
         total += done.seconds
-        failures += done.seeds_failed + done.route_failed
+        failures += done.seeds_failed + done.failed + done.memory_short
 
     # The cases are apart from each other (each its own profile and folder,
     # and scores that do not depend on time), so `jobs` of them run at once;
@@ -431,8 +460,11 @@ def run_cases(out: Path, app: Path, names: list[str], seed_app: Path | None = No
             print(f"{case['name']}: short of memory alone too: its result says nothing, run it on a PC with more free")
     # (Without the runs thrown away for lack of memory: they say how full the PC was.)
     print(f"{len(cases)} cases: {total / 60:.1f} min in all, {(time.perf_counter() - started) / 60:.1f} min by the clock")
-    # A case's own exit code may be meant to fail; a run before it never is.
-    return 1 if failures else 0
+    if failures:
+        return 1
+    record["complete"] = True
+    manifest.write_text(json.dumps(record), encoding="utf-8")
+    return 0
 
 
 def saved_scores(profile: Path) -> dict:
@@ -706,12 +738,75 @@ def case_differences(a: Path, b: Path, first: dict, second: dict, digits: int | 
     return {kind: lines for kind, lines in groups.items() if lines}, note
 
 
+def csv_has_score(path: Path) -> bool:
+    with path.open(encoding="utf-8-sig", newline="") as stream:
+        for row in csv.DictReader(stream):
+            if not (row.get("frame") or "").isdigit():
+                return False
+            for key, value in row.items():
+                if key not in ("frame", "time_s") and value and (value == "inf" or math.isfinite(float(value))):
+                    return True
+    return False
+
+
+def score_evidence(folder: Path, video: dict) -> str | None:
+    """Each calculated or restored metric must have its own score, even in matching runs."""
+    if folder.name == "cpu-vmaf-options-and-an-unreadable-video" and _video_key(video) == "missing.mkv":
+        return None  # incomplete_case has verified the intended error.
+    metrics = video.get("metrics") or {}
+    if not metrics:
+        return "no scores"
+    expected = {key for key, item in (video.get("metric_status") or {}).items()
+                if item.get("status") in ("calculated", "saved")}
+    for key in sorted(expected.union(metrics)):
+        score = (metrics.get(key) or {}).get("score")
+        if score != "inf" and not (type(score) in (int, float) and math.isfinite(score)):
+            return f"missing or invalid score for {key}"
+    # The first display shares the main export. Additional displays run separately.
+    current = (folder.parent / RUN_FILE).exists()
+    displays = video.get("cvvdp_displays") or []
+    for entry in (video, *displays[1:]):
+        if entry is not video and entry.get("error"):
+            continue
+        path = entry.get("csv")
+        if not path:
+            if current:
+                return "missing CSV path"
+            continue
+        # A run may have moved between operating systems since the CLI wrote the absolute path.
+        export = folder / "csv" / Path(path.replace("\\", "/")).name
+        if not export.is_file() or not csv_has_score(export):
+            return f"missing CSV or no scores in {export.name}"
+    return None
+
+
+def case_output(folder: Path, raw: str) -> tuple[dict, str | None]:
+    """Use the same verdict while collecting the run and comparing it later."""
+    try:
+        results = json.loads(raw) if raw else {}
+        problem = incomplete_case(folder.name, case_facts(folder, results))
+        if not problem:
+            for video in results["videos"]:
+                if reason := score_evidence(folder, video):
+                    return results, f"{_video_key(video)}: {reason}"
+        return results, problem
+    except (KeyError, TypeError, ValueError, AttributeError, OSError, csv.Error) as error:
+        return {}, f"invalid result ({error})"
+
+
 def compare_runs(first: Path, second: Path, digits: int | None) -> int:
     """Compare complete runs. Matching failures or missing artifacts are not evidence of parity."""
     libraries = (set(), set())
     invalid = False
-    cases = sorted({path.name for path in first.iterdir() if path.is_dir()}
-                   | {path.name for path in second.iterdir() if path.is_dir()})
+    try:
+        left_cases, right_cases = run_names(first), run_names(second)
+    except (OSError, ValueError) as error:
+        print(error)
+        return 2
+    if left_cases != right_cases:
+        print("Cases in only one run: " + ", ".join(sorted(left_cases ^ right_cases)))
+        return 2
+    cases = sorted(left_cases)
     failed = 0
     changed = {"scores": [], "devices": [], "metadata": []}
     for case in cases:
@@ -720,14 +815,7 @@ def compare_runs(first: Path, second: Path, digits: int | None) -> int:
             folder = root / case
             raw = _read(folder / "results.json")
             versions.update(found[0] for found in _LIBRARY.finditer(raw))
-            try:
-                results = json.loads(raw) if raw else {}
-                reason = incomplete_case(case, case_facts(folder, results))
-                if not reason and not any(metric.get("score") is not None for video in results["videos"]
-                                      for metric in (video.get("metrics") or {}).values()):
-                    reason = "no scores"
-            except (KeyError, TypeError, ValueError, AttributeError) as error:
-                reason = f"invalid result ({error})"
+            results, reason = case_output(folder, raw)
             if reason:
                 print(f"{folder}: {reason}")
                 invalid = True
@@ -861,7 +949,8 @@ def run_facts(run: Path, label: str | None) -> dict:
     where the run was made ("macos apple"); without it, the OS and the maker
     of the machine's GPU, when it has only one."""
     cases, machine = {}, None
-    for folder in sorted(path for path in run.iterdir() if path.is_dir()):
+    for name in sorted(run_names(run)):
+        folder = run / name
         results = _json(folder / "results.json") or {}
         machine = machine or results.get("machine")
         cases[folder.name] = case_facts(folder, results)
@@ -883,7 +972,7 @@ def _decoder_kind(name: str | None) -> str:
 def _video_key(video: dict) -> str:
     """A video's name in a case: its file's, and the resolution test or the
     variant it is (one file may be scored more than once)."""
-    key = Path(video["path"]).name
+    key = Path(video["path"].replace("\\", "/")).name
     if video.get("resolution_test"):
         key += f" at {video['resolution_test'].get('label')}"
     if video.get("variant_of") is not None:
@@ -984,8 +1073,12 @@ def compare_parity(first: Path, second: Path, first_label: str | None, label: st
     """Holds the second run's routes to the first's: each difference is a
     gap unless the exceptions file explains it for the second run's label."""
     # The first run's label only names it in what is printed.
-    a = facts_of(first, first_label or ("the first run" if first.is_dir() else None))
-    b = facts_of(second, label)
+    try:
+        a = facts_of(first, first_label or ("the first run" if first.is_dir() else None))
+        b = facts_of(second, label)
+    except (OSError, ValueError) as error:
+        print(error)
+        return 2
     exceptions = [entry for entry in json.loads(exceptions_file.read_text(encoding="utf-8"))["exceptions"]
                   if where_matches(entry["where"], b["label"])]
     used = [False] * len(exceptions)
@@ -1220,7 +1313,12 @@ def main() -> int:
     if args.command == "run":
         return run_cases(args.out, args.app, args.case, args.seed_app, args.jobs, args.synthetic, args.without)
     if args.command == "facts":
-        args.out.write_text(json.dumps(run_facts(args.run, args.label), separators=(",", ":")), encoding="utf-8")
+        try:
+            facts = run_facts(args.run, args.label)
+        except (OSError, ValueError) as error:
+            print(error)
+            return 2
+        args.out.write_text(json.dumps(facts, separators=(",", ":")), encoding="utf-8")
         return 0
     if args.command == "parity":
         required = list(args.require)

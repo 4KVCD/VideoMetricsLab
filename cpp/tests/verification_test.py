@@ -4,10 +4,11 @@ import io
 import json
 import re
 import runpy
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from structural_check import benchmark, compare, production
 from structural_run import capture_options, measurements
@@ -231,6 +232,63 @@ class RouteParity(unittest.TestCase):
         (case / "results.json").write_text(json.dumps(result), encoding="utf8")
         return run
 
+    def test_run_verdict_and_membership(self):
+        run = self.root / "run"
+        name = "structural-4k"
+        execute = golden["run_cases"]
+        video = {"path": "test.mkv", "metric_status": {"3ssim": {"status": "calculated"}},
+                 "metrics": {"3ssim": {"score": 0.83}}}
+        for clip in ("videoq_src.mp4", "videoq_4k_h265.mkv"):
+            (self.root / clip).touch()
+
+        def invoke(*attempts, synthetic=False, interrupt=False):
+            replies = iter(attempts)
+
+            def compare(args, **kwargs):
+                code, short = next(replies)
+                if short:
+                    Path(args[args.index("--log-file") + 1]).write_text(golden["MEMORY_SHORT"], encoding="utf8")
+                if not code:
+                    exports = Path(args[args.index("--csv") + 1])
+                    exports.mkdir()
+                    video["csv"] = str(exports / "test.csv")
+                    (exports / "test.csv").write_text("frame,time_s,3ssim\n0,0,0.83\n", encoding="utf8")
+                    Path(args[args.index("--json") + 1]).write_text(json.dumps({"videos": [video]}), encoding="utf8")
+                return subprocess.CompletedProcess(args, code, "", "")
+
+            checks = Mock(side_effect=KeyboardInterrupt if interrupt else None, return_value="")
+            with (
+                patch.dict(execute.__globals__, clips_folder=lambda: self.root, has_resources=lambda _: True,
+                           gpu_checks_of=checks, saved_scores=lambda _: {}),
+                patch.object(subprocess, "run", side_effect=compare) as child,
+                contextlib.redirect_stdout(io.StringIO()),
+            ):
+                result = execute(run, Path("unused"), [name], synthetic=synthetic)
+            self.assertEqual(child.call_count, len(attempts))
+            return result
+
+        self.run_folder("previous", 0, video)
+        self.assertEqual(invoke((0, True), (0, False)), 0)
+        with self.subTest(selection="empty"):
+            self.assertEqual(invoke(synthetic=True), 2)
+        with self.subTest(selection="filtered"):
+            self.assertEqual(set(golden["run_facts"](run, "here")["cases"]), {name})
+        self.assertTrue((run / "previous/results.json").exists())
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(golden["compare_runs"](run, run, None), 0)
+        # Interrupt before any previous scores are overwritten. Neither reader may use them.
+        with self.assertRaises(KeyboardInterrupt):
+            invoke(interrupt=True)
+        self.assertTrue((run / name / "results.json").exists())
+        self.check(run, run, 2)
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(golden["compare_runs"](run, run, None), 2)
+        for attempts in [((4, False),), ((0, True), (0, True))]:
+            with self.subTest(attempts=attempts):
+                self.assertEqual(invoke(*attempts), 1)
+                with contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual(golden["compare_runs"](run, run, None), 2)
+
     def test_compare_requires_evidence_even_for_identical_runs(self):
         video = {"path": "test.mkv", "metric_status": {"vmaf": {"status": "calculated"}},
                  "metrics": {"vmaf": {"score": 0}}}
@@ -248,6 +306,23 @@ class RouteParity(unittest.TestCase):
             with self.subTest(code=code, videos=videos):
                 self.run_folder("sample", code, *videos)
                 compare(expected)
+        video["metric_status"]["xpsnr"] = {"status": "saved"}
+        self.run_folder("sample", 0, video)
+        with self.subTest(missing="saved score"):
+            compare(2)
+        video["metrics"]["xpsnr"] = {"score": "inf"}
+        video["csv"] = "old/location/test.csv"
+        self.run_folder("sample", 0, video)
+        with self.subTest(missing="CSV"):
+            compare(2)
+        exports = run / "sample/csv"
+        exports.mkdir()
+        for contents in ("frame,time_s,vmaf\n", "frame,time_s,vmaf\n0,0,\n"):
+            with self.subTest(incomplete=contents):
+                (exports / "test.csv").write_text(contents, encoding="utf8")
+                compare(2)
+        (exports / "test.csv").write_text("frame,vmaf,xpsnr\n0,0,inf\n", encoding="utf8")
+        compare(0)
 
     def test_metric_and_saved_values_survive_metadata_and_device_noise(self):
         def result(device, score):
@@ -314,10 +389,13 @@ class RouteParity(unittest.TestCase):
     def test_only_the_deliberately_unreadable_video_may_be_empty(self):
         name = "cpu-vmaf-options-and-an-unreadable-video"
         metrics = {key: {"status": "calculated"} for key in ("vmaf", "vmaf_neg", "xpsnr")}
-        scored = {"path": "test.mkv", "metric_status": metrics}
-        missing = {"path": "missing.mkv", "error_code": "unreadable", "metric_status": None}
+        scored = {"path": "test.mkv", "metric_status": metrics, "metrics": {key: {"score": 91} for key in metrics}}
+        missing = {"path": r"C:\clips\missing.mkv", "error_code": "unreadable", "metric_status": None}
         saved = self.facts("first", {name: {"exit": "4", "videos": {"test.mkv": metrics, "missing.mkv": {}}}})
-        self.check(self.run_folder(name, 4, scored, missing), saved, 0, (name,))
+        run = self.run_folder(name, 4, scored, missing)
+        self.check(run, saved, 0, (name,))
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(golden["compare_runs"](run, run, None), 0)
         self.check(self.run_folder(name, 4, missing), saved, 2)
         self.check(self.run_folder(name, 4, scored, dict(missing, error_code="timed_out")), saved, 2)
         self.check(self.run_folder(name, 0, scored, missing), saved, 2)
@@ -326,8 +404,11 @@ class RouteParity(unittest.TestCase):
         self.exceptions = Path(__file__).parent / "golden/parity_exceptions.json"
         name = "without-a-gpu"
         metrics = {key: {"status": "calculated"} for key in ("vmaf", "ssimulacra2")}
-        video = {"path": "test.mkv", "metric_status": metrics, "failed_metric_codes": {"cvvdp": "no_gpu"}}
+        video = {"path": "test.mkv", "metric_status": metrics, "failed_metric_codes": {"cvvdp": "no_gpu"},
+                 "metrics": {key: {"score": 91} for key in metrics}}
         run = self.run_folder(name, 1, video)
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(golden["compare_runs"](run, run, None), 0)
         no_cvvdp = {name: {"exit": "0", "videos": {"test.mkv": metrics}}}
         intel = self.facts("windows intel", no_cvvdp)
         self.check(run, intel, 0, (name,))
