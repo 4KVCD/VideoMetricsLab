@@ -77,6 +77,7 @@ BesideScorer::BesideScorer(const GpuPlan& plan, int n_subsample, GpuFrameStream*
     }
     if (hdr) {
         hdr_ = std::make_unique<HdrScorer>(plan.width, plan.height, plan.bit_depth, plan.hdr, n_subsample, shared);
+        hdr_->report_place(plan.on_gpu_metrics);
     }
 }
 

@@ -153,7 +153,8 @@ std::vector<std::string> own_keys(const MetricTask& task) {
 // Planned execution device (CPU or GPU) for `key` within `task`.
 Device planned_place(const MetricTask& task, const std::string& key, const DeviceChoices& devices) {
     // A pass takes Vship metrics along only to score them on the GPU, whatever else it scores.
-    if (contains(task.gpu_planned, key) || contains(task.vship_beside, key)) {
+    if (contains(task.gpu_planned, key) || contains(task.vship_beside, key) ||
+        (key == "vmaf_hdr" && task.reserve_hdr)) {
         return Device::gpu;
     }
     if (!task.on_gpu() || (task.is_direct() && task.heavy_cpu && is_vship_or_cpu(key))) {

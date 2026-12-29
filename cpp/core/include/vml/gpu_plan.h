@@ -100,7 +100,7 @@ struct GpuPlan {
     std::optional<VshipPart> vship;
     // Structural metrics (3-SSIM, HDR PU21) sharing decoded frames, if any (failures isolated from primary).
     std::vector<StructuralPart> structural;
-    // Runtime callback reporting which CPU-route metrics offloaded to GPU
+    // Runtime callback reporting which CPU-route, HDR VMAF and structural metrics run on the GPU
     // (populated by the scoring process; not serialized in plan_json).
     GpuMetricsReport on_gpu_metrics;
 
@@ -122,6 +122,8 @@ struct PassRoster {
 std::vector<std::string> plan_keys(const GpuPlan& plan);
 // Returns the keys of every part of `plan.structural`.
 std::vector<std::string> structural_keys(const GpuPlan& plan);
+// Tells plan.on_gpu_metrics, if set, which of the structural metrics sharing the pass are scored on the GPU.
+void report_structural_places(const GpuPlan& plan);
 
 // Serializes/deserializes GpuPlan for child-process IPC (throws nlohmann errors
 // on missing required keys).

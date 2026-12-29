@@ -113,6 +113,19 @@ std::vector<std::string> structural_keys(const GpuPlan& plan) {
     return keys;
 }
 
+void report_structural_places(const GpuPlan& plan) {
+    if (!plan.on_gpu_metrics || plan.structural.empty()) {
+        return;
+    }
+    std::vector<std::string> on_gpu;
+    for (const StructuralPart& part : plan.structural) {
+        if (part.on_gpu) {
+            append(on_gpu, part.keys);
+        }
+    }
+    plan.on_gpu_metrics(structural_keys(plan), on_gpu);
+}
+
 GpuPlan GpuPlan::with_sides(bool keep_vship, bool keep_structural) const {
     GpuPlan plan = *this;
     if (!keep_vship) plan.vship.reset();

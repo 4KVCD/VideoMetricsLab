@@ -12,6 +12,7 @@
 #include "run_fixtures.h"
 #include "scheduler.h"
 #include "slower_progress.h"
+#include "vml/gpu_plan.h"
 #include "vml/job_runner.h"
 #include "vml/run_errors.h"
 #include "vml/run_record.h"
@@ -205,6 +206,46 @@ TEST(RunStates, VshipBesideAnotherGpuPassIsAGpuMetric) {
     Watched watched;
     watched.cpu(job, [](const auto& progress, const auto&) { progress(50, 100); });
     EXPECT_EQ(watched.said.front(), "Starting | GPU metrics: PSNR, SSIMULACRA2");
+}
+
+// 3-SSIM on the GPU and HDR PSNR on the CPU take their frames from PSNR's GPU pass: the pass says so of each, beside
+// what its first scorer says of its own metrics, so that neither changes place once frames are counted.
+TEST(RunStates, StructuralMetricsBesideAnotherPassKeepTheirPlace) {
+    VmafJob job = job_of({{TaskKind::ffmpeg, {"psnr"}}});
+    for (auto* keys : {&job.metric_keys, &job.tasks[0].metric_keys}) keys->insert(keys->end(), {"3ssim", "hdr_psnr"});
+    job.tasks[0].engine_lane = true;
+    job.tasks[0].gpu_planned = {"psnr", "3ssim"};
+    job.tasks[0].structural_beside = {"3ssim", "hdr_psnr"};
+    Watched watched;
+    watched.cpu(job, [](const auto& progress, const auto& status) {
+        GpuPlan plan;
+        plan.structural = {{{"3ssim"}, true}, {{"hdr_psnr"}, false}};
+        plan.on_gpu_metrics = [&status](const auto& metrics, const auto& on_gpu) {
+            status({metrics_on_gpu_text(metrics, on_gpu), StatusKind::metrics_on_gpu});
+        };
+        report_structural_places(plan);
+        plan.on_gpu_metrics({"psnr"}, {"psnr"});
+        progress(50, 100);
+    });
+    ASSERT_GE(watched.said.size(), 2U);
+    EXPECT_EQ(watched.said[0], "Starting | CPU metrics: HDR PSNR | GPU metrics: PSNR, 3-SSIM");
+    EXPECT_EQ(watched.said[1], "runs | CPU metrics: HDR PSNR   50.0% | GPU metrics: PSNR, 3-SSIM   50.0%");
+}
+
+// HDR VMAF without VMAF is a pass of FFmpeg's kind that reserves the GPU: a GPU metric from the first word on, and the
+// CPU's once its scorer says that it fell back.
+TEST(RunStates, HdrVmafAloneIsAGpuMetricUntilItFallsBack) {
+    VmafJob job = job_of({{TaskKind::ffmpeg, {"vmaf_hdr"}}});
+    job.tasks[0].reserve_hdr = true;
+    Watched watched;
+    watched.cpu(job, [](const auto& progress, const auto& status) {
+        progress(50, 100);
+        status({metrics_on_gpu_text({"vmaf_hdr"}, {}), StatusKind::metrics_on_gpu});
+    });
+    ASSERT_GE(watched.said.size(), 3U);
+    EXPECT_EQ(watched.said[0], "Starting | GPU metrics: HDR VMAF");
+    EXPECT_EQ(watched.said[1], "runs | GPU metrics: HDR VMAF   50.0%");
+    EXPECT_EQ(watched.said[2], "runs | CPU metrics: HDR VMAF   50.0%");
 }
 
 // Frames counted from the start again with no word of why: it starts over, and its percent does not just fall.

@@ -82,9 +82,12 @@ void GpuAttempt::start_scorer(const GpuPlan& plan, const std::vector<std::string
         s.scorer = std::move(cpu);
         break;
     }
-    case PassKind::hdr:
-        s.scorer = std::make_unique<HdrScorer>(plan.width, plan.height, plan.bit_depth, plan.hdr, n_subsample);
+    case PassKind::hdr: {
+        auto hdr = std::make_unique<HdrScorer>(plan.width, plan.height, plan.bit_depth, plan.hdr, n_subsample);
+        hdr->report_place(plan.on_gpu_metrics);
+        s.scorer = std::move(hdr);
         break;
+    }
     case PassKind::v1:
         s.scorer = std::make_unique<MultiScorer>(plan, n_subsample);
         break;

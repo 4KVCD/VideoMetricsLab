@@ -17,6 +17,7 @@
 #include <string>
 #include <variant>
 
+#include "vml/libvmaf_cpu.h"
 #include "vml/pair_scorer.h"
 #include "vml/video.h"
 
@@ -92,6 +93,9 @@ public:
     std::size_t frame_bytes() const override;
     void add(std::span<const std::uint8_t> reference, std::span<const std::uint8_t> distorted) override;
     void add_planes(const FramePlanes& reference, const FramePlanes& distorted) override;
+
+    // Tells `on_gpu_metrics`, if set, whether the features run on the GPU, now and if they leave it later.
+    void report_place(GpuMetricsReport on_gpu_metrics);
 
     // True if add_decoded() can copy directly on-GPU without host download.
     bool takes_decoded() const;

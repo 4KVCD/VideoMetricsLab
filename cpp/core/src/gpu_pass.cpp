@@ -449,6 +449,7 @@ ParsedScores score_plan(const RunFrames& run, const VmafOptions& options, GpuPla
         plan.on_gpu_metrics = [on_status](const auto& metrics, const auto& on_gpu) {
             on_status({metrics_on_gpu_text(metrics, on_gpu), StatusKind::metrics_on_gpu});
         };
+        report_structural_places(plan);  // For each attempt: a retry may have left them out.
     }
     return score_watched(
         run, roster.all, pass_gpu_memory(plan), on_progress, on_status,

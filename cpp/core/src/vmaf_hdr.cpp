@@ -360,7 +360,10 @@ struct HdrScorer::State {
     // Verifies GPU conversion matches libvmaf bit-for-bit on the first frame pair and a full-code
     // synthetic image; falls back to CPU conversion on any mismatch.
     void check_gpu_conversion(const FramePlanes& reference, const FramePlanes& distorted);
+    void report_place() const;
 
+    // GpuPlan::on_gpu_metrics, kept because a failed check can move the features to the CPU.
+    GpuMetricsReport on_gpu_metrics;
     const Libvmaf& library;
     std::filesystem::path model_file;
     int n_subsample = 1;
@@ -668,8 +671,10 @@ void HdrScorer::State::check_gpu_conversion(const FramePlanes& reference, const 
     gpu = make_gpu_scorer();
     if (!gpu) {
         start_cpu_features();
+        report_place();
     }
     start_converters();
+
 }
 
 HdrScorer::~HdrScorer() = default;
@@ -743,6 +748,18 @@ void HdrScorer::add_decoded(GpuFrameStream& reference, int reference_slot, GpuFr
     s.gpu->add_decoded(reference, reference_slot, test, test_slot);
 }
 
+void HdrScorer::report_place(GpuMetricsReport on_gpu_metrics) {
+    state_->on_gpu_metrics = std::move(on_gpu_metrics);
+    state_->report_place();
+}
+
+void HdrScorer::State::report_place() const {
+    if (on_gpu_metrics) {
+        const std::vector<std::string> hdr{"vmaf_hdr"};
+        on_gpu_metrics(hdr, gpu ? hdr : std::vector<std::string>{});
+    }
+}
+
 PairScores HdrScorer::finish() {
     State& s = *state_;
     while (s.fed < s.given) {
@@ -788,6 +805,7 @@ PairScores score_decoded_hdr(const PairRequest& request, const GpuPlan& plan) {
     const bool may_share = !choice.vvdec.any() && test.shares_gpu_memory_with(reference);
     HdrScorer scorer(plan.width, plan.height, plan.bit_depth, plan.hdr, request.n_subsample,
                      may_share ? &test : nullptr);
+    scorer.report_place(plan.on_gpu_metrics);
     const bool in_memory = !scorer.takes_decoded();
     std::optional<BesideScorer> beside;  // Alongside CPU and side scorers sharing the same decoded frames.
     start_beside(beside, plan, request.n_subsample);
