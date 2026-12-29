@@ -23,7 +23,10 @@
 #include <utility>
 #include <vector>
 
+#include "bitrate_panel.h"
 #include "cvvdp_display_dialog.h"
+#include "file_writes.h"
+#include "frame_types.h"
 #include "export_indicator.h"
 #include "frame_compare_panel.h"
 #include "label_widgets.h"
@@ -38,7 +41,9 @@
 #include "test_window.h"
 #include "vml/platform/system.h"
 #include "window_exports.h"
+#include "vml/bitrate_store.h"
 #include "vml/comparison_list_file.h"
+#include "vml/file_fingerprint.h"
 #include "vml/cvvdp.h"
 #include "vml/film_grain_detect.h"
 #include "vml/model_select.h"
@@ -102,6 +107,45 @@ protected:
         look_up_saved_scores(lookup, {.other_displays_found = deliver}, window_->tasks_.post(), CancelToken{});
         row.cvvdp = before_reply;
         QCoreApplication::sendPostedEvents(qApp, QEvent::MetaCall);
+    }
+    static void load_scored_size(test::SavedScores& saved, const std::shared_ptr<RowData>& row) {
+        const auto source = saved.folder / "s.mp4";
+        window_->rows_.set_reference(window_clip(source));
+        saved.request = window_->analysis_request_of(*row);
+        saved.result = result_of(source, row->path);
+        saved.result.distorted_info.scaled_to = std::pair{320, 180};
+        saved.save("test.mkv");
+
+        // A hit also feeds Bitrate Viewer. Give it both packet lists and picture
+        // types so neither the test nor its reference needs an external reader.
+        const QScopedValueRollback cache(window_->settings_.cache_dir, platform::path_text(saved.cache));
+        const QScopedValueRollback remux(window_->settings_.recognise_test_remuxes, false);
+        for (const auto& path : {source, row->path}) {
+            const auto hash = sampled_file_hash(path);
+            ASSERT_TRUE(hash);
+            const auto packets = bitrate_data(path, {0., 0.5}, {0.5, 0.5}, {1000, 500}, {true, false});
+            save_bitrate(saved.cache, *hash, {window_clip(path, 1, 2), packets,
+                                            std::vector<std::uint8_t>{frame_type_i, frame_type_p}});
+        }
+        const SavedScoresLookup lookup{saved.cache, source, false, {window_->saved_scores_query(*row)}};
+        std::optional<SavedScoresFound> reply;
+        look_up_saved_scores(lookup, {.saved_found = [&](SavedScoresFound&& found) { reply = std::move(found); }},
+                             window_->tasks_.post(), CancelToken{});
+        QCoreApplication::sendPostedEvents(qApp, QEvent::MetaCall);
+        ASSERT_TRUE(reply);
+        // Replay the very same answer on either side of a reference change.
+        window_->rows_.set_reference(window_clip(saved.folder / "other.mp4"));
+        window_->on_saved_found(SavedScoresFound(*reply));
+        ASSERT_FALSE(row->completed_run);
+        window_->rows_.set_reference(window_clip(source));
+        window_->on_saved_found(std::move(*reply));
+        ASSERT_TRUE(window_->file_writes_->wait_until_idle(std::chrono::seconds(10)));
+        ASSERT_TRUE(QTest::qWaitFor([] { return !window_->bitrate_panel_->busy(); }));
+        for (const auto& path : {source, row->path}) EXPECT_TRUE(window_->bitrate_panel_->data_of(path));
+        ASSERT_TRUE(row->completed_run);
+        EXPECT_TRUE(row->completed_run->from_saved_scores);
+        EXPECT_EQ(row->completed_run->result.metric_results.summary("psnr").score, std::optional(40.5));
+        EXPECT_EQ(row->completed_run->result.distorted_info.frame_size(), (std::pair{320, 180}));
     }
     static void score(const std::shared_ptr<RowData>& row) {
         row->completed_run = std::make_shared<CompletedRun>();
@@ -524,9 +568,9 @@ TEST_F(WindowAskingTest, SupplementalDisplayRepliesFollowTheDisplayAtLookupTime)
 }
 
 TEST_F(WindowAskingTest, AReadingAfterSavedScoresKeepsTheScoredSize) {
-    auto row = add_row("C:/clips/test.mkv");
-    score(row);
-    row->completed_run->result.distorted_info.scaled_to = std::pair{320, 180};
+    test::SavedScores saved({"psnr"});
+    const auto row = add_row(saved.folder / "test.mkv");
+    ASSERT_NO_FATAL_FAILURE(load_scored_size(saved, row));
     VideoInfo fresh = *row->video_info;
     fresh.start_offset = 0.375;
     read_again(row, fresh);
