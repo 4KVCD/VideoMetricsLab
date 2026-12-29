@@ -2,94 +2,98 @@
 
 ## v3.4
 
-v3.4 adds four new metrics (3-SSIM, HDR PSNR, HDR SSIM and HDR MS-SSIM), calculates every metric on the GPU by default and lets you pick GPU or CPU for each, makes 12-bit and ProRes scoring up to 3× faster, and makes PSNR-HVS-M more accurate than Netflix's libvmaf.
+v3.4 adds four new quality metrics (3-SSIM, HDR PSNR, HDR SSIM, and HDR MS-SSIM) and brings GPU Vulkan acceleration to the remaining seven existing metrics (PSNR, PSNR YUV, PSNR YUV avg. MSE, SSIM, SSIM YUV, XPSNR, and PSNR-HVS-M)—so all 23 metrics in the app can now run on the GPU—alongside broad UI and usability polish, up to 3.1× faster 12-bit and ProRes scoring, higher PSNR-HVS-M accuracy than Netflix's libvmaf, faster Video Compare seeking, and an extensive architectural refactoring across the codebase.
 
 ### Highlights
-- **Four new metrics, 23 in total:** **3-SSIM** weighs errors in edges, textures and smooth areas separately. **HDR PSNR**, **HDR SSIM** and **HDR MS-SSIM** measure HDR10 video by how bright differences look to the eye.
-- **PSNR, SSIM, XPSNR and PSNR-HVS-M on the GPU:** up to **44% faster** at 4K, with **36–80% less CPU use**.
-- **GPU or CPU, for all metrics or for each:** one **Calculate metrics on** setting replaces a panel full of separate ones.
-- **Much faster 12-bit and ProRes scoring:** ProRes 4444 is up to **2.8× faster** with half the memory or less, and 12-bit VMAF is up to **3.1× faster** on AMD Radeon.
-- **Faster jumps in Video Compare:** up to **2.2× faster** between keyframes in H.264 and HEVC.
-- **Safer controls and clearer wording:** scrolling no longer changes settings by accident, and nearly 200 tooltips and messages were rewritten.
+- **Major UI & usability polish across the board:** A single **Calculate metrics on** control replaces up to nine separate compute dropdowns, **CPU threads** now governs every CPU metric, **Lead** is renamed to **Start offset**, nearly 200 tooltips, labels, and CLI messages were rewritten across all 20 languages, scrolling over closed dropdowns or number boxes no longer changes settings by accident, and over a dozen layout, high-DPI, popup, and theming bugs were fixed.
+- **Four new metrics (23 total):** Adds **3-SSIM** (weighting edge, texture, and smooth-region errors separately) and three perceptually uniform **PU21 HDR metrics** (**HDR PSNR**, **HDR SSIM**, and **HDR MS-SSIM**) for HDR10 video, running on the GPU by default with native SIMD CPU fallbacks.
+- **Every metric on the GPU (including PSNR, SSIM, XPSNR, and PSNR-HVS-M):** Up to **44% faster** at 4K with **36–80% less CPU usage**, sharing a single decode pass alongside VMAF and other GPU metrics (including on integrated GPUs).
+- **Up to 3.1× faster 12-bit & ProRes scoring:** ProRes 4444 multi-metric scoring is **2.8× faster** with less than half the memory, and 12-bit VMAF + NEG is up to **3.1× faster** on AMD Radeon.
+- **More accurate PSNR-HVS-M:** Eliminates intermediate rounding drift found in Netflix's libvmaf on both CPU and GPU so both devices agree to within a few millionths of a dB.
+- **Faster Video Compare seeks:** Up to **2.2× faster** jumps between keyframes in 4K H.264 and HEVC by skipping unreferenced frames.
+- **Major architectural refactoring:** Over 200 commits unifying the scoring, retry, playback, caching, and export pipelines, replacing Google Highway with native SIMD, and removing thousands of lines of duplicated code.
 
 ### New features
-- **3-SSIM:** splits each frame into edges, textures and smooth areas and scores each part on its own. Runs on the GPU or the CPU.
-- **HDR PSNR, HDR SSIM and HDR MS-SSIM (PU21):** for HDR10 (PQ) video. They convert brightness to a scale that matches human vision before measuring, which plain PSNR and SSIM don't do. Runs on the GPU or the CPU.
-- **Calculate metrics on:** choose **GPU (recommended)**, **CPU** or **Custom**. Custom lists every selected metric with its own choice, including which Vship version SSIMULACRA2, Butteraugli and CVVDP use.
-- **CPU threads for every metric:** the old "libvmaf threads" setting only reached some metrics. **CPU threads** now applies to everything calculated on the CPU.
-- **More metrics are easier to find:** a one-time hint at **Add/remove metrics** names the metrics that are hidden by default.
+- **3-SSIM (3-Component Weighted SSIM):** Splits each frame into edge, textured, and smooth regions and weights structural errors accordingly. Runs on the GPU (Vulkan) by default, with an AVX2/NEON CPU fallback.
+- **HDR PSNR, HDR SSIM, and HDR MS-SSIM (PU21):** Perceptually uniform HDR10 (PQ) metrics that map HDR brightness into human visual space before scoring—unlike standard PSNR and SSIM. Runs on the GPU (Vulkan) by default, with an AVX2/NEON CPU fallback.
+- **Unified "Calculate metrics on" selector:** Choose **GPU (recommended)**, **CPU**, or **Custom**. Choosing **Custom** opens a scrolling list where every selected metric can be assigned individually—including GPU/CPU/Vship version choices for SSIMULACRA2, Butteraugli, and CVVDP (also available via `--ssimulacra2-on` and `--butteraugli-on` on the CLI).
+- **Unified CPU threads:** Replaces the old "libvmaf threads" option with **CPU threads**, controlling thread counts for every metric calculated on the CPU.
+- **Discoverable extra metrics:** A one-time hint on **Add/remove metrics** highlights additional metrics hidden by default.
 
 ### Accuracy
-- **PSNR-HVS-M is now more accurate than Netflix's libvmaf:** libvmaf rounds while it adds up each frame, which makes its scores slightly too high. VideoMetricsLab now adds them up precisely on both the CPU and the GPU, so the two agree to within a few millionths of a dB. New scores are lower than v3.3's and libvmaf's by up to 0.003 dB at 1080p, 0.02 dB at 4K, and 0.06 dB at 8K in our tests. Saved scores are kept; recalculate them if you compare them with new ones that closely.
+- **PSNR-HVS-M is now more accurate than Netflix's libvmaf:** libvmaf rounds while accumulating each frame, which makes its scores slightly too high. VideoMetricsLab now accumulates precisely on both CPU and GPU so the two agree to within a few millionths of a dB. New scores are lower than v3.3 and libvmaf by up to 0.003 dB at 1080p, 0.02 dB at 4K, and 0.06 dB at 8K in our tests. Saved scores are kept; recalculate them if you compare them with new ones that closely.
 
 ### Performance
 
 #### 12-bit video and ProRes
 
-| What | Speedup | How it got faster |
+| Workload | Speedup | How it got faster |
 |---|---|---|
-| **ProRes 4444, VMAF + PSNR + SSIM + XPSNR** | **2.8×** at 4K (15.60 → 5.64 s), memory 4,050 → 1,487 MB | 12-bit video is decoded inside the app instead of through external FFmpeg, and the four metrics share one decode |
-| **ProRes 4444, VMAF** | **73% faster** at 4K (10.42 → 6.02 s), **56% less CPU time** | Color is no longer decoded when only brightness is scored, and the next pictures are read while the current one decodes |
-| **12-bit VMAF + NEG on AMD Radeon** | **3.1×** (96.8 → 301.8 fps, 1080p on a Radeon 780M) | All of VMAF now runs on the GPU |
-| **ProRes 422 decoded on the CPU, VMAF** | **20% faster** at 4K (6.28 → 5.23 s) | Reads ahead and skips unused color |
+| **ProRes 4444, VMAF + PSNR + SSIM + XPSNR** | **2.8×** at 4K (15.60 → 5.64 s), peak RAM 4,050 → 1,487 MB | Decodes 12-bit video in-app instead of external FFmpeg and shares one decode across all four metrics |
+| **ProRes 4444, VMAF** | **73% faster** at 4K (10.42 → 6.02 s), **56% less CPU time** | Skips chroma decoding when only luma is scored and reads packets ahead of the decoder |
+| **12-bit VMAF + NEG on AMD Radeon** | **3.1×** (96.8 → 301.8 fps at 1080p on Radeon 780M) | Runs all VMAF stages (including ADM and motion) on the GPU |
+| **ProRes 422 (CPU decode), VMAF** | **20% faster** at 4K (6.28 → 5.23 s) | Packet read-ahead and luma-only decoding when chroma is unused |
 
-*4K numbers: RTX 5090 and Core Ultra 9 285K limited to 8 threads, 240 frames. On an M1 Pro, 4K ProRes 4444 VMAF uses 44% less CPU time and runs 4% slower.*
+*4K numbers measured on RTX 5090 + Core Ultra 9 285K limited to 8 threads (240 frames). On M1 Pro, 4K ProRes 4444 VMAF uses 44% less CPU time and runs 4% slower.*
 
 #### GPU metrics
 
-| What | Speedup | How it got faster |
+| Workload | Speedup | How it got faster |
 |---|---|---|
-| **PSNR + SSIM + XPSNR** | **44% faster** at 4K (422 → 606 fps), **54% less CPU use** on RTX 5090 | Scored on the GPU where the pictures are decoded, instead of being copied to the CPU |
-| **PSNR-HVS-M** | **37% faster** at 4K (443 → 606 fps), **80% less CPU use** on RTX 5090 | Same |
-| **VMAF + PSNR + SSIM + XPSNR** | **42% faster** at 4K (420 → 596 fps) on RTX 5090 | Same, in one pass |
-| **VMAF at odd video sizes** (such as 1919×1079) | **about 60% faster** (4.70 → 2.92 s), **80% less CPU time** | Runs on the GPU instead of the CPU |
-| **Butteraugli on Apple Silicon** | **17–18% faster** (4K: 6.8 → 8.0 fps on M1 Pro) | Faster GPU code |
+| **PSNR + SSIM + XPSNR** | **44% faster** at 4K (422 → 606 fps), **54% less CPU use** on RTX 5090 | Scored directly on the GPU where frames are decoded instead of copying to CPU |
+| **PSNR-HVS-M** | **37% faster** at 4K (443 → 606 fps), **80% less CPU use** on RTX 5090 | Same GPU scoring path with optimized Vulkan shader |
+| **VMAF + PSNR + SSIM + XPSNR** | **42% faster** at 4K (420 → 596 fps) on RTX 5090 | Shares a single GPU decode pass across all four metrics |
+| **VMAF at odd dimensions** (e.g. 1919×1079) | **~60% faster** (4.70 → 2.92 s), **80% less CPU time** | Runs on the GPU instead of falling back to CPU |
+| **Butteraugli on Apple Silicon** | **17–18% faster** (4K: 6.8 → 8.0 fps on M1 Pro) | Optimized Vship-fast GPU kernels |
 
-- **More metrics share one decode:** 3-SSIM, the HDR metrics, SSIMULACRA2, Butteraugli and the other GPU metrics can now be scored from one decode of each video, on integrated graphics too.
+- **Broader single-pass shared decoding:** 3-SSIM, HDR metrics, SSIMULACRA2, Butteraugli, VMAF, and Vulkan engine metrics now share one decode of each video—including on integrated GPUs (Intel iGPU and AMD Radeon 780M)—and avoid unnecessary pass splits under low system RAM.
 
 #### CPU metrics
 
-| What | Speedup | How it got faster |
+| Metric | Speedup | How it got faster |
 |---|---|---|
-| **SSIMULACRA2** | **20–21% faster** on Core Ultra 9 285K (4K: 24.2 → 29.3 fps), **12–17%** on Ryzen 7 8845HS | Frames are scored where they were read, without a copy |
-| **Butteraugli on 4 threads** | **36–49% faster** (1080p: 17.8 → 26.5 fps), **21–22% less memory** | Works in smaller pieces that fit the CPU's cache |
-| **MS-SSIM** | **up to 9% faster**, **15–25% less CPU time** on 8-core CPUs | Leaves a quarter of the threads free, which only cost CPU time |
+| **SSIMULACRA2** | **20–21% faster** on Core Ultra 9 285K (4K: 24.2 → 29.3 fps), **12–17%** on Ryzen 7 8845HS | Native SIMD kernels scoring directly in decoder buffers without an extra frame copy |
+| **Butteraugli (4 threads)** | **36–49% faster** (1080p: 17.8 → 26.5 fps), **21–22% less RAM** | Cache-sized row bands and faster math in native SIMD |
+| **MS-SSIM** | **Up to 9% faster**, **15–25% less CPU time** on 8-core CPUs | Caps worker threads at 75% of logical cores to eliminate contention |
 
 ### Video Compare
-- **Faster jumps between keyframes:** pictures that no other picture needs are skipped on the way.
+- **Faster jumps between keyframes:** Skips decoding unreferenced frames during seeks in H.264 and HEVC.
 
 | Device | 4K H.264 | 4K HEVC |
 |---|---|---|
 | **RTX 5090** | 62.7 → 48.8 ms (**28% faster**) | 68.1 → 41.7 ms (**63% faster**) |
 | **M1 Pro** | 437.5 → 292.8 ms (**49% faster**) | 217.4 → 111.0 ms (**96% faster**) |
 
-*On a Radeon 780M, HEVC jumps went from 77.0 to 35.6 ms (2.2×).*
+*On a Radeon 780M, 4K HEVC keyframe jumps dropped from 77.0 to 35.6 ms (**2.2× faster**).*
 
 ### Alignment and decoding
-- **Faster content alignment of cut films:** films that lost pictures at their end when they were cut now line up by seeking instead of decoding from the start (two 20-minute 1080p films: 39.1 → 8.9 s).
-- **Updated decoders:** FFmpeg 9.0.3, dav1d 1.5.5, splot 0.19.0 (AV2) and a newer VVdeC.
+- **Faster content alignment for trimmed endings:** Films missing frames at the end now align by seeking instead of decoding from the start (two 20-minute 1080p films: **39.1 → 8.9 s**).
+- **Updated bundled libraries:** Updated to **FFmpeg 9.0.3**, **dav1d 1.5.5**, **splot 0.19.0** (AV2), **libvmaf-fast 1.7**, and a newer **VVdeC**.
 
-### Interface and command line
-- **"Start offset" replaces "Lead":** the old name was unclear. On the command line it is `--source-offset` and `--test-offset`; the old `lead` options and saved files still work.
-- **Clearer text everywhere:** rewrote nearly 200 tooltips, dialogs and command-line messages, renamed 14 unclear options, explained controls that had no explanation, and updated all 20 languages.
-- **Frame subsample** now sits next to **Range**, because it applies to every metric.
-- **The status line** at the bottom only shows in the Videos tab.
-- **Smaller, simpler code:** thousands of duplicated lines were removed from the app and its scoring engine.
+### Interface, options, and command line
+- **"Start offset" replaces "Lead":** Renamed **Lead** to **Start offset** in the Videos tab and `--source-offset` / `--test-offset` on the CLI (legacy `lead` flags and saved files remain accepted).
+- **Clearer wording across the entire app:** Rewrote nearly 200 tooltips, dialogs, and CLI messages; renamed 14 confusing option labels; added hover explanations for **Frame subsample** and dozens of previously unexplained controls and form labels; standardized "checked/unchecked" wording; and updated all 20 translation catalogs.
+- **Cleaner layout and controls:** Moved **Frame subsample** next to **Range** since it applies across metrics, restricted the bottom status line to the Videos tab, aligned Options panel columns and separators, and blocked accidental scroll/key changes on closed dropdowns and spinboxes.
+
+### Code quality and maintenance
+- **Unified scoring, retry, and shared-decode architecture:** Consolidated separate GPU/CPU metric runners, GPU memory weights, side-scorer plumbing, and failed-comparison retries (including provisional score withdrawal) into one execution path so metrics share decodes by default and return decoder slots only after GPU completion.
+- **Shared playback, decoding, and device discovery:** Unified pixel layouts and ProRes eligibility rules across scoring and playback; extracted Video Compare's playback clock, seek, and audio-restart logic into a testable timeline; shared Direct3D and Metal frame-wait/shutdown logic; and centralized GPU adapter discovery across the CLI, Settings, and scorer setup.
+- **Faster, leaner caching, exports, and UI updates:** Explicitly defined which comparison settings affect cached scores, reused SQLite statements and metadata reads across saved comparisons, eliminated redundant array copies when building score timelines, graphs, summaries, and weak-segment reports, and reduced UI/table refresh work to single passes.
+- **Native SIMD & smaller footprint:** Removed 43 Google Highway files in favor of unified SSE2, AVX2, AVX-512, and NEON kernels (~1,370 lines fewer), and compacted Unicode case-folding tables (~1,300 lines fewer).
+- **Declarative CLI help, cleaner boundaries, and broader CI:** Generated CLI help directly from declared flags, aliases, and defaults; decoupled scoring ABI headers from application/planning layers; cleaned up misleading names and code comments across the app and `libvmaf-fast`; and added CI checks for portable/subgroup shaders, cache invalidation, and cross-platform builds.
 
 ### Bug fixes
-- Fixed 10-bit HEVC videos of some widths (such as 1922×1082 or 2562×1442) hanging forever when decoded on Intel GPUs.
-- Fixed scrolling over a dropdown or number box, or pressing keys after clicking elsewhere, changing its value by accident.
-- Fixed harmless container messages, such as a missing chapter track in a cut MP4 or MOV, forcing a slower decoder.
-- Fixed remembered black bars and GPU checks being lost when antivirus or backup software briefly locked their files.
-- Fixed settings that could not be saved or imported not always being reported.
-- Fixed the window refusing to close after a file could not be written.
-- Fixed crops that reach outside the picture being accepted.
-- Fixed a CVVDP note for another display staying after the comparison changed.
-- Fixed film grain and display actions being unavailable when only some of the selected videos could use them.
-- Fixed short touchpad swipes adding up and moving a frame too early in Video Compare.
-- Fixed text cut off in the CVVDP section, and misaligned boxes and separators in the Options panel.
-- Fixed dialogs clipped at large Windows text sizes, menus opening off the screen, colors not updating with the theme, and long paths running out of view.
-- Fixed the folder and file list of **Stills at times** being editable while stills were saved.
+- Fixed 10-bit HEVC videos of certain widths (such as 1922×1082 or 2562×1442) hanging indefinitely on Intel GPUs, and added a 10-second stuck-decoder timeout with automatic CPU fallback.
+- Fixed mouse-wheel/trackpad scrolling over a closed dropdown or number box—or pressing keys after clicking elsewhere—accidentally changing its value.
+- Fixed harmless container messages (such as a missing chapter track in an FFmpeg-cut MP4 or MOV) forcing a fallback to a slower decoder.
+- Fixed cached black-bar and GPU-check files being overwritten as empty when antivirus or backup software briefly locked them.
+- Fixed settings save/import errors not always being reported, and fixed the window refusing to close after a failed file write.
+- Fixed manual crops extending outside the picture being accepted.
+- Fixed a CVVDP alternate-display note lingering after switching comparisons, and fixed film-grain/display actions disabling when only some selected videos qualified.
+- Fixed short touchpad swipes accumulating and stepping frames too early in Video Compare.
+- Fixed `vml-cli devices` listing PSNR, SSIM, and XPSNR twice, and fixed progress display mislabeling SSIMULACRA2/Butteraugli alongside a non-VMAF GPU pass.
+- Fixed clipped CVVDP text and misaligned boxes/separators in the Options panel.
+- Fixed high-DPI message dialog clipping, popups extending off-screen, export color swatches and legends not updating on theme switch, long paths overflowing, RTL spinner alignment, and **Stills at times** allowing folder/file edits mid-save.
 
 ## v3.3
 
