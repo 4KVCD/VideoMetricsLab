@@ -23,10 +23,12 @@
 #include "aligner.h"
 #include "alignment_matching.h"
 #include "keyframe_places.h"
+#include "reference.h"
 #include "sample_search.h"
 #include "small_reads.h"
 #include "test_data.h"
 #include "test_scopes.h"
+#include "vml/file_fingerprint.h"
 #include "vml/geometry.h"
 #include "vml/pair_alignment.h"
 
@@ -391,13 +393,41 @@ void expect_cached_drift(Alignment alignment) {
 
     const test::Folder folder;
     const auto& base = folder.path();
-    const std::string key = alignment_key("aaa", "bbb", CropChoice(), {});
+    PairAlignmentRequest request;
+    request.saved_folder = base;
+    request.save = false;
+    request.reference.path = folder.write("reference.mkv", "reference");
+    request.test.path = folder.write("test.mkv", "dropped frames");
+    request.crops = CropChoice(CropMode::none);
+    const auto key = alignment_key(sampled_file_hash(request.reference.path).value(),
+                                   sampled_file_hash(request.test.path).value(), request.crops, request.options);
     EXPECT_FALSE(load_saved_alignment(base, key));
     save_alignment(base, key, alignment);
-    const std::optional<Alignment> saved = load_saved_alignment(base, key);
-    ASSERT_TRUE(saved);
-    EXPECT_EQ(saved->outcome, Alignment::Outcome::drift);
-    EXPECT_EQ(saved->seconds, 0.0);
+    std::vector<double> progress;
+    const auto check = [&] {
+        return check_pair_alignment(request, CancelToken(), {}, [&](double value) { progress.push_back(value); });
+    };
+    const auto saved = check();
+    ASSERT_TRUE(saved.from_saved);
+    EXPECT_EQ(saved.alignment.outcome, Alignment::Outcome::drift);
+    EXPECT_EQ(saved.alignment.drift_between, alignment.drift_between);
+    EXPECT_EQ(saved.alignment.end_offset, alignment.end_offset);
+    EXPECT_EQ(saved.alignment.seconds, 0.0);
+    EXPECT_FALSE(saved.common);
+    EXPECT_EQ(progress, std::vector<double>{1.0});
+
+    // A fresh search needs a frame rate. Leave it unknown so a miss stops before decoding.
+    const auto expect_miss = [&] {
+        progress.clear();
+        EXPECT_EQ(test::rejection<std::runtime_error>(check), "the videos' frame rate is not known");
+        EXPECT_TRUE(progress.empty());
+    };
+    request.center = -7;
+    expect_miss();
+    request.center.reset();
+    request.read_saved = false;
+    expect_miss();
+
     // Damaged: none, not an error.
     for (const char* damaged : {R"({"format": "alignment-1", "alignment": 3)", R"({"format": 1, "alignment": {}})",
                                 R"({"format": "alignment-1", "alignment": 3})", R"({"format": "alignment-1"})",
