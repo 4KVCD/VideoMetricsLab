@@ -780,11 +780,13 @@ void MarkedCellDelegate::paint(QPainter* painter, const QStyleOptionViewItem& op
     blank.icon = QIcon();
     blank.features = QStyleOptionViewItem::None;
     blank.backgroundBrush = QBrush();
-    blank.rect = QRect(0, 0, 8, 8);
     QImage probe(8, 8, QImage::Format_ARGB32_Premultiplied);
     probe.fill(option.palette.color(QPalette::Active, QPalette::Base));
     {
         QPainter probe_painter(&probe);
+        // Windows 11 paints small items with a different selection color.
+        // Keep the actual cell geometry and clip the result to its center.
+        probe_painter.translate(QPoint(4, 4) - blank.rect.center());
         const QStyle* style = option.widget != nullptr ? option.widget->style() : QApplication::style();
         style->drawPrimitive(QStyle::PE_PanelItemViewRow, &blank, &probe_painter, option.widget);
         style->drawControl(QStyle::CE_ItemViewItem, &blank, &probe_painter, option.widget);

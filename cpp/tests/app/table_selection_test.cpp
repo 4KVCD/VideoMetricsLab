@@ -22,6 +22,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
 #include <cstdlib>
 #include <fstream>
 #include <set>
@@ -250,7 +251,7 @@ std::vector<int> all_but_the_file_name() {
     return others;
 }
 
-void set_up_like_the_videos_table(FillColumnTable& table, QStandardItemModel& model, QSize size) {
+void set_up_columns(QTableView& table, QStandardItemModel& model, QSize size) {
     table.setSelectionBehavior(QAbstractItemView::SelectRows);
     table.setSelectionMode(QAbstractItemView::ExtendedSelection);
     table.verticalHeader()->setVisible(false);
@@ -267,6 +268,10 @@ void set_up_like_the_videos_table(FillColumnTable& table, QStandardItemModel& mo
     }
     table.setColumnWidth(0, 28);
     table.resize(size);
+}
+
+void set_up_like_the_videos_table(FillColumnTable& table, QStandardItemModel& model, QSize size) {
+    set_up_columns(table, model, size);
     table.freeze_leading_columns(2);
     table.show();
 }
@@ -274,7 +279,11 @@ void set_up_like_the_videos_table(FillColumnTable& table, QStandardItemModel& mo
 // The area a widget's paint events cover, from its making on.
 class PaintedArea : public QObject {
 public:
-    explicit PaintedArea(QWidget& widget) { widget.installEventFilter(this); }
+    explicit PaintedArea(QWidget* widget) {
+        if (widget) {
+            widget->installEventFilter(this);
+        }
+    }
     long long area = 0;
 
 protected:
@@ -349,48 +358,79 @@ TEST(TableSelection, FrozenColumnsStayWhileTheOthersScroll) {
     EXPECT_EQ(model.item(3, 0)->checkState(), Qt::Checked);
 }
 
-TEST(TableSelection, FrozenColumnsLetTheTableScrollWithoutRepaintingIt) {
-    // A step of scrolling, sideways or down, paints what comes into view, in
-    // the table and in frozen_, and not the rest: Qt moves what is drawn
-    // already only for a viewport no sibling widget lies over, and with one
-    // over it (frozen_ as it was) it painted nothing at all, leaving the
-    // cells where they were before the scroll. Left to right and right to
-    // left; frozen_ and its heading stay at the leading edge.
-    QStandardItemModel model(40, frozen_test_columns);
-    FillColumnTable table(model, 1, all_but_the_file_name());
-    // Multiples of 16 keep displacements integral even when a quarter-step
-    // Qt scale is applied on top of a quarter-step system scale.
-    // Fractional scrolls can trigger a full repaint even without overlapping widgets.
-    table.verticalHeader()->setDefaultSectionSize(32);
-    set_up_like_the_videos_table(table, model, QSize(600, 300));
-    ASSERT_TRUE(QTest::qWaitForWindowExposed(&table));
+struct ScrollPaint {
+    QSize viewport;
+    QPoint offset;
+    long long area = 0;
+};
+
+std::array<ScrollPaint, 4> measure_scrolls(QTableView& table, QTableView* frozen) {
+    std::array<ScrollPaint, 4> steps{};
+    std::size_t i = 0;
     table.horizontalScrollBar()->setSingleStep(80);
-    auto* frozen = table.findChild<QTableView*>(QStringLiteral("frozenColumns"));
-    ASSERT_NE(frozen, nullptr);
-    QWidget* port = table.viewport();
-    const long long port_area = static_cast<long long>(port->width()) * port->height();
-    for (const Qt::LayoutDirection direction : {Qt::LeftToRight, Qt::RightToLeft}) {
+    auto* port = table.viewport();
+    for (auto direction : {Qt::LeftToRight, Qt::RightToLeft}) {
         table.setLayoutDirection(direction);
-        for (QScrollBar* bar : {table.horizontalScrollBar(), table.verticalScrollBar()}) {
-            paint_now(table);  // what the direction's change painted
-            const int x_before = table.horizontalHeader()->offset();
-            const int y_before = table.verticalHeader()->offset();
-            PaintedArea painted(*port);
-            PaintedArea painted_frozen(*frozen->viewport());
+        for (auto* bar : {table.horizontalScrollBar(), table.verticalScrollBar()}) {
+            paint_now(table);
+            const auto offset = [&] {
+                return QPoint(table.horizontalHeader()->offset(), table.verticalHeader()->offset());
+            };
+            const QPoint before = offset();
+            PaintedArea painted(port);
+            PaintedArea overlay(frozen ? frozen->viewport() : nullptr);
             bar->setValue(bar->value() + bar->singleStep());
             paint_now(table);
-            // The band that came into view, all along the viewport.
-            const long long in_view =
-                static_cast<long long>(std::abs(table.horizontalHeader()->offset() - x_before)) * port->height() +
-                static_cast<long long>(std::abs(table.verticalHeader()->offset() - y_before)) * port->width();
-            ASSERT_GT(in_view, 0);
-            const long long all_painted = painted.area + painted_frozen.area;
-            const char* step = bar == table.horizontalScrollBar() ? "sideways" : "down";
-            const char* way = direction == Qt::LeftToRight ? "left to right" : "right to left";
-            EXPECT_GE(all_painted, in_view) << way << ", " << step;
-            EXPECT_LT(all_painted, port_area / 2) << way << ", " << step;
-            const int leading_x = direction == Qt::LeftToRight ? 0 : port->width() - frozen->width();
-            EXPECT_EQ(frozen->geometry().topLeft(), QPoint(leading_x, 0)) << way << ", " << step;
+            const QPoint delta = offset() - before;
+            auto& step = steps[i++];
+            step = {port->size(), offset(), painted.area + overlay.area};
+            const long long in_view = static_cast<long long>(std::abs(delta.x())) * port->height() +
+                                      static_cast<long long>(std::abs(delta.y())) * port->width();
+            // A sibling over the viewport once prevented painting anything, leaving stale cells.
+            EXPECT_GT(in_view, 0) << i;
+            EXPECT_GE(step.area, in_view) << i;
+            if (frozen) {
+                const int leading_x = direction == Qt::LeftToRight ? 0 : port->width() - frozen->width();
+                EXPECT_EQ(frozen->geometry().topLeft(), QPoint(leading_x, 0)) << i;
+            }
+        }
+    }
+    return steps;
+}
+
+TEST(TableSelection, FrozenColumnsLetTheTableScrollWithoutRepaintingIt) {
+    const QSize size(600, 300);
+    QStandardItemModel model(40, frozen_test_columns);
+    // Cocoa can repaint the entire view even without frozen columns. Compare
+    // each step against an unobstructed table on the same display.
+    std::array<ScrollPaint, 4> plain{};
+    if (QApplication::platformName() == "cocoa") {
+        QTableView control;
+        control.setModel(&model);
+        control.verticalHeader()->setDefaultSectionSize(32);
+        control.setHorizontalScrollMode(QAbstractItemView::ScrollPerPixel);
+        set_up_columns(control, model, size);
+        control.show();
+        ASSERT_TRUE(QTest::qWaitForWindowExposed(&control));
+        plain = measure_scrolls(control, nullptr);
+    }
+    FillColumnTable table(model, 1, all_but_the_file_name());
+    // Steps of 80 and 32 keep displacements integral even with two quarter-step scales.
+    table.verticalHeader()->setDefaultSectionSize(32);
+    set_up_like_the_videos_table(table, model, size);
+    ASSERT_TRUE(QTest::qWaitForWindowExposed(&table));
+    auto* frozen = table.findChild<QTableView*>(QStringLiteral("frozenColumns"));
+    ASSERT_NE(frozen, nullptr);
+    const auto steps = measure_scrolls(table, frozen);
+    for (std::size_t i = 0; i < steps.size(); ++i) {
+        const QSize port = steps[i].viewport;
+        const long long area = static_cast<long long>(port.width()) * port.height();
+        if (plain[i].area >= area) {
+            EXPECT_EQ(plain[i].viewport, port);
+            EXPECT_EQ(plain[i].offset, steps[i].offset);
+            EXPECT_LE(steps[i].area, plain[i].area) << i;
+        } else {
+            EXPECT_LT(steps[i].area, area / 2) << i;
         }
     }
     // The frozen heading lies over the header, above frozen_.
@@ -418,7 +458,7 @@ TEST(TableSelection, TheFrozenHeadingRedrawsTheSortArrowAsItTurns) {
     header->setSortIndicator(1, Qt::AscendingOrder);
     paint_now(table);
     for (const Qt::SortOrder order : {Qt::DescendingOrder, Qt::AscendingOrder}) {
-        PaintedArea painted(*frozen->viewport());
+        PaintedArea painted(frozen->viewport());
         header->setSortIndicator(1, order);  // the same column, the other way
         paint_now(table);
         EXPECT_GT(painted.area, 0) << (order == Qt::AscendingOrder ? "ascending" : "descending");

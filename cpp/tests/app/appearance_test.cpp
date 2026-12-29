@@ -515,11 +515,28 @@ TEST_F(Appearance, VideosTableTakesTheSpareHeightAndFitsItsHeadings) {
     const int options_before = options->height();
     const int table_before = table->height();
     const int page_before = page->height();
+    const int window_before = window_->height();
     window_->resize(1600, 1200);
     QApplication::processEvents();
+    // Cocoa clamps both requests to the same height on a laptop display.
+    // Give the real scroll area the extra space without resizing the desktop.
+    auto* layout = scroll->parentWidget()->layout();
+    const QRect original = scroll->geometry();
+    const bool clamped = window_->height() == window_before && window_before < 900;
+    if (clamped) {
+        ASSERT_NE(layout, nullptr);
+        layout->setEnabled(false);
+        scroll->resize(original.width(), original.height() + 300);
+        QApplication::processEvents();
+    }
     EXPECT_EQ(options->height(), options_before);
     EXPECT_GT(page->height(), page_before);
     EXPECT_EQ(table->height() - table_before, page->height() - page_before);
+    if (clamped) {
+        scroll->setGeometry(original);
+        layout->setEnabled(true);
+        layout->activate();
+    }
     window_->resize(1600, 1000);
     QApplication::processEvents();
 
