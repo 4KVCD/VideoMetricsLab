@@ -6,6 +6,7 @@
 #include <QFile>
 #include <QLibraryInfo>
 #include <QPushButton>
+#include <QRegularExpression>
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
 
@@ -86,10 +87,33 @@ TEST(I18n, EveryCatalogHasTheWindowsTextsAndNoOthers) {
 #endif
 }
 
-// Content alignment, step 3: each new sentence, its times filled in, is found among the templates and said in
-// every language, the times kept.
-TEST(I18n, TheAlignmentsSentencesOfPartsAndReleasesAreTranslated) {
-    const InEnglishAfter english;
+const Json& i18n_reference() {
+    static const Json data = test::load_reference("i18n.json");
+    return data;
+}
+
+// Localized sentences can reorder their fields. Compare whole values so that
+// "111.0" cannot stand in for "11.0", and preserve repeated timecodes.
+QStringList numeric_fields(const QString& text) {
+    static const QRegularExpression field(R"([0-9]+(?:[.:][0-9]+)*)");
+    QStringList values;
+    auto matches = field.globalMatch(text);
+    while (matches.hasNext()) {
+        const auto value = matches.next().captured();
+        // These examples use decimal times and frame 11509. Japanese writes "two masters" with a single digit.
+        if (value.size() > 1) values.append(value);
+    }
+    values.sort();
+    return values;
+}
+
+
+struct AlignmentSentence {
+    QString text;
+    QStringList fields;
+};
+
+std::vector<AlignmentSentence> alignment_sentences() {
     const std::string masters =
         " Its pictures differ more than an encode's would: another release, it seems, so the scores compare the two "
         "masters.";
@@ -113,27 +137,42 @@ TEST(I18n, TheAlignmentsSentencesOfPartsAndReleasesAreTranslated) {
         "encode's would: another release, it seems, so the scores compare the two masters. The common length is "
         "scored: 0:11:59.000.",
         "A part of the reference, from its 0:08:00.042 (frame 11509): that part is scored: 0:00:30.030."};
-    for (const Language& language : languages()) {
-        if (language.code == "en" || language.code == long_text_language) {
-            continue;
-        }
-        ASSERT_EQ(set_language(language.code), language.code);
-        for (const std::string& line : lines) {
-            const std::string said = tr_message(QString::fromStdString(line)).toStdString();
-            EXPECT_NE(said, line) << language.code.toStdString() << ": not translated: " << line;
-            for (const char* time : {"0:00:18.0", "1:35:19.0", "0:01:51.0", "1:45:00.0", "11.0", "0:11:59.000",
-                                     "0:08:00.042", "11509"}) {
-                if (line.find(time) != std::string::npos) {
-                    EXPECT_NE(said.find(time), std::string::npos) << language.code.toStdString() << ": " << said;
-                }
-            }
-        }
+    std::vector<AlignmentSentence> examples;
+    for (const auto& line : lines) {
+        const auto text = QString::fromStdString(line);
+        examples.push_back({text, numeric_fields(text)});
+    }
+    return examples;
+}
+
+void check_alignment_sentences() {
+    static const auto examples = alignment_sentences();
+    for (const auto& example : examples) {
+        const QString said = tr_message(example.text);
+        EXPECT_NE(said, example.text) << example.text.toStdString();
+        EXPECT_EQ(numeric_fields(said).join(' ').toStdString(), example.fields.join(' ').toStdString())
+            << example.text.toStdString() << " -> " << said.toStdString();
     }
 }
 
-const Json& i18n_reference() {
-    static const Json data = test::load_reference("i18n.json");
-    return data;
+// The six historical catalogs also check alignment while loaded for the engine messages below.
+TEST(I18n, AlignmentSentencesInTheOtherCatalogs) {
+    const InEnglishAfter english;
+    EXPECT_EQ(numeric_fields("0:08:00.042 (frame 11509) / 0:00:30.030"),
+              (QStringList{"0:00:30.030", "0:08:00.042", "11509"}));
+    const auto& historical = i18n_reference().at("languages");
+    std::size_t shared = 0;
+    for (const Language& language : languages()) {
+        if (language.code == "en" || language.code == long_text_language) continue;
+        if (historical.contains(language.code.toStdString())) {
+            ++shared;
+            continue;
+        }
+        SCOPED_TRACE(language.code.toStdString());
+        ASSERT_EQ(set_language(language.code), language.code);
+        check_alignment_sentences();
+    }
+    EXPECT_EQ(shared, historical.size());
 }
 
 TEST(I18n, WindowsLanguagesMapToTheTranslations) {
@@ -175,7 +214,7 @@ TEST(I18n, PlaceholdersAreFilledInAsPythonsStrFormatFillsThem) {
 // The engine's messages, taken apart to find their templates and put together again in the language, and a counted
 // text in the catalog's form for the count: in plural forms of two, three and six, right to left, with ideographic full
 // stops, and with no spaces. That every text of the window has its translation is the report's above.
-TEST(I18n, TheEnginesMessagesAndACountAreSaidInEachLanguage) {
+TEST(I18n, EngineMessagesCountsAndAlignmentInHistoricalCatalogs) {
     const Json& reference = i18n_reference();
     const InEnglishAfter english;
     Differences differences;
@@ -188,8 +227,10 @@ TEST(I18n, TheEnginesMessagesAndACountAreSaidInEachLanguage) {
     const std::string plural = reference.at("counted").at("plural").get<std::string>();
     for (const auto& item : languages.items()) {
         const std::string& code = item.key();
+        SCOPED_TRACE(code);
         const Json& expected = item.value();
         ASSERT_EQ(set_language(QString::fromStdString(code)).toStdString(), code);
+        check_alignment_sentences();
         ASSERT_EQ(expected.at("counted").size(), counts.size()) << code;
         ASSERT_EQ(expected.at("messages").size(), messages.size()) << code;
         for (std::size_t i = 0; i < counts.size(); ++i) {
