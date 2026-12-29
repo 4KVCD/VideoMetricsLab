@@ -25,6 +25,7 @@
 #include <vector>
 
 #include "chroma_split.h"
+#include "vml/decode_timing.h"
 #include "vml/gpu_frames.h"
 #include "vml/grain_feed.h"
 #include "vml/platform/pipe.h"
@@ -462,6 +463,8 @@ private:
                 process.terminate();
             }
         }
+        // Attach per command so a decoder retry cannot mix rates across attempts.
+        auto* timing = decode_timing::worker ? decode_timing::worker->attach() : nullptr;
         long long frames = 0;
         const bool y4m = std::find(command.begin(), command.end(), "yuv4mpegpipe") != command.end();
         std::optional<std::string> cut;  // Description of truncated trailing frame, if any
@@ -479,6 +482,7 @@ private:
                 }
                 const std::size_t received = fill(process, slot);
                 if (received == frame_bytes_) {
+                    if (timing) timing->picture(std::chrono::steady_clock::now());
                     filled_.put({slot, nullptr});
                     ++frames;
                     continue;

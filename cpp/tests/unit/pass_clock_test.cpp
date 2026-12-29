@@ -53,6 +53,10 @@ TEST(PassClock, DecoderRateUsesCompletePairsBeforeDrain) {
     ASSERT_TRUE(result);
     EXPECT_EQ(result->pairs, 4);
     EXPECT_DOUBLE_EQ(result->fps, 6.0);  // Three new pairs in 0.5 s.
+    b->picture(start + 3s);
+    EXPECT_FALSE(timing.measured());  // More than one extra picture from a buffered pipe.
+    a->picture(start + 4s);
+    ASSERT_TRUE(timing.measured());
     timing.attach();  // A fallback opened another decoder.
     EXPECT_FALSE(timing.measured());
 }

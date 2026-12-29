@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "vml/app_log.h"
+#include "vml/decode_timing.h"
 #include "vml/libvmaf.h"
 #include "vml/platform/pipe.h"
 #include "vml/threads.h"
@@ -57,6 +58,14 @@ struct StreamReader::State {
         }
     }
 
+    void publish(std::vector<std::uint8_t>* frame) {
+        // Count only complete pictures, before the scorer consumes them. Exclude
+        // headers, cut frames and any spare data drained after scoring stops.
+        if (timing) timing->picture(std::chrono::steady_clock::now());
+        pixels.put(frame);
+    }
+
+    decode_timing::Stream* timing = nullptr;
     std::string name;  // Pipe suffix for logging ("distorted" or "reference")
     platform::InboundPipe pipe;
     std::size_t frame_bytes;
@@ -87,7 +96,10 @@ const std::string& StreamReader::path() const { return state_->pipe.path(); }
 
 int StreamReader::take_writer() { return state_->pipe.take_writer(); }
 
-void StreamReader::start() { state_->thread = std::thread([this] { read_frames(); }); }
+void StreamReader::start() {
+    if (decode_timing::worker) state_->timing = decode_timing::worker->attach();
+    state_->thread = std::thread([this] { read_frames(); });
+}
 
 // Reads a YUV4MPEG2 stream: header line ("YUV4MPEG2 ...\n"), followed by "FRAME\n"
 // and packed plane bytes for each frame.
@@ -116,7 +128,7 @@ void StreamReader::read_yuv4mpeg_frames() {
         if (!read_exactly(s.pipe, buffer->data(), buffer->size())) {
             throw FramesCutError("FFmpeg's frames ended after a frame's start");
         }
-        s.pixels.put(buffer);
+        s.publish(buffer);
     }
 }
 
@@ -132,7 +144,7 @@ void StreamReader::read_raw_frames() {
             s.free.put(buffer);
             return;
         }
-        s.pixels.put(buffer);
+        s.publish(buffer);
     }
 }
 

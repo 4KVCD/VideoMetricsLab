@@ -230,10 +230,12 @@ Metrics sharing a pass share its measurements. Each rate counts pairs once.
 
 - **Startup** runs from the start of the pass to its first scoring progress report.
 - **Decoder output** measures the interval from the first complete pair to the last at the
-  two native decoder outputs. The scoring pipeline can slow consumption. This measures
-  delivered pairs per second during scoring, without a separate decode run. It requires
-  a full-rate pass starting at frame zero without alignment offsets or frame resampling.
-  External decoder pipes and ambiguous frame counts show `unavailable`.
+  two reader outputs. For native GPU or software decoding, this is when each decoder
+  supplies a picture. For FFmpeg, it is when the app reads each complete picture from
+  the pipe, including any filtering and transfer. The scoring pipeline can slow delivery.
+  This measures delivered pairs per second during scoring, without a separate decode run.
+  It requires a full-rate pass starting at frame zero without alignment offsets or frame
+  resampling. Missing timestamps, retries and ambiguous frame counts show `unavailable`.
 - **Steady scoring** covers the pairs after the first progress report through final drain.
   Rates require at least 0.1 seconds of measurement. Paused or unsuccessful passes show
   `unavailable` instead of a steady rate.
