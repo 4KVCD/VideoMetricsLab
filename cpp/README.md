@@ -63,6 +63,14 @@ Unit tests cover logic in ≤100 ms per test (comparing statistics to the last d
 .venv\Scripts\python.exe cpp\tests\golden\golden.py parity windows_nvidia_run mac.facts.json
 ```
 
+### Native structural scoring
+
+Run `golden.py structural --app EXE --out DIR --maker nvidia` in a fresh results folder. Choose `amd`, `intel` or `apple` on the corresponding hardware. On multi-GPU Windows systems, select the intended adapter before running. For Intel, set `VML_GPU_VENDOR=intel`, `CUDA_VISIBLE_DEVICES=-1` and `VK_LOADER_DRIVERS_DISABLE=*nv-vk64*`. This command never requests CVVDP.
+
+The command makes three short lossy FFmpeg clips in `VML_GOLDEN_CLIPS` (libx264 and 10-bit libx265). Alternatively pass `--speed-clips DIR` with `bbb_1080p_ref.mkv`, `bbb_1080p_test.mkv`, `videoq_2160p_hdr_ref.mkv` and `videoq_2160p_hdr_test.mkv`. Use the same clips for both builds.
+
+Each run keeps separate CPU and GPU results for all four structural metrics on 10-bit PQ and for 3-SSIM on a cropped 8-bit/10-bit pair. It checks five frames per comparison, the crop, the actual decoders and the Vulkan adapter and transport. NVIDIA requires GPU-resident YUV420. AMD, Intel and Apple require mapped YUV420. Windows returns 77 after the CPU checks if a populated adapter list excludes the requested maker. Missing outputs, failed probes that force fallback and unexpected routes fail the check. Compare two successful runs on the same machine with `golden.py compare BEFORE AFTER`. CPU and GPU baselines are independent because their arithmetic can differ.
+
 ## Engine & Frontend Overview
 
 - **CLI (`vml-cli`):** Supports all 19 metrics, GPU/CPU compute routing (`vmaf_vulkan`, CUDA VMAF fallback, `libvmaf-fast` CPU SIMD, `Vship-fast` Vulkan + stock Vship fallback, built-in CPU SSIMULACRA2/Butteraugli), single-pass GPU scoring (NVIDIA, Intel, Apple Silicon), shared decode for CPU metrics, in-process hardware/software decoders (`nvdec`/`vpl`/`amf`/`mf`/`software_frames` with `dav1d` AV1, `VVdeC` VVC, and `splot` AV2), and isolated GPU subprocesses (`--vml-isolated`). See [docs/CLI.md](../docs/CLI.md).

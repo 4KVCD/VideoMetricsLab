@@ -1,6 +1,9 @@
 """Holds the app's command line to an earlier run of it, on real videos.
 
-Five commands:
+Six commands:
+
+    golden.py structural --app EXE --out DIR --maker MAKER [--speed-clips DIR]
+                                       checks native CPU and GPU structural inputs
 
     golden.py clips [--synthetic]      makes the short clips cases.json uses
                                        (--synthetic: those made from FFmpeg's
@@ -962,12 +965,141 @@ def _json(path: Path):
     return json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
 
 
+# Standalone hardware goldens: preserve the historical, CPU-only structural-4k case.
+# The JSON's computed_on proves the scorer, but only the Vulkan log identifies
+# its input. The same GPU can also score FFmpeg's RGB48 or gray16 output.
+STRUCTURAL = ("3ssim", "hdr_psnr", "hdr_ssim", "hdr_ms_ssim")
+ADAPTERS = {"nvidia": r"NVIDIA|GeForce|Quadro", "amd": r"AMD|Radeon", "intel": "Intel", "apple": "Apple"}
+DECODERS = {"nvidia": "cuda", "amd": "d3d11va", "intel": "qsv", "apple": "videotoolbox"}
+SAMPLES = 5
+
+
+def structural_route(log: str, maker: str, metrics: tuple[str, ...]) -> str:
+    if re.search(r"Structural (?:Vulkan failed|native planes unavailable)|retrying on CPU|falling back to CPU",
+                 log, re.I):
+        raise ValueError("structural fallback or retry")
+    gpu = re.findall(r"Structural Vulkan scoring on (.+?) for ([^\r\n]+)", log)
+    cpu = re.findall(r"Structural CPU native YUV420: ([^\r\n]+)", log)
+    if maker == "cpu":
+        if gpu or len(cpu) != 1 or not cpu[0].startswith("software / software,"):
+            raise ValueError(f"expected native CPU scoring and software decoding, got {cpu}, {gpu}")
+        return "CPU native YUV420"
+    if cpu or len(gpu) != 1 or sorted(gpu[0][1].split(", ")) != sorted(metrics):
+        raise ValueError(f"expected one Vulkan pass for {metrics}, got {gpu}, {cpu}")
+    device = gpu[0][0]
+    transport = "GPU-resident YUV420" if maker == "nvidia" else "mapped YUV420"
+    adapter, marker, _ = device.partition(f" ({transport})")
+    if not marker or not re.search(ADAPTERS[maker], adapter, re.I):
+        raise ValueError(f"expected {maker} with {transport}, got {device}")
+    return device
+
+
+def structural_result(folder: Path, maker: str, mixed: bool) -> str:
+    metrics = STRUCTURAL[:1] if mixed else STRUCTURAL
+    if _read(folder / "exit_code.txt").strip() != "0":
+        raise ValueError(f"comparison failed, see {folder / 'stderr.txt'}")
+    results = _json(folder / "results.json")
+    video, = results["videos"]
+    expected = "cpu" if maker == "cpu" else "gpu"
+    if video["status"] != "ok" or video["from_saved_scores"] is not False:
+        raise ValueError("expected a fresh, complete comparison")
+    for media, depth, field in ((results["reference"], 8 if mixed else 10, "reference_crop"), (video, 10, "test_crop")):
+        if media["bit_depth"] != depth or media["chroma_subsampling"] != "4:2:0":
+            raise ValueError(f"expected {depth}-bit 4:2:0, got {media['pixel_format']}")
+        crop = (dict(x=8, y=4, width=media["width"] - 16, height=media["height"] - 8) if mixed else None)
+        if video[field] != crop:
+            raise ValueError(f"expected crop {crop} on {media['path']}")
+    if set(video["metrics"]) != set(metrics):
+        raise ValueError(f"expected exactly {metrics}")
+    for key in metrics:
+        score = video["metrics"][key]
+        if (video["metric_status"][key]["status"] != "calculated" or score["computed_on"] != expected
+                or score["frames"] != SAMPLES or type(score["score"]) not in (int, float)
+                or not math.isfinite(score["score"])):
+            raise ValueError(f"expected {SAMPLES} fresh {expected} scores for {key}")
+    if maker != "cpu":
+        plan, = video["decode_plan"]
+        decoded = plan["decoders"]
+        if any(decoded[side] != DECODERS[maker] for side in ("source", "test")):
+            raise ValueError(f"expected {maker} decoding on both inputs, got {decoded}")
+    export, = (folder / "csv").glob("*.csv")
+    with export.open(encoding="utf-8-sig", newline="") as stream:
+        rows = list(csv.DictReader(stream))
+    if len(rows) != SAMPLES or any(row["frame"] != str(i) or
+                                   not all(math.isfinite(float(row[key])) for key in metrics)
+                                   for i, row in enumerate(rows)):
+        raise ValueError("incomplete structural frame export")
+    return structural_route(_read(folder / "app.log"), maker, metrics)
+
+
+def synthetic_structural(folder: Path) -> None:
+    """Three short lossy clips, independent of the long synthetic and private sets."""
+    folder.mkdir(parents=True, exist_ok=True)
+    for name, depth, crf in (("ref8", 8, 16), ("ref10", 10, 16), ("test10", 10, 30)):
+        encoder = ["libx264", "-pix_fmt", "yuv420p"] if depth == 8 else [
+            "libx265", "-pix_fmt", "yuv420p10le", "-x265-params", "log-level=error"]
+        clip = {"lavfi": "testsrc2=size=640x360:rate=24", "seconds": 1,
+                "encode": ["-c:v", *encoder, "-preset", "fast", "-crf", str(crf), "-colorspace", "bt2020nc",
+                           "-color_primaries", "bt2020", "-color_trc", "smpte2084", "-chroma_sample_location", "left"]}
+        if not make_clip(folder / f"structural_{name}.mkv", synthetic_clip_command(clip, folder), "FFmpeg testsrc2"):
+            raise ValueError("could not create structural clips")
+
+
+def structural_cases(app: Path, out: Path, maker: str, speed_clips: Path | None) -> int:
+    program = str(app.resolve())
+    out = out.resolve()
+    if out.exists() and any(out.iterdir()):
+        raise ValueError("use an empty output folder to avoid mixing hardware runs")
+    if speed_clips:
+        folder = speed_clips.resolve()
+        pairs = [("videoq_2160p_hdr_ref", "videoq_2160p_hdr_test"), ("bbb_1080p_ref", "bbb_1080p_test")]
+    else:
+        folder = clips_folder().resolve()
+        synthetic_structural(folder)
+        pairs = [("structural_ref10", "structural_test10"), ("structural_ref8", "structural_test10")]
+    # The CPU control must run even on a machine without the requested GPU.
+    for device in ("cpu", maker):
+        if device != "cpu":
+            with tempfile.TemporaryDirectory(prefix="vml-golden-devices-") as profile:
+                result = subprocess.run([program, "devices", "--json", "-"], cwd=REPOSITORY,
+                                        env=profile_environment(profile), capture_output=True)
+            if result.returncode:
+                raise ValueError(f"device check failed: {result.stderr.decode('utf-8', 'replace')}")
+            adapters = json.loads(result.stdout)["gpus"]
+            # DXGI names are unavailable on other systems. An empty list or
+            # failed GPU probe alone is never proof the hardware is absent.
+            if sys.platform == "win32" and adapters and not any(re.search(ADAPTERS[maker], gpu, re.I)
+                                                               for gpu in adapters):
+                print(f"SKIP: no {maker} adapter among {adapters}")
+                return 77
+        for mixed in (False, True):
+            reference, test = pairs[int(mixed)]
+            name = ("mixed-crop-" if mixed else "pq-") + device
+            args = ["-m", ",".join(STRUCTURAL[:1] if mixed else STRUCTURAL), "--frames", f"0-{SAMPLES - 1}",
+                    "--no-cache", "--no-settings", "--bitrate-stats", "off"]
+            args += ["--source-crop", "4:4:8:8", "--test-crop", "4:4:8:8"] if mixed else ["--black-bars", "none"]
+            if device == "cpu":
+                args += ["--cpu", "--no-gpu-decode"]
+            elif device != "apple":
+                args += ["--gpu", maker, "--gpu-decode", maker]
+            case = {"name": name, "args": args, "cold": True, "reference": str(folder / f"{reference}.mkv"),
+                    "tests": [str(folder / f"{test}.mkv")]}
+            run_case(case, out, program, program, "")
+            print(f"{name}: {structural_result(out / name, device, mixed)}", flush=True)
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     commands = parser.add_subparsers(dest="command", required=True)
     clips = commands.add_parser("clips", help="make the clips")
     clips.add_argument("--synthetic", action="store_true",
                        help="make the clips made from FFmpeg's test sources, which need no video")
+    structural = commands.add_parser("structural", help="check native structural inputs against the requested hardware")
+    structural.add_argument("--app", type=Path, required=True, help="the app's vml-cli")
+    structural.add_argument("--out", type=Path, required=True, help="an empty results folder")
+    structural.add_argument("--maker", choices=tuple(ADAPTERS), required=True)
+    structural.add_argument("--speed-clips", type=Path, help="use the public VideoQ and Big Buck Bunny speed clips")
     run = commands.add_parser("run", help="run the cases")
     run.add_argument("--out", type=Path, required=True, help="the folder for the results")
     run.add_argument("--app", type=Path, required=True, help="the app's vml-cli")
@@ -1000,6 +1132,12 @@ def main() -> int:
     args = parser.parse_args()
     if args.command == "clips":
         return make_clips(args.synthetic)
+    if args.command == "structural":
+        try:
+            return structural_cases(args.app, args.out, args.maker, args.speed_clips)
+        except (OSError, KeyError, TypeError, ValueError) as error:
+            print(f"Structural check failed: {error}", file=sys.stderr)
+            return 1
     if args.command == "run":
         return run_cases(args.out, args.app, args.case, args.seed_app, args.jobs, args.synthetic, args.without)
     if args.command == "facts":

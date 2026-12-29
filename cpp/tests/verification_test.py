@@ -71,6 +71,23 @@ def capture(folder, frames):
 
 
 class Verdicts(unittest.TestCase):
+    def test_native_structural_route_requires_the_actual_adapter_and_transport(self):
+        check = golden["structural_route"]
+        metrics = ("3ssim", "hdr_psnr", "hdr_ssim", "hdr_ms_ssim")
+        cpu = "Structural CPU native YUV420: software / software, 4 workers"
+        self.assertEqual(check(cpu, "cpu", metrics), "CPU native YUV420")
+        for maker, adapter in (("nvidia", "NVIDIA GeForce RTX"), ("amd", "AMD Radeon"),
+                               ("intel", "Intel(R) Graphics"), ("apple", "Apple M1 Pro")):
+            transport = "GPU-resident YUV420" if maker == "nvidia" else "mapped YUV420"
+            device = f"{adapter} ({transport}) (subgroup)"
+            line = f"Structural Vulkan scoring on {device} for {', '.join(metrics)}"
+            with self.subTest(maker=maker):
+                self.assertEqual(check(line, maker, metrics), device)
+                for bad in (line.replace(adapter, "Other"), line.replace(transport, "mapped system memory"),
+                            line + "\n" + cpu, line.replace("hdr_psnr, ", ""), "Structural Vulkan failed\n" + line):
+                    with self.assertRaises(ValueError):
+                        check(bad, maker, metrics)
+
     def test_public_consumers_do_not_import_scorer_abi(self):
         root = Path(__file__).resolve().parents[1]
         include = [root / layer / "include" for layer in ("core", "application", "platform")]
