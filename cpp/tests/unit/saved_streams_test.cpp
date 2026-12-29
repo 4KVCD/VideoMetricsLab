@@ -1,3 +1,5 @@
+#include <future>
+
 #include "cache_fixture.h"
 #include "sqlite3.h"
 
@@ -610,8 +612,30 @@ TEST(MetricCache, ConcurrentReadersShareOneRetryAfterCancelledFingerprint) {
     ASSERT_TRUE(stop.cancelled());
     ASSERT_EQ(decodes, 1);
 
-    // Release both readers together. Whether the second joins a pending read or sees
-    // its cached answer, they and the next save must share the one successful decode.
+    // Model the cancelled owner's handoff. Only a reader that actually joins the
+    // pending result can execute this deferred completion. A late reader may hit
+    // the cache, so check the cached path explicitly after both readers finish.
+    auto& known = cache_parts::known_files();
+    const auto identity = file_identity(source);
+    using Answer = optional<optional<string>>;
+    auto successful = std::async(std::launch::deferred, [&]() -> Answer {
+        {
+            const std::lock_guard lock(known.mutex);
+            known.video_pending.erase(identity);
+        }
+        // Let the real reader publish the retry, including its cache entry.
+        return cache_parts::video_of(source);
+    }).share();
+    auto cancelled = std::async(std::launch::deferred, [&]() -> Answer {
+        const std::lock_guard lock(known.mutex);
+        known.video_pending.at(identity) = successful;
+        return nullopt;
+    }).share();
+    {
+        const std::lock_guard lock(known.mutex);
+        ASSERT_TRUE(known.video_pending.emplace(identity, cancelled).second);
+    }
+    // Both readers and the next save must share the one successful decode.
     std::condition_variable start;
     int ready = 0;
     const auto retry = [&] {
@@ -628,6 +652,13 @@ TEST(MetricCache, ConcurrentReadersShareOneRetryAfterCancelledFingerprint) {
     worker.join();
     EXPECT_EQ(background, "retry 1");
     EXPECT_EQ(foreground, background);
+    EXPECT_EQ(cancelled.wait_for(0s), std::future_status::ready);
+    EXPECT_EQ(successful.wait_for(0s), std::future_status::ready);
+    {
+        const std::lock_guard lock(known.mutex);
+        known.video_pending.erase(identity);  // Also clean up if the reader ignored the pending entry.
+    }
+    EXPECT_EQ(cache_parts::video_of(source), foreground);
     EXPECT_EQ(identity_of(scores.put_pair())["source"]["video"], "retry 1");
     EXPECT_EQ(decodes, 2);
 }
