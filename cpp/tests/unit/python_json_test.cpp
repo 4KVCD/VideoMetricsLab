@@ -53,21 +53,20 @@ TEST(PythonJson, LoneBytesOfANameDoNotStopTheReading) {
 }
 
 TEST(PythonJson, WritesAsPythonsJsonDumps) {
-    const nlohmann::json reference = test::load_reference("python_json.json");
-    ASSERT_FALSE(reference.empty());
-    for (const nlohmann::json& expected : reference) {
-        const std::string value = expected["value"];
+    test::check_rows("python_json.json", 10, [](const nlohmann::json& expected) {
+        const std::string value = expected.at("value");
         SCOPED_TRACE(value);
-        EXPECT_EQ(python_json_dumps(decoded(Ordered::parse(value))), expected["text"].get<std::string>());
+        const auto ordered = decoded(Ordered::parse(value));
+        EXPECT_EQ(python_json_dumps(ordered), expected.at("text").get<std::string>());
         // The saved scores' form: keys sorted, no spaces, and no NaN or
         // infinity, which Python refuses (null in the reference).
-        const nlohmann::json sorted = decoded(Ordered::parse(value));
-        if (expected["compact"].is_null()) {
+        const nlohmann::json sorted = ordered;
+        if (expected.at("compact").is_null()) {
             EXPECT_THROW(python_json_compact(sorted), std::invalid_argument);
         } else {
-            EXPECT_EQ(python_json_compact(sorted), expected["compact"].get<std::string>());
+            EXPECT_EQ(python_json_compact(sorted), expected.at("compact").get<std::string>());
         }
-    }
+    });
 }
 
 }  // namespace

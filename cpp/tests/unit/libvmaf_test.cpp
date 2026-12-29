@@ -96,13 +96,11 @@ TEST_F(BundledLibvmaf, PredictsVmafFromFeaturesAsThePythonApp) {
     const std::string bundled = libvmaf_fast_version();
     EXPECT_TRUE(bundled == "v1.7" || bundled.starts_with("v1.7-"))
         << bundled << ": the headers in third_party/libvmaf-fast are release v1.7's; copy this library's with it";
-    const nlohmann::json reference = test::load_reference("predict.json");
-    ASSERT_FALSE(reference.empty());
-    for (const nlohmann::json& expected : reference) {
-        const std::string version = expected["version"];
+    test::check_rows("predict.json", 3, [](const nlohmann::json& expected) {
+        const std::string version = expected.at("version");
         SCOPED_TRACE(version);
         std::vector<std::pair<std::string, std::vector<double>>> columns;
-        for (const auto& [name, values] : expected["features"].items()) {
+        for (const auto& [name, values] : expected.at("features").items()) {
             columns.emplace_back(name, test::reference_numbers(values));
         }
         std::vector<FeatureValues> features;
@@ -110,13 +108,13 @@ TEST_F(BundledLibvmaf, PredictsVmafFromFeaturesAsThePythonApp) {
             features.emplace_back(name, values);
         }
         const std::vector<double> scores =
-            predict_scores(version, expected["frames"].get<std::vector<unsigned>>(), features);
-        const std::vector<double> wanted = test::reference_numbers(expected["scores"]);
+            predict_scores(version, expected.at("frames").get<std::vector<unsigned>>(), features);
+        const std::vector<double> wanted = test::reference_numbers(expected.at("scores"));
         ASSERT_EQ(scores.size(), wanted.size());
         for (std::size_t i = 0; i < scores.size(); ++i) {
-            EXPECT_EQ(scores[i], wanted[i]) << "frame " << expected["frames"][i];
+            EXPECT_EQ(scores[i], wanted[i]) << "frame " << expected.at("frames").at(i);
         }
-    }
+    });
 }
 
 // The CPU's metrics score planes read where a decoder holds them, rows

@@ -33,16 +33,28 @@ nlohmann::json load_reference(std::string_view file_name);
 // A missing tail of historical examples must fail even when every remaining row agrees.
 const nlohmann::json& rows(const nlohmann::json& reference, const char* section, std::size_t count);
 
+namespace detail {
+nlohmann::json load_rows(const char* file, std::size_t count);
+
 // A fatal assertion ends just this example. Keep the section and zero-based index
 // in every diagnostic, even when the fixture has no descriptive name.
-void check_rows(const nlohmann::json& reference, const char* section, std::size_t count, const auto& check) {
-    const auto& examples = rows(reference, section, count);
+void check_examples(const nlohmann::json& examples, const char* section, const auto& check) {
     for (std::size_t i = 0; i < examples.size(); ++i) {
         const auto& row = examples[i];
         const auto name = row.find("name");
         SCOPED_TRACE(::testing::Message() << section << "[" << i << "] " << (name == row.end() ? "" : name->dump()));
         EXPECT_NO_THROW(check(row));
     }
+}
+
+}  // namespace detail
+
+void check_rows(const nlohmann::json& reference, const char* section, std::size_t count, const auto& check) {
+    detail::check_examples(rows(reference, section, count), section, check);
+}
+
+void check_rows(const char* file, std::size_t count, const auto& check) {
+    detail::check_examples(detail::load_rows(file, count), file, check);
 }
 
 std::optional<std::string> optional_text(const nlohmann::json& value);

@@ -90,13 +90,22 @@ VideoInfo video_from(const nlohmann::json& data) {
 
 }  // namespace
 
-const Json& rows(const Json& reference, const char* section, std::size_t count) {
-    const auto& items = reference.at(section);
+static const Json& checked_array(const Json& items, const char* section, std::size_t count) {
     if (!items.is_array() || items.size() != count) {
         throw std::runtime_error(std::string(section) + ": expected an array of " + std::to_string(count) +
                                  " rows, got " + items.type_name() + " of size " + std::to_string(items.size()));
     }
     return items;
+}
+
+const Json& rows(const Json& reference, const char* section, std::size_t count) {
+    return checked_array(reference.at(section), section, count);
+}
+
+Json detail::load_rows(const char* file, std::size_t count) {
+    auto data = load_reference(file);
+    checked_array(data, file, count);
+    return data;
 }
 
 std::optional<std::string> optional_text(const Json& value) {

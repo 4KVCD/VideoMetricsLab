@@ -135,22 +135,22 @@ std::string text_printed(const std::string& what) {
 
 TEST(CommandLine, ReadsItsArguments) {
     const auto& reference = cli_reference();
-    for (const Json& expected : test::rows(reference, "arguments", 144)) {
+    test::check_rows(reference, "arguments", 144, [&](const Json& expected) {
         SCOPED_TRACE(expected.at("argv").dump());
         const auto argv = expected.at("argv").get<Words>();
         if (expected.contains("error")) {
             EXPECT_EQ(error_of(argv), expected.at("error").get<std::string>());
-            continue;
+            return;
         }
         const auto parsed = parse_arguments(argv);
         if (expected.contains("prints")) {
             EXPECT_EQ(parsed.print_and_exit.value_or("nothing"), text_printed(expected.at("prints").get<std::string>()));
-            continue;
+            return;
         }
         EXPECT_FALSE(parsed.print_and_exit);
         if (argv.empty()) {  // main prints the top help, with exit code 2
             EXPECT_EQ(parsed.command, Command::none);
-            continue;
+            return;
         }
         Json values = parsed.command == Command::compare ? reference.at("compare_defaults") : Json::object();
         values.update(expected.at("values"));
@@ -159,7 +159,7 @@ TEST(CommandLine, ReadsItsArguments) {
             values["fps"] = fps ? Json(*fps) : Json(nullptr);
         }
         EXPECT_EQ(values_of(parsed), values);
-    }
+    });
 }
 
 TEST(CommandLine, CompareOptionsAndLegacySpellings) {
@@ -1150,8 +1150,7 @@ TEST(CommandLine, SaysWhereEachMetricIsCalculatedAsThePythonApp) {
         if (!status.at("version").is_null()) status.at("version").get_to(found.version.emplace());
         return found;
     };
-    for (const Json& expected : test::load_reference("devices.json")) {
-        SCOPED_TRACE(expected.at("name").get<std::string>());
+    test::check_rows("devices.json", 5, [&](const Json& expected) {
         DeviceFindings found;
         found.tools = ToolsStatus{tool(expected.at("tools").at(0)), tool(expected.at("tools").at(1))};
         VshipFound& vship_found = found.vships[VshipBuild::fast];
@@ -1172,6 +1171,7 @@ TEST(CommandLine, SaysWhereEachMetricIsCalculatedAsThePythonApp) {
         expected.at("libvmaf_fast_version").get_to(found.libvmaf_fast_version);
         // The reference was made on Windows, where FFmpeg is ffmpeg.exe.
         auto lines = expected.at("lines").get<Words>();
+        ASSERT_EQ(lines.size(), 7U);
         for (auto& line : lines) {
             if (const std::size_t at = line.find("ffmpeg.exe"); at != std::string::npos) {
                 line.replace(at, 10, platform::executable_name("ffmpeg"));
@@ -1183,7 +1183,7 @@ TEST(CommandLine, SaysWhereEachMetricIsCalculatedAsThePythonApp) {
         EXPECT_TRUE(std::equal(lines.begin(), lines.end(), said.begin())) << Json(said);
         const std::string route = api == "vulkan" ? "GPU (Vulkan, GPU 0)" : "CPU (built-in SIMD)";
         EXPECT_EQ(std::ranges::count(said, "3-SSIM, HDR PSNR, HDR SSIM, HDR MS-SSIM: " + route), 1) << Json(said);
-    }
+    });
 }
 
 TEST(CommandLine, DecoderAndMetricOptionsOverrideTheirOwnSettings) {
