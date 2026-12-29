@@ -37,13 +37,20 @@ public:
     // Formats a job's status line (up to `width` chars) given `since` seconds elapsed since last update.
     using LineText = std::function<std::string(double since, std::size_t width)>;
 
+    // Optional hooks for deterministic JSONL timestamps and complete lines.
+    struct EventStream {
+        std::function<Clock::time_point()> now;
+        std::function<void(const std::string&)> write;
+    };
+
     // When `jsonl` is true (`--progress jsonl`), emits one JSON object per line
     // regardless of `--quiet`.
-    explicit Progress(bool quiet, bool jsonl = false)
+    explicit Progress(bool quiet, bool jsonl = false, EventStream events = {})
         : quiet_(quiet && !jsonl),
           redraw_(!jsonl && platform::is_terminal(platform::Stream::error)),
           jsonl_(jsonl),
-          began_(Clock::now()) {}
+          events_(std::move(events)),
+          began_(event_time()) {}
     ~Progress() { done(); }
 
     bool jsonl() const { return jsonl_; }
@@ -60,16 +67,17 @@ public:
         jobs_[index] = std::move(who);
     }
 
-    // Emits a rate-limited (<= 1/s per job) JSONL progress event for `index` unless it already finished.
+    // Emits a rate-limited (<= 1/s per job) JSONL progress event for `index` while it is active.
     void job_event(std::size_t index, nlohmann::ordered_json event) {
         const std::lock_guard lock(mutex_);
-        const Clock::time_point now = Clock::now();
+        if (canceling_ || ended_.contains(index)) return;
+        const Clock::time_point now = event_time();
         const auto last = last_event_.find(index);
-        if (ended_.contains(index) || (last != last_event_.end() && now - last->second < redraw_every_)) {
+        if (last != last_event_.end() && now - last->second < redraw_every_) {
             return;
         }
         last_event_[index] = now;
-        write_event(with_job(index, std::move(event)));
+        write_event(with_job(index, std::move(event)), now);
     }
 
     // Writes a persistent informational line (suppressed by --quiet in text mode).
@@ -323,18 +331,22 @@ private:
         platform::write_text(platform::Stream::error, wipe() + text + "\n" + shown_);
     }
 
+    Clock::time_point event_time() const { return events_.now ? events_.now() : Clock::now(); }
+
+    void write_event(nlohmann::ordered_json event) { write_event(std::move(event), event_time()); }
+
     // Serializes a JSONL event with elapsed `"seconds"` inserted right after `"event"`.
-    void write_event(nlohmann::ordered_json event) {
+    void write_event(nlohmann::ordered_json event, Clock::time_point now) {
         nlohmann::ordered_json timed;
         for (auto item = event.begin(); item != event.end(); ++item) {
             timed[item.key()] = item.value();
             if (item.key() == "event") {
-                timed["seconds"] = std::round(std::chrono::duration<double>(Clock::now() - began_).count() * 1000) /
-                                   1000;
+                timed["seconds"] = std::round(std::chrono::duration<double>(now - began_).count() * 1000) / 1000;
             }
         }
-        platform::write_text(platform::Stream::error,
-                             timed.dump(-1, ' ', false, nlohmann::ordered_json::error_handler_t::replace) + "\n");
+        const auto line = timed.dump(-1, ' ', false, nlohmann::ordered_json::error_handler_t::replace) + "\n";
+        if (events_.write) events_.write(line);
+        else platform::write_text(platform::Stream::error, line);
     }
 
     // Inserts `"job"` and registered job metadata immediately after `"event"`.
@@ -376,6 +388,7 @@ private:
     const bool quiet_;
     const bool redraw_;
     const bool jsonl_;
+    const EventStream events_;
     const Clock::time_point began_;
     // Per-job JSONL metadata, rate-limit timestamps, and finished job IDs.
     std::map<std::size_t, nlohmann::ordered_json> jobs_;

@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <chrono>
 #include <filesystem>
 #include <memory>
 #include <string>
@@ -9,6 +10,7 @@
 #include "compare_reads.h"
 #include "devices.h"
 #include "reference.h"
+#include "progress.h"
 #include "report.h"
 #include "vml/python_text.h"
 #include "saved.h"
@@ -23,6 +25,57 @@ namespace vml::cli {
 namespace {
 
 using platform::path_text;
+
+TEST(CommandLine, JsonProgressIsLimitedPerVideoAndStopsOnCancellation) {
+    using namespace std::chrono_literals;
+    using Json = nlohmann::ordered_json;
+    std::chrono::steady_clock::time_point now{};
+    std::vector<Json> lines;
+    Progress progress(true, true, {[&] { return now; }, [&](const std::string& line) {
+        EXPECT_EQ(line.find('\n'), line.size() - 1);
+        lines.push_back(Json::parse(line));
+    }});
+    progress.name_job(0, {{"path", "a.mkv"}});
+    progress.name_job(1, {{"path", "b.mkv"}});
+    const auto update = [&](std::size_t job, int frame) {
+        progress.job_event(job, {{"event", "progress"}, {"tasks", Json::array({Json{{"done", frame}}})}});
+    };
+    update(0, 1);
+    update(1, 2);
+    now += 999ms;
+    update(0, 3);
+    now += 1ms;
+    update(0, 4);
+    ASSERT_EQ(lines.size(), 3U);
+    EXPECT_EQ(lines[0].at("path"), "a.mkv");
+    EXPECT_EQ(lines[1].at("job"), 1);
+    EXPECT_EQ(lines[1].at("path"), "b.mkv");
+    const Json expected{{"event", "progress"}, {"seconds", 1.0}, {"job", 0}, {"path", "a.mkv"},
+                        {"tasks", Json::array({Json{{"done", 4}}})}};
+    EXPECT_EQ(lines.back(), expected);
+
+    progress.finished(0, "Complete", "done");
+    now += 1s;
+    update(0, 5);
+    ASSERT_EQ(lines.size(), 4U);
+    EXPECT_EQ(lines[3].at("event"), "video_done");
+    EXPECT_EQ(lines[3].at("job"), 0);
+    EXPECT_EQ(lines[3].at("status"), "done");
+    progress.canceling();
+    update(1, 6);
+    ASSERT_EQ(lines.size(), 4U);
+    progress.problem("Stopped\nby user");
+    progress.finished(1, "Stopped", "cancelled");
+    progress.event({{"event", "run_done"}, {"exit_code", 130}, {"cancelled", true}, {"timed_out", false}});
+    ASSERT_EQ(lines.size(), 7U);
+    EXPECT_EQ(lines[4].at("event"), "problem");
+    EXPECT_EQ(lines[4].at("text"), "Stopped\nby user");
+    EXPECT_EQ(lines[5].at("event"), "video_done");
+    EXPECT_EQ(lines[5].at("path"), "b.mkv");
+    EXPECT_EQ(lines[5].at("status"), "cancelled");
+    EXPECT_EQ(lines[6].at("event"), "run_done");
+    EXPECT_EQ(lines[6].at("cancelled"), true);
+}
 
 TEST(CommandLine, BenchmarkSeparatesSharedDecoderAndScoringRates) {
     PassTiming pass;
