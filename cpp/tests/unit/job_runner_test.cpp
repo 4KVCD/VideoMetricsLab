@@ -20,6 +20,7 @@
 #include "test_data.h"
 #include "test_scopes.h"
 #include "vml/append.h"
+#include "vml/decoder_choice.h"
 #include "vml/decoding_trust.h"
 #include "vml/device.h"
 #include "vml/ffmpeg_run.h"
@@ -118,8 +119,8 @@ TEST(JobRunner, RunRecordsKeepTheirTaskAndDeviceNames) {
     EXPECT_THROW(nlohmann::json("unknown").get<Device>(), std::invalid_argument);
 }
 
-// Fail before any picture is opened. First drop the structural side scorer, then separate HDR
-// from PSNR. Cancellation of PSNR must stop the retry sequence before another HDR attempt.
+// Fail before opening a picture. Drop the side scorer, then split HDR from PSNR.
+// Without an in-app decoder PSNR starts separately and falls back to FFmpeg instead.
 TEST(JobRunner, SharedHdrPassSeparatesScorersBeforeRetryingItsMetrics) {
     const test::ScopedVariable feed("VML_FEED", "");
     const test::ScopedVariable cpu("VML_CPU_METRICS", "");
@@ -140,14 +141,15 @@ TEST(JobRunner, SharedHdrPassSeparatesScorersBeforeRetryingItsMetrics) {
     options.structural_beside = {"3ssim"};
     std::vector<Restart> retries;
     int attempts = 0;
+    const bool shared = software_decoder_bundled();
     const auto interrupt = [&](const RunStatus& status) {
         if (status.restart != Restart::none) retries.push_back(status.restart);
         if (!status.decoding) return;
         if (++attempts <= 2) {
-            EXPECT_NE(status.text.find("HDR VMAF"), std::string::npos);
+            EXPECT_NE(status.text.find(shared ? "HDR VMAF" : "PSNR"), std::string::npos) << status.text;
             throw VmafRunError("shared scorer failed");
         }
-        EXPECT_NE(status.text.find("PSNR"), std::string::npos);
+        EXPECT_NE(status.text.find(shared ? "PSNR" : "Running FFmpeg"), std::string::npos) << status.text;
         throw Cancelled();
     };
     EXPECT_THROW(run_vmaf({}, input, input, options, {}, interrupt, CancelToken{}), Cancelled);

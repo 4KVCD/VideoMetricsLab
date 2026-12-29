@@ -209,8 +209,15 @@ TEST(Decisions, ProResRequiresTheMatchingProfileAndKeepsTwelveBits) {
     EXPECT_EQ(ffmpeg_hwaccel(decoder, full), "videotoolbox");
     // Beside VideoToolbox the software decoder takes the other 12-bit video.
     const std::string apple(apple_decoder), software(software_decoder);
-    EXPECT_EQ(app_decoders(full, full, {decoder, std::nullopt}), (std::pair{apple, software}));
-    EXPECT_EQ(app_decoders(full, full, {std::nullopt, decoder}), (std::pair{software, apple}));
+    const auto first = app_decoders(full, full, {decoder, std::nullopt});
+    const auto second = app_decoders(full, full, {std::nullopt, decoder});
+    if (software_decoder_bundled()) {
+        EXPECT_EQ(first, (std::pair{apple, software}));
+        EXPECT_EQ(second, (std::pair{software, apple}));
+    } else {
+        EXPECT_FALSE(first);
+        EXPECT_FALSE(second);
+    }
     EXPECT_EQ(hw_native_format(full.pix_fmt), "p416le");
     EXPECT_EQ(hw_native_format("yuva444p12le"), "ayuv64le");
     EXPECT_EQ(analysis_pix_fmt({full.pix_fmt, "yuv420p"}), "yuv420p12le");
