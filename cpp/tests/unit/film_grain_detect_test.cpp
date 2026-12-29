@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#include "range_seek_parts.h"
 #include "vml/analysis_request.h"
 #include "vml/result_json.h"
 #include "vml/run_json.h"
@@ -129,7 +130,9 @@ TEST(FilmGrainDetect, Av1ReadsTheGrainBitAcrossSequenceHeaderLayouts) {
 
 TEST(FilmGrainDetect, Av1OpensOnlyAtAShownKeyFrameAfterASequenceHeader) {
     const std::string sequence = bytes("1200") + sequence_header_obu(bytes("02000042955dfe1b895f2818"));
-    EXPECT_TRUE(av1_opens_with_shown_key_frame(sequence + bytes("32021000")));
+    const auto shown = sequence + bytes("32021000");
+    EXPECT_TRUE(av1_opens_with_shown_key_frame(shown));
+    EXPECT_TRUE(frames_parts::accepts_landing("av1", {shown.begin(), shown.end()}, 30, 30));
     EXPECT_TRUE(av1_opens_with_shown_key_frame(sequence + bytes("1a021000") + bytes("22020000")));
     EXPECT_FALSE(av1_opens_with_shown_key_frame(sequence + bytes("32023000")));  // inter frame
     EXPECT_FALSE(av1_opens_with_shown_key_frame(sequence + bytes("32020000")));  // key frame, not shown

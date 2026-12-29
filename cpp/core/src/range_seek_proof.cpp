@@ -17,9 +17,8 @@
 #include <system_error>
 #include <tuple>
 
-#include "bitstream.h"
 #include "packet_reader.h"
-#include "vml/annex_b.h"
+#include "range_seek_parts.h"
 #include "vml/app_log.h"
 #include "vml/decoding_trust.h"
 #include "vml/ffprobe.h"
@@ -260,34 +259,6 @@ std::optional<PictureGrid> picture_grid(const VideoInfo& info, std::string_view 
     return kept.grids.try_emplace(asked, grid).first->second;
 }
 
-// Returns true if a seek landing on `packet` decodes cleanly from that picture onward
-// without referencing earlier pictures:
-// - ProRes and DNx: all intra frames.
-// - H.264: IDR or recovery-point I-frame (Blu-ray open-GOP keyframes; pre-point frames
-//   are dropped/skipped before the range).
-// - HEVC/VVC: IRAP (IDR/BLA/CRA; leading RASL pictures are skipped by LeadingPictures).
-// - AV1: shown keyframe.
-bool opens_without_earlier_pictures(std::string_view codec, const std::vector<std::uint8_t>& packet) {
-    if (codec == "prores" || codec == "dnxhd") {
-        return true;
-    }
-    if (codec == "h264") {
-        return h264_opens_cleanly(packet);
-    }
-    if (codec == "av1") {
-        return av1_opens_with_shown_key_frame(
-            std::string_view(reinterpret_cast<const char*>(packet.data()), packet.size()));
-    }
-    const std::optional<bitstream::NalCodec> units = bitstream::nal_codec(codec);
-    const std::optional<int> picture = units ? bitstream::base_layer_picture(packet, *units) : std::nullopt;
-    if (!picture) {
-        return false;
-    }
-    return *units == bitstream::NalCodec::vvc
-               ? *picture >= vvc_unit::idr_w_radl && *picture <= vvc_unit::cra
-               : *picture >= hevc_unit::first_random_access && *picture <= hevc_unit::cra;
-}
-
 // Probes where `-ss <seconds>` lands; returns a Landing if it hits a clean random-access
 // picture at or before `decode_start` on the verified grid, along with its film-grain flags.
 std::optional<Landing> landing_at(const VideoInfo& info, std::string_view codec, double seconds,
@@ -302,7 +273,7 @@ std::optional<Landing> landing_at(const VideoInfo& info, std::string_view codec,
         return std::nullopt;
     }
     const long long landed = picture_number_at(pts, grid.first_pts, grid.time_base, frame_rate(info));
-    if (landed < 0 || landed > decode_start || !opens_without_earlier_pictures(codec, data)) {
+    if (!accepts_landing(codec, data, landed, decode_start)) {
         return std::nullopt;
     }
     const unsigned grain =
@@ -340,12 +311,6 @@ Landing landing_of(const VideoInfo& info, std::string_view codec, long long deco
     return kept.landings.try_emplace(asked, landing).first->second;
 }
 
-// Codecs with verified random-access landing checks (opens_without_earlier_pictures).
-bool codec_seeks(std::string_view codec) {
-    return codec == "hevc" || codec == "vvc" || codec == "h264" || codec == "av1" || codec == "prores" ||
-           codec == "dnxhd";
-}
-
 // Decoder consuming the seeked stream: in-app GpuFrameStream or FFmpeg.
 enum class SeekReader { app, ffmpeg };
 
@@ -354,7 +319,7 @@ std::optional<std::string> seek_refusal(const VideoInfo& info, std::string_view 
     if (info.is_raw_stream()) {
         return "a raw stream's pictures have no timestamps to number them by";
     }
-    if (!codec_seeks(codec)) {
+    if (!seek_opening(codec)) {
         return "where a seek lands is not checked in " + std::string(codec);
     }
     if (reader == SeekReader::ffmpeg && (decoded_by_the_app(info) || fed_to_ffmpeg(info))) {

@@ -7,6 +7,7 @@
 #include <string>
 
 #include "isolated_parts.h"
+#include "range_seek_parts.h"
 #include "test_scopes.h"
 #include "vml/film_grain_detect.h"
 #include "vml/frame_range.h"
@@ -22,6 +23,24 @@ constexpr Rational film{24000, 1001};
 // A Matroska file's rounded timestamp of picture `number`, at the film rate.
 long long matroska_pts(long long number, long long first) {
     return first + (number * 1001 + 12) / 24;
+}
+
+TEST(RangeSeek, LandingNeedsAnIndependentBasePictureNoLaterThanTheRange) {
+    using frames_parts::accepts_landing;
+    EXPECT_TRUE(accepts_landing("prores", {1}, 0, 100));
+    EXPECT_TRUE(accepts_landing("dnxhd", {1}, 100, 100));
+    EXPECT_FALSE(accepts_landing("prores", {1}, -1, 100));  // off grid
+    EXPECT_FALSE(accepts_landing("dnxhd", {1}, 101, 100));
+    EXPECT_FALSE(accepts_landing("unknown", {1}, 0, 100));
+
+    // Enhancement-layer slices do not decide whether decoding can start.
+    EXPECT_TRUE(accepts_landing("hevc", {0, 0, 1, 2, 9, 0x80, 0, 0, 1, 42, 1, 0x80}, 99, 100));  // CRA
+    EXPECT_FALSE(accepts_landing("hevc", {0, 0, 1, 42, 9, 0x80, 0, 0, 1, 2, 1, 0x80}, 99, 100));
+    EXPECT_TRUE(accepts_landing("hevc", {0, 0, 1, 32, 1, 0x80}, 99, 100));   // BLA
+    EXPECT_FALSE(accepts_landing("hevc", {0, 0, 1, 44, 1, 0x80}, 99, 100));  // reserved
+    EXPECT_TRUE(accepts_landing("vvc", {0, 0, 1, 0, 57, 0x80}, 99, 100));    // IDR
+    EXPECT_TRUE(accepts_landing("vvc", {0, 0, 1, 1, 1, 0x80, 0, 0, 1, 0, 73, 0x80}, 99, 100));  // CRA
+    EXPECT_FALSE(accepts_landing("vvc", {0, 0, 1, 0, 81, 0x80}, 99, 100));   // GDR
 }
 
 TEST(RangeSeek, AFilmFitsItsRoundedMatroskaGrid) {

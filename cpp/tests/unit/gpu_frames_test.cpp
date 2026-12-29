@@ -19,6 +19,7 @@
 #include "framecrc_listing.h"
 #include "isolated_parts.h"
 #include "packet_reader.h"
+#include "range_seek_parts.h"
 #include "reference.h"
 #include "test_data.h"
 #include "test_scopes.h"
@@ -99,6 +100,7 @@ TEST(GpuFrames, H264OpensCleanlyAtAnIdrOrAnExactRecoveryPoint) {
     EXPECT_FALSE(h264_opens_cleanly(p_picture));  // a recovery point on a P picture: not here
     const Bytes idr{0, 0, 0, 1, 0x65, 0x88, 0x80};
     EXPECT_TRUE(h264_opens_cleanly(idr));
+    EXPECT_TRUE(frames_parts::accepts_landing("h264", idr, 30, 30));
     const Bytes bare_i{0, 0, 0, 1, 0x41, i_slice, 0x80};
     EXPECT_FALSE(h264_opens_cleanly(bare_i));  // an I picture with no recovery point
     EXPECT_TRUE(h264_i_picture(bare_i));
