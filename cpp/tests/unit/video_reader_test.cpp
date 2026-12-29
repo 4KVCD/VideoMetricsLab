@@ -8,8 +8,9 @@
 #include <filesystem>
 #include <functional>
 #include <future>
-#include <stdexcept>
+#include <map>
 #include <mutex>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <utility>
@@ -29,6 +30,15 @@ struct Events {
     void add(std::string event) {
         const std::lock_guard lock(mutex);
         said.push_back(std::move(event));
+    }
+
+    VideoReads::Listener listener() {
+        VideoReads::Listener calls;
+        calls.read = [this](auto, const auto&) { add("published"); };
+        calls.all_read = [this] { add("all"); };
+        calls.sampled = [this](auto, const auto&) { add("sampled"); };
+        calls.done = [this] { add("done"); };
+        return calls;
     }
 };
 
@@ -99,11 +109,7 @@ TEST(VideoReads, CancellingAnActiveBatchDiscardsALateSuccess) {
             }
             return VideoInfo{};
         };
-        VideoReads::Listener listener;
-        listener.read = [&](auto, const auto&) { events.add("published"); };
-        listener.all_read = [&] { events.add("all"); };
-        listener.done = [&] { events.add("done"); };
-        const auto reads = VideoReads::start(pool, {"a.mkv", "b.mkv"}, read, listener);
+        const auto reads = VideoReads::start(pool, {"a.mkv", "b.mkv"}, read, events.listener());
         EXPECT_EQ(entered.get_future().wait_for(std::chrono::seconds(30)), std::future_status::ready);
         reads->cancel();
         release.set_value();
@@ -128,12 +134,8 @@ TEST(VideoReads, RejectingPartOfABatchPublishesNoResults) {
                 work();
             });
         });
-        VideoReads::Listener listener;
-        listener.read = [&](auto, const auto&) { events.add("published"); };
-        listener.all_read = [&] { events.add("all"); };
-        listener.done = [&] { events.add("done"); };
         const auto read = [](const auto&, const auto&, auto&) { return VideoInfo{}; };
-        EXPECT_THROW(VideoReads::start(pool, {"a.mkv", "b.mkv"}, read, listener), NoSecondWorker);
+        EXPECT_THROW(VideoReads::start(pool, {"a.mkv", "b.mkv"}, read, events.listener()), NoSecondWorker);
         submitted.set_value();
         EXPECT_FALSE(start.valid());  // The first launch consumed the gate before the second was refused.
     }
@@ -176,11 +178,13 @@ TEST(VideoReads, OnlyReadableVideosAreSampledAndFailuresKeepTheProbedRate) {
     for (const unsigned workers : {0U, 1U, 3U}) {
         SCOPED_TRACE(workers);
         Events events;
-        TaskPool pool(std::max(1U, workers));
         const bool empty = workers == 0;
         std::promise<void> done;
         VideoReads::Listener listener;
-        listener.read = [&](std::size_t index, const VideoRead&) { events.add("read " + std::to_string(index)); };
+        listener.read = [&](std::size_t index, const VideoRead& result) {
+            const auto value = result.info ? std::to_string(result.info->bit_rate) : result.error();
+            events.add(std::to_string(index) + " " + result.path.string() + " " + value);
+        };
         listener.all_read = [&] { events.add("all"); };
         listener.sampled = [&](std::size_t index, const VideoInfo& estimate) {
             events.add(std::to_string(index) + " at " + std::to_string(estimate.bit_rate));
@@ -202,13 +206,20 @@ TEST(VideoReads, OnlyReadableVideosAreSampledAndFailuresKeepTheProbedRate) {
                 };
             }
             VideoInfo info;
-            info.bit_rate = 1000;
+            static const std::map<std::string, int> rates{
+                {"throws", 1000}, {"estimated", 1100}, {"unknown", 1200}, {"known", 1300}};
+            info.bit_rate = rates.at(path.string());
             return info;
         };
         std::vector<std::filesystem::path> paths;
         if (!empty) paths = {"throws", "bad", "estimated", "unknown", "known"};
-        const auto reads = VideoReads::start(pool, paths, read, listener);
-        done.get_future().wait();
+        std::shared_ptr<VideoReads> reads;
+        {
+            TaskPool pool(std::max(1U, workers));
+            reads = VideoReads::start(pool, paths, read, listener);
+            // Pool shutdown changes scheduling. Keep it alive through the last callback.
+            ASSERT_EQ(done.get_future().wait_for(std::chrono::seconds(30)), std::future_status::ready);
+        }
         if (empty) {
             EXPECT_EQ(events.said, (std::vector<std::string>{"all", "done"}));
             continue;
@@ -216,14 +227,20 @@ TEST(VideoReads, OnlyReadableVideosAreSampledAndFailuresKeepTheProbedRate) {
         ASSERT_EQ(events.said.size(), 11U);
         std::sort(events.said.begin(), events.said.begin() + 5);
         std::sort(events.said.begin() + 6, events.said.end() - 1);
-        EXPECT_EQ(events.said, (std::vector<std::string>{"read 0", "read 1", "read 2", "read 3", "read 4",
-                                                         "all", "2 at 900", "sample estimated", "sample throws",
-                                                         "sample unknown", "done"}));
+        EXPECT_EQ(events.said,
+                  (std::vector<std::string>{"0 throws 1000", "1 bad damaged", "2 estimated 1100", "3 unknown 1200",
+                                            "4 known 1300", "all", "2 at 900", "sample estimated", "sample throws",
+                                            "sample unknown", "done"}));
         EXPECT_FALSE(reads->result(1).info);
         EXPECT_EQ(reads->result(1).error(), "damaged");
-        for (const std::size_t i : {0U, 2U, 3U, 4U}) {
-            ASSERT_TRUE(reads->result(i).info);
-            EXPECT_EQ(reads->result(i).info->bit_rate, i == 2 ? 900 : 1000);
+        const std::vector<int> expected{1000, 0, 900, 1200, 1300};
+        ASSERT_EQ(paths.size(), expected.size());
+        for (std::size_t i = 0; i < paths.size(); ++i) {
+            const auto& result = reads->result(i);
+            EXPECT_EQ(result.path, paths[i]);
+            if (i == 1) continue;
+            ASSERT_TRUE(result.info);
+            EXPECT_EQ(result.info->bit_rate, expected[i]) << paths[i];
         }
     }
 }
