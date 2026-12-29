@@ -38,7 +38,7 @@ std::string gate_text(const std::vector<TestVideo>& videos) {
         std::vector<std::vector<std::string>> rows{{"Rule", "Value", "Result"}};
         for (const GateCheck& check : video.checks) {
             const std::string result = !check.passed ? "not applicable" : *check.passed ? "passed" : "FAILED";
-            rows.push_back({check.rule, value_text(check.value),
+            rows.push_back({check.label(), value_text(check.value),
                             check.why.empty() ? result : result + ": " + check.why});
         }
         add_table(lines, rows, true);

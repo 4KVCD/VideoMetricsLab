@@ -220,6 +220,7 @@ struct ComparisonCase {
     StreamReads reads;
     Progress quiet{true};
     ComparisonEntry defaults;
+    CompareOutcome outcome;
     Comparisons groups;
     Comparison& group = *groups.emplace_back(std::make_unique<Comparison>());
 
@@ -246,7 +247,7 @@ struct ComparisonCase {
     Json write(const test::Folder& files, const NameFields& fields = {}) {
         args.json_path = path_text(files / "results.json");
         StillsFfmpeg stills(settings);
-        CompareOutcome outcome;
+        outcome = {};
         EXPECT_TRUE(write_results(args, settings, groups, outcome, RunRecord{}, {}, fields, stills, quiet));
         return test::read_json(files / "results.json");
     }
@@ -993,6 +994,7 @@ TEST(CommandLine, AdditionalCvvdpDisplaysReuseTheComparedRangeAndFailIndependent
     other.error = "Durations do not match (10.426 vs 4.170 seconds).";
     other.error_code = codes::not_comparable;
     EXPECT_EQ(video_status(video, false), "partial");
+    run.args.require = read_gate_rules("cvvdp>=9");
     const auto document = run.write(files);
     const auto& entry = document.at("videos").at(0);
     EXPECT_EQ(document.at("log_file"), path_text(files / "a.csv"));
@@ -1004,6 +1006,14 @@ TEST(CommandLine, AdditionalCvvdpDisplaysReuseTheComparedRangeAndFailIndependent
     EXPECT_EQ(displays[0]["cvvdp"]["score"], 9.5);
     EXPECT_EQ(displays[1]["error"], other.error);
     EXPECT_EQ(displays[1]["error_code"], codes::not_comparable);
+    const auto& gate = entry.at("gate");
+    EXPECT_EQ(gate.at("passed"), false);
+    ASSERT_EQ(gate.at("checks").size(), 2U);
+    const auto& missing = gate.at("checks").at(1);
+    EXPECT_EQ(missing.at("display"), "standard_hdr_pq");
+    EXPECT_TRUE(missing.at("value").is_null());
+    EXPECT_EQ(missing.at("passed"), false);
+    EXPECT_EQ(missing.at("why"), other.error);
 }
 
 TEST(CommandLine, SeparateDisplayCsvPreservesEarlierReports) {
@@ -1487,6 +1497,36 @@ TEST(CommandLine, QualityGatesCheckEachVideo) {
     EXPECT_EQ(unscored[1].passed, false);
     EXPECT_FALSE(gate_passed(unscored));
     EXPECT_TRUE(gate_passed({unscored[0]}));
+}
+
+TEST(CommandLine, CvvdpGatesCheckEachDisplayAndOtherRulesRunOnce) {
+    const test::Folder files;
+    ComparisonCase run(compare_args({"--require", "vmaf>=75,cvvdp>=8,cvvdp.min>=7",
+                                     "--segments", "vmaf<65", "--fail-on-segments"}));
+    auto& videos = run.reset_plan().videos;
+    TestVideo& video = videos.emplace_back(scored_video(false));
+    video.display = "standard_4k";
+    TestVideo& other = video.other_displays.emplace_back();
+    other.path = video.path;
+    other.metrics = {"cvvdp"};
+    other.display = "standard_hdr_pq";
+    other.for_display_only = true;
+    other.from_cache = true;
+    other.result.emplace().metric_results.add(
+        SequenceMetricResult{"cvvdp", 7.5, {}, {0, 2}, {0.0, 1.0}, {6.0F, 9.0F}});
+
+    const auto gate = run.write(files).at("videos").at(0).at("gate");
+    EXPECT_EQ(run.outcome.exit_code(), exit_gate_failed);
+    EXPECT_EQ(gate.at("passed"), false);
+    EXPECT_EQ(gate.at("checks"), Json::parse(R"([
+        {"rule":"vmaf>=75","metric":"vmaf","statistic":"score","value":80,"passed":true},
+        {"rule":"cvvdp>=8","metric":"cvvdp","statistic":"score","display":"standard_4k","value":8.5,"passed":true},
+        {"rule":"cvvdp.min>=7","metric":"cvvdp","statistic":"min","display":"standard_4k","value":8,"passed":true},
+        {"rule":"no weak segments","value":0,"passed":true},
+        {"rule":"cvvdp>=8","metric":"cvvdp","statistic":"score","display":"standard_hdr_pq","value":7.5,"passed":false},
+        {"rule":"cvvdp.min>=7","metric":"cvvdp","statistic":"min","display":"standard_hdr_pq","value":6,"passed":false}
+    ])"));
+    EXPECT_NE(gate_text(videos).find("cvvdp>=8 (standard_hdr_pq)"), std::string::npos);
 }
 
 TEST(CommandLine, BitrateReportsInputsAndDifferencesFromEachStreamsStart) {

@@ -192,7 +192,7 @@ Scores one or more test videos against a reference, prints formatted tables (plu
 | `--segment-min-frames N`, `--segment-merge-frames N` | Minimum segment length (default `1`) and maximum gap to merge across (default `0`). |
 | `--segments-dir FOLDER` | Write per-video `<video>.<metrics>.segments.json` and `.csv`. |
 | `--segments-report FILE` | Write one combined weak-segments report (JSON, or CSV if ending in `.csv`). |
-| `--require RULES` | Quality gate: comma-separated thresholds (`"vmaf>=95,vmaf.worst_1_percent>=90,butteraugli<=1.5"`). Supported stats: `score` (default), `median`, `min`, `max`, `worst_10_percent`, `worst_5_percent`, `worst_1_percent`, `worst_0.1_percent`. Repeatable. Missing a bar exits with code `3`. |
+| `--require RULES` | Quality gate: comma-separated thresholds (`"vmaf>=95,vmaf.worst_1_percent>=90,butteraugli<=1.5"`). Supported stats: `score` (default), `median`, `min`, `max`, `worst_10_percent`, `worst_5_percent`, `worst_1_percent`, `worst_0.1_percent`. Repeatable. For CVVDP, every requested display must pass. Missing a bar exits with code `3`. |
 | `--fail-on-segments` | Quality gate: fail with exit code `3` if any test video has weak segments under `--segments`. |
 | `--stills FOLDER` | Save PNG frame pairs (`reference`, `test`, and `side-by-side`) cropped/scaled as compared and tone-mapped to SDR. |
 | `--stills-from worst\|segments` | Choose frames from worst dips (`worst`, default) or weakest segments (`segments`). |

@@ -149,6 +149,7 @@ Json gate_json(const std::vector<GateCheck>& checks) {
             entry["metric"] = check.metric;
             entry["statistic"] = check.statistic;
         }
+        if (!check.display.empty()) entry["display"] = check.display;
         entry["value"] = check.value ? json_number(*check.value) : Json(nullptr);
         entry["passed"] = check.passed ? Json(*check.passed) : Json(nullptr);
         if (!check.why.empty()) {

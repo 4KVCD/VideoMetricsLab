@@ -209,17 +209,39 @@ namespace {
 void check_gates(const CompareArguments& arguments, std::vector<TestVideo>& videos,
                  const std::vector<Summaries>& summaries, const SegmentRules& rules,
                  const Reporter& reporter, CompareOutcome& outcome) {
+    // Each additional display owns only CVVDP. Other thresholds and the segment
+    // check apply once to the main comparison, just like their exported results.
+    std::vector<GateRule> display_rules;
+    for (const auto& rule : arguments.require) {
+        if (rule.metric == "cvvdp") display_rules.push_back(rule);
+    }
     const bool on_segments = arguments.fail_on_segments && !rules.conditions.empty();
     for (std::size_t v = 0; v < videos.size(); ++v) {
         TestVideo& video = videos[v];
         video.checks =
             gate_checks(gate_video(video), summaries[v], arguments.require, on_segments ? &rules : nullptr);
+        if (!display_rules.empty() && !video.other_displays.empty()) {
+            for (auto& check : video.checks) {
+                if (check.metric == "cvvdp") check.display = video.display;
+            }
+            for (const TestVideo& other : video.other_displays) {
+                Summaries display;
+                if (other.result && other.error.empty() && other.failures.empty()) {
+                    if (auto summary = metric_summary(*other.result, "cvvdp")) {
+                        display.emplace("cvvdp", std::move(*summary));
+                    }
+                }
+                auto checks = gate_checks(gate_video(other), display, display_rules, nullptr);
+                for (auto& check : checks) check.display = other.display;
+                append(video.checks, std::move(checks));
+            }
+        }
         if (!gate_passed(video.checks)) {
             outcome.gate_failed = true;
             std::string failing;
             for (const GateCheck& check : video.checks) {
                 if (check.passed && !*check.passed) {
-                    failing += (failing.empty() ? "" : ", ") + check.rule;
+                    failing += (failing.empty() ? "" : ", ") + check.label();
                 }
             }
             reporter.message(video.name() + ": quality gate FAILED: " + failing);

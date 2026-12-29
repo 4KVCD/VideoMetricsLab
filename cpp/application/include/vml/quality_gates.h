@@ -44,6 +44,9 @@ struct GateCheck {
     // does not fail the gate.
     std::optional<bool> passed;
     std::string why;  // Reason for missing-value failure or non-applicability.
+    std::string display;  // CVVDP preset when this video has multiple displays.
+
+    std::string label() const { return display.empty() ? rule : rule + " (" + display + ")"; }
 };
 
 // Inputs describing a completed or failed video for gate evaluation.

@@ -117,7 +117,7 @@ Documents how statistics are computed: `median`, `stdev` (population), `worst_pe
 | `status` | `"ok"`, `"partial"` (some metrics failed), `"failed"`, or `"cancelled"`. |
 | `error`, `error_code` | CLI only: reason a video was not compared ([Codes](#codes)). |
 | `notes`, `note_codes` | CLI only: parallel arrays of human-readable notes and stable codes. |
-| `gate` | CLI `--require` / `--fail-on-segments` only: overall `passed` bool and per-rule `checks` (`rule`, `metric`, `statistic`, `value`, `passed`, `why`). |
+| `gate` | CLI `--require` / `--fail-on-segments` only: overall `passed` bool and per-rule `checks` (`rule`, `metric`, `statistic`, `value`, `passed`, `why`). For multiple CVVDP displays, each CVVDP check also includes `display` with the preset name. |
 | `failed_metrics`, `failed_metric_codes` | Map of failed metrics to human reasons and (CLI) stable codes. |
 | `from_saved_scores` | `true` if loaded from cache, `false` if freshly calculated, `null` for imported run files. |
 | `alignment` | CLI `--align on` only (when durations differ): `outcome` (`aligned`, `offset`, `drift`, `uncertain`, `no_match`), `message`, `common_length_safe`, `offset`, `end_offset`, `drift_between_test_frames`, frame counts, `common_frames`, `head_frames`, `tail_frames`, `windows`, PSNR `checks`, and `from_saved`. |
