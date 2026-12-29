@@ -8,9 +8,11 @@ VideoMetricsLab is a free, open-source native C++ app for Windows and macOS that
 
 ## What's New in v3.4
 
-- **3-SSIM** scores edges, textures and smooth areas separately.
-- **HDR PSNR, HDR SSIM and HDR MS-SSIM** compare PQ video using perceptual brightness. Select them together to share the conversion work.
-- **GPU, CPU or Custom** lets you choose where to run each metric. PSNR, SSIM, XPSNR and PSNR-HVS-M now support GPU scoring.
+- **Four new metrics:** **3-SSIM** weighs errors in edges, textures and smooth areas separately; **HDR PSNR**, **HDR SSIM** and **HDR MS-SSIM** measure HDR10 video by how bright differences look to the eye.
+- **PSNR, SSIM, XPSNR and PSNR-HVS-M on the GPU:** up to **44% faster** at 4K with **36–80% less CPU use**.
+- **GPU or CPU, for all metrics or for each:** one **Calculate metrics on** setting, with everything on the GPU by default.
+- **Faster 12-bit and ProRes scoring:** ProRes 4444 is up to **2.8× faster**, and 12-bit VMAF up to **3.1× faster** on AMD Radeon.
+- **More accurate PSNR-HVS-M** than Netflix's libvmaf, and up to **2.2× faster** jumps in Video Compare.
 
 See the full [changelog](CHANGELOG.md).
 
