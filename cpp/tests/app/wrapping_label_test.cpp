@@ -125,7 +125,7 @@ TEST(FlowLayout, ASeparatorIsDrawnOnlyBetweenGroupsOnOneLine) {
         group->setFixedSize(100, 20);
     }
     for (QWidget* separator : {line, other_line}) {
-        separator->setFixedSize(13, 20);  // its margins included, wider than the gap: it needs room of its own
+        separator->setFixedSize(13, 20);  // Including the separator margins.
     }
     row->addWidget(first);
     row->add_separator(line);
@@ -140,19 +140,32 @@ TEST(FlowLayout, ASeparatorIsDrawnOnlyBetweenGroupsOnOneLine) {
     EXPECT_LT(line->geometry().right(), second->x());
     EXPECT_TRUE(line->isVisibleTo(&window));
 
-    // Room for two groups a line: the second separator falls at the break.
+    // Measure the styled gap on the wide row. The native gap varies by platform.
+    EXPECT_EQ(line->x() - first->geometry().right(), second->x() - line->geometry().right());
     const QMargins margins = row->contentsMargins();
-    window.resize(240 + margins.left() + margins.right(), 200);
-    QApplication::processEvents();
+    const int two = first->geometry().united(second->geometry()).width();
+    const auto fit = [&](int width) {
+        window.resize(width + margins.left() + margins.right(), 200);
+        QApplication::processEvents();
+        EXPECT_EQ(window.width() - margins.left() - margins.right(), width);
+    };
+    fit(two);
     EXPECT_EQ(first->y(), second->y());
     EXPECT_GT(third->y(), second->y());
     EXPECT_TRUE(line->isVisibleTo(&window));
     EXPECT_FALSE(other_line->isVisibleTo(&window));
     EXPECT_LE(row->minimumSize().width(), 100 + margins.left() + margins.right());
 
+    fit(two - 1);
+    EXPECT_GT(second->y(), first->y());
+    EXPECT_GT(third->y(), second->y());
+    EXPECT_FALSE(line->isVisibleTo(&window));
+    EXPECT_FALSE(other_line->isVisibleTo(&window));
+
     window.resize(1000, 200);  // one line again: both shown
     QApplication::processEvents();
     EXPECT_EQ(first->y(), third->y());
+    EXPECT_TRUE(line->isVisibleTo(&window));
     EXPECT_TRUE(other_line->isVisibleTo(&window));
     EXPECT_LT(other_line->geometry().right(), third->x());
 }
