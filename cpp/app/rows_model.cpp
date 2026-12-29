@@ -157,14 +157,41 @@ bool RowsModel::take_read_details(const VideoInfo& read) {
     return update_video_copies(reference_, rows_, [&](VideoInfo& info) { return vml::take_read_details(info, read); });
 }
 
+bool RowsModel::take_read_details(std::span<const VideoInfo> reads) {
+    if (reads.empty()) return false;
+    if (reads.size() == 1) return take_read_details(reads.front());
+
+    // Index this batch, never the mutable paths inside rows and imported results.
+    // Use the same lexical equality as take_read_details, including case on Windows.
+    std::unordered_map<std::filesystem::path, std::vector<const VideoInfo*>> by_path;
+    by_path.reserve(reads.size());
+    for (const auto& read : reads) by_path[read.path].push_back(&read);
+    return update_video_copies(reference_, rows_, [&](VideoInfo& info) {
+        const auto found = by_path.find(info.path);
+        if (found == by_path.end()) return false;
+        bool changed = false;
+        for (const auto* read : found->second) {
+            if (vml::take_read_details(info, *read)) changed = true;
+        }
+        return changed;
+    });
+}
+
 void RowsModel::take_current_rate(VideoInfo& info) const {
     if (reference_ && same_path(reference_->path, info.path)) {
         info.take_bit_rate(*reference_);
         return;
     }
-    for (const auto& row : rows_) {
-        if (row->video_info && same_path(row->video_info->path, info.path)) {
-            info.take_bit_rate(*row->video_info);
+    // Before the first indexed match only aliases or replaced metadata can match.
+    // Do not build the entire index for a single rate lookup on a cold list.
+    const auto first = positions_ ? index_of(info.path).value_or(static_cast<int>(rows_.size())) : 0;
+    for (std::size_t i = 0; i < rows_.size(); ++i) {
+        const auto& row = *rows_[i];
+        if (!row.video_info) continue;
+        const auto& live = *row.video_info;
+        if (i < static_cast<std::size_t>(first) && live.path.native() == row.path.native()) continue;
+        if (same_path(live.path, info.path)) {
+            info.take_bit_rate(live);
             return;
         }
     }

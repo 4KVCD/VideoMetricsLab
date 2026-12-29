@@ -228,11 +228,28 @@ void MainWindow::read_details_of_loaded_run(const ComparisonResult& result) {
         if (row->video_info) add(*row->video_info);
     }
     paths.removeDuplicates();  // Retain source-first order, including files shared by several rows.
+    // Apply the imported pair immediately. Group any additional profile replies
+    // already queued together, without waiting for a slower file to finish.
+    const auto pending = std::make_shared<std::vector<VideoInfo>>();
+    const auto flush = [this, pending] {
+        if (rows_.take_read_details(*pending)) result_tabs_->sync_frame_compare_soon();
+        pending->clear();
+    };
     start_read(paths, StreamScan::h264_and_vvc,
-               {.probed = [this](const Probed& probed) {
-                    if (probed.info && rows_.take_read_details(*probed.info)) result_tabs_->sync_frame_compare_soon();
+               {.probed = [this, source = paths.front(), test = text_of(result.distorted_info.path),
+                           pending, flush](Probed&& probed) {
+                    if (!probed.info) return;
+                    if (probed.path == source || probed.path == test) {
+                        if (rows_.take_read_details(*probed.info)) result_tabs_->sync_frame_compare_soon();
+                        return;
+                    }
+                    pending->push_back(std::move(*probed.info));
+                    if (pending->size() == 1) QMetaObject::invokeMethod(this, flush, Qt::QueuedConnection);
                 },
-                .lane_probed = [this] { on_lane_probed(); }});
+                .lane_probed = [this, flush] {
+                    flush();
+                    on_lane_probed();
+                }});
 }
 
 void MainWindow::adopt_source_from_run(const ComparisonResult& result) {

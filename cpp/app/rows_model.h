@@ -194,6 +194,7 @@ public:
     RateTaken take_rate(const VideoInfo& estimate);
     // Merges freshly probed details into every matching VideoInfo copy; returns true if any changed.
     bool take_read_details(const VideoInfo& read);
+    bool take_read_details(std::span<const VideoInfo> reads);
     // Copies the latest known bitrate for `info.path` from the reference or first matching row.
     void take_current_rate(VideoInfo& info) const;
     void take_current_rates(ComparisonResult& result) const {
