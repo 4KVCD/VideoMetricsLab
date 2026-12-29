@@ -8,6 +8,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
@@ -60,9 +61,9 @@ void write_zip(const std::filesystem::path& file, const std::vector<std::pair<st
     void* archive = nullptr;
     size_t size = 0;
     ASSERT_TRUE(mz_zip_writer_finalize_heap_archive(&zip, &archive, &size));
-    std::ofstream(file, std::ios::binary).write(static_cast<const char*>(archive), static_cast<std::streamsize>(size));
-    mz_free(archive);
+    const std::unique_ptr<void, decltype(&mz_free)> bytes(archive, mz_free);
     mz_zip_writer_end(&zip);
+    test::write_fixture(file, {static_cast<const char*>(bytes.get()), size});
 }
 
 std::string contents(const std::filesystem::path& file) {
@@ -77,7 +78,7 @@ TEST(FfmpegDownload, UnpacksOnlyTheTwoPrograms) {
     const test::Folder folder;
     const std::filesystem::path out = folder / "ffmpeg folder";
     std::filesystem::create_directories(out);
-    std::ofstream(out / "ffmpeg.exe") << "old";
+    test::write_fixture(out / "ffmpeg.exe", "old");
     write_zip(folder / "build.zip", {{"ffmpeg-9.1-full_build/bin/ffmpeg.exe", std::string(70'000, 'f')},
                                      {"ffmpeg-9.1-full_build/bin/ffprobe.exe", "probe"},
                                      {"ffmpeg-9.1-full_build/bin/ffplay.exe", "play"},
@@ -93,7 +94,7 @@ TEST(FfmpegDownload, UnpacksOnlyTheTwoPrograms) {
     EXPECT_EQ(names, (std::vector<std::string>{"ffmpeg.exe", "ffprobe.exe"}));
 
     // Not "<top>/bin/": not taken, so the zip lacks ffprobe.exe.
-    std::ofstream(out / "ffmpeg.exe", std::ios::trunc) << "old";
+    test::write_fixture(out / "ffmpeg.exe", "old");
     write_zip(folder / "bad.zip", {{"top/bin/ffmpeg.exe", "new"}, {"../bin/ffprobe.exe", "x"}, {"a/b/bin/ffprobe.exe", "x"}});
     EXPECT_THROW(unpack_ffmpeg(folder / "bad.zip", out, CancelToken()), FfmpegUnpackError);
     EXPECT_EQ(contents(out / "ffmpeg.exe"), "old");
@@ -105,7 +106,7 @@ TEST(FfmpegDownload, UnpacksOnlyTheTwoPrograms) {
     EXPECT_EQ(contents(out / "ffmpeg.exe"), "old");
     EXPECT_FALSE(std::filesystem::exists(out / "ffmpeg.exe.part"));
 
-    std::ofstream(folder / "not.zip") << "not a zip";
+    test::write_verified_fixture(folder / "not.zip", "not a zip");
     EXPECT_THROW(unpack_ffmpeg(folder / "not.zip", out, CancelToken()), FfmpegUnpackError);
 }
 

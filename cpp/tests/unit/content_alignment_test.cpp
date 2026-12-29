@@ -6,7 +6,6 @@
 #include <atomic>
 #include <chrono>
 #include <cstdint>
-#include <fstream>
 #include <functional>
 #include <future>
 #include <initializer_list>
@@ -404,7 +403,7 @@ void expect_cached_drift(Alignment alignment) {
                                 R"({"format": "alignment-1", "alignment": 3})", R"({"format": "alignment-1"})",
                                 R"({"format": null, "alignment": {}})", R"({"alignment": {}})", "[]"}) {
         SCOPED_TRACE(damaged);
-        ASSERT_TRUE((std::ofstream(alignment_store_folder(base) / (key + ".json")) << damaged).good());
+        test::write_verified_fixture(alignment_store_folder(base) / (key + ".json"), damaged);
         EXPECT_FALSE(load_saved_alignment(base, key));
     }
     // An unreadable file cannot reuse another file's empty key.

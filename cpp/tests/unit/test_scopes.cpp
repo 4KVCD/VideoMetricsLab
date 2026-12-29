@@ -46,10 +46,25 @@ void let_be_read(const std::filesystem::path& file, bool read) {
 
 }  // namespace
 
+void write_fixture(const std::filesystem::path& file, std::string_view bytes) {
+    std::ofstream out(file, std::ios::binary);
+    out << bytes;
+    out.close();
+    if (!out) throw std::runtime_error("Cannot write test fixture " + platform::path_text(file));
+}
+
+void write_verified_fixture(const std::filesystem::path& file, std::string_view bytes) {
+    write_fixture(file, bytes);
+    const auto saved = platform::read_file(file);
+    if (!saved || *saved != bytes) {
+        throw std::runtime_error("Test fixture bytes differ in " + platform::path_text(file));
+    }
+}
+
 std::filesystem::path Folder::write(const std::string& name, std::string_view bytes) const {
     const auto file = path() / name;
     std::filesystem::create_directories(file.parent_path());
-    std::ofstream(file, std::ios::binary) << bytes;
+    write_fixture(file, bytes);
     return file;
 }
 

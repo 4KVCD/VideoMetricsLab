@@ -4,17 +4,12 @@
 #include <gtest/gtest.h>
 
 #include <filesystem>
-#include <fstream>
 #include <string>
 
 #include "test_scopes.h"
 
 namespace vml {
 namespace {
-
-void write_text(const std::filesystem::path& file, const std::string& text) {
-    std::ofstream(file, std::ios::binary) << text;
-}
 
 // A check's pass is used at a later start only on the PC as it was (its
 // key); a GPU that failed is checked again, so a failure is never saved; a
@@ -46,7 +41,7 @@ TEST(GpuChecks, OnlyAnswersThatLastAreSavedAndEachIsFoundOnlyUnderItsKey) {
     EXPECT_FALSE(saved_gpu_check(file, key));  // the oldest went
     EXPECT_TRUE(saved_gpu_check(file, {{"other", 15}}));
 
-    write_text(file, "{\"answers\": [");
+    test::write_verified_fixture(file, "{\"answers\": [");
     EXPECT_FALSE(saved_gpu_check(file, {{"other", 15}}));
 }
 
@@ -92,14 +87,14 @@ TEST(GpuChecks, AnAnswerFoundWithoutACrashingGpuAnswersTheFirstRequest) {
 TEST(GpuChecks, AVulkanManifestsLibraryIsPartOfTheKey) {
     const test::Folder folder;
     const std::filesystem::path manifest = folder / "icd.json";
-    write_text(manifest, R"({"file_format_version": "1.0.1", "ICD": {"library_path": "./driver.dll"}})");
-    write_text(folder / "driver.dll", "one");
+    test::write_fixture(manifest, R"({"file_format_version": "1.0.1", "ICD": {"library_path": "./driver.dll"}})");
+    test::write_fixture(folder / "driver.dll", "one");
     const nlohmann::json before = vulkan_manifest_stamps({manifest});
-    write_text(folder / "driver.dll", "two, longer");
+    test::write_fixture(folder / "driver.dll", "two, longer");
     EXPECT_NE(vulkan_manifest_stamps({manifest}), before);
 
     const std::filesystem::path layer = folder / "layer.json";
-    write_text(layer, R"({"layers": [{"library_path": "overlay.dll"}]})");
+    test::write_fixture(layer, R"({"layers": [{"library_path": "overlay.dll"}]})");
     EXPECT_EQ(vulkan_manifest_stamps({layer})[0]["libraries"], nlohmann::json::array({"overlay.dll"}));
 }
 

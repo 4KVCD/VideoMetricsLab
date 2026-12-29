@@ -1,9 +1,9 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
-#include <fstream>
 #include <stdexcept>
 
+#include "test_scopes.h"
 #include "crop_detect_parts.h"
 #include "crop_previews.h"
 #include "crop_keyframes.h"
@@ -27,7 +27,7 @@ TEST(CropSamples, UnknownDurationUsesOnePreviewStreamAndReloadsOnlySuccessfulAns
     info.height = 96;
     info.pix_fmt = "yuv420p";
     info.codec_name = "mjpeg";
-    std::ofstream(info.path) << "file identity";
+    test::write_fixture(info.path, "file identity");
     ASSERT_FALSE(kept_crop_answer(info));
     const auto box = detect_crop(VML_REPLY_TOOL, info, {}, {}, "bicubic");
     EXPECT_EQ(box, (CropBox{160,72,0,12}));
@@ -42,7 +42,7 @@ TEST(CropSamples, UnknownDurationUsesOnePreviewStreamAndReloadsOnlySuccessfulAns
     forget_crop_answers();
     EXPECT_FALSE(kept_crop_answer(info));
     info.path = temp.path() / "no-pictures.avi";
-    std::ofstream(info.path) << "unreadable";
+    test::write_verified_fixture(info.path, "unreadable");
     EXPECT_THROW(detect_crop(VML_REPLY_TOOL, info, {}, {}, "bicubic"), CropDetectError);
     EXPECT_FALSE(kept_crop_answer(info));
     EXPECT_FALSE(detection_progress(info.path));

@@ -2,11 +2,11 @@
 
 #include <algorithm>
 #include <cstdint>
-#include <fstream>
 #include <initializer_list>
 #include <stdexcept>
 #include <vector>
 
+#include "test_scopes.h"
 #include "vml/raw_keyframes.h"
 #include "vml/temp_files.h"
 
@@ -100,8 +100,7 @@ TEST(RawKeyframesTest, HevcDropsRaslAtStreamStartAfterEosAndAtBla) {
     // immediately before picture 3 still needs the preceding access point.
     auto file = TempFile::make<std::runtime_error>(std::filesystem::temp_directory_path(),
                                                    "vml-index-", ".bin", "index input");
-    ASSERT_TRUE(std::ofstream(file.path(), std::ios::binary).write(
-        reinterpret_cast<const char*>(stream.data()), static_cast<std::streamsize>(stream.size())));
+    test::write_fixture(file.path(), {reinterpret_cast<const char*>(stream.data()), stream.size()});
     RawKeyframes disk(file.path(), RawCodec::hevc);
     EXPECT_FALSE(disk.start_for(3, [] { return true; }));
     const auto seek = [&](int frame) { return disk.start_for(frame, [] { return false; }); };

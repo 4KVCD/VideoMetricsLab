@@ -664,10 +664,9 @@ TEST(MetricCache, ListingRecognizesLocalSavesAndExternalChanges) {
     // A warm entry should not re-parse the unchanged folder.
     const auto identity = recent / "identity.json";
     ASSERT_EQ(scores.directory("w copy"), recent);
-    {
-        std::fstream file(identity, std::ios::binary | std::ios::in | std::ios::out);
-        ASSERT_TRUE(file << string(fs::file_size(identity), ' '));
-    }
+    const auto length = fs::file_size(identity);
+    ASSERT_GT(length, 0u);
+    test::write_verified_fixture(identity, string(static_cast<std::size_t>(length), ' '));
     EXPECT_EQ(scores.directory("w copy"), recent);
 }
 

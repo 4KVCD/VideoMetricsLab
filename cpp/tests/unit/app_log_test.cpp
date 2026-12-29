@@ -7,7 +7,6 @@
 #include <miniz.h>
 
 #include <filesystem>
-#include <fstream>
 #include <map>
 #include <string>
 #include <thread>
@@ -32,7 +31,7 @@ TEST(AppLog, CopyLogSharesWhatThePythonAppShares) {
         const std::filesystem::path logs = folder / "logs";
         std::filesystem::create_directories(logs);
         for (const auto& [name, text] : item.at("files").items()) {
-            std::ofstream(logs / name, std::ios::binary) << text.get<std::string>();
+            test::write_fixture(logs / name, text.get_ref<const std::string&>());
         }
         const auto shared = app_log::log_text_to_share(logs, item.at("limit").get<std::size_t>());
         if (item.at("text").is_null()) {
@@ -50,10 +49,10 @@ TEST(AppLog, TheLogsAreExportedAsOneZip) {
     const test::Folder folder;
     const std::filesystem::path logs = folder / "logs";
     std::filesystem::create_directories(logs);
-    std::ofstream(logs / "VideoMetricsLab.log", std::ios::binary) << "today's session\n";
-    std::ofstream(logs / "VideoMetricsLab.log.1", std::ios::binary) << "an older session\n";
-    std::ofstream(logs / "native-crashes.log", std::ios::binary);  // nothing in it: left out
-    std::ofstream(logs / "notes.txt", std::ios::binary) << "not a log\n";
+    test::write_fixture(logs / "VideoMetricsLab.log", "today's session\n");
+    test::write_fixture(logs / "VideoMetricsLab.log.1", "an older session\n");
+    test::write_fixture(logs / "native-crashes.log", "");  // nothing in it: left out
+    test::write_fixture(logs / "notes.txt", "not a log\n");
     const std::filesystem::path target = folder / "export.zip";
     EXPECT_EQ(app_log::export_logs(target, logs),
               (std::vector<std::string>{"VideoMetricsLab.log", "VideoMetricsLab.log.1"}));

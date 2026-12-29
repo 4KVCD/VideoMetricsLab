@@ -2,8 +2,8 @@
 
 #include <algorithm>
 #include <array>
-#include <fstream>
 
+#include "test_scopes.h"
 #include "private_home.h"
 #include "vml/gpu_decoders.h"
 #include "vml/gpu_frames.h"
@@ -28,7 +28,7 @@ protected:
         ASSERT_EQ(resource_folder(), std::filesystem::path(VML_SIM_ROOT).make_preferred());
         ASSERT_TRUE(std::filesystem::is_regular_file(resource_folder() / "native/vpl_frames.dll"));
         info.path = folder.path() / "clock-grid.mov";
-        std::ofstream(info.path) << "packet identity";
+        test::write_fixture(info.path, "packet identity");
         info.codec_name = plan.codec = "av1";
         info.fps = 2;
         info.duration = 45;

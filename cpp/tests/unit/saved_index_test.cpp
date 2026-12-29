@@ -68,7 +68,7 @@ TEST(MetricCache, CleanupBySaveDateIncludesMissingAndUnreadableComparisons) {
     const auto broken = scores.root() / "unreadable";
     fs::create_directory(broken);
     fs::remove(scores.folder / "gone.mp4");
-    touch(broken / "context.json", "{");
+    test::write_verified_fixture(broken / "context.json", "{");
     for (const auto& dir : {old, missing, broken}) change_score_times(dir, -40 * 24h);
     change_time(old / "identity.json", 41 * 24h);  // a later fingerprint must not change the save date
     saved_index::changed(old);
@@ -138,7 +138,7 @@ TEST(MetricCache, ListsFrameAndSequenceScoresAndSkipsUnreadableChoice) {
     EXPECT_EQ(sequence.values, expected.values);
 
     const auto broken = saved / "vmaf_ffff.npz";
-    touch(broken, "not a score");
+    test::write_verified_fixture(broken, "not a score");
     change_time(broken, 5min);
     saved_index::changed(saved);
     const auto newest = scores.single();
@@ -372,7 +372,10 @@ TEST(MetricCache, ReopenLegacyWalJournal) {
         std::fstream file(scores.index_path(), std::ios::binary | std::ios::in | std::ios::out);
         file.seekp(18);
         file.write("\x02\x02", 2);
+        file.close();
+        ASSERT_TRUE(file);
     }
+    ASSERT_EQ(journal(), std::pair(2, 2));
     EXPECT_EQ(scores.list().size(), 1U);
     EXPECT_EQ(journal(), std::pair(1, 1));
 }
@@ -417,10 +420,12 @@ void check_index_damage(std::streamoff offset) {
     const auto path = scores.index_path();
     // Each access repairs the index, so damage it afresh before each check.
     const auto damage = [&] {
-        const auto size = static_cast<std::streamoff>(fs::file_size(path));
-        ASSERT_GT(size, offset);
-        std::fstream file(path, std::ios::binary | std::ios::in | std::ios::out);
-        ASSERT_TRUE(file.seekp(offset) << string(static_cast<std::size_t>(size - offset), 'x'));
+        auto bytes = platform::read_file(path);
+        ASSERT_TRUE(bytes);
+        const auto start = static_cast<std::size_t>(offset);
+        ASSERT_GT(bytes->size(), start);
+        bytes->replace(start, string::npos, bytes->size() - start, 'x');
+        test::write_verified_fixture(path, *bytes);
     };
     ASSERT_NO_FATAL_FAILURE(damage());
     EXPECT_EQ(scores.index().size(), 1U);

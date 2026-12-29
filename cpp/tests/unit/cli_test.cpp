@@ -6,7 +6,6 @@
 
 #include <algorithm>
 #include <filesystem>
-#include <fstream>
 #include <memory>
 #include <optional>
 #include <set>
@@ -814,7 +813,7 @@ TEST(CommandLine, VideoPatternsRespectUnicodeAndProduceAbsolutePaths) {
         const Path path = files.path() / platform::path_from_text(name);
         std::filesystem::create_directories(name.ends_with("/") ? path : path.parent_path());
         if (!name.ends_with("/")) {
-            std::ofstream(path).close();
+            test::write_fixture(path, {});
         }
     }
     for (const Json& expected : test::rows(reference, "cases", 16)) {
@@ -833,7 +832,7 @@ TEST(CommandLine, VideoPatternsRespectUnicodeAndProduceAbsolutePaths) {
     const auto unicode = files / "videos";
     std::filesystem::create_directory(unicode);
     for (const char* file : {"\xC3\xA9t\xC3\xA9.mkv", "\xE6\x97\xA5.mkv", "ab.mkv", "ref.mkv"}) {
-        std::ofstream(unicode / platform::path_from_text(file)).close();
+        test::write_fixture(unicode / platform::path_from_text(file), {});
     }
     EXPECT_EQ(expand(unicode, {"?.mkv"}), Words{"\xE6\x97\xA5.mkv"});
     EXPECT_EQ(expand(unicode, {"?t?.mkv"}), Words{"\xC3\xA9t\xC3\xA9.mkv"});

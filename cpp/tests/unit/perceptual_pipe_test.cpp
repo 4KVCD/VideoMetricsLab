@@ -1,8 +1,7 @@
 #ifdef _WIN32
 #include <gtest/gtest.h>
 
-#include <fstream>
-
+#include "test_scopes.h"
 #include "vml/direct_builtin.h"
 #include "vml/temp_files.h"
 #include "vml/isolated.h"
@@ -30,8 +29,8 @@ void sampled_pictures(std::vector<std::string> keys, bool hdr = false) {
     source.color_transfer = hdr ? "smpte2084" : "bt709";
     request.distorted = source;
     request.distorted.path = folder.path() / "altered-patches.avi";
-    std::ofstream(source.path) << "source";
-    std::ofstream(request.distorted.path) << "encode";
+    test::write_fixture(source.path, "source");
+    test::write_fixture(request.distorted.path, "encode");
     request.options.n_subsample = 2;
     request.options.n_threads = 2;
     request.options.devices.set_all(MetricDevice::cpu);

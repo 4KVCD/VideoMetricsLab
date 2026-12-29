@@ -107,7 +107,7 @@ inline Paths npz_files(const fs::path& directory) {
     return files;
 }
 
-inline void touch(const fs::path& path, const string& text) { std::ofstream(path, std::ios::binary) << text; }
+inline void touch(const fs::path& path, string_view text) { test::write_fixture(path, text); }
 
 inline void change_time(const fs::path& file, std::chrono::seconds delta) {
     fs::last_write_time(file, fs::last_write_time(file) + delta);
@@ -122,10 +122,7 @@ struct JsonEdits {
 
     void publish(const json& patch) {
         data.merge_patch(patch);
-        std::ofstream out(file, std::ios::binary);
-        out << data.dump();
-        out.close();
-        if (!out) throw std::runtime_error("Cannot write " + platform::path_text(file));
+        test::write_verified_fixture(file, data.dump());
         fs::last_write_time(file, stamp += 1s);
     }
 };
@@ -183,7 +180,7 @@ inline void patch_metadata(const fs::path& file, const std::function<void(json&)
     auto fields = json::parse(npy_text_value(arrays.at("metadata")).value());
     edit(fields);
     arrays["metadata"] = npy_text(fields.dump());
-    touch(out.empty() ? file : out, npz_bytes({arrays.begin(), arrays.end()}));
+    test::write_verified_fixture(out.empty() ? file : out, npz_bytes({arrays.begin(), arrays.end()}));
 }
 
 inline Specs another_display() {

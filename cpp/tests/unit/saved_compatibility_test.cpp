@@ -655,7 +655,7 @@ TEST(Npz, ReadsWhatItWrites) {
     EXPECT_EQ(npy_numbers(arrays->at("values")), (vector<double>{1.5, -0.0, 3.25}));
     EXPECT_EQ(npy_numbers(arrays->at("score")), (vector<double>{9.75}));
     EXPECT_EQ(arrays->at("score").shape, vector<std::size_t>{});
-    touch(folder / "b.npz", "not a zip");
+    test::write_verified_fixture(folder / "b.npz", "not a zip");
     EXPECT_FALSE(read_npz(folder / "b.npz").has_value());
 }
 
@@ -671,9 +671,10 @@ TEST(Npz, RefusesAMatrixInFortranOrder) {
         EXPECT_TRUE(mz_zip_writer_init_heap(&zip, 0, 0));
         EXPECT_TRUE(mz_zip_writer_add_mem(&zip, "a.npy", npy.data(), npy.size(), MZ_NO_COMPRESSION));
         EXPECT_TRUE(mz_zip_writer_finalize_heap_archive(&zip, &bytes, &size));
-        touch(folder / "a.npz", string(static_cast<const char*>(bytes), size));
+        const string archive(static_cast<const char*>(bytes), size);
         mz_free(bytes);
         mz_zip_writer_end(&zip);
+        test::write_verified_fixture(folder / "a.npz", archive);
         return read_npz(folder / "a.npz");
     };
     EXPECT_TRUE(read_array_of("(6,)"));

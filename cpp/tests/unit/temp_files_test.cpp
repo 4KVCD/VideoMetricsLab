@@ -47,14 +47,14 @@ TEST(TempFiles, WhatRunsEndedOutrightLeftIsRemovedAndNothingElse) {
     const std::string running = std::to_string(platform::process_id());
     const std::filesystem::path pictures = temp / ("videometricslab-perceptual-" + gone + "-k2x9");
     std::filesystem::create_directory(pictures);
-    std::ofstream(pictures / "reference-00000001.png") << "png";
+    test::write_fixture(pictures / "reference-00000001.png", "png");
     std::filesystem::create_directory(temp / ("vml-isolated-" + gone + "-a1b2"));
     std::filesystem::create_directory(temp / ("vmaf_gpu_run_" + gone + "-c3d4"));
-    std::ofstream(temp / ("vml-vship-pts-" + gone + "-e5f6.txt")) << "1 1/1000\n";
-    std::ofstream(temp / "vml-vmaf-v1-99999999999-i9j0.json") << "{}";  // an id too large for any process
+    test::write_fixture(temp / ("vml-vship-pts-" + gone + "-e5f6.txt"), "1 1/1000\n");
+    test::write_fixture(temp / "vml-vmaf-v1-99999999999-i9j0.json", "{}");  // an id too large for any process
     std::filesystem::create_directory(temp / ("vml-isolated-" + running + "-g7h8"));  // this process's, running
     const std::filesystem::path old = temp / "vml-vship-pts-oldname1.txt";  // an earlier version's
-    std::ofstream(old) << "1 1/1000\n";
+    test::write_fixture(old, "1 1/1000\n");
     std::filesystem::last_write_time(old, std::filesystem::file_time_type::clock::now() - std::chrono::hours(8 * 24));
     std::filesystem::create_directory(temp / "vmaf_run_recent99");  // an earlier version's, changed today
     std::filesystem::create_directory(temp / ("other-program-" + gone + "-x"));  // not the app's
@@ -141,7 +141,7 @@ TEST(TempFiles, AFolderBeingReadIsRenamedOnceItsFileIsClosed) {
     const std::filesystem::path from = folder / "from";
     const std::filesystem::path to = folder / "to";
     std::filesystem::create_directory(from);
-    std::ofstream(from / "context.json") << "read";
+    test::write_fixture(from / "context.json", "read");
     auto reading = std::make_unique<std::ifstream>(from / "context.json");
     std::vector<int> waits;
     const auto still_reading = [&waits](int attempt) { waits.push_back(attempt); };
@@ -166,7 +166,7 @@ TEST(TempFiles, AFileHeldElsewhereIsWaitedFor) {
     const std::filesystem::path file = folder / "context.json";
     int waits = 0;
     EXPECT_TRUE(wait_until_closed(file, [&waits](int) { ++waits; }));
-    std::ofstream(file) << "read";
+    test::write_fixture(file, "read");
     EXPECT_TRUE(wait_until_closed(file, [&waits](int) { ++waits; }));
     EXPECT_EQ(waits, 0);
 #ifdef _WIN32

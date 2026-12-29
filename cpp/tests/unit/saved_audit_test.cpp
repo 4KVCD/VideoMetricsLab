@@ -47,10 +47,10 @@ TEST(MetricCache, AuditDistinguishesStaleAndLostInputsAndEstimatesMissingScores)
     fs::remove(scores.folder / "lost_ref.mp4");
     json metadata{{"format_version", 1}, {"kind", "frame"}, {"key", "psnr"}, {"provenance", {}}};
     const auto metadata_only = [&] { return npz_bytes({{"metadata", npy_text(metadata.dump())}}); };
-    touch(changed / "psnr_0123456789abcdef.npz", metadata_only());
+    test::write_verified_fixture(changed / "psnr_0123456789abcdef.npz", metadata_only());
     metadata["format_version"] = metric_cache_format_version;
-    touch(removed / "psnr_0123456789abcdef.npz", metadata_only());
-    touch(removed / "ssim_0123456789abcdef.npz", "PK cut short");
+    test::write_verified_fixture(removed / "psnr_0123456789abcdef.npz", metadata_only());
+    test::write_verified_fixture(removed / "ssim_0123456789abcdef.npz", "PK cut short");
 
     MachineFacts pc;
     pc.cpu = "Ryzen 5 7500X3D";

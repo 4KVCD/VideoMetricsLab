@@ -576,7 +576,7 @@ TEST(MetricCache, WithdrawalMatchesWrittenFilesAndValues) {
     EXPECT_EQ(scores.found().keys(), (Strings{"psnr", "ssimulacra2"}));
     EXPECT_TRUE(withdraw_scores(original, written).empty());
     EXPECT_EQ(scores.found().keys(), Strings{"psnr"});
-    touch(psnr, "not a score file");
+    test::write_verified_fixture(psnr, "not a score file");
     EXPECT_EQ(withdraw_scores(only_metric(scores.frame("psnr")), written), (WrittenScores{{psnr, "psnr"}}));
     EXPECT_TRUE(fs::exists(psnr));
 }
@@ -630,7 +630,7 @@ TEST(MetricCache, AFailedWithdrawalWarnsAtCompletionUnlessTheScoreWasRepaired) {
         queue.wait_until_idle();
         const auto file = metric_path(scores.directory("t.mp4"), psnr);
         ASSERT_TRUE(fs::is_regular_file(file));
-        touch(file, "short write");
+        test::write_verified_fixture(file, "short write");
         run.take_back(3, only_metric(scores.frame("psnr")));
         queue.wait_until_idle();
         ASSERT_EQ(events.size(), 1u);

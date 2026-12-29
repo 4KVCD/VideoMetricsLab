@@ -206,7 +206,7 @@ if(WIN32)
     set_target_properties(vml_sim_decoder PROPERTIES OUTPUT_NAME vpl_frames PREFIX ""
         WINDOWS_EXPORT_ALL_SYMBOLS ON
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/sim/$<CONFIG>/native")
-    add_executable(vml_decoder_tests unit/decoder_stream_test.cpp)
+    add_executable(vml_decoder_tests unit/decoder_stream_test.cpp unit/test_scopes.cpp)
     target_link_libraries(vml_decoder_tests PRIVATE vml_core vml_compile_options gtest_main)
     target_compile_definitions(vml_decoder_tests PRIVATE
         VML_REPLY_TOOL="$<TARGET_FILE:vml_picture_source>"

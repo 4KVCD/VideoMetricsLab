@@ -2,8 +2,8 @@
 
 #include <algorithm>
 #include <array>
-#include <fstream>
 
+#include "test_scopes.h"
 #include "vml/range_seek_proof.h"
 #include "vml/temp_files.h"
 
@@ -18,7 +18,7 @@ protected:
         info.start_offset = 0.375;
         info.fps = 2;
         info.duration = 45;
-        std::ofstream(info.path) << "temporary file identity";
+        test::write_fixture(info.path, "temporary file identity");
         plan_range_seek(plan, info, 75, VML_REPLY_TOOL, VML_REPLY_TOOL, {}, reach);
     }
 

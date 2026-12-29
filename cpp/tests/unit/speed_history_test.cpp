@@ -4,7 +4,6 @@
 #include <gtest/gtest.h>
 
 #include <filesystem>
-#include <fstream>
 #include <string>
 #include <utility>
 #include <vector>
@@ -17,8 +16,6 @@
 
 namespace vml {
 namespace {
-
-void touch(const std::filesystem::path& path, const std::string& text) { std::ofstream(path, std::ios::binary) << text; }
 
 // This PC's speeds: each done pass of a run gives each of its metrics its
 // seconds a frame (pauses left out, shared by the pass's metrics; a YUV
@@ -255,7 +252,7 @@ TEST(MetricCache, SpeedsAreKeptFromRunsAndScaledToTheVideo) {
 TEST(MetricCache, ASpeedHistoryOfTheWrongShapeReadsAsNone) {
     const test::Folder folder;
     for (const char* text : {R"({"format":"1","samples":{}})", R"({"format":1,"samples":[1]})", "{\"form"}) {
-        touch(folder / "speeds.json", text);
+        test::write_verified_fixture(folder / "speeds.json", text);
         EXPECT_TRUE(load_speed_history(folder / "speeds.json").empty()) << text;
     }
 }
@@ -278,7 +275,7 @@ TEST(MetricCache, ASpeedHistoryThatCannotBeReadIsNotWrittenOver) {
     EXPECT_FALSE(std::filesystem::exists(file));
     pc.scoring_gpu = "GPU";
     const std::string kept = R"({"format":2,"samples":{},"kept":true})";
-    touch(file, kept);
+    test::write_fixture(file, kept);
     {
         const test::ReadingDenied held(file);
         if (!held.denied()) {
@@ -288,7 +285,7 @@ TEST(MetricCache, ASpeedHistoryThatCannotBeReadIsNotWrittenOver) {
     }
     EXPECT_EQ(platform::read_file(file), kept);
     const std::string later = R"({"format":3,"samples":{}})";
-    touch(file, later);
+    test::write_fixture(file, later);
     EXPECT_FALSE(record_run_speeds(facts, pc, file));
     EXPECT_EQ(platform::read_file(file), later);
     EXPECT_TRUE(record_run_speeds(facts, pc, folder / "new.json"));

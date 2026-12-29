@@ -6,7 +6,6 @@
 #include <gtest/gtest.h>
 
 #include <filesystem>
-#include <fstream>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -152,10 +151,10 @@ TEST(StillPairs, APairsFilesShareOneNumberAndABomIsNoTime) {
     const test::Folder folder;
     const std::vector<std::filesystem::path> wanted{folder / "a - reference.png", folder / "b - test.png"};
     EXPECT_EQ(unused_paths(wanted), wanted);
-    std::ofstream(folder / "b - test.png").put('x');
+    test::write_fixture(folder / "b - test.png", "x");
     EXPECT_EQ(unused_paths(wanted),
               (std::vector<std::filesystem::path>{folder / "a - reference (2).png", folder / "b - test (2).png"}));
-    std::ofstream(folder / "a - reference (2).png").put('x');
+    test::write_fixture(folder / "a - reference (2).png", "x");
     EXPECT_EQ(unused_paths(wanted)[1], folder / "b - test (3).png");
     EXPECT_EQ(parse_time_list("\xEF\xBB\xBF" "1:00\n2"), (std::vector<double>{60.0, 2.0}));
     // A file's BOM is dropped where its text follows other times (stills --at with --at-file, the window's box);

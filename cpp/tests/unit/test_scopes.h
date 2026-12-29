@@ -12,6 +12,11 @@
 
 namespace vml::test {
 
+// Write binary test data in an existing directory. Fail setup even on a late close error.
+void write_fixture(const std::filesystem::path& file, std::string_view bytes);
+// Read back deliberately damaged data before testing rejection. A missing file could look like a correct refusal.
+void write_verified_fixture(const std::filesystem::path& file, std::string_view bytes);
+
 // A temporary folder, deleted with everything in it when it goes.
 class Folder {
 public:

@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <chrono>
-#include <fstream>
 
 #include "reference.h"
 #include "vml/file_fingerprint.h"
@@ -16,7 +15,7 @@ std::filesystem::path save(const std::filesystem::path& cache, const ComparisonR
                            const std::string& label) {
     for (const std::filesystem::path& file : {result.source, result.distorted}) {
         if (!std::filesystem::exists(file)) {
-            std::ofstream(file, std::ios::binary) << platform::path_text(file.filename());
+            write_fixture(file, platform::path_text(file.filename()));
         }
     }
     const AnalysisRequest request = analysis_request(VmafOptions{}, result.metric_results.keys(), {}, CvvdpSettings{},
@@ -109,7 +108,7 @@ void edit_json(const std::filesystem::path& file, const std::function<void(nlohm
     nlohmann::json data = read_json(file);
     change(data);
     const std::filesystem::file_time_type before = std::filesystem::last_write_time(file);
-    std::ofstream(file, std::ios::binary) << data.dump();
+    write_verified_fixture(file, data.dump());
     std::filesystem::last_write_time(file, before + std::chrono::seconds(1));
 }
 
