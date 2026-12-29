@@ -1,9 +1,9 @@
-"""routes.py [--build DIR] [--out DIR]: runs the route recorder (routes.cpp, whose rule on expected/ stands at its top)
-in each situation, and compares what it wrote down with expected/. Exit code 0: the same; 1: a difference, shown; 2:
+"""routes.py [--build DIR] [--out DIR]: runs the route recorder in each situation and compares
+the result with expected-v35/. See routes.cpp for the baseline history. Exit code 0: the same; 1: a difference; 2:
 it could not be run.
 
 --build  the CMake build folder that holds vml_routes.exe (cpp/build/windows)
---out    where the texts go, a folder of this script's own (the build folder's "routes"); never expected/
+--out    where the texts go, a folder of this script's own (the build folder's "routes"); never a baseline folder
 
 Temporary, as the rest of this folder.
 """
@@ -24,7 +24,8 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 TREE = HERE.parents[2]
-EXPECTED = HERE / "expected"
+EXPECTED = HERE / "expected-v35"
+HISTORICAL = HERE / "expected"
 MARK = "made by routes.py"  # the file that says a folder is this script's own
 
 # The GPU the checks find, and the passes that fail.
@@ -44,10 +45,11 @@ class CannotRunError(Exception):
 
 
 def own_folder(folder: Path) -> Path:
-    """`folder`, emptied: new, empty or made by this script before; never expected/ or a folder around or in it."""
+    """`folder`, emptied: new, empty or made by this script before; never in or around a baseline."""
     folder = folder.resolve()
-    if folder == EXPECTED or folder in EXPECTED.parents or EXPECTED in folder.parents:
-        raise CannotRunError(f"{folder} holds the expected texts, or is in them: they are never written")
+    for baseline in (EXPECTED, HISTORICAL):
+        if folder == baseline or folder in baseline.parents or baseline in folder.parents:
+            raise CannotRunError(f"{folder} holds the expected texts, or is in them: they are never written")
     if folder.exists() and any(folder.iterdir()):
         if not (folder / MARK).is_file():
             raise CannotRunError(f"{folder} is not empty, and not this script's")
@@ -126,7 +128,7 @@ def readable(text: str) -> str:
 def differences(name: str, expected: list[str], found: list[str]) -> list[str]:
     """The changed lines, each stretch of them under the comparison it is in."""
     lines = []
-    for line in difflib.unified_diff(expected, found, f"expected/{name}.txt", f"{name}.txt", n=1, lineterm=""):
+    for line in difflib.unified_diff(expected, found, f"{EXPECTED.name}/{name}.txt", f"{name}.txt", n=1, lineterm=""):
         stretch = re.match(r"@@ -(\d+)", line)
         if stretch:
             before = expected[: int(stretch[1])]

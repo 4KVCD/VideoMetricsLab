@@ -131,6 +131,9 @@ Json metric_answers(const std::string& key) {
         {"never in another pass than", frozen::joined(together)},
         {"asked for, brings", frozen::joined(with_planes(with_metric_inputs({key})))},
         {"weak where", default_weak_condition(definition).text()},
+        // Historical direct-metric helper answers for every key, including non-direct
+        // XPSNR. Its answer here is 3. PassSampling::output_step controls exported
+        // coverage and keeps XPSNR at step 1 (see pair_transport_test.cpp).
         {"step of every 3rd frame", metric_subsample_step(key, 3)},
         {"why not at 8x8", refusal(8, 8, 8)},
         {"why not at 14 bits", refusal(1920, 1080, 14)},

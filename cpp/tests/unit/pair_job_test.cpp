@@ -34,7 +34,9 @@ TEST(PairJob, OnlySampledMetricsNeedAFrameOnTheGrid) {
         options.n_subsample = 50;
         options.leads = leads;
         options.set_compared_range(range);
-        return pair_setup(video, video, options, keys, "ffmpeg").options.compared_range();
+        const auto planned = pair_setup(video, video, options, keys, "ffmpeg");
+        EXPECT_EQ(planned.options.n_subsample, 50);  // Full-rate metrics still record the requested step.
+        return planned.options.compared_range();
     };
 
     // Out of 240 frames, the last sample is frame 200.

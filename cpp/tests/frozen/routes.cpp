@@ -6,16 +6,20 @@
 //   cmake --build cpp/build/windows --config Release --parallel --target vml_routes     (in no ordinary build)
 //   <a Python, such as .venv's> cpp/tests/frozen/routes.py                  (5 to 30 s; exit code 1: a difference)
 //
-// THE RULE: expected/ is what the code at 22561ceb does, and no lane edits it. A lane that changes how a pass is asked
-// or answers (the request, the messages, the scores' file) changes routes_protocol.cpp alone, in a commit of its own
-// that leaves expected/ untouched; git then shows any edit of an expected answer. A lane that renames or moves what
-// this file calls changes the call, never a case. Only a bug fix whose purpose is another route edits expected/: the
-// lines it changes, in the fix's own commit, whose message names them.
+// Keep expected/ as the original recorder history (22561ceb through ffea64a9). Compare with expected-v35/.
+// Reconcile protocol-only changes in routes_protocol.cpp. Review every changed route before updating a baseline.
+//
+// Changes since the historical answers:
+//   991a93b1: the Vulkan engine takes PSNR, SSIM, XPSNR and PSNR-HVS-M, including their planes.
+//   8b0f7bae, 1e2f79f9, 68b4bd15: structural metrics, their GPU defaults and shared decoding.
+//   1b2daf64: per-metric device choices replace grouped switches and the task-wide VMAF CPU flag.
+//   5e47fea7: the first shared HDR pass carries the HDR request, including at range edges.
+//   e6f6feeb: pass requests carry the CPU thread choice. 2112a2d5: omit empty seek proofs.
 //
 // Not seen here: the scores, AMD's and Intel's decoders, the order of the passes of one comparison (two may run side by
 // side, so they are listed by their text), and the perceptual metrics' results (their passes always fail, which shows
 // every way they are tried). Only on Windows with an NVIDIA GPU, as CUDA is not asked for elsewhere. The FFmpeg on the
-// PATH answers the check that it scales as the app's decoders do (expected/ was made with 9.0.1, gyan.dev's full
+// PATH answers the check that it scales as the app's decoders do (both baselines used 9.0.1, gyan.dev's full
 // build): one that does not sends the resolution test another way.
 //
 // The whole folder (tests/frozen) goes when the refactor ends.
@@ -423,9 +427,8 @@ void record_plans() {
     note("Every metric planned");
     note_plan("on the GPU", source, test, options, keys, {}, false);
     note_plan("on the GPU, decoded once", source, test, options, keys, {}, true);
-    for (const char* const key : {"vmaf", "cambi", "ciede2000", "ms_ssim"}) {
-        test::put(options.devices, key, MetricDevice::cpu);
-    }
+    // Include every selectable metric. GPU-only CVVDP retains its device.
+    options.devices.set_all(MetricDevice::cpu);
     note_plan("on the CPU", source, test, options, keys, {{"ssimulacra2", Device::cpu}, {"butteraugli", Device::cpu}},
               false);
 }

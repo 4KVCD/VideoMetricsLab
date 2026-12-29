@@ -17,8 +17,10 @@ using Json = nlohmann::json;
 
 // The CPU metrics the engine can take, and VMAF YUV's planes it scores with VMAF. Said here: asked of the app, a
 // wrong answer of the app's would make the stand-in give a matching one.
-constexpr std::array<std::string_view, 7> engine_metrics{
-    "ciede2000", "cambi", "ms_ssim", "ms_ssim_yuv", "ms_ssim_yuv_y", "ms_ssim_yuv_u", "ms_ssim_yuv_v"};
+constexpr std::array<std::string_view, 23> engine_metrics{
+    "ciede2000", "cambi", "ms_ssim", "ms_ssim_yuv", "ms_ssim_yuv_y", "ms_ssim_yuv_u", "ms_ssim_yuv_v",
+    "psnr", "ssim", "xpsnr", "psnr_yuv", "psnr_yuv_y", "psnr_yuv_u", "psnr_yuv_v", "psnr_yuv_mse",
+    "ssim_yuv", "ssim_yuv_y", "ssim_yuv_u", "ssim_yuv_v", "psnr_hvs", "psnr_hvs_y", "psnr_hvs_u", "psnr_hvs_v"};
 constexpr std::array<std::string_view, 2> chroma_metrics{"vmaf_yuv_u", "vmaf_yuv_v"};
 
 template <typename List>
