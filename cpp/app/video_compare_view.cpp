@@ -174,20 +174,6 @@ VideoCompareView::VideoCompareView(std::function<std::string()> ffmpeg, Zoom& zo
         return timestamps_repeat_early(ffprobe, file);
     };
     clock = seconds_now;
-#ifdef VML_NATIVE_PLAYBACK
-    native_parts = [](const PreviewColorSettings& colors, QString& why) -> std::optional<NativePool::Parts> {
-        if (const std::optional<QString> problem = NativePool::unavailable()) {
-            why = *problem;
-            return std::nullopt;
-        }
-        try {
-            return NativePool::default_parts(colors);
-        } catch (const std::exception& error) {
-            why = QString::fromUtf8(error.what());
-            return std::nullopt;
-        }
-    };
-#endif
     // Debounce resize events before restarting FFmpeg decoders at the new size.
     resize_timer_ = new QTimer(this);
     resize_timer_->setSingleShot(true);
@@ -809,6 +795,9 @@ void VideoCompareView::restart_decoder(bool realtime) {
     check_repeats();
     if (const std::optional<std::string> problem = native_playback_problem(selected_pair(), colors_)) {
         reason = QString::fromStdString(*problem);
+    } else if (native_parts) {
+        // An injected backend supplies its own parts without loading the system player.
+        parts = native_parts(colors_, reason);
     } else if (!NativePool::loaded()) {
         // Initialize native playback libraries off the UI thread on first use.
         wanted_playing_ = realtime;
@@ -824,8 +813,14 @@ void VideoCompareView::restart_decoder(bool realtime) {
             native_loading_->setFuture(NativePool::load());
         }
         return;
+    } else if (const auto unavailable = NativePool::unavailable()) {
+        reason = *unavailable;
     } else {
-        parts = native_parts(colors_, reason);
+        try {
+            parts = NativePool::default_parts(colors_);
+        } catch (const std::exception& error) {
+            reason = QString::fromUtf8(error.what());
+        }
     }
     if (parts) {
         stop_playback();

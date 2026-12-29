@@ -83,6 +83,13 @@ protected:
     auto workers() { return std::array{&source(), &encode()}; }
 
     void SetUp() override {
+#ifdef VML_NATIVE_PLAYBACK
+        // Exercise FFmpeg fallback even on a display with native playback available.
+        view.native_parts = [](const PreviewColorSettings&, QString& why) {
+            why = QStringLiteral("Native playback unavailable");
+            return std::nullopt;
+        };
+#endif
         view.clock = [this] { return now; };
         view.set_found([](const auto&) { return true; });
         view.make_decoder = [](const auto&, FrameSide, long long start, const auto&, auto, QObject* parent) {
