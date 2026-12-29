@@ -601,6 +601,9 @@ std::variant<GpuPlan, std::string> hdr_plan(const RunFrames& run, const VmafOpti
         const HdrModelTarget model = hdr_model_target(platform::path_from_text(*file));
         hdr_targets(static_cast<unsigned>(run.width), static_cast<unsigned>(run.height),
                     static_cast<unsigned>(run.width), static_cast<unsigned>(run.height), model);
+    } catch (const std::invalid_argument& error) {
+        logger.error(error.what());
+        return error.what();  // A size, shape or model it does not take, which the text names as HDR VMAF's.
     } catch (const std::exception& error) {
         logger.error(std::string("HDR VMAF failed: ") + error.what());
         return std::string("HDR VMAF failed: ") + error.what();

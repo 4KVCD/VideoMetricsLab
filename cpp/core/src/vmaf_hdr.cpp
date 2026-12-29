@@ -286,6 +286,14 @@ std::variant<HdrColours, std::string> hdr_colours(VideoInfo source, VideoInfo di
 std::array<VmafPictureConvertTarget, 2> hdr_targets(unsigned source_width, unsigned source_height,
                                                     unsigned distorted_width, unsigned distorted_height,
                                                     const HdrModelTarget& model) {
+    // 4:2:0 chroma covers two pixels each way, and libvmaf's conversion (zimg) takes no picture with half of one.
+    for (const auto& [across, down] : {std::pair(source_width, source_height),
+                                       std::pair(distorted_width, distorted_height)}) {
+        if (across % 2 != 0 || down % 2 != 0) {
+            throw std::invalid_argument("HDR VMAF needs an even width and height, but the pictures compared are " +
+                                        std::to_string(across) + "x" + std::to_string(down) + ".");
+        }
+    }
     const auto [width, height] = scaled_size(source_width, source_height, model.display);
     const auto [distorted_to_width, distorted_to_height] =
         scaled_size(distorted_width, distorted_height, model.display);

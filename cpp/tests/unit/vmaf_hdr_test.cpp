@@ -79,6 +79,9 @@ TEST(HdrVmaf, PicturesAreConvertedToTheSizesLibvmafChooses) {
     EXPECT_THROW(hdr_targets(1920, 1080, 1440, 1080, uhd_model()), std::invalid_argument);
     EXPECT_THROW(hdr_targets(1920, 1080, 1080, 1920, uhd_model()), std::invalid_argument);
     EXPECT_THROW(hdr_targets(4000, 400, 4000, 400, hd), std::invalid_argument);
+    // An odd side, which the conversion takes from neither video.
+    EXPECT_THROW(hdr_targets(1919, 1080, 1919, 1080, hd), std::invalid_argument);
+    EXPECT_THROW(hdr_targets(1920, 1080, 1920, 1079, hd), std::invalid_argument);
 }
 
 TEST(HdrVmaf, APictureAlreadyInTheModelsFormIsTakenAsItIs) {

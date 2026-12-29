@@ -62,7 +62,7 @@ std::variant<HdrColours, std::string> hdr_colours(VideoInfo source, VideoInfo di
 
 // Computes source and distorted conversion targets matching libvmaf's
 // conversion_policy.c (scaling short side to `model.display`, bicubic up /
-// lanczos down). Throws std::invalid_argument on >4x display size or aspect mismatch.
+// lanczos down). Throws std::invalid_argument on >4x display size, aspect mismatch or an odd width or height.
 std::array<VmafPictureConvertTarget, 2> hdr_targets(unsigned source_width, unsigned source_height,
                                                     unsigned distorted_width, unsigned distorted_height,
                                                     const HdrModelTarget& model);
