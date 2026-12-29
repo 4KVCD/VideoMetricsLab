@@ -285,7 +285,16 @@ void ShortcutsDialog::fit_to_screen() {
     // growing down/outward within the screen and nudging back only if pushed past a dead edge.
     const bool rtl = layoutDirection() == Qt::RightToLeft;
     const QRect frame = frameGeometry();
-    const QSize around = frame.size() - scroll_->size();  // Non-list dialog chrome
+    QSize around = frame.size() - scroll_->size();  // Non-list dialog chrome
+#ifdef _WIN32
+    // DWM draws a bottom border beyond Qt's custom frame. At fractional
+    // scales the work area and frame also round independently. Leave room
+    // so fitting the visible frame won't shift the checkbox on expansion.
+    if (TitleBar::wanted()) {
+        const auto scale = devicePixelRatioF();
+        around.rheight() += scale == qRound(scale) ? 1 : 2;
+    }
+#endif
     room = room.boundedTo(QSize((rtl ? frame.right() - free.left() : free.right() - frame.left()) + 1 - around.width(),
                                 free.bottom() + 1 - frame.top() - around.height()))
                .expandedTo(QSize(free.width() / 4, free.height() / 4));
