@@ -234,7 +234,9 @@ std::string shell_completion(const std::string& shell) {
         }
     }
     for (const auto& key : metric_names(false)) table["metrics"].push_back(key);
+    // Presets, all and select must stand alone.
     if (shell == "powershell") {
+        table["metrics:tail"] = metric_names(false);
         std::string script = R"(Register-ArgumentCompleter -Native -CommandName vml,vml-cli,VideoMetricsLab-cli -ScriptBlock {
     param($wordToComplete,$commandAst,$cursorPosition)
     $choices = @{
@@ -243,22 +245,48 @@ std::string shell_completion(const std::string& shell) {
             script += "        '" + name + "' = '" + join(items, " ") + "'\n";
         }
         return script + R"(    }
-    $before = @($commandAst.CommandElements | Where-Object { $_.Extent.EndOffset -le ($cursorPosition - $wordToComplete.Length) })
+    $before = @($commandAst.CommandElements | Where-Object { $_.Extent.EndOffset -lt $cursorPosition })
     $cmd = if ($before.Count -gt 1) { $before[1].Extent.Text } else { 'commands' }
     if (!$choices.ContainsKey($cmd)) { $cmd = 'compare' }
-    $key = $cmd + ':' + $before[-1].Extent.Text
+    # PowerShell may replace only the fragment following the last comma.
+    $element = $commandAst.CommandElements[-1].Extent
+    $word = if ($element.EndOffset -ge $cursorPosition) {
+        $element.Text.Substring(0, $cursorPosition - $element.StartOffset)
+    } else { '' }
+    $flag = $before[-1].Extent.Text
+    if ($word -match '^(--metrics|-m)=') { $flag = $Matches[1] }
+    $key = $cmd + ':' + $flag
+    $prefix = ''
     if (!$choices.ContainsKey($key)) { $key = $cmd }
-    $choices[$key].Split(' ') | Where-Object { $_.StartsWith($wordToComplete) }
+    elseif ($flag -in '-m','--metrics') {
+        if ($word.Contains(',')) { $key = 'metrics:tail' }
+        $prefix = $wordToComplete.Substring(0, 1 + [Math]::Max($wordToComplete.LastIndexOf(','), $wordToComplete.LastIndexOf('=')))
+    }
+    $choices[$key].Split(' ') | ForEach-Object { $prefix + $_ } | Where-Object { $_.StartsWith($wordToComplete) }
 }
 )";
     }
     const bool bash = shell == "bash";
     std::string script = bash ? R"(_vml_complete() {
-    local cmd="$2" prev="$3" candidates
+    local cmd="$2" prev="$3" candidates word="$2" prefix= list=
+    # Readline splits at '=' by default. Also handle a custom COMP_WORDBREAKS.
+    if [[ $word == --metrics=* || $word == -m=* ]]; then
+        prev="${word%%=*}"
+        prefix="$prev="
+        word="${word#*=}"
+    elif [[ $word == = && ($prev == --metrics || $prev == -m) ]]; then
+        word=
+    elif [[ $prev == = ]] && (( COMP_CWORD >= 2 )); then
+        prev="${COMP_WORDS[COMP_CWORD-2]}"
+    fi
     if (( COMP_CWORD <= 1 )); then cmd=commands; else cmd="${COMP_WORDS[1]}"; fi
 )"
                               : R"(_vml_complete() {
-    local cmd=$words[2] prev=$words[CURRENT-1] candidates
+    local cmd=$words[2] prev=$words[CURRENT-1] candidates list=
+    if [[ $PREFIX == --metrics=* || $PREFIX == -m=* ]]; then
+        prev=${PREFIX%%=*}
+        compset -p $(( ${#prev} + 1 ))
+    fi
     if (( CURRENT <= 2 )); then cmd=commands; fi
 )";
     script += "    case \"$cmd\" in\n        commands|" + join(command_names(), "|") +
@@ -267,11 +295,24 @@ std::string shell_completion(const std::string& shell) {
     for (bool values : {true, false}) {
         for (const auto& [name, items] : table) {
             if (values != (name.find(':') != std::string::npos)) continue;
-            script += "        " + name + (values ? "" : ":*") + ") candidates='" + join(items, " ") + "' ;;\n";
+            script += "        " + name + (values ? "" : ":*") + ") candidates='" + join(items, " ") + "'";
+            if (name.ends_with(":--metrics") || name.ends_with(":-m")) script += " list=1";
+            script += " ;;\n";
         }
     }
     script += "    esac\n";
-    if (bash) return script + R"(    COMPREPLY=( $(compgen -W "$candidates" -- "$2") )
+    // Only list options can accept more than one metric.
+    if (bash) script += R"(    if [[ -n $list && $word == *,* ]]; then
+        prefix+="${word%,*},"
+        word="${word##*,}"
+)";
+    else script += R"(    if [[ -n $list && $PREFIX == *,* ]]; then
+        local stem=${PREFIX%,*},
+        compset -p ${#stem}
+)";
+    script += "        candidates='" + join(metric_names(false), " ") + "'\n    fi\n";
+    if (bash) return script + R"(    COMPREPLY=( $(compgen -W "$candidates" -- "$word") )
+    if [[ -n $prefix ]]; then COMPREPLY=( "${COMPREPLY[@]/#/$prefix}" ); fi
 }
 complete -o default -F _vml_complete vml vml-cli VideoMetricsLab-cli
 )";
