@@ -8,6 +8,7 @@
 #include <QLabel>
 #include <QPropertyAnimation>
 #include <QTest>
+#include <QThread>
 
 #include <gtest/gtest.h>
 
@@ -57,31 +58,35 @@ TEST(ExportIndicator, AClickOnlyDismissesTheNoticeItStartedOn) {
 }
 
 TEST(ExportIndicator, AHiddenReminderRetainsItsSenderUntilWithdrawn) {
-    ExportIndicator indicator;
+    QWidget row;
+    row.resize(1000, 40);
+    ExportIndicator indicator(&row);
     const QString owner = note_from::run;
     const auto interrupt = [&] {
         indicator.show_note("Retry", Note::kept, {}, owner);
+        EXPECT_FALSE(indicator.isHidden());
         indicator.show_saving();
+        EXPECT_TRUE(indicator.text().contains("Saving..."));
     };
     interrupt();
     indicator.dismiss_from(owner);
     indicator.show_outcome({});
-    EXPECT_FALSE(indicator.isVisible());
+    EXPECT_TRUE(indicator.isHidden());
     interrupt();
     indicator.show_note("Working", Note::info, {}, owner);
     indicator.show_outcome({});
-    EXPECT_FALSE(indicator.isVisible());
+    EXPECT_TRUE(indicator.isHidden());
     interrupt();
     indicator.show_outcome({});
     indicator.dismiss_from(owner);
-    EXPECT_FALSE(indicator.isVisible());
+    EXPECT_TRUE(indicator.isHidden());
 
     indicator.still_saving = [] { return true; };
     indicator.show_note("Restart", Note::kept);
     indicator.dismiss_note("Restart");
     indicator.still_saving = {};
     indicator.show_outcome({});
-    EXPECT_FALSE(indicator.isVisible());
+    EXPECT_TRUE(indicator.isHidden());
 }
 
 TEST(ExportIndicator, SavedAndFailedLinksUseTheFullOutcome) {
@@ -143,7 +148,10 @@ TEST(ExportIndicator, SaveNotesYieldToClickFeedback) {
 TEST(ExportIndicator, OnlyTheSenderCanReplaceOrClearItsFailure) {
     const auto retry = [](const QString& sender, Note kind, const QString& message) {
         SCOPED_TRACE(sender.toStdString());
-        ExportIndicator indicator;
+        QWidget row;
+        row.resize(1000, 40);
+        ExportIndicator indicator(&row);
+        EXPECT_TRUE(indicator.isHidden());
         indicator.show_note("Failed", Note::failed, {}, sender);
         if (sender != note_from::settings_save) {
             indicator.show_note("Settings saved.", Note::done, {}, note_from::settings_save);
@@ -151,7 +159,7 @@ TEST(ExportIndicator, OnlyTheSenderCanReplaceOrClearItsFailure) {
         indicator.show_note("Slack sent", Note::done, {}, note_from::notification("Slack"));
         indicator.dismiss_from(note_from::notification("Slack"));
         EXPECT_TRUE(indicator.failed());
-        EXPECT_TRUE(indicator.isVisible());
+        EXPECT_FALSE(indicator.isHidden());
         EXPECT_TRUE(indicator.text().contains("Failed"));
         indicator.show_note(message, kind, {}, sender);
         EXPECT_FALSE(indicator.failed());
@@ -159,7 +167,7 @@ TEST(ExportIndicator, OnlyTheSenderCanReplaceOrClearItsFailure) {
         EXPECT_EQ(indicator.text().contains("&#x2713;"), kind == Note::done);
         indicator.show_note("Failed again", Note::failed, {}, sender);
         indicator.dismiss_from(sender);
-        EXPECT_FALSE(indicator.isVisible());
+        EXPECT_TRUE(indicator.isHidden());
     };
     retry(note_from::notification("Discord"), Note::info, "Sending to Discord...");
     retry(note_from::settings_save, Note::done, "Settings saved.");
@@ -240,10 +248,14 @@ TEST(ExportIndicator, ExportsUnderWayTogetherAreEachSaid) {
     saving = false;
     indicator.go_on_saving();
     EXPECT_TRUE(indicator.text().contains(failed.error));
+    indicator.show_outcome({{}, "Second failure", {}}, true);
     indicator.show_outcome({{"Y:/out/b.zip"}, {}, {}}, true);
     EXPECT_TRUE(indicator.text().contains(failed.error));
     QTest::keyClick(indicator.findChild<QLabel*>(), Qt::Key_Escape);
+    EXPECT_TRUE(indicator.text().contains("Second failure"));
+    QTest::keyClick(indicator.findChild<QLabel*>(), Qt::Key_Escape);
     EXPECT_TRUE(indicator.text().contains("Saved b.zip"));
+    EXPECT_FALSE(indicator.failed());
 
     indicator.show_outcome(failed, true);
     indicator.show_outcome({{"Y:/out/stale.zip"}, {}, {}}, true);
@@ -257,11 +269,29 @@ TEST(ExportIndicator, ExportsUnderWayTogetherAreEachSaid) {
 // the indicator shares the window's status line, which it must never widen
 // (issue #262).
 TEST(ExportIndicator, ALongLineIsCutRatherThanWidenTheWindow) {
+    QWidget row;
+    row.resize(1600, 40);
     ExportIndicator indicator;
+    indicator.setParent(&row);  // The status row adopts it after construction.
+    row.show();
     indicator.show();
     auto* line = indicator.findChild<QLabel*>();
     ASSERT_NE(line, nullptr);
     const int widest = line->fontMetrics().averageCharWidth() * 130;  // 90 for the text, the rest its words
+    const QString file = "comparison results.json";
+    indicator.show_outcome({{"Y:/out/" + file}, {}, {}, "No bitrate graph"});
+    const QString full = indicator.accessibleName();
+    ASSERT_TRUE(full.contains(file));
+    const QString wide = indicator.text();
+    ASSERT_TRUE(wide.contains(file)) << wide.toStdString();
+    row.resize(480, 40);
+    EXPECT_FALSE(indicator.text().contains(file));
+    EXPECT_TRUE(indicator.text().contains("Open folder"));
+    EXPECT_EQ(indicator.accessibleName(), full);
+    EXPECT_TRUE(line->toolTip().contains(file));
+    row.resize(1600, 40);
+    EXPECT_EQ(indicator.text(), wide);
+
     const QString long_note = "Graphs exported to Y:/" + QString(400, 'x');
     indicator.show_note(long_note, ExportIndicator::Note::kept);
     EXPECT_LT(indicator.sizeHint().width(), widest);
@@ -295,8 +325,13 @@ TEST(ExportIndicator, AWriteSaysHowItWent) {
     });
     FileWrites writes(queue);
     std::vector<QString> events;
-    const auto done = [&](const QString& error) { events.push_back(error); };
-    QObject::connect(&writes, &FileWrites::write_failed, [] { ADD_FAILURE() << "double notification"; });
+    const auto done = [&](const QString& error) {
+        EXPECT_EQ(QThread::currentThread(), writes.thread());
+        events.push_back(error);
+    };
+    QObject::connect(&writes, &FileWrites::write_failed, [&](const QString& name, const QString& error) {
+        done(name + ": " + error);
+    });
     const auto idle = QObject::connect(&writes, &FileWrites::became_idle, [&] { done("idle"); });
     writes.submit("rejected", [] { ADD_FAILURE(); }, done);
     EXPECT_TRUE(writes.idle());
@@ -311,6 +346,14 @@ TEST(ExportIndicator, AWriteSaysHowItWent) {
     ASSERT_TRUE(writes.wait_until_idle(std::chrono::seconds(10)));
     QCoreApplication::sendPostedEvents(&writes);
     EXPECT_EQ(events, (std::vector<QString>{"", "disk full"}));
+
+    // Without a private callback the failure must reach the window, once.
+    events.clear();
+    writes.submit("report", [] { throw std::runtime_error("not saved"); });
+    ASSERT_TRUE(writes.wait_until_idle(std::chrono::seconds(10)));
+    EXPECT_TRUE(events.empty());
+    QCoreApplication::sendPostedEvents(&writes);
+    EXPECT_EQ(events, (std::vector<QString>{"report: not saved"}));
 }
 
 }  // namespace
