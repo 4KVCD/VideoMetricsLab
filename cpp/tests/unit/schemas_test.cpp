@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <fstream>
 #include <limits>
+#include <map>
 #include <set>
 #include <string>
 #include <vector>
@@ -79,6 +80,10 @@ struct Validator {
         const auto fail = [&](const std::string& reason) {
             errors.push_back(path + ": " + reason + " (" + value.dump().substr(0, 80) + ")");
         };
+        if (schema.is_boolean()) {
+            if (!schema.get<bool>()) fail("not allowed");
+            return;
+        }
         if (schema.contains("$ref")) {
             const std::string ref = schema.at("$ref");
             check(root.at(Json::json_pointer(ref.substr(1))), value, path);
@@ -106,8 +111,7 @@ struct Validator {
                     check(schema.at("properties").at(key), item, path + "/" + key);
                 } else if (schema.contains("additionalProperties")) {
                     const auto& extra = schema.at("additionalProperties");
-                    if (extra == false) fail("unexpected " + key);
-                    if (extra.is_object()) check(extra, item, path + "/" + key);
+                    check(extra, item, path + "/" + key);
                 }
             }
         }
@@ -122,13 +126,36 @@ struct Validator {
     }
 };
 
+struct Schema {
+    explicit Schema(const std::string& name) {
+        std::ifstream file(std::filesystem::path(VML_SCHEMA_DIR) / (name + ".schema.json"));
+        root = Json::parse(file);
+        unknown_keywords(root, "", problems);
+    }
+    Json root;
+    Errors problems;
+};
+
+const Json& schema_for(const std::string& name) {
+    static std::map<std::string, Schema> schemas;
+    const auto& schema = schemas.try_emplace(name, name).first->second;
+    EXPECT_EQ(schema.problems, Errors{}) << name;
+    return schema.root;
+}
+
 Errors schema_errors(const std::string& name, const Document& document) {
-    std::ifstream file(std::filesystem::path(VML_SCHEMA_DIR) / (name + ".schema.json"));
-    const Json root = Json::parse(file);
+    const auto& root = schema_for(name);
     Errors errors;
-    unknown_keywords(root, "", errors);
     Validator{root, errors}.check(root, Json::parse(document.dump()), "");
     return errors;
+}
+
+void expect_errors(const Errors& actual, const Errors& expected) {
+    // Keep the offending values in failure diagnostics, outside the expected messages.
+    ASSERT_EQ(actual.size(), expected.size()) << testing::PrintToString(actual);
+    for (std::size_t i = 0; i < expected.size(); ++i) {
+        EXPECT_TRUE(actual[i].starts_with(expected[i] + " (")) << expected[i] << " vs " << actual[i];
+    }
 }
 
 Document checked_json(const std::string& name, Document document) {
@@ -278,11 +305,11 @@ TEST(Schemas, ScoredAndUnreadVideoExports) {
     checked_json("segments", segments_file_json(result, segments, measured));  // Before coverage fields.
     auto single = checked_json("segments", Document::parse(video_segments_file(result, measured, true, false).json));
     single.at("frames_evaluated") = "3";
-    EXPECT_FALSE(schema_errors("segments", single).empty());
+    expect_errors(schema_errors("segments", single), {"/frames_evaluated: expected \"integer\""});
     auto combined = checked_json("segments-report",
                                  weak_segment_reports({{"a.mkv", "a.mkv", "r.mkv", &result}}, measured, true, false).json);
     combined.at("videos").at(0).at("conditions_evaluated") = -1;
-    EXPECT_FALSE(schema_errors("segments-report", combined).empty());
+    expect_errors(schema_errors("segments-report", combined), {"/videos/0/conditions_evaluated: below minimum"});
     const MetricResultSet& scores = result.metric_results;
     const std::optional<ScoreSamples> vmaf = score_samples(scores, "vmaf");
     ASSERT_TRUE(vmaf);
@@ -332,7 +359,8 @@ TEST(Schemas, DisplayScoresAndGateChecksKeepTheirTypes) {
     // Retained format-2 gate from before condition counts. A new optional key must also be accepted.
     first["gate"] = Document::parse(R"({"passed":true,"checks":[{"rule":"no weak segments","value":0.0,"passed":true}]})");
     first.at("cvvdp_displays").at(0)["future_field"] = 1;
-    checked_json("results", single);
+    const std::string schema_name = "results";
+    checked_json(schema_name, single);
 
     auto& other = video.other_displays.emplace_back();
     other.display = std::string(sdr_cvvdp_preset);
@@ -345,7 +373,7 @@ TEST(Schemas, DisplayScoresAndGateChecksKeepTheirTypes) {
                                &evaluation);
     ASSERT_EQ(video.checks.size(), 3U);
     video.checks.front().display = video.display;
-    const auto multi = checked_json("results", results_document(VideoInfo{}, videos, summaries, false));
+    const auto multi = checked_json(schema_name, results_document(VideoInfo{}, videos, summaries, false));
     const auto& entry = multi.at("videos").at(0);
     EXPECT_EQ(entry.at("status"), "partial");
     EXPECT_TRUE(entry.at("cvvdp_displays").at(1).at("score").is_null());
@@ -356,8 +384,7 @@ TEST(Schemas, DisplayScoresAndGateChecksKeepTheirTypes) {
     EXPECT_TRUE(checks.at(2).at("passed").is_null());
 
     // Change one known field at a time in the valid export. at() also requires it to be present.
-    std::ifstream file(std::filesystem::path(VML_SCHEMA_DIR) / "results.schema.json");
-    const auto schema = Json::parse(file);
+    const auto& schema = schema_for(schema_name);
     const auto original = Json::parse(multi.dump());
     const auto reject = [&](const char* path, const Json& replacement) {
         SCOPED_TRACE(path);
@@ -365,7 +392,7 @@ TEST(Schemas, DisplayScoresAndGateChecksKeepTheirTypes) {
         wrong.at("videos").at(0).at(Json::json_pointer(path)) = replacement;
         Errors errors;
         Validator{schema, errors}.check(schema, wrong, "");
-        EXPECT_FALSE(errors.empty());
+        expect_errors(errors, {": no matching alternative"});
     };
     reject("/cvvdp_display", 1);
     reject("/cvvdp_displays/0/from_saved_scores", "true");
@@ -381,7 +408,7 @@ TEST(Schemas, DisplayScoresAndGateChecksKeepTheirTypes) {
     reject("/gate/checks/2/left_out/0", 1);
 
     other.error.clear();
-    const auto cancelled = checked_json("results", results_document(VideoInfo{}, videos, summaries, true));
+    const auto cancelled = checked_json(schema_name, results_document(VideoInfo{}, videos, summaries, true));
     EXPECT_EQ(cancelled.at("videos").at(0).at("status"), "cancelled");
 }
 
@@ -390,14 +417,14 @@ TEST(Schemas, DeviceRoutesAndInspectionResults) {
     checked_json("describe", description);
     auto& group = description.at("metric_groups").at("fast");
     group = Document::array({"psnr", "psnr"});
-    EXPECT_EQ(schema_errors("describe", description).size(), 1U);
+    expect_errors(schema_errors("describe", description), {"/metric_groups/fast: duplicate item"});
     group.clear();
-    EXPECT_EQ(schema_errors("describe", description).size(), 1U);
+    expect_errors(schema_errors("describe", description), {"/metric_groups/fast: too few items"});
     auto missing = checked_json("devices", devices_json(DeviceFindings{}, {"NVIDIA GeForce RTX 5090"}));
     EXPECT_TRUE(missing.at("metrics").at("cvvdp").at("on").is_null());
     missing["format"] = "devices-2";
     missing["metrics"].erase("vmaf");
-    EXPECT_EQ(schema_errors("devices", missing).size(), 2u);
+    expect_errors(schema_errors("devices", missing), {"/format: expected \"devices-1\"", "/metrics: missing \"vmaf\""});
 
     DeviceFindings found;
     found.cpu_metrics_in_app = true;
@@ -453,7 +480,7 @@ TEST(Schemas, DeviceRoutesAndInspectionResults) {
               Json::array({{{"time", 0}, {"kind", "idr"}}, {{"time", nullptr}, {"kind", "cra"}}}));
     EXPECT_TRUE(inspected[2].at("keyframes").is_null());
     inspected[2] = {{"path", "a.264"}};
-    EXPECT_FALSE(schema_errors("inspect", facts).empty());
+    expect_errors(schema_errors("inspect", facts), {"/videos/2: no matching alternative"});
 }
 
 TEST(Schemas, RateComparisonsAndTargets) {
