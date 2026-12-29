@@ -478,8 +478,15 @@ struct StructuralGpu::State {
                   buffers[0].size >= 8ull * (w / 2) * (h / 2);
         const bool store = (options.three && !direct) || options.ssim || options.multi || separate;
         allocate(buffers[1], store ? 8ull * (w * h + (options.multi && !recycle ? (w / 2) * (h / 2) : 0)) : 8, false);
-        // Binding 2 is retained as a minimal placeholder; PQ/PU21 are evaluated directly in the shader.
-        allocate(buffers[2], 4, false);
+        // Upload the CPU's inverse PQ table once per RGB48 HDR comparison.
+        // Planar inputs and standalone 3-SSIM never read binding 2.
+        if (!first.depth && !options.luma_only()) {
+            const auto& pq = structural::tables().pq;
+            allocate(buffers[2], sizeof(pq), true, true);
+            std::memcpy(buffers[2].mapped, pq.data(), sizeof(pq));
+        } else {
+            allocate(buffers[2], 4, false);
+        }
         // One result per workgroup, plus three-region counts and pyramid levels.
         U partials = options.psnr ? blocks(w) * blocks(h) : 0;
         if (options.three)

@@ -873,7 +873,9 @@ MetricResultSet DirectScores::take_results(int step, double fps, bool hdr, const
             const auto format = key == "3ssim" ? (native ? "Y" : "gray16le") : (native ? "YUV420" : "rgb48le");
             parameters["intermediate"] = nlohmann::json(format).dump();
         }
-        const auto version = key == "3ssim" ? "structural-v2" : "structural-v1";
+        // GPU RGB48 now uses the same inverse PQ table as the CPU. Keep the
+        // native YUV and CPU provenance so those saved scores stay reusable.
+        const auto version = key == "3ssim" || (gpu && !native) ? "structural-v2" : "structural-v1";
         MetricProvenance provenance{key,
                                     structural ? version : std::string(in_app_scoring_version),
                                     gpu ? "gpu" : "cpu",
