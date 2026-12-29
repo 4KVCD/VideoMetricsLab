@@ -1354,6 +1354,25 @@ struct Planner {
         return plan_tasks({source, test, options, asked, backends, saved, share_decode, gpu, share_side_scorers});
     }
 
+    // The sharing cases below have one metric per task. A missing task is not evidence of separate decoding.
+    void expect_hosts(const Keys& asked, const Keys& side, const Keys& engine = {}) const {
+        SCOPED_TRACE(testing::PrintToString(asked));
+        Keys planned, side_hosts, engine_hosts;
+        for (const auto& task : tasks(asked)) {
+            append(planned, task.metric_keys);
+            if (task.hosts_side_scorers) append(side_hosts, task.metric_keys);
+            if (task.hosts_engine_lane) append(engine_hosts, task.metric_keys);
+            if (task.hosts_others()) {
+                const bool vmaf = task.metric_keys == Keys{"vmaf"};
+                EXPECT_EQ(task.kind, vmaf ? TaskKind::gpu_vmaf : TaskKind::ffmpeg);
+                EXPECT_EQ(task.engine_lane, !vmaf);
+            }
+        }
+        EXPECT_TRUE(std::ranges::is_permutation(planned, asked)) << testing::PrintToString(planned);
+        EXPECT_EQ(side_hosts, side);
+        EXPECT_EQ(engine_hosts, engine);
+    }
+
     void expect(const Keys& asked, const std::vector<ExpectedTask>& expected, const MetricResultSet& saved = {}) const {
         SCOPED_TRACE(testing::Message() << testing::PrintToString(asked)
                                         << " saved=" << testing::PrintToString(saved.keys())
@@ -1388,15 +1407,11 @@ TEST(JobRunner, SavedScoresAreNotCalculatedAgain) {
     p.expect({"vmaf", "psnr", "vmaf_yuv", "vmaf_yuv_y"}, {{ffmpeg, {"vmaf", "psnr"}, Work::heavy}},
              saved_scores({"vmaf_yuv"}));
     const Keys yuv{"psnr_yuv", "ssim_yuv"};
-    Planner uncached;
-    Keys planes;
-    for (const auto& task : uncached.tasks(yuv)) append(planes, task.metric_keys);
-    for (const char* plane : {"psnr_yuv_y", "psnr_yuv_u", "psnr_yuv_v", "ssim_yuv_y", "ssim_yuv_u", "ssim_yuv_v"}) {
-        EXPECT_NE(std::ranges::find(planes, plane), planes.end()) << plane;
-    }
-    const auto planned = uncached.tasks(yuv, saved_scores({"psnr_yuv"}));
-    ASSERT_EQ(planned.size(), 1u);
-    EXPECT_EQ(planned[0].metric_keys, (Keys{"ssim_yuv", "ssim_yuv_y", "ssim_yuv_u", "ssim_yuv_v"}));
+    const Planner uncached;
+    uncached.expect(yuv, {{ffmpeg, {"psnr_yuv", "psnr_yuv_y", "psnr_yuv_u", "psnr_yuv_v",
+                                    "ssim_yuv", "ssim_yuv_y", "ssim_yuv_u", "ssim_yuv_v"}, Work::engine}});
+    uncached.expect(yuv, {{ffmpeg, {"ssim_yuv", "ssim_yuv_y", "ssim_yuv_u", "ssim_yuv_v"}, Work::engine}},
+                    saved_scores({"psnr_yuv"}));
 
     // An explicit model file keeps NEG on the CPU, even with VMAF already saved and GPU requested.
     test::put(p.options.devices, "vmaf", MetricDevice::gpu);
@@ -1414,15 +1429,12 @@ TEST(JobRunner, SideScorersShareOnlyCompatiblePicturesAndSampling) {
     Planner p;
     p.share_decode = p.share_side_scorers = true;
     p.gpu.engine = EnginePlace{true, 0};
-    const auto hosts = [&](const Keys& metrics) {
-        return std::ranges::any_of(p.tasks(metrics), &MetricTask::hosts_side_scorers);
-    };
 
     // PSNR converts both sides to one depth. 3-SSIM needs the original luma from each.
     const Keys keys{"psnr", "3ssim"};
-    EXPECT_TRUE(hosts(keys));
+    p.expect_hosts(keys, {"psnr"});
     p.test = full_hd("encode10.mkv", "yuv420p10le");
-    EXPECT_FALSE(hosts(keys));
+    p.expect_hosts(keys, {});
     p.test = full_hd("encode.mkv");
     VmafOptions skipping;
     skipping.n_subsample = 3;
@@ -1437,11 +1449,11 @@ TEST(JobRunner, SideScorersShareOnlyCompatiblePicturesAndSampling) {
     p.gpu.vmaf = GpuVmafBackend{GpuApi::vulkan, 0, "Vulkan"};
     p.gpu.vship_beside = true;
     p.options.n_subsample = 3;
-    EXPECT_TRUE(hosts({"vmaf", "xpsnr", "ssimulacra2", "3ssim"}));
-    EXPECT_FALSE(hosts({"xpsnr", "ssimulacra2", "3ssim"}));
-    EXPECT_TRUE(hosts({"psnr", "ssimulacra2", "3ssim"}));
+    p.expect_hosts({"vmaf", "xpsnr", "ssimulacra2", "3ssim"}, {"vmaf"}, {"vmaf"});
+    p.expect_hosts({"xpsnr", "ssimulacra2", "3ssim"}, {});
+    p.expect_hosts({"psnr", "ssimulacra2", "3ssim"}, {"psnr"});
     p.options.n_subsample = 1;
-    EXPECT_TRUE(hosts({"xpsnr", "ssimulacra2", "3ssim"}));
+    p.expect_hosts({"xpsnr", "ssimulacra2", "3ssim"}, {"xpsnr"});
 }
 
 TEST(JobRunner, GpuVmafsPassTakesPsnrAlongForVideoVshipCannotRead) {
@@ -1452,14 +1464,11 @@ TEST(JobRunner, GpuVmafsPassTakesPsnrAlongForVideoVshipCannotRead) {
     p.gpu.vmaf = GpuVmafBackend{GpuApi::vulkan, 0, "Vulkan"};
     p.gpu.vmaf->verified_12_bit = true;
     p.options.vvc_on_gpu = true;
-    const auto takes_psnr = [&] {
-        return std::ranges::any_of(p.tasks({"vmaf", "psnr"}), &MetricTask::hosts_engine_lane);
-    };
     p.source = full_hd("reference.mov", "yuv422p12le");
-    EXPECT_TRUE(takes_psnr());
+    p.expect_hosts({"vmaf", "psnr"}, {}, {"vmaf"});
     p.source = full_hd("reference.vvc", "yuv420p10le");
     p.source.codec_name = "vvc";
-    EXPECT_FALSE(takes_psnr());
+    p.expect_hosts({"vmaf", "psnr"}, {});
 }
 
 VmafJob cpu_job(const Keys& keys, std::optional<ComparisonResult> saved = {}) {
@@ -1658,11 +1667,18 @@ TEST(JobRunner, GpuChromaAndHdrFeaturesReserveMemoryEvenWithoutVmaf) {
     ASSERT_EQ(chroma.size(), 1u);
     EXPECT_EQ(chroma[0].gpu_planned, (Keys{"vmaf_yuv_u", "vmaf_yuv_v"}));
     EXPECT_TRUE(chroma[0].reserves_gpu());
-    EXPECT_EQ(arrange_gpu_tasks(chroma, false, 3840, 2160).front().gpu_cost.weight, 5);
+    const auto arranged = arrange_gpu_tasks(chroma, false, 3840, 2160);
+    ASSERT_EQ(arranged.size(), 1U);
+    EXPECT_EQ(arranged.front().metric_keys, chroma.front().metric_keys);
+    EXPECT_EQ(arranged.front().gpu_planned, chroma.front().gpu_planned);
+    EXPECT_EQ(arranged.front().gpu_cost.weight, 5);
     const auto hdr = p.tasks({"vmaf_hdr", "psnr"});
     ASSERT_EQ(hdr.size(), 1u);
     EXPECT_TRUE(hdr.front().reserves_gpu());
     const auto planned = arrange_gpu_tasks(hdr, false, 3840, 2160, 24, true);
+    ASSERT_EQ(planned.size(), 1U);
+    EXPECT_EQ(planned.front().metric_keys, hdr.front().metric_keys);
+    EXPECT_EQ(planned.front().gpu_planned, hdr.front().gpu_planned);
     EXPECT_EQ(planned.front().gpu_cost.memory_mb,
               gpu_task_cost(false, {"vmaf_hdr"}, 3840, 2160, false, 24, true).memory_mb);
     on_cpu(p.options, {"vmaf"});
