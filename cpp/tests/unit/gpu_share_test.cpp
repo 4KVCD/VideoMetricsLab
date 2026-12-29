@@ -217,15 +217,15 @@ TEST(GpuShare, AFailureBesideOthersRunsAgainAlone) {
 
 TEST(GpuShare, AnEndedPassStillGoingHoldsTheNextBack) {
     EXPECT_TRUE(wait_for_ended_gpu_work(CancelToken(), std::chrono::milliseconds(0)));  // none
+    GpuLedger ledger(&free_8_gb);
+    const int video = 0;
+    auto vmaf = ledger.try_take(at_4k(false, {"vmaf"}), &video, gpu_pass_capacity);
+    ASSERT_TRUE(vmaf);
     gpu_work_ending_began();
     EXPECT_FALSE(wait_for_ended_gpu_work(CancelToken(), std::chrono::milliseconds(0)));  // the bound ran out
     CancelToken cancelled;
     cancelled.cancel();
     EXPECT_THROW(wait_for_ended_gpu_work(cancelled, std::chrono::minutes(1)), Cancelled);
-    GpuLedger ledger(&free_8_gb);
-    const int video = 0;
-    auto vmaf = ledger.try_take(at_4k(false, {"vmaf"}), &video, gpu_pass_capacity);
-    ASSERT_TRUE(vmaf);
     {
         const GpuShare::Bound bound(*vmaf);
         gpu_note_beside_ended_work();  // it went on beside it
@@ -242,20 +242,22 @@ TEST(GpuShare, TwoFailuresRetryInTurn) {
     auto first = ledger.try_take(at_4k(false, {"vmaf"}), &video, gpu_pass_capacity);
     auto second = ledger.try_take(at_4k(true, {"ssimulacra2"}), &video, gpu_pass_capacity);
     ASSERT_TRUE(first && second);
+    std::vector<bool> first_waits, second_waits;
     std::future<bool> other = std::async(std::launch::async, [&] {
         const GpuShare::Bound bound(*first);
-        const bool again = gpu_retry_alone(CancelToken());
+        const bool again = gpu_retry_alone(CancelToken(), [&](bool waits) { first_waits.push_back(waits); });
         first->reset();  // its run alone is over
         return again;
     });
     {
         const GpuShare::Bound bound(*second);
-        std::optional<bool> waits;
-        EXPECT_TRUE(gpu_retry_alone(CancelToken(), [&waits](bool told) { waits = told; }));
-        EXPECT_TRUE(waits.has_value());
+        EXPECT_TRUE(gpu_retry_alone(CancelToken(), [&](bool waits) { second_waits.push_back(waits); }));
     }
     second->reset();
     EXPECT_TRUE(other.get());
+    // The first arrival waits for its peer to queue. The second waits for the first to finish.
+    EXPECT_EQ(first_waits, std::vector<bool>{true});
+    EXPECT_EQ(second_waits, std::vector<bool>{true});
 
     auto running = ledger.try_take(at_4k(false, {"vmaf"}), &video, gpu_pass_capacity);
     auto failed = ledger.try_take(at_4k(false, {"cambi"}), &video, gpu_pass_capacity);
@@ -264,6 +266,8 @@ TEST(GpuShare, TwoFailuresRetryInTurn) {
     cancel.cancel();
     const GpuShare::Bound bound(*failed);
     EXPECT_THROW(gpu_retry_alone(cancel), Cancelled);
+    // Releasing the failed share would itself remove a stale queue entry.
+    EXPECT_TRUE(ledger.try_take(GpuCost{}, &video, gpu_pass_capacity));
 }
 
 TEST(GpuShare, VshipSplitsUnlessRequestedTogether) {
