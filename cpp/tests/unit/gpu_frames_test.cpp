@@ -399,6 +399,16 @@ TEST(GpuFrames, PicturesThatDoNotMatchThePacketsFailTheRun) {
     mismatch({0, 1000, 2000, 3000, 3000}, {0}, 2000, "1 pictures for 2 packets");  // repeat is later
 }
 
+TEST(GpuFrames, PacketProbeRetriesAfterCancellationAndCachesFramecrcFallback) {
+    const test::Folder folder;
+    const auto file = folder.write("repeat.mkv", "fixture");
+    const test::ScopedVariable packets("VML_TEST_PLAYBACK", "repeat-pts");
+    EXPECT_FALSE(timestamps_repeat_early(VML_TEST_CHILD, file, [] { return true; }));
+    EXPECT_FALSE(timestamps_repeat_known(file).has_value());
+    EXPECT_TRUE(timestamps_repeat_early(VML_TEST_CHILD, file));
+    EXPECT_EQ(timestamps_repeat_known(file), true);
+}
+
 TEST(GpuFrames, DecodeFactsSurviveOnlyForAnUnchangedFile) {
     const test::Folder folder;
     const auto source = folder.write("source.mkv", "source");

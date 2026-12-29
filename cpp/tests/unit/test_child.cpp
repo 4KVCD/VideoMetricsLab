@@ -101,6 +101,11 @@ int playback(const std::vector<std::string>& arguments, const std::string& scena
 }
 
 int run(const std::vector<std::string>& arguments) {
+    if (std::find(arguments.begin(), arguments.end(), "framecrc") != arguments.end() &&
+        variable("VML_TEST_PLAYBACK") == "repeat-pts") {
+        for (const int pts : {0, 1, 1, 3, 4}) std::printf("0, 0, %d, 1, 42, 0x01\n", pts);
+        return 0;
+    }
     if (const auto scenario = variable("VML_TEST_PLAYBACK"); !scenario.empty()) return playback(arguments, scenario);
     if (arguments.size() >= 2 && arguments[1] == "echo") {
         for (std::size_t i = 2; i < arguments.size(); ++i) {

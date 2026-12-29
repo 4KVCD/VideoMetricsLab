@@ -183,7 +183,7 @@ void MainWindow::show_video_info(int row) {
     mark_row_length(row, true);
     // Prepare only newly read or imported files for Video Compare, never a repaint.
     const auto& probe = ffmpeg_->tools().ffprobe.path;
-    if (!info.is_raw_stream() && !probe.empty() && !timestamps_repeat_known(info.path)) {
+    if (!info.is_raw_stream() && !probe.empty()) {
         (void)QtConcurrent::run([probe, path = info.path] { timestamps_repeat_early(probe, path); });
     }
 }

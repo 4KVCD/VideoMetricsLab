@@ -6,6 +6,8 @@
 
 #include <algorithm>
 #include <chrono>
+#include <condition_variable>
+#include <set>
 #include <map>
 #include <sstream>
 #include <mutex>
@@ -39,6 +41,24 @@ struct RepeatsVerdict {
     std::string identity;
 };
 std::mutex repeats_mutex;
+std::condition_variable probe_finished;
+// One reader per file revision. A failed or cancelled owner releases the
+// slot without a verdict so a waiting caller can try its own probe.
+struct PacketProbe {
+    using Key = std::pair<std::filesystem::path, std::string>;
+    Key key;
+    bool owned = false;
+    static inline std::set<Key> pending;
+
+    ~PacketProbe() {
+        if (!owned) return;
+        {
+            const std::lock_guard lock(repeats_mutex);
+            pending.erase(key);
+        }
+        probe_finished.notify_all();
+    }
+};
 std::map<std::filesystem::path, RepeatsVerdict>& repeats_known() {
     static std::map<std::filesystem::path, RepeatsVerdict> known;
     return known;
@@ -155,12 +175,25 @@ void note_timestamps_repeat(const std::filesystem::path& file, bool repeats) {
 bool timestamps_repeat_early(const std::string& ffprobe, const std::filesystem::path& file,
                              const std::function<bool()>& stop) {
     // Snapshot identity before reading packets so concurrent replacement invalidates the cache.
-    std::string identity = file_identity(file);
-    {
-        const std::lock_guard lock(repeats_mutex);
-        if (const std::optional<bool> known = repeats_now(file, identity)) {
-            return *known;
+    PacketProbe probe{{file, file_identity(file)}};
+    auto& identity = probe.key.second;
+    for (;;) {
+        if (stop && stop()) return false;
+        std::unique_lock lock(repeats_mutex);
+        if (const auto known = repeats_now(file, identity)) return *known;
+        if (PacketProbe::pending.insert(probe.key).second) {
+            probe.owned = true;
+            break;
         }
+        const auto ready = [&] { return !PacketProbe::pending.contains(probe.key); };
+        if (stop) {
+            if (!probe_finished.wait_for(lock, std::chrono::milliseconds(25), ready)) continue;
+        } else {
+            probe_finished.wait(lock, ready);
+        }
+        lock.unlock();
+        // A replacement may have arrived while this caller waited.
+        identity = file_identity(file);
     }
     // Skip spawning a subprocess for missing files (~15 ms wasted per call).
     if (std::error_code missing; !std::filesystem::exists(file, missing)) {
@@ -170,9 +203,10 @@ bool timestamps_repeat_early(const std::string& ffprobe, const std::filesystem::
     if (!times) {
         return false;  // probe failed: don't cache so future calls can retry
     }
+    if ((stop && stop()) || file_identity(file) != identity) return false;
     const bool repeats = times_repeat_beside_a_gap(*times);
     const std::lock_guard lock(repeats_mutex);
-    repeats_known()[file] = {.repeats = repeats, .identity = std::move(identity)};
+    repeats_known()[file] = {.repeats = repeats, .identity = identity};
     return repeats;
 }
 
