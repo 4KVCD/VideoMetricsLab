@@ -91,6 +91,7 @@ Invoke-Program 'Building the native libraries' { cmake -DFORCE=ON -P (Join-Path 
 # 2. The programs, in their Release build.
 Write-Host '==> Building the C++ app' -ForegroundColor Cyan
 $buildFolder = Join-Path $cppDirectory 'build/windows'
+& (Join-Path $PSScriptRoot 'check_ninja_deps.ps1') -BuildDirectory $buildFolder -Repair
 Push-Location $cppDirectory
 try {
     $configure = @('--preset', 'windows')
