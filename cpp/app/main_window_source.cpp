@@ -368,6 +368,10 @@ void MainWindow::end_reading() {
     }
 }
 
+void MainWindow::restore_status(const QString& before) {
+    show_status(before == reading_text_ && !reading_videos() ? QString() : before);
+}
+
 void MainWindow::on_source_lane_probed() {
     remembered_->changed();  // Persist now that probing finished.
     add_listed_variants();

@@ -1193,7 +1193,7 @@ MachineFacts MainWindow::current_machine() const {
 
 // Restore status after a count-only run and add remaining checked rows to the graph.
 void MainWindow::tell_count_ended() {
-    show_status(status_->status_before_count());
+    restore_status(status_->status_before_count());
     if (run_book_.cancelled()) {
         return;
     }

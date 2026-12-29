@@ -833,6 +833,7 @@ void MainWindow::build_ui() {
         .note = *reads_note_,
         .status = *status_label_,
         .show_status = [this](const QString& text) { show_status(text); },
+        .restore_status = [this](const QString& before) { restore_status(before); },
         .start_again = [this] { on_run_clicked(false); },
         .notify_info = [this](const QString& text) { notify_info(text, note_from::run); },
     });

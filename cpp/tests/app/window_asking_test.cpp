@@ -754,6 +754,16 @@ TEST_F(WindowAskingTest, WhatWaitsForARunIsDoneAtItsEnd) {
     EXPECT_EQ(status(), before);
     EXPECT_EQ(said(), nothing_said);
 
+    // A count started while a video was read does not bring "Reading..." back once the reading has ended.
+    const auto reading = start_reading_reference("C:/clips/reference.mkv");
+    start_counting(scored);
+    reading.lane_probed();
+    reading.finished();
+    cancel_counting();
+    join_run();
+    EXPECT_EQ(status(), "");
+    said();
+
     start_counting(scored);
     choose_film_grain_default("without");
     EXPECT_EQ(a->video_info->with_film_grain, std::nullopt);

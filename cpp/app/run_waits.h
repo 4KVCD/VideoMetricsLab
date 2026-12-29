@@ -27,6 +27,7 @@ public:
         WaitingNote& note;     // Inline note next to Run/Cancel showing awaited video count
         ElidedLabel& status;   // Status bar label, restored when a temporary wait ends
         std::function<void(const QString&)> show_status;
+        std::function<void(const QString&)> restore_status;  // Shows the line from before a wait, if it still holds
         std::function<void()> start_again;  // Retries starting the run (MainWindow::on_run_clicked(false))
         // Shows a non-blocking info notice when a queued run is dropped (MainWindow::notify_info).
         std::function<void(const QString&)> notify_info;

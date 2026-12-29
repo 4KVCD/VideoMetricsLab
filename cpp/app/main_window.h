@@ -313,6 +313,8 @@ private:
                                       bool refresh_unscored = false);
     void show_reading(const QString& text);
     void end_reading();
+    // Shows the status line from before a wait or a count again, unless it told of a reading that has ended since.
+    void restore_status(const QString& before);
     std::vector<QString> remove_rows_owned_by_the_previous_source();
     void say_what_the_previous_source_took(const std::vector<QString>& dropped);
 
