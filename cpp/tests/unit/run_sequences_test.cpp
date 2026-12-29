@@ -4,12 +4,12 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <charconv>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <map>
 #include <mutex>
-#include <numeric>
 #include <optional>
 #include <set>
 #include <string>
@@ -698,16 +698,34 @@ private:
     std::string fault_;
 };
 
-// The 14 seeds reproduce historical state and pass-record failures. VML_RUN_SEQUENCES=2000
-// replays the full search when changing scheduling or reporting.
+// The 14 seeds reproduce historical state and pass-record failures. Set VML_RUN_SEQUENCES=2000
+// for the full search, or VML_RUN_SEQUENCE_SEED=1218 to replay just that seed's choices.
+// Concurrent lanes may still interleave differently.
 TEST(RunSequences, WhatIsSaidIsWhatTheScorersDo) {
-    const std::optional<std::string> asked = platform::environment_variable("VML_RUN_SEQUENCES");
-    std::vector<unsigned> seeds{55, 56, 131, 151, 175, 216, 228, 237, 306, 435, 859, 1210, 1218, 1602};
-    if (asked) {
-        seeds.resize(static_cast<std::size_t>(std::stoi(*asked)));
-        std::iota(seeds.begin(), seeds.end(), 1U);
+    const auto replay = [](unsigned seed) {
+        SCOPED_TRACE("scheduler seed " + std::to_string(seed));
+        DicedRun(seed).run();
+    };
+    const auto count = platform::environment_variable("VML_RUN_SEQUENCES");
+    const auto seed = platform::environment_variable("VML_RUN_SEQUENCE_SEED");
+    if (!count && !seed) {
+        for (unsigned example : {55U, 56U, 131U, 151U, 175U, 216U, 228U, 237U, 306U, 435U, 859U, 1210U, 1218U, 1602U}) {
+            replay(example);
+        }
+        return;
     }
-    for (const unsigned seed : seeds) DicedRun(seed).run();
+    ASSERT_FALSE(count && seed) << "Choose either VML_RUN_SEQUENCES or VML_RUN_SEQUENCE_SEED";
+    const auto& value = seed ? *seed : *count;
+    unsigned number = 0;
+    const char* end = value.data() + value.size();
+    const auto parsed = std::from_chars(value.data(), end, number);
+    ASSERT_TRUE(parsed.ec == std::errc{} && parsed.ptr == end && number != 0)
+        << (seed ? "VML_RUN_SEQUENCE_SEED" : "VML_RUN_SEQUENCES") << " needs a positive integer, got " << value;
+    if (seed) {
+        replay(number);
+    } else {
+        for (unsigned i = 0; i < number; ++i) replay(i + 1);
+    }
 }
 
 }  // namespace
