@@ -98,11 +98,10 @@ protected:
 
 TEST_F(GraphTest, TablesAndReadoutsMatchTheReference) {
     const auto reference = test::load_reference("graph.json");
-    ASSERT_FALSE(reference.at("pages").empty());
-    for (const auto& item : reference.at("runs")) {
+    for (const auto& item : test::rows(reference, "runs", 3)) {
         panel.add_run({shared(test::result_from(item.at("result"))), QString::fromStdString(item.at("label")), {}});
     }
-    for (const auto& item : reference.at("pages")) {
+    for (const auto& item : test::rows(reference, "pages", 6)) {
         const std::string key = item.at("key");
         SCOPED_TRACE(key);
         auto& metric = show(key);

@@ -19,16 +19,15 @@ namespace {
 // FFmpeg's version is read from what its builds print (versions.json), development builds giving none.
 TEST(FfmpegTools, ReadsTheVersionAsThePythonAppDoes) {
     const nlohmann::json reference = test::load_reference("versions.json");
-    ASSERT_FALSE(reference["cases"].empty());
-    for (const nlohmann::json& item : reference["cases"]) {
-        const std::string output = item["output"].get<std::string>();
+    test::check_rows(reference, "cases", 10, [](const nlohmann::json& item) {
+        const std::string output = item.at("output").get<std::string>();
         const std::optional<std::vector<int>> version = parse_version(output);
-        EXPECT_EQ(version.has_value(), !item["version"].is_null()) << output;
+        EXPECT_EQ(version.has_value(), !item.at("version").is_null()) << output;
         if (version) {
-            EXPECT_EQ(*version, item["version"].get<std::vector<int>>()) << output;
+            EXPECT_EQ(*version, item.at("version").get<std::vector<int>>()) << output;
         }
-        EXPECT_EQ(format_version(version), item["text"].get<std::string>()) << output;
-    }
+        EXPECT_EQ(format_version(version), item.at("text").get<std::string>()) << output;
+    });
 }
 
 // The build is the word after "version", as each builder prints it: what

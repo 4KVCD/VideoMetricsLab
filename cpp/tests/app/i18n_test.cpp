@@ -139,7 +139,8 @@ const Json& i18n_reference() {
 TEST(I18n, WindowsLanguagesMapToTheTranslations) {
     Differences differences;
     const Json& windows = i18n_reference().at("windows");
-    ASSERT_FALSE(windows.empty());
+    ASSERT_TRUE(windows.is_object());
+    ASSERT_EQ(windows.size(), 35U);
     for (const auto& item : windows.items()) {
         differences.check(item.value().get<std::string>(), language_for(QString::fromStdString(item.key())),
                           "\"" + item.key() + "\"");
@@ -148,9 +149,9 @@ TEST(I18n, WindowsLanguagesMapToTheTranslations) {
 
 TEST(I18n, EachLanguagesPluralRules) {
     const Json& reference = i18n_reference();
-    ASSERT_FALSE(reference.at("plural").empty());
-    const Json& counts = reference.at("counts");
-    ASSERT_FALSE(counts.empty());
+    ASSERT_TRUE(reference.at("plural").is_object());
+    ASSERT_EQ(reference.at("plural").size(), 21U);
+    const Json& counts = test::rows(reference, "counts", 241);
     for (const auto& item : reference.at("plural").items()) {
         std::string forms;
         for (const Json& count : counts) {
@@ -162,13 +163,12 @@ TEST(I18n, EachLanguagesPluralRules) {
 
 TEST(I18n, PlaceholdersAreFilledInAsPythonsStrFormatFillsThem) {
     Differences differences;
-    const Json& formats = i18n_reference().at("formats");
-    ASSERT_FALSE(formats.empty());
+    const Json& formats = test::rows(i18n_reference(), "formats", 42);
     for (const Json& item : formats) {
-        const std::string text = item["text"].get<std::string>();
-        differences.check(item["formatted"].get<std::string>(),
-                          python_format(QString::fromStdString(text), Values(item["values"]).list()),
-                          text + " with " + item["values"].dump());
+        const std::string text = item.at("text").get<std::string>();
+        differences.check(item.at("formatted").get<std::string>(),
+                          python_format(QString::fromStdString(text), Values(item.at("values")).list()),
+                          text + " with " + item.at("values").dump());
     }
 }
 
@@ -179,14 +179,14 @@ TEST(I18n, TheEnginesMessagesAndACountAreSaidInEachLanguage) {
     const Json& reference = i18n_reference();
     const InEnglishAfter english;
     Differences differences;
-    const Json& counts = reference.at("counted_counts");
-    const Json& messages = reference.at("messages");
-    ASSERT_FALSE(counts.empty());
-    ASSERT_FALSE(messages.empty());
-    ASSERT_FALSE(reference.at("languages").empty());
-    const std::string singular = reference["counted"]["singular"].get<std::string>();
-    const std::string plural = reference["counted"]["plural"].get<std::string>();
-    for (const auto& item : reference["languages"].items()) {
+    const Json& counts = test::rows(reference, "counted_counts", 10);
+    const Json& messages = test::rows(reference, "messages", 170);
+    const auto& languages = reference.at("languages");
+    ASSERT_TRUE(languages.is_object());
+    ASSERT_EQ(languages.size(), 6U);
+    const std::string singular = reference.at("counted").at("singular").get<std::string>();
+    const std::string plural = reference.at("counted").at("plural").get<std::string>();
+    for (const auto& item : languages.items()) {
         const std::string& code = item.key();
         const Json& expected = item.value();
         ASSERT_EQ(set_language(QString::fromStdString(code)).toStdString(), code);
@@ -194,12 +194,12 @@ TEST(I18n, TheEnginesMessagesAndACountAreSaidInEachLanguage) {
         ASSERT_EQ(expected.at("messages").size(), messages.size()) << code;
         for (std::size_t i = 0; i < counts.size(); ++i) {
             const long long count = counts[i].get<long long>();
-            differences.check(expected["counted"][i].get<std::string>(), ntr(singular.c_str(), plural.c_str(), count),
+            differences.check(expected.at("counted").at(i).get<std::string>(), ntr(singular.c_str(), plural.c_str(), count),
                               code + ": " + singular + " for " + std::to_string(count));
         }
         for (std::size_t i = 0; i < messages.size(); ++i) {
             const std::string message = messages[i].get<std::string>();
-            differences.check(expected["messages"][i].get<std::string>(), tr_message(QString::fromStdString(message)),
+            differences.check(expected.at("messages").at(i).get<std::string>(), tr_message(QString::fromStdString(message)),
                               code + ": " + message);
         }
     }

@@ -226,7 +226,7 @@ TEST_F(Av1GrainMark, LegacyContextAndRunReuseRespectPlatformGrainRules) {
 
 TEST(MetricCache, AnswersAsThePythonApp) {
     const auto& reference = legacy_fixture();
-    for (const json& item : reference.at("answers")) {
+    test::check_rows(reference, "answers", 14, [](const json& item) {
         VmafOptions options;
         const VshipBuild build = vship_build_from(item.value("vship_build", string("vship-fast")));
         options.devices.set("ssimulacra2", device_of_build(build));
@@ -240,15 +240,15 @@ TEST(MetricCache, AnswersAsThePythonApp) {
         EXPECT_EQ(answers(required(request.metric(key), key), provenance, infos, false),
                   item.at("answers").get<bool>())
             << item.dump();
-    }
-    for (const json& item : reference.at("made_as_chosen")) {
+    });
+    test::check_rows(reference, "made_as_chosen", 12, [](const json& item) {
         const bool can = item.at("gpu_can_score");
         MetricProvenance made;
         made.compute_backend = item.at("produced");
         EXPECT_EQ(made_as_chosen(item.at("key"), device_or_none(item.at("choice")), made,
                                  [can](const string&) { return can; }), item.at("counts").get<bool>())
             << item.dump();
-    }
+    });
     MetricProvenance legacy;
     legacy.compute_backend = "unknown";
     const auto unexpected_probe = [](const string&) {

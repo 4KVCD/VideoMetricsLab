@@ -72,8 +72,7 @@ TEST(PerceptualCpu, ReferenceGraphsAndButteraugliNorms) {
         row.at("chroma_location").get_to(info.chroma_location);
         return info;
     };
-    for (const auto& row : reference.at("graphs")) {
-        SCOPED_TRACE(row.at("name").get<std::string>());
+    test::check_rows(reference, "graphs", 7, [&](const nlohmann::json& row) {
         VmafOptions options;
         options.scale_direction = row.at("to_source").get<bool>() ? ScaleDirection::distorted_to_source
                                                                    : ScaleDirection::source_to_distorted;
@@ -81,13 +80,12 @@ TEST(PerceptualCpu, ReferenceGraphsAndButteraugliNorms) {
         EXPECT_EQ(image_filtergraph(input(row.at("source")), input(row.at("test")), options,
                                     test::crop_from(row.at("source_crop")), test::crop_from(row.at("test_crop")),
                                     row.at("step").get<int>()), row.at("graph").get<std::string>());
-    }
+    });
 
     // The reference stores little-endian PFM rows in reverse display order.
     int checked = 0;
-    for (const auto& row : reference.at("norms")) {
-        if (!row.contains("norm")) continue;
-        SCOPED_TRACE(row.at("name").get<std::string>());
+    test::check_rows(reference, "norms", 13, [&](const nlohmann::json& row) {
+        if (!row.contains("norm")) return;
         const auto hex = row.at("bytes").get<std::string>();
         std::string bytes;
         for (std::size_t i = 0; i < hex.size(); i += 2)
@@ -97,7 +95,7 @@ TEST(PerceptualCpu, ReferenceGraphsAndButteraugliNorms) {
         std::size_t width, height;
         double scale;
         ASSERT_TRUE(stream >> kind >> width >> height >> scale);
-        if (kind != "Pf" || scale >= 0) continue;
+        if (kind != "Pf" || scale >= 0) return;
         stream.ignore(2, '\n');
         std::vector<float> values(width * height);
         for (auto y = height; y > 0; --y)
@@ -106,7 +104,7 @@ TEST(PerceptualCpu, ReferenceGraphsAndButteraugliNorms) {
         EXPECT_TRUE(test::same_number(test::reference_number(row.at("norm")),
                                       butteraugli_norm3_top_row_first(values, width)));
         ++checked;
-    }
+    });
     EXPECT_EQ(checked, 7);
 }
 

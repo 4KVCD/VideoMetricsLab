@@ -20,40 +20,38 @@ using Json = nlohmann::json;
 
 TEST(Ffprobe, ReadsTheVideosDetailsAsThePythonAppDoes) {
     const Json reference = test::load_reference("probe.json");
-    ASSERT_FALSE(reference["cases"].empty());
-    for (const Json& item : reference["cases"]) {
-        SCOPED_TRACE(item["name"].get<std::string>());
-        const std::filesystem::path path = platform::path_from_text(item["path"].get<std::string>());
-        const Json& expected = item["expected"];
+    test::check_rows(reference, "cases", 19, [](const Json& item) {
+        const std::filesystem::path path = platform::path_from_text(item.at("path").get<std::string>());
+        const Json& expected = item.at("expected");
         const auto output = item.at("output").get<std::string>();
         if (expected.contains("error")) {
             EXPECT_EQ(test::rejection<ProbeError>([&] { video_info_from_probe(path, output); }),
                       expected.at("error").get<std::string>());
-            continue;
+            return;
         }
         const VideoInfo info = video_info_from_probe(path, output);
-        EXPECT_EQ(platform::path_text(info.path), expected["path"].get<std::string>());
-        EXPECT_EQ(info.width, expected["width"].get<int>());
-        EXPECT_EQ(info.height, expected["height"].get<int>());
-        EXPECT_EQ(info.fps, test::reference_number(expected["fps"]));
-        EXPECT_EQ(info.duration, test::reference_number(expected["duration"]));
-        EXPECT_EQ(info.nb_frames, expected["nb_frames"].get<long long>());
-        EXPECT_EQ(info.codec_name, expected["codec_name"].get<std::string>());
-        EXPECT_EQ(info.sar, expected["sar"].get<std::string>());
-        EXPECT_EQ(info.pix_fmt, expected["pix_fmt"].get<std::string>());
-        EXPECT_EQ(info.bit_rate, expected["bit_rate"].get<long long>());
-        EXPECT_EQ(info.bit_rate_whole_file, expected["bit_rate_whole_file"].get<bool>());
+        EXPECT_EQ(platform::path_text(info.path), expected.at("path").get<std::string>());
+        EXPECT_EQ(info.width, expected.at("width").get<int>());
+        EXPECT_EQ(info.height, expected.at("height").get<int>());
+        EXPECT_EQ(info.fps, test::reference_number(expected.at("fps")));
+        EXPECT_EQ(info.duration, test::reference_number(expected.at("duration")));
+        EXPECT_EQ(info.nb_frames, expected.at("nb_frames").get<long long>());
+        EXPECT_EQ(info.codec_name, expected.at("codec_name").get<std::string>());
+        EXPECT_EQ(info.sar, expected.at("sar").get<std::string>());
+        EXPECT_EQ(info.pix_fmt, expected.at("pix_fmt").get<std::string>());
+        EXPECT_EQ(info.bit_rate, expected.at("bit_rate").get<long long>());
+        EXPECT_EQ(info.bit_rate_whole_file, expected.at("bit_rate_whole_file").get<bool>());
         EXPECT_EQ(info.bit_rate_estimated, expected.value("bit_rate_estimated", false));
-        EXPECT_EQ(info.nominal_fps, test::reference_number(expected["nominal_fps"]));
-        EXPECT_EQ(info.average_fps, test::reference_number(expected["average_fps"]));
-        EXPECT_EQ(info.color_range, expected["color_range"].get<std::string>());
-        EXPECT_EQ(info.color_space, expected["color_space"].get<std::string>());
-        EXPECT_EQ(info.color_transfer, expected["color_transfer"].get<std::string>());
-        EXPECT_EQ(info.color_primaries, expected["color_primaries"].get<std::string>());
-        EXPECT_EQ(info.chroma_location, expected["chroma_location"].get<std::string>());
-        EXPECT_EQ(info.format_name, expected["format_name"].get<std::string>());
-        EXPECT_EQ(info.start_offset, test::reference_number(expected["start_offset"]));
-    }
+        EXPECT_EQ(info.nominal_fps, test::reference_number(expected.at("nominal_fps")));
+        EXPECT_EQ(info.average_fps, test::reference_number(expected.at("average_fps")));
+        EXPECT_EQ(info.color_range, expected.at("color_range").get<std::string>());
+        EXPECT_EQ(info.color_space, expected.at("color_space").get<std::string>());
+        EXPECT_EQ(info.color_transfer, expected.at("color_transfer").get<std::string>());
+        EXPECT_EQ(info.color_primaries, expected.at("color_primaries").get<std::string>());
+        EXPECT_EQ(info.chroma_location, expected.at("chroma_location").get<std::string>());
+        EXPECT_EQ(info.format_name, expected.at("format_name").get<std::string>());
+        EXPECT_EQ(info.start_offset, test::reference_number(expected.at("start_offset")));
+    });
 }
 
 TEST(Ffprobe, FrameSizesAreReadWithoutTheirSideData) {

@@ -18,26 +18,18 @@ TEST(RunFile, LegacySavesLoadsAndDiagnostics) {
     const auto stamped = [](std::string text) {
         return text.substr(0, text.size() - 1) + ", \"saved_by\": \"" + build_stamp() + "\"}";
     };
-    ASSERT_FALSE(reference.at("saved").empty());
-    for (const auto& item : reference.at("saved")) {
-        SCOPED_TRACE(item.at("name").get<std::string>());
+    test::check_rows(reference, "saved", 3, [&](const nlohmann::json& item) {
         EXPECT_EQ(run_file_text(test::result_from(item.at("result")), item.at("label")), stamped(item.at("text")));
-    }
-    ASSERT_FALSE(reference.at("loads").empty());
-    for (const auto& item : reference.at("loads")) {
-        SCOPED_TRACE(item.at("name").get<std::string>());
+    });
+    test::check_rows(reference, "loads", 35, [&](const nlohmann::json& item) {
         const std::string text = item.at("text");
         if (item.contains("error")) {
-            try {
-                run_from_text(text);
-                ADD_FAILURE() << "loaded a malformed run";
-            } catch (const RunFileError& error) {
-                const std::string why = item.at("error");
-                if (!why.empty()) {
-                    EXPECT_EQ(error.what(), why);  // Parser-specific wording is unspecified.
-                }
+            const auto why = test::rejection<RunFileError>([&] { run_from_text(text); });
+            const auto message = item.at("error").get<std::string>();
+            if (!message.empty()) {  // Parser-specific wording is unspecified.
+                EXPECT_EQ(why, message);
             }
-            continue;
+            return;
         }
         const auto [result, label] = run_from_text(text);
         EXPECT_EQ(label, item.at("label").get<std::string>());
@@ -47,7 +39,7 @@ TEST(RunFile, LegacySavesLoadsAndDiagnostics) {
             const auto* frame = scores.frame(key);
             EXPECT_EQ(frame ? frame->av1_grain_dav1d : scores.sequence(key)->av1_grain_dav1d, false) << key;
         }
-    }
+    });
 }
 
 void check_variant_paths(ComparisonResult result) {

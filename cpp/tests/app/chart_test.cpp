@@ -84,16 +84,13 @@ std::vector<float> values_from(const nlohmann::json& data) {
 
 TEST_F(ChartTest, DrawsItsAxesAsItsReference) {
     const nlohmann::json reference = test::load_reference("chart.json");
-    ASSERT_FALSE(reference.at("steps").empty());
-    for (const nlohmann::json& step : reference.at("steps")) {
+    test::check_rows(reference, "steps", 29, [](const nlohmann::json& step) {
         const double span = test::reference_number(step.at("span"));
         SCOPED_TRACE(span);
         EXPECT_TRUE(test::same_number(test::reference_number(step.at("time")), nice_time_step(span)));
         EXPECT_TRUE(test::same_number(test::reference_number(step.at("value")), nice_value_step(span)));
-    }
-    ASSERT_FALSE(reference.at("charts").empty());
-    for (const nlohmann::json& item : reference.at("charts")) {
-        SCOPED_TRACE(item.at("name").get<std::string>());
+    });
+    test::check_rows(reference, "charts", 8, [](const nlohmann::json& item) {
         const nlohmann::json& fixed = item.at("fixed_y_max");
         ChartWidget chart(QStringLiteral("axis"), fixed.is_null() ? std::nullopt : std::optional(fixed.get<double>()),
                           item.at("inverted").get<bool>());
@@ -104,8 +101,8 @@ TEST_F(ChartTest, DrawsItsAxesAsItsReference) {
         EXPECT_EQ((std::vector<int>{rect.left(), rect.top(), rect.width(), rect.height()}),
                   item.at("plot_rect").get<std::vector<int>>());
         const auto number = test::reference_number;
-        EXPECT_EQ(chart.y_range(), std::pair(number(item.at("y_range")[0]), number(item.at("y_range")[1])));
-        EXPECT_EQ(chart.x_range(), std::pair(number(item.at("x_range")[0]), number(item.at("x_range")[1])));
+        EXPECT_EQ(chart.y_range(), std::pair(number(item.at("y_range").at(0)), number(item.at("y_range").at(1))));
+        EXPECT_EQ(chart.x_range(), std::pair(number(item.at("x_range").at(0)), number(item.at("x_range").at(1))));
         QStringList labels;
         for (const nlohmann::json& label : item.at("time_labels")) {
             labels.append(QString::fromStdString(label.get<std::string>()));
@@ -117,20 +114,20 @@ TEST_F(ChartTest, DrawsItsAxesAsItsReference) {
         EXPECT_EQ(drawn, labels);
         std::vector<std::pair<int, QString>> ticks;
         for (const nlohmann::json& tick : item.at("value_ticks")) {
-            ticks.emplace_back(tick[0].get<int>(), QString::fromStdString(tick[1].get<std::string>()));
+            ticks.emplace_back(tick.at(0).get<int>(), QString::fromStdString(tick.at(1).get<std::string>()));
         }
         EXPECT_EQ(chart.value_ticks(), ticks);
         for (const nlohmann::json& pair : item.at("pixels_for_times")) {
-            EXPECT_EQ(chart.pixel_for_time(number(pair[0])), pair[1].get<int>());
+            EXPECT_EQ(chart.pixel_for_time(number(pair.at(0))), pair.at(1).get<int>());
         }
         for (const nlohmann::json& pair : item.at("times_at")) {
-            EXPECT_TRUE(test::same_number(number(pair[1]), chart.time_at(pair[0].get<int>())));
+            EXPECT_TRUE(test::same_number(number(pair.at(1)), chart.time_at(pair.at(0).get<int>())));
         }
         for (const nlohmann::json& pair : item.at("values_at")) {
-            EXPECT_TRUE(test::same_number(number(pair[1]), chart.value_at(pair[0].get<int>())));
+            EXPECT_TRUE(test::same_number(number(pair.at(1)), chart.value_at(pair.at(0).get<int>())));
         }
         EXPECT_TRUE(test::same_number(number(item.at("seconds_per_pixel")), chart.seconds_per_pixel()));
-    }
+    });
 }
 
 TEST_F(ChartTest, AnotherScaleStartsAfresh) {

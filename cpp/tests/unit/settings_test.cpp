@@ -67,8 +67,7 @@ TEST(Settings, LoadsAndSavesThePythonReferenceFiles) {
     const auto reference = test::load_reference("settings.json");
     const test::Folder folder;
     bool saved = false;
-    for (const auto& item : reference.at("cases")) {
-        SCOPED_TRACE(item.at("name").get<std::string>());
+    test::check_rows(reference, "cases", 8, [&](const nlohmann::json& item) {
         const auto file = item.at("file").is_null() ? folder / "missing.json"
                                                     : folder.write("read.json", item.at("file").get<std::string>());
         const Settings read = Settings::load_from(file, 0ms);
@@ -81,7 +80,7 @@ TEST(Settings, LoadsAndSavesThePythonReferenceFiles) {
             EXPECT_EQ(platform::read_file(folder / "saved.json"), item.at("saved").get<std::string>());
             saved = true;
         }
-    }
+    });
     EXPECT_TRUE(saved);
 }
 

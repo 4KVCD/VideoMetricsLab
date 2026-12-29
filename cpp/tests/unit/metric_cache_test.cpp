@@ -7,7 +7,6 @@ using namespace cache_fixture;
 
 // A saved score is found by the exact bytes of the recipe and metric identities.
 void check_request(const json& item) {
-    SCOPED_TRACE(item.at("name").get<string>());
     const auto request = test::request_from(item);
     const json identity = request.recipe.identity();
     EXPECT_EQ(python_json_compact(identity), item.at("recipe").get<string>());
@@ -117,7 +116,7 @@ TEST(MetricCache, ChoicesKeepLegacyFolderNames) {
 
 // Missing videos use -1 for both size and time. Missing custom models use just the path.
 TEST(MetricCache, FilesRequestsAndRecipesAsThePythonApp) {
-    for (const auto& item : legacy_fixture().at("requests")) check_request(item);
+    test::check_rows(legacy_fixture(), "requests", 9, check_request);
 
     // A file's path, size and time contribute to the cache folder name.
     const test::Folder folder;

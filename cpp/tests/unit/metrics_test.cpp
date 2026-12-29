@@ -20,18 +20,19 @@ using Keys = std::vector<std::string>;
 using nlohmann::json;
 
 void check_display(const MetricDefinition& metric, const json& expected) {
-    for (const auto& item : expected["format_value"]) {
-        EXPECT_EQ(metric.format_value(test::optional_number(item["value"])), item.at("text").get<std::string>()) << item["value"];
+    for (const auto& item : expected.at("format_value")) {
+        EXPECT_EQ(metric.format_value(test::optional_number(item.at("value"))), item.at("text").get<std::string>())
+            << item.at("value");
     }
-    for (const auto& item : expected["best_and_worst"]) {
+    for (const auto& item : expected.at("best_and_worst")) {
         std::vector<std::optional<double>> scores;
-        for (const auto& score : item["scores"]) scores.push_back(test::optional_number(score));
+        for (const auto& score : item.at("scores")) scores.push_back(test::optional_number(score));
         auto marks = json::array();
         for (const auto mark : metric.best_and_worst(scores)) {
             if (mark == ScoreMark::none) marks.push_back(nullptr);
             else marks.push_back(mark == ScoreMark::best ? "best" : "worst");
         }
-        EXPECT_EQ(marks, item["marks"]) << item["scores"];
+        EXPECT_EQ(marks, item.at("marks")) << item.at("scores");
     }
 }
 
@@ -39,8 +40,8 @@ void check_display(const MetricDefinition& metric, const json& expected) {
 TEST(Metrics, RegisteredMetricsMatchTheReference) {
     const auto reference = test::load_reference("metrics.json");
     const MetricDefinition* before = nullptr;
-    for (const auto& expected : reference.at("metrics")) {
-        const auto key = expected["key"].get<std::string>();
+    for (const auto& expected : test::rows(reference, "metrics", 34)) {
+        const auto key = expected.at("key").get<std::string>();
         SCOPED_TRACE(key);
         const auto& metric = metric_definition(key);
         EXPECT_TRUE(!before || before < &metric);
@@ -59,19 +60,20 @@ TEST(Metrics, RegisteredMetricsMatchTheReference) {
         const auto aggregation = metric.aggregation == arithmetic ? "arithmetic"
                                : metric.aggregation == square_mean_root_db ? "square_mean_root" : "mean_error_db";
         EXPECT_EQ(aggregation, text("aggregation"));
-        EXPECT_EQ(metric.fixed_y_max, test::optional_number(expected["fixed_y_max"]));
-        const auto& bands = expected["thresholds"];
+        EXPECT_EQ(metric.fixed_y_max, test::optional_number(expected.at("fixed_y_max")));
+        const auto& bands = expected.at("thresholds");
         ASSERT_EQ(metric.thresholds.size(), bands.size());
         for (std::size_t i = 0; i < bands.size(); ++i) {
-            EXPECT_EQ(std::string(1, metric.thresholds[i].comparison), bands[i][0].get<std::string>());
-            EXPECT_EQ(metric.thresholds[i].value, test::reference_number(bands[i][1]));
+            EXPECT_EQ(std::string(1, metric.thresholds[i].comparison), bands.at(i).at(0).get<std::string>());
+            EXPECT_EQ(metric.thresholds[i].value, test::reference_number(bands.at(i).at(1)));
         }
         EXPECT_EQ(metric.ffmpeg_binding.has_value(),
-                  !expected["bool_option"].is_null() || !expected["libvmaf_feature"].is_null());
+                  !expected.at("bool_option").is_null() || !expected.at("libvmaf_feature").is_null());
         if (metric.ffmpeg_binding) {
-            EXPECT_EQ(metric.ffmpeg_binding->bool_option, expected["bool_option"].is_null() ? "" : text("bool_option"));
+            EXPECT_EQ(metric.ffmpeg_binding->bool_option,
+                      expected.at("bool_option").is_null() ? "" : text("bool_option"));
             EXPECT_EQ(metric.ffmpeg_binding->libvmaf_feature,
-                      expected["libvmaf_feature"].is_null() ? "" : text("libvmaf_feature"));
+                      expected.at("libvmaf_feature").is_null() ? "" : text("libvmaf_feature"));
         }
         check_display(metric, expected);
     }

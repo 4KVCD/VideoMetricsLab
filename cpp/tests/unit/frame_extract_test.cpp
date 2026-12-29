@@ -23,9 +23,7 @@ using test::argument;
 TEST(FrameExtract, PreparesFramesAsThePythonAppDoes) {
     const Json reference = test::load_reference("frame_extract.json");
     std::map<std::string, PreviewColorSettings> colours;
-    const Json& colour_cases = reference.at("colours");
-    ASSERT_EQ(colour_cases.size(), 6u);
-    for (const Json& item : colour_cases) {
+    for (const Json& item : test::rows(reference, "colours", 6)) {
         const PreviewColorSettings settings = test::preview_colours(item);
         EXPECT_EQ(preview_color_mode_value(settings.mode), item.at("mode").get<std::string>());
         EXPECT_EQ(settings.target_nits(), test::reference_number(item.at("target_nits"))) << item.at("name");
@@ -36,12 +34,10 @@ TEST(FrameExtract, PreparesFramesAsThePythonAppDoes) {
     const auto filter = [&](const Json& key) {
         return reference.at("filters").at(key.get<std::string>()).get<std::string>();
     };
-    const Json& comparisons = reference.at("comparisons");
-    ASSERT_EQ(comparisons.size(), 9u);
-    for (const Json& item : comparisons) {
-        SCOPED_TRACE(item.at("name").get<std::string>());
+    const auto base = reference.at("command").get<Command>();
+    test::check_rows(reference, "comparisons", 9, [&](const Json& item) {
         const auto comparison = test::preview_comparison(item, test::Preview::extraction);
-        EXPECT_EQ(comparison_dimensions(comparison), (Size{item.at("dimensions")[0], item.at("dimensions")[1]}));
+        EXPECT_EQ(comparison_dimensions(comparison), (Size{item.at("dimensions").at(0), item.at("dimensions").at(1)}));
         const auto& sides = item.at("sides");
         ASSERT_EQ(sides.size(), 2u);
         for (const auto side : {FrameSide::source, FrameSide::distorted}) {
@@ -55,7 +51,7 @@ TEST(FrameExtract, PreparesFramesAsThePythonAppDoes) {
             }
 
             // The historical commands differ only in input, filter and seek time.
-            auto expected = reference.at("command").get<Command>();
+            auto expected = base;
             argument(expected, "-vf") = filter(row.at("graph"));
             argument(expected, "-i") = row.at("input").get<std::string>();
             const auto path = platform::path_from_text(argument(expected, "-i"));
@@ -69,27 +65,23 @@ TEST(FrameExtract, PreparesFramesAsThePythonAppDoes) {
                 EXPECT_EQ(command, expected) << "frame " << frame;
             }
         }
-    }
+    });
 
-    for (const Json& item : reference.at("hdr_kinds")) {
+    test::check_rows(reference, "hdr_kinds", 9, [](const Json& item) {
         const auto kind = hdr_kind(test::preview_video(item.at("video"), test::Preview::extraction));
         EXPECT_EQ(kind.value_or("none"), item.at("kind").is_null() ? "none" : item.at("kind").get<std::string>())
             << item.at("video").at("path");
-    }
-    for (const Json& item : reference.at("seeks")) {
+    });
+    test::check_rows(reference, "seeks", 8, [](const Json& item) {
         const auto video = test::preview_video(item.at("video"), test::Preview::extraction);
         EXPECT_EQ(seek_seconds(video, item.at("frame"), test::reference_number(item.at("fps"))),
                   test::reference_number(item.at("seconds")))
             << item.at("frame");
-    }
+    });
     FrameComparison no_rate;
     no_rate.source_info.path = "source.mkv";
-    try {
-        build_frame_command("<ffmpeg>", no_rate, FrameSide::source, 0);
-        ADD_FAILURE() << "no error";
-    } catch (const FrameExtractError& error) {
-        EXPECT_EQ(error.what(), reference.at("no_frame_rate").get<std::string>());
-    }
+    EXPECT_EQ(test::rejection<FrameExtractError>([&] { build_frame_command("<ffmpeg>", no_rate, FrameSide::source, 0); }),
+              reference.at("no_frame_rate").get<std::string>());
 }
 
 FrameComparison comparison_of(const char* path, double fps = 24000.0 / 1001, const char* format = "") {

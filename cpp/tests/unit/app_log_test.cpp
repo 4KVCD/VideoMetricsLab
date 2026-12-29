@@ -24,9 +24,7 @@ namespace {
 // a carriage return inside a line), no log at all.
 TEST(AppLog, CopyLogSharesWhatThePythonAppShares) {
     const nlohmann::json reference = test::load_reference("app_log.json");
-    ASSERT_FALSE(reference.at("cases").empty());
-    for (const nlohmann::json& item : reference.at("cases")) {
-        SCOPED_TRACE(item.at("name").get<std::string>());
+    test::check_rows(reference, "cases", 8, [](const nlohmann::json& item) {
         const test::Folder folder;
         const std::filesystem::path logs = folder / "logs";
         std::filesystem::create_directories(logs);
@@ -36,12 +34,12 @@ TEST(AppLog, CopyLogSharesWhatThePythonAppShares) {
         const auto shared = app_log::log_text_to_share(logs, item.at("limit").get<std::size_t>());
         if (item.at("text").is_null()) {
             EXPECT_FALSE(shared.has_value());
-            continue;
+            return;
         }
         ASSERT_TRUE(shared.has_value());
         EXPECT_EQ(shared->first, item.at("text").get<std::string>());
         EXPECT_EQ(shared->second, item.at("shortened").get<bool>());
-    }
+    });
 }
 
 // Export log: the log files with anything in them, in one zip to attach to a report; with no log yet, nothing.

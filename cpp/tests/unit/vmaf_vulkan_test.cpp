@@ -25,10 +25,9 @@ std::string sha256_of(const std::vector<std::uint8_t>& bytes) {
 // The probe's frames are vulkan.json's, byte for byte, at each size and depth.
 TEST(VmafVulkan, ProbeFramesAreThePythonApps) {
     const Json reference = test::load_reference("vulkan.json");
-    ASSERT_FALSE(reference["cases"].empty());
-    for (const Json& expected : reference["cases"]) {
-        const int width = expected["width"].get<int>(), height = expected["height"].get<int>();
-        const int bits = expected["bits"].get<int>();
+    test::check_rows(reference, "cases", 3, [](const Json& expected) {
+        const int width = expected.at("width").get<int>(), height = expected.at("height").get<int>();
+        const int bits = expected.at("bits").get<int>();
         SCOPED_TRACE(std::to_string(width) + "x" + std::to_string(height) + ", " + std::to_string(bits) + "-bit");
         const int count = expected.at("count").get<int>();
         ASSERT_GT(count, 0);
@@ -44,7 +43,7 @@ TEST(VmafVulkan, ProbeFramesAreThePythonApps) {
             EXPECT_EQ(sha256_of(frames.reference[i]), originals.at(i).get<std::string>()) << "frame " << i;
             EXPECT_EQ(sha256_of(frames.distorted[i]), distorted.at(i).get<std::string>()) << "frame " << i;
         }
-    }
+    });
 }
 
 std::optional<int> selected_index(const std::vector<VulkanDevice>& found, const std::optional<std::string>& name) {
