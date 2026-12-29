@@ -382,13 +382,13 @@ TEST(Libvmaf, OnlyTheCpuMetricsTheGpuCalculatesAsLibvmafGoToIt) {
     EXPECT_EQ(gpu_metrics_of({"psnr", "ssim", "xpsnr", "psnr_hvs"}, {}),
               (Keys{"psnr", "ssim", "xpsnr", "psnr_hvs"}));
     // Those set to the CPU stay there, MS-SSIM's keys together (kept_on_cpu_of).
-    VmafOptions options;
-    test::put(options.devices, "cambi", MetricDevice::cpu);
-    EXPECT_EQ(gpu_metrics_of(metrics, {}, kept_on_cpu_of(metrics, options)), (Keys{"psnr", "ciede2000", "ms_ssim"}));
-    test::put(options.devices, "ms_ssim", MetricDevice::cpu);
-    test::put(options.devices, "psnr", MetricDevice::cpu);
-    EXPECT_EQ(kept_on_cpu_of(yuv, options), (Keys{"psnr", "ms_ssim", "ms_ssim_yuv", "ms_ssim_yuv_u"}));
-    EXPECT_TRUE(gpu_metrics_of(yuv, {}, kept_on_cpu_of(yuv, options)).empty());
+    DeviceChoices devices;
+    test::put(devices, "cambi", MetricDevice::cpu);
+    EXPECT_EQ(gpu_metrics_of(metrics, {}, kept_on_cpu_of(metrics, devices)), (Keys{"psnr", "ciede2000", "ms_ssim"}));
+    test::put(devices, "ms_ssim", MetricDevice::cpu);
+    test::put(devices, "psnr", MetricDevice::cpu);
+    EXPECT_EQ(kept_on_cpu_of(yuv, devices), (Keys{"psnr", "ms_ssim", "ms_ssim_yuv", "ms_ssim_yuv_u"}));
+    EXPECT_TRUE(gpu_metrics_of(yuv, {}, kept_on_cpu_of(yuv, devices)).empty());
 }
 
 TEST(Libvmaf, TheGpuScoresChromaVmafOfUpToTenBitsWithABuiltInModel) {

@@ -12,8 +12,8 @@
 #include <utility>
 #include <vector>
 
+#include "vml/device_choices.h"
 #include "vml/libvmaf.h"
-#include "vml/options.h"
 #include "vml/pair_scorer.h"
 
 namespace vml {
@@ -31,9 +31,9 @@ std::vector<std::string> gpu_metrics_of(const std::vector<std::string>& metrics,
 // offload (CIEDE2000, CAMBI, MS-SSIM, MS-SSIM YUV and its planes).
 bool vulkan_engine_supports(std::string_view key);
 
-// Returns the subset of `keys` forced to CPU by `options` (grouping all MS-SSIM
+// Returns the subset of `keys` forced to CPU by `devices` (grouping all MS-SSIM
 // keys together since MS-SSIM YUV computes luma MS-SSIM in the same pass).
-std::vector<std::string> kept_on_cpu_of(const std::vector<std::string>& keys, const VmafOptions& options);
+std::vector<std::string> kept_on_cpu_of(const std::vector<std::string>& keys, const DeviceChoices& devices);
 
 // Returns the subset of `keys` (in order) that may run on the GPU given
 // `extra_gpu_offered`, `chroma_vmaf_offered`, and `kept_on_cpu`. Final
@@ -46,8 +46,8 @@ std::vector<std::string> may_run_on_gpu(const std::vector<std::string>& keys, bo
 std::string cpu_metrics_text(const std::vector<std::string>& keys, const std::vector<std::string>& maybe_gpu);
 
 // Overload used before the GPU backend is known, inferring GPU-eligible
-// metrics from the choices in `options`.
-std::string cpu_metrics_text(const std::vector<std::string>& keys, const VmafOptions& options);
+// metrics from `devices`.
+std::string cpu_metrics_text(const std::vector<std::string>& keys, const DeviceChoices& devices);
 
 // Thrown when GpuMetricsScorer fails mid-pass or runs out of VRAM, triggering
 // a pass retry without failing the other metrics in the pass.

@@ -86,10 +86,10 @@ bool vulkan_engine_supports(std::string_view key) {
     return scorer_of(key) == MetricScorer::libvmaf_or_engine;
 }
 
-std::vector<std::string> kept_on_cpu_of(const std::vector<std::string>& keys, const VmafOptions& options) {
+std::vector<std::string> kept_on_cpu_of(const std::vector<std::string>& keys, const DeviceChoices& devices) {
     std::vector<std::string> kept;
-    std::copy_if(keys.begin(), keys.end(), std::back_inserter(kept), [&options](const std::string& key) {
-        return vulkan_engine_supports(key) && !options.devices.on_gpu(key);
+    std::copy_if(keys.begin(), keys.end(), std::back_inserter(kept), [&devices](const std::string& key) {
+        return vulkan_engine_supports(key) && !devices.on_gpu(key);
     });
     return kept;
 }
@@ -122,12 +122,12 @@ std::string cpu_metrics_text(const std::vector<std::string>& keys, const std::ve
     return text;
 }
 
-std::string cpu_metrics_text(const std::vector<std::string>& keys, const VmafOptions& options) {
+std::string cpu_metrics_text(const std::vector<std::string>& keys, const DeviceChoices& devices) {
     std::vector<std::string> maybe_gpu =
-        may_run_on_gpu(keys, true, options.devices.on_gpu(vmaf_u_key), kept_on_cpu_of(keys, options));
+        may_run_on_gpu(keys, true, devices.on_gpu(vmaf_u_key), kept_on_cpu_of(keys, devices));
     // HDR VMAF, scored in the app rather than by CpuScorer, has its features on the engine (hdr_plan).
     // maybe_gpu is a set to cpu_metrics_text, so its order does not matter.
-    if (options.devices.on_gpu("vmaf_hdr") && has(keys, "vmaf_hdr")) {
+    if (devices.on_gpu("vmaf_hdr") && has(keys, "vmaf_hdr")) {
         maybe_gpu.emplace_back("vmaf_hdr");
     }
     return cpu_metrics_text(keys, maybe_gpu);

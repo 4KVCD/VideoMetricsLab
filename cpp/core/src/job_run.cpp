@@ -227,13 +227,16 @@ std::pair<std::vector<std::string>, std::vector<std::string>> JobRun::shown_keys
 
 std::string JobRun::task_name(std::size_t task) const {
     const auto [own, beside] = shown_keys(task);
-    VmafOptions options = job_.options;
-    options.devices = devices_in(plan_[task], options.devices);
     const bool on_cpu = pool_of(task) == Device::cpu;
-    std::string name = std::string(on_cpu ? "CPU" : "GPU") + " metrics (" +
-                       (on_cpu ? cpu_metrics_text(own, options) : metric_labels(own)) + ")";
+    std::string name;
+    if (!on_cpu) {
+        name = "GPU metrics (" + metric_labels(own) + ")";
+        if (beside.empty()) return name;
+    }
+    const DeviceChoices devices = devices_in(plan_[task], job_.options.devices);
+    if (on_cpu) name = "CPU metrics (" + cpu_metrics_text(own, devices) + ")";
     if (!beside.empty()) {
-        name += " with CPU metrics (" + cpu_metrics_text(beside, options) + ") beside them";
+        name += " with CPU metrics (" + cpu_metrics_text(beside, devices) + ") beside them";
     }
     return name;
 }

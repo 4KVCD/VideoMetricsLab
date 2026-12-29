@@ -308,7 +308,7 @@ std::optional<GpuPlan> cpu_plan(const RunFrames& run, const VmafOptions& options
     }
     // Route VMAF U/V and GPU-selected CPU metrics (CIEDE2000, CAMBI, MS-SSIM) to the Vulkan engine.
     const std::vector<std::string> keys = plan_keys(*plan);
-    plan->cpu.kept_on_cpu = kept_on_cpu_of(keys, options);
+    plan->cpu.kept_on_cpu = kept_on_cpu_of(keys, options.devices);
     const bool engine_metrics = std::any_of(keys.begin(), keys.end(), [&options](const std::string& key) {
         return vulkan_engine_supports(key) && options.devices.on_gpu(key);
     });

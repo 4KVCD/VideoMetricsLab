@@ -1730,18 +1730,18 @@ TEST(JobRunner, AVideoCancelledBeforeAnyScoreIsCancelledWhateverIsSaved) {
 
 TEST(JobRunner, CpuMetricsTheGpuMayTakeAreNamedSo) {
     const Keys keys{"psnr", "cambi", "ciede2000"};
-    VmafOptions gpu;  // CAMBI/CIEDE2000/MS-SSIM on GPU; PSNR/SSIM kept on CPU here to test mixed CPU+GPU text
-    on_cpu(gpu, {"psnr", "ssim"});
-    VmafOptions cpu;
-    on_cpu(cpu, {"psnr", "ssim", "cambi", "ciede2000", "ms_ssim"});
+    DeviceChoices gpu;  // CAMBI/CIEDE2000/MS-SSIM on GPU; PSNR/SSIM kept on CPU here to test mixed CPU+GPU text
+    for (const auto* key : {"psnr", "ssim"}) test::put(gpu, key, MetricDevice::cpu);
+    DeviceChoices cpu = gpu;
+    for (const auto* key : {"cambi", "ciede2000", "ms_ssim"}) test::put(cpu, key, MetricDevice::cpu);
     EXPECT_EQ(cpu_metrics_text(keys, gpu), "PSNR; CAMBI and CIEDE2000 (\xCE\x94" "E) on the GPU where it can");
     EXPECT_EQ(cpu_metrics_text({"ciede2000"}, gpu), "CIEDE2000 (\xCE\x94" "E) on the GPU where it can");
     EXPECT_EQ(cpu_metrics_text(keys, cpu), "PSNR, CAMBI, CIEDE2000 (\xCE\x94" "E)");
-    VmafOptions cambi_cpu = gpu;
-    test::put(cambi_cpu.devices, "cambi", MetricDevice::cpu);
+    DeviceChoices cambi_cpu = gpu;
+    test::put(cambi_cpu, "cambi", MetricDevice::cpu);
     EXPECT_EQ(cpu_metrics_text(keys, cambi_cpu), "PSNR, CAMBI; CIEDE2000 (\xCE\x94" "E) on the GPU where it can");
     EXPECT_EQ(cpu_metrics_text({"psnr", "ssim"}, gpu), "PSNR, SSIM");
-    EXPECT_EQ(cpu_metrics_text({"psnr", "ssim"}, VmafOptions{}), "PSNR and SSIM on the GPU where it can");
+    EXPECT_EQ(cpu_metrics_text({"psnr", "ssim"}, DeviceChoices{}), "PSNR and SSIM on the GPU where it can");
     EXPECT_EQ(cpu_metrics_text({"psnr", "ms_ssim"}, gpu), "PSNR; MS-SSIM on the GPU where it can");
     EXPECT_EQ(cpu_metrics_text({"psnr", "ms_ssim"}, cpu), "PSNR, MS-SSIM");
     const Keys chroma{"psnr", "vmaf_yuv_u", "vmaf_yuv_v"};
