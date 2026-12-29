@@ -92,6 +92,9 @@ v3.4 adds four new quality metrics (3-SSIM, HDR PSNR, HDR SSIM, and HDR MS-SSIM)
 - Fixed a CVVDP alternate-display note lingering after switching comparisons, and fixed film-grain/display actions disabling when only some selected videos qualified.
 - Fixed short touchpad swipes accumulating and stepping frames too early in Video Compare.
 - Fixed `vml-cli devices` listing PSNR, SSIM, and XPSNR twice, and fixed progress display mislabeling SSIMULACRA2/Butteraugli alongside a non-VMAF GPU pass.
+- Fixed HDR VMAF being shown as a CPU metric while the GPU calculated it.
+- Fixed the unreadable error for HDR VMAF of a video with an odd width or height: it now says that HDR VMAF needs an even width and height.
+- Fixed "Reading…" sometimes staying in the status line after a video had been read.
 - Fixed clipped CVVDP text and misaligned boxes/separators in the Options panel.
 - Fixed high-DPI message dialog clipping, popups extending off-screen, export color swatches and legends not updating on theme switch, long paths overflowing, RTL spinner alignment, and **Stills at times** allowing folder/file edits mid-save.
 
