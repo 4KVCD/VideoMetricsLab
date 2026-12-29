@@ -5,6 +5,7 @@
 
 #include <gtest/gtest.h>
 
+#include <deque>
 #include <filesystem>
 #include <utility>
 #include <vector>
@@ -49,39 +50,51 @@ struct Started {
     LookupAnswers answers;
     std::function<void()> finished;
     CancelToken cancel;
+
+    void deliver(const std::filesystem::path& path) const {
+        answers.saved_found({path, {}, {}});
+        answers.other_displays_found({path, {}, {}, {}});
+    }
 };
 
 class SavedLookupsTest : public ::testing::Test {
 protected:
-    // A lookup of `paths` whose saved scores found are counted in `found`,
-    // and whose ends go to `ends`.
-    void look_up(const Paths& paths) {
-        lookups.look_up(request(paths), {.saved_found = [this](const SavedScoresFound&) { ++found; }},
-                        [this](bool was_current) { ends.push_back(was_current); });
+    Started& look_up(const Paths& paths, bool streams = false) {
+        lookups.look_up(request(paths, streams),
+                        {.saved_found = [this](const auto& row) { found.push_back(row.path); },
+                         .other_displays_found = [this](const auto& row) { displays.push_back(row.path); },
+                         .stream_check_started = [this](const auto& path) { checking.push_back(path); }},
+                        [this](bool current) { ends.push_back(current); });
+        return started.back();
     }
 
-    std::vector<Started> started;
+    // Completing a lookup can start the next one while the callback is running.
+    std::deque<Started> started;
     SavedLookups lookups{[this](SavedLookups::Request, LookupAnswers answers, std::function<void()> finished) {
         started.push_back({std::move(answers), std::move(finished), CancelToken()});
         return started.back().cancel;
     }};
-    int found = 0;
+    Paths found, displays, checking;
     std::vector<bool> ends;
 };
 
 TEST_F(SavedLookupsTest, AReplacedLookupsAnswersAreRefusedAndItsRowsAskedAgain) {
-    look_up({"a.mkv", "b.mkv"});
+    auto& old = look_up({"a.mkv", "b.mkv"});
     EXPECT_TRUE(lookups.looking_up());
     EXPECT_EQ(lookups.interrupt(), (Paths{"a.mkv", "b.mkv"}));
-    EXPECT_TRUE(started[0].cancel.cancelled());
-    EXPECT_FALSE(lookups.looking_up());  // a run does not wait for it
-    look_up({"a.mkv"});
-    started[0].answers.saved_found({});  // posted before its cancel
-    started[1].answers.saved_found({});
-    EXPECT_EQ(found, 1);
-    started[0].finished();  // a cancelled lookup's end still comes, and does not end the current one
+    EXPECT_TRUE(old.cancel.cancelled());
+    EXPECT_FALSE(lookups.looking_up());
+
+    auto& current = look_up({"a.mkv"});
+    current.deliver("a.mkv");
+    EXPECT_EQ(found, Paths{"a.mkv"});
+    EXPECT_EQ(displays, Paths{"a.mkv"});
+    old.deliver("b.mkv");
+    EXPECT_EQ(found, Paths{"a.mkv"});
+    EXPECT_EQ(displays, Paths{"a.mkv"});
+    old.finished();
     EXPECT_TRUE(lookups.looking_up());
-    started[1].finished();
+    current.finished();
     EXPECT_FALSE(lookups.looking_up());
     EXPECT_EQ(ends, (std::vector<bool>{false, true}));
 }
@@ -96,15 +109,15 @@ TEST_F(SavedLookupsTest, AStreamCheckTakesTheCurrentLookupsDueRowsAndIsRefusedOn
     EXPECT_EQ(lookups.take_stream_check_due(), (Paths{"c.mkv"}));
     EXPECT_FALSE(lookups.stream_check_due());
 
-    int shown = 0;
-    lookups.look_up(request({"c.mkv"}, true), {.stream_check_started = [&](const auto&) { ++shown; }},
-                    [this](bool was_current) { ends.push_back(was_current); });
+    auto& stream = look_up({"c.mkv"}, true);
     EXPECT_TRUE(lookups.stream_checking());
+    stream.answers.stream_check_started("c.mkv");
+    EXPECT_EQ(checking, Paths{"c.mkv"});
     // With nothing else under way, an interrupt still refuses its answers,
     // and asks its rows again.
     EXPECT_EQ(lookups.interrupt(), (Paths{"c.mkv"}));
-    started[2].answers.stream_check_started("c.mkv");
-    EXPECT_EQ(shown, 0);
+    stream.answers.stream_check_started("c.mkv");
+    EXPECT_EQ(checking, Paths{"c.mkv"});
     EXPECT_FALSE(lookups.stream_checking());
 }
 
@@ -117,23 +130,20 @@ TEST_F(SavedLookupsTest, CancellingTheStreamCheckForgetsTheDueRows) {
 }
 
 TEST_F(SavedLookupsTest, ARunRejectsAlreadyPostedRemuxScoresAndStatus) {
-    int shown = 0;
-    lookups.look_up(request({"a.mkv"}, true),
-                    {.saved_found = [this](const auto&) { ++found; },
-                     .stream_check_started = [&](const auto&) { ++shown; }},
-                    [this](bool current) { ends.push_back(current); });
+    auto& stream = look_up({"a.mkv"}, true);
     lookups.cancel_stream_check();
-    EXPECT_TRUE(started[0].cancel.cancelled());
-    look_up({"a.mkv"});
-    started[0].answers.saved_found({});
-    started[0].answers.stream_check_started("a.mkv");
-    started[0].finished();
-    started[0].finished();
-    EXPECT_EQ(found, 0);
-    EXPECT_EQ(shown, 0);
+    EXPECT_TRUE(stream.cancel.cancelled());
+    auto& current = look_up({"a.mkv"});
+    stream.deliver("a.mkv");
+    stream.answers.stream_check_started("a.mkv");
+    stream.finished();
+    stream.finished();
+    EXPECT_TRUE(found.empty());
+    EXPECT_TRUE(displays.empty());
+    EXPECT_TRUE(checking.empty());
     EXPECT_EQ(ends, (std::vector<bool>{false}));
-    started[1].answers.stream_check_wanted("b.mkv");
-    started[1].finished();
+    current.answers.stream_check_wanted("b.mkv");
+    current.finished();
     EXPECT_EQ(lookups.interrupt(), Paths{"b.mkv"});
     EXPECT_FALSE(lookups.stream_check_due());
 }
