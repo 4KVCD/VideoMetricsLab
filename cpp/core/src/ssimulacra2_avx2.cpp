@@ -412,7 +412,14 @@ __m256d fourth_power(__m256d v) {
 // The sums of an SsimRow.
 struct SsimSums {
     const SsimRow& row;
+#if defined(_MSC_VER) && !defined(__clang__)
+#pragma warning(push)
+#pragma warning(disable : 4324)  // The SIMD member needs padding after the row reference.
+#endif
     __m128 c2;
+#if defined(_MSC_VER) && !defined(__clang__)
+#pragma warning(pop)
+#endif
     __m128d totals;
 
     SsimSums(const SsimRow& of, float c2_value) : row(of), c2(_mm_set1_ps(c2_value)), totals(_mm_loadu_pd(of.sums)) {}
@@ -454,7 +461,14 @@ struct SsimSums {
 // The sums of an EdgeRow.
 struct EdgeSums {
     const EdgeRow& row;
+#if defined(_MSC_VER) && !defined(__clang__)
+#pragma warning(push)
+#pragma warning(disable : 4324)  // The SIMD member needs padding after the row reference.
+#endif
     __m256d totals;  // artifacts, detail lost, artifacts^4, detail lost^4: the sums with the middle two exchanged
+#if defined(_MSC_VER) && !defined(__clang__)
+#pragma warning(pop)
+#endif
 
     explicit EdgeSums(const EdgeRow& of) : row(of), totals(exchange_middle(_mm256_loadu_pd(of.sums))) {}
 

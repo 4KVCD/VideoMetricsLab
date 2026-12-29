@@ -120,7 +120,14 @@ VML_FORCE_INLINE Doubles add_terms(Doubles totals, Doubles v, std::size_t left) 
 // The sums of an SsimRow.
 struct SsimSums {
     const SsimRow& row;
+#if defined(_MSC_VER) && !defined(__clang__)
+#pragma warning(push)
+#pragma warning(disable : 4324)  // The SIMD member needs padding after the row reference.
+#endif
     Floats c2;
+#if defined(_MSC_VER) && !defined(__clang__)
+#pragma warning(pop)
+#endif
     Doubles totals;
 
     SsimSums(const SsimRow& of, float c2_value) : row(of), c2(set(c2_value)), totals(load_anywhere(of.sums)) {}
@@ -154,7 +161,14 @@ struct SsimSums {
 // The sums of an EdgeRow.
 struct EdgeSums {
     const EdgeRow& row;
+#if defined(_MSC_VER) && !defined(__clang__)
+#pragma warning(push)
+#pragma warning(disable : 4324)  // The SIMD member needs padding after the row reference.
+#endif
     Doubles artifacts, details_lost;
+#if defined(_MSC_VER) && !defined(__clang__)
+#pragma warning(pop)
+#endif
 
     explicit EdgeSums(const EdgeRow& of)
         : row(of), artifacts(load_anywhere(of.sums)), details_lost(load_anywhere(of.sums + 2)) {}
