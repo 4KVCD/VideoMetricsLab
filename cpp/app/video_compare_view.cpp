@@ -1220,8 +1220,13 @@ NativeOutput::Placement VideoCompareView::native_placement(const NativeFrame& fr
     const Zoom::Visible visible = zoom_.visible(context->view, context->frame, context->ratio);
     const auto [left, top, right, bottom] = visible.fractions;
     const auto even = [](double value) { return static_cast<int>(std::nearbyint(value)); };
+    // A full axis must match the native window. At fractional scales a half
+    // pixel rounds up there, while ties-to-even can leave the last row or column blank.
+    const auto extent = [ratio, even](double drawn, int viewport) {
+        return std::max(1, drawn == viewport ? qRound(viewport * ratio) : even(drawn * ratio));
+    };
     placement.target = {even(visible.drawn.x * ratio), even(visible.drawn.y * ratio),
-                        std::max(1, even(visible.drawn.width * ratio)), std::max(1, even(visible.drawn.height * ratio))};
+                        extent(visible.drawn.width, width()), extent(visible.drawn.height, height())};
     // Round width/height before clamping origin so independent edge rounding
     // does not drop a visible row/column.
     const int part_w = std::max(1, std::min(size.first, even((right - left) * size.first)));

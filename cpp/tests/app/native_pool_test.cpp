@@ -7,6 +7,7 @@
 #include <QWindow>
 
 #include <algorithm>
+#include <cmath>
 #include <deque>
 #include <fstream>
 #include <memory>
@@ -395,23 +396,47 @@ TEST_F(NativePoolTest, AZoomedFrameIsPresentedWithThePartInView) {
     smaller_second_ = true;
     ASSERT_NO_FATAL_FAILURE(make_pool(2));
     view_->resize(20, 10);
-    if (view_->devicePixelRatioF() != 1.0) {
-        GTEST_SKIP() << "the numbers are for one device pixel per pixel";
-    }
-    zoom_.factor = 2.0;  // the 16 x 12 frame at 32 x 24, centred in 20 x 10
+    // Keep the visible part of the picture constant across display scales.
+    const double ratio = view_->devicePixelRatioF();
+    const QSize pixels = QSize(20, 10) * ratio;
+    const int width = pixels.width();
+    const int height = pixels.height();
+    const std::array<int, 4> full{0, 0, width, height};
+    zoom_.factor = 2 * ratio;  // 32 x 24 logical pixels, centred in 20 x 10
     ASSERT_NO_FATAL_FAILURE(show_first_pair());
     EXPECT_EQ(presented_.back().placement.source, (std::array<int, 4>{3, 4, 10, 5}));
-    EXPECT_EQ(presented_.back().placement.target, (std::array<int, 4>{0, 0, 20, 10}));
+    EXPECT_EQ(presented_.back().placement.target, full);
+
+    const auto place = [&] {
+        const auto count = presented_.size();
+        pool_->place();
+        ASSERT_GT(presented_.size(), count);
+    };
+    view_->resize(18, 10);  // At 125% both dimensions end in half a pixel.
+    ASSERT_NO_FATAL_FAILURE(place());
+    EXPECT_EQ(presented_.back().placement.target, (std::array<int, 4>{0, 0, (QSize(18, 10) * ratio).width(), height}));
+    view_->resize(20, 10);
+    zoom_.factor = ratio;  // Only the height fills the view.
+    ASSERT_NO_FATAL_FAILURE(place());
+    EXPECT_EQ(presented_.back().placement.target,
+              (std::array<int, 4>{int(std::nearbyint(2 * ratio)), 0, int(std::nearbyint(16 * ratio)), height}));
+
     zoom_.factor.reset();
-    pool_->place();  // the zoom changed: the same frame again, fitted
+    ASSERT_NO_FATAL_FAILURE(place());
+    const int fitted = (4 * height + 1) / 3;  // Round the 4:3 image width to a whole pixel.
     EXPECT_EQ(presented_.back().placement.source, (std::array<int, 4>{0, 0, 16, 12}));
-    EXPECT_EQ(presented_.back().placement.target, (std::array<int, 4>{3, 0, 13, 10}));
+    EXPECT_EQ(presented_.back().placement.target, (std::array<int, 4>{(width - fitted) / 2, 0, fitted, height}));
     EXPECT_EQ(presented_.back().shading, distorted_shading_);
-    zoom_.factor = 2.0;
-    frames(1) = {{10, frame(8, 6)}};
+
+    zoom_.factor = 2 * ratio;
+    const auto small = frame(8, 6);
+    frames(1) = {{10, small}};
+    const auto count = presented_.size();
     pool_->sync(1);
+    ASSERT_GT(presented_.size(), count);
+    EXPECT_EQ(presented_.back().frame, small);
     EXPECT_EQ(presented_.back().placement.source, (std::array<int, 4>{2, 2, 5, 2}));
-    EXPECT_EQ(presented_.back().placement.target, (std::array<int, 4>{0, 0, 20, 10}));
+    EXPECT_EQ(presented_.back().placement.target, full);
     view_->set_decoded_videos(1);
     pool_->sync(1);
     EXPECT_EQ(shading(0), distorted_shading_) << "the shading went with the decoder";
