@@ -225,6 +225,7 @@ QGroupBox* BdRatePanel::build_side(Side& side, const QString& title) {
     layout->addLayout(name_row);
 
     side.sequences = new QTableWidget(0, 3);
+    side.sequences->setAccessibleName(title);
     // Let Tab move focus out of the table; arrow keys navigate cells.
     side.sequences->setTabKeyNavigation(false);
     not_exported(side.sequences);  // Input summary only; BD-rate results are exported from `results`

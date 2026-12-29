@@ -100,11 +100,12 @@ double nice_value_step(double span, double ticks) {
 
 ChartWidget::ChartWidget(QString y_axis_label, std::optional<double> fixed_y_max, bool invert_y, QWidget* parent)
     : QWidget(parent), y_axis_label_(std::move(y_axis_label)), fixed_y_max_(fixed_y_max), invert_y_(invert_y) {
+    // Set the role before a name or focus change can make Qt cache the default interface.
+    set_accessible_role(this, QAccessible::Chart);
     setMouseTracking(true);
     setFocusPolicy(Qt::StrongFocus);  // Tab and a click reach it, for its keys
     // As a screen reader says it, reached by Tab: a chart of what it plots.
     setAccessibleName(y_axis_label_);
-    set_accessible_role(this, QAccessible::Chart);
     setMinimumSize(240, 140);
     setAutoFillBackground(false);
     setAttribute(Qt::WA_OpaquePaintEvent);  // every pixel is painted: no clearing first

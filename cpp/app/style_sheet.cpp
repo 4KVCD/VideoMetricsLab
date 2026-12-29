@@ -101,6 +101,9 @@ QPushButton::menu-indicator { subcontrol-origin: padding; subcontrol-position: r
 QLineEdit, QComboBox, QAbstractSpinBox { background: {field}; color: {text}; border: 1px solid {border_strong}; border-radius: 5px; padding: 2px 6px; min-height: 18px; selection-background-color: {accent}; selection-color: {accent_text}; }
 QLineEdit:focus, QComboBox:editable:focus, QAbstractSpinBox:focus { border-color: {accent}; }
 QLineEdit:disabled, QComboBox:disabled, QAbstractSpinBox:disabled { color: {disabled}; background: {card}; border-color: {border}; }
+/* ModernStyle already insets the editor. Older Qt styles also add the
+   outer padding to the editor geometry, doubling the left margin. */
+QAbstractSpinBox { padding-left: 0; padding-right: 0; }
 QAbstractSpinBox > QLineEdit, QComboBox > QLineEdit { border: 0; background: transparent; padding: 0; min-height: 0; }
 QComboBox::drop-down { subcontrol-origin: padding; subcontrol-position: center right; width: 16px; border: 0; background: transparent; }
 QComboBox::down-arrow { image: url("{chevron_down}"); width: 10px; height: 6px; }

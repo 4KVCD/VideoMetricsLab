@@ -292,13 +292,18 @@ TEST(OptionsPanel, EachMetricHasItsOwnSelector) {
     }
     EXPECT_EQ(named, expected) << named.join(" | ").toStdString();
 
-    panel.show_options(VmafOptions{}, {VmafOptions{}});
+    // A package without Vship lists only Automatic for GPU-only CVVDP.
+    // Open a saved choice from another machine so there is a real change.
+    VmafOptions initial;
+    initial.devices.set("cvvdp", MetricDevice::vship_hip);
+    panel.show_options(initial, {initial});
     std::vector<PanelField> edited;
     QObject::connect(&panel, &OptionsPanel::field_edited, [&edited](PanelField field) { edited.push_back(field); });
     for (const std::string_view key : metrics_with_a_device()) {
         const VmafOptions before = panel.read_options();
         QComboBox* const combo = panel.device_rows.at(key).combo;
-        combo->setCurrentIndex(combo->count() - 1);
+        ASSERT_GT(combo->count(), 1) << key;
+        combo->setCurrentIndex(combo->currentIndex() == 0 ? combo->count() - 1 : 0);
         const VmafOptions now = panel.read_options();
         VmafOptions wanted = before;
         apply_field(device_field(key), now, wanted, 0);
