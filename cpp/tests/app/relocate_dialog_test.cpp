@@ -9,6 +9,7 @@
 #include <gtest/gtest.h>
 
 #include <filesystem>
+#include <future>
 #include <vector>
 
 #include "saved_scores.h"
@@ -21,9 +22,13 @@ namespace {
 TEST(RelocateDialog, SaysWhyAResultWasLeftAsItIs) {
     // The dialog edits paths in the context. No score archive is opened.
     const test::SavedScores saved(std::vector<std::string>{});
-    const auto moved = saved.save("old/moved.mkv");
-    const auto changed = saved.save("old/changed.mkv");
+    // Only the reference is shared. Finish all three independent saves before moving the files.
+    saved.folder.write("s.mp4", "s.mp4");
+    auto save_moved = std::async(std::launch::async, [&] { return saved.save("old/moved.mkv"); });
+    auto save_changed = std::async(std::launch::async, [&] { return saved.save("old/changed.mkv"); });
     const auto locked = saved.save("old/locked.mkv");
+    const auto moved = save_moved.get();
+    const auto changed = save_changed.get();
     std::filesystem::rename(saved.folder / "old", saved.folder / "new");
 
     bool running = false;
