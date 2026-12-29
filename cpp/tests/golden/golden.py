@@ -43,7 +43,8 @@ which build saved a score); and the same transport lines in the logs
 which the scores do not show), counted, without their times, threads,
 folders and numbers. For a case that differs it names each metric with the
 frames that do and the largest difference, every transport line and every
-saved file, so that one fault does not hide another. A first run made before
+saved file. Scores, devices and metadata have separate sections and case
+counts. A case can appear in more than one count. A first run made before
 the cases kept their logs (no app.log, no log_file in its results) gets a
 note there instead.
 
@@ -664,24 +665,45 @@ def shortened(lines: list[str]) -> list[str]:
     return lines[:SHOWN_LINES] + ([f"... and {len(lines) - SHOWN_LINES} more"] if len(lines) > SHOWN_LINES else [])
 
 
-def case_differences(a: Path, b: Path, first: dict, second: dict, digits: int | None) -> tuple[list[str], str | None]:
-    """What to print of a case whose results in the folders `a` and `b`
-    differ: every metric, transport line and saved file that does, whatever
-    else does, and the first of the rest; and transport_differences' note."""
-    lines = text_differences(_read(a / "exit_code.txt"), _read(b / "exit_code.txt"), "exit code")
-    for name in sorted({path.name for folder in (a, b) for path in (folder / "csv").glob("*.csv")}):
-        lines += csv_differences(_read(a / "csv" / name), _read(b / "csv" / name), f"csv/{name}")
-    results = json_differences(_app_relative(first), _app_relative(second), digits)
-    metrics, others = grouped(results, _METRIC_VALUE)
+_DEVICE_FIELD = re.compile(
+    r"^/machine/(?:cpu|gpus|vship_gpu)(?:/|\[|$)"
+    r"|/(?:computed_on|compute_backend|calculated_on|decoding|decode_plan|adapter|device)(?:/|\[|$)"
+    r"|/timings/passes\[\d+\]/on$")
+_SAVED_VALUES = re.compile(r"\.npz/(?:score|values|frame|time)(?:/values(?:\[|$)|$)")
+
+
+def difference_kind(line: str) -> str:
+    """Classify JSON paths before grouping, so provenance cannot hide a changed score."""
+    path = line.partition(": ")[0]
+    if _DEVICE_FIELD.search(path):
+        return "devices"
+    if _METRIC_VALUE.match(path) and not path.endswith(("/implementation", "/version")):
+        return "scores"
+    if _SAVED_VALUES.search(path):
+        return "scores"
+    return "metadata"
+
+
+def case_differences(a: Path, b: Path, first: dict, second: dict, digits: int | None) -> tuple[dict[str, list[str]], str | None]:
+    """Keep each metric, transport line and saved file visible within its own category."""
     transport, note = transport_differences(a, b)
-    lines += metrics + transport
-    lines += text_differences(_read(a / "stdout.txt"), _read(b / "stdout.txt"), "tables")
-    lines += shortened(others)
-    saved = json_differences(_app_relative(_json(a / "saved_scores.json")),
-                             _app_relative(_json(b / "saved_scores.json")), digits)
-    files, others = grouped(saved, _SAVED_FILE)
-    lines += [f"saved scores: {line}" for line in files + others]
-    return lines, note
+    groups = {"scores": [], "devices": transport, "metadata": []}
+    for name in sorted({path.name for folder in (a, b) for path in (folder / "csv").glob("*.csv")}):
+        groups["scores"] += csv_differences(_read(a / "csv" / name), _read(b / "csv" / name), f"csv/{name}")
+    groups["metadata"] += text_differences(_read(a / "exit_code.txt"), _read(b / "exit_code.txt"), "exit code")
+    groups["metadata"] += text_differences(_read(a / "stdout.txt"), _read(b / "stdout.txt"), "tables")
+
+    def add_json(left, right, pattern: re.Pattern, prefix: str = "") -> None:
+        by_kind = {kind: [] for kind in groups}
+        for line in json_differences(_app_relative(left), _app_relative(right), digits):
+            by_kind[difference_kind(line)].append(line)
+        for kind, lines in by_kind.items():
+            named, others = grouped(lines, pattern)
+            groups[kind].extend(prefix + line for line in named + shortened(others))
+
+    add_json(first, second, _METRIC_VALUE)
+    add_json(_json(a / "saved_scores.json"), _json(b / "saved_scores.json"), _SAVED_FILE, "saved scores: ")
+    return {kind: lines for kind, lines in groups.items() if lines}, note
 
 
 def compare_runs(first: Path, second: Path, digits: int | None) -> int:
@@ -691,6 +713,7 @@ def compare_runs(first: Path, second: Path, digits: int | None) -> int:
     cases = sorted({path.name for path in first.iterdir() if path.is_dir()}
                    | {path.name for path in second.iterdir() if path.is_dir()})
     failed = 0
+    changed = {"scores": [], "devices": [], "metadata": []}
     for case in cases:
         outputs = []
         for root, versions in zip((first, second), libraries):
@@ -713,11 +736,14 @@ def compare_runs(first: Path, second: Path, digits: int | None) -> int:
         if len(outputs) != 2:
             failed += 1
             continue
-        lines, note = case_differences(first / case, second / case, *outputs, digits)
-        failed += bool(lines)
-        print(f"{case}: {'DIFFERENT' if lines else 'same'}")
-        for line in lines:
-            print(f"  {line}")
+        groups, note = case_differences(first / case, second / case, *outputs, digits)
+        failed += bool(groups)
+        print(f"{case}: {'DIFFERENT' if groups else 'same'}")
+        for kind, lines in groups.items():
+            changed[kind].append(case)
+            print(f"  {kind}:")
+            for line in lines:
+                print(f"    {line}")
         if note:
             print(f"  note: {note}")
     if not cases:
@@ -726,6 +752,9 @@ def compare_runs(first: Path, second: Path, digits: int | None) -> int:
     if libraries[0] != libraries[1]:
         left, right = (", ".join(sorted(items)) or "none" for items in libraries)
         print(f"note: the first run has {left}; the second {right}")
+    print("Cases with differences: " + ", ".join(f"{kind} {len(names)}" for kind, names in changed.items()))
+    if changed["scores"]:
+        print("Changed scores: " + ", ".join(changed["scores"]))
     print(f"{len(cases) - failed} of {len(cases)} cases the same"
           + ("" if digits is None else f" (numbers to {digits} significant digits)"))
     return 2 if invalid else int(bool(failed))

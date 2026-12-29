@@ -249,6 +249,27 @@ class RouteParity(unittest.TestCase):
                 self.run_folder("sample", code, *videos)
                 compare(expected)
 
+    def test_metric_and_saved_values_survive_metadata_and_device_noise(self):
+        def result(device, score):
+            metric = {"computed_on": device, "version": device, "score": score}
+            return {"machine": {"gpus": [device]}, "videos": [{"metrics": {"vmaf": metric}}],
+                    "settings": {str(i): device for i in range(20)}}
+
+        first, second = self.root / "a", self.root / "b"
+        for folder, value in ((first, 91), (second, 92)):
+            folder.mkdir()
+            saved = {"v2/pair/vmaf.npz": {"metadata": {"revision": value}, "values": {"values": [value]}}}
+            (folder / "saved_scores.json").write_text(json.dumps(saved), encoding="utf8")
+        a, b = result("cpu", 91), result("gpu", 92)
+        groups, _ = golden["case_differences"](first, second, a, b, None)
+        self.assertEqual(len(groups["scores"]), 2)
+        self.assertIn("score: 91 != 92", groups["scores"][0])
+        self.assertIn("values[0]", groups["scores"][1])
+        self.assertIn("computed_on", " ".join(groups["devices"]))
+        self.assertIn("revision", " ".join(groups["metadata"]))
+        groups, _ = golden["case_differences"](first, first, a, result("gpu", 91), None)
+        self.assertEqual(set(groups), {"devices", "metadata"})
+
     def test_identical_cpu_fallback_is_not_a_gpu_pass(self):
         name = "gpu-hdr-vmaf-beside-cpu-metrics"
         video = {"path": "test.mkv", "metric_status": {"vmaf_hdr": {"status": "calculated"}},
