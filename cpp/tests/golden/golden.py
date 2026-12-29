@@ -86,9 +86,10 @@ import tempfile
 import time
 from collections import Counter
 from pathlib import Path
-from typing import NamedTuple
+from typing import TYPE_CHECKING, NamedTuple
 
-import numpy as np
+if TYPE_CHECKING:
+    import numpy as np
 
 HERE = Path(__file__).resolve().parent
 REPOSITORY = HERE.parents[2]
@@ -432,6 +433,8 @@ def saved_scores(profile: Path) -> dict:
             continue
         name = path.relative_to(folder).as_posix()
         if path.suffix == ".npz":
+            import numpy as np
+
             with np.load(path) as arrays:
                 found[name] = {key: _array(arrays[key]) for key in arrays.files}
         elif path.suffix == ".json":
