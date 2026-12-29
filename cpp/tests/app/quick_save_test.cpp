@@ -118,54 +118,54 @@ TEST(QuickSave, SaveButtonsWordsSaveItsArrowOpensSaveAsAndItNarrowsToItsGlyph) {
     int saved = 0;
     int menus = 0;
     button.save = [&saved] { ++saved; };
-    button.save_as = [&menus](QMenu& menu) {
+    int shown = 0;
+    button.save_as = [&](QMenu& menu) {
         ++menus;
-        menu.addAction(QStringLiteral("Graph as PNG..."));
+        auto* action = menu.addAction(QStringLiteral("Graph as PNG..."));
+        // Only this menu may close itself. If it never opens, no timer outlives it.
+        QObject::connect(&menu, &QMenu::aboutToShow, &menu, [&, action] {
+            QTimer::singleShot(0, &menu, [&, action] {
+                if (menu.isVisible() && menu.actions().contains(action) && action->isVisible()) ++shown;
+                menu.close();
+            });
+        });
     };
     button.describe = [] { return QStringLiteral("Save this graph as PNG in the export folder.\nArrow: Save as..."); };
     button.resize(button.sizeHint());
     button.show();
     button.refresh();
     EXPECT_EQ(button.accessibleDescription().toStdString(), "Save this graph as PNG in the export folder.");
-    const QRect before = button.geometry();
-    QTest::mouseClick(&button, Qt::LeftButton, {}, QPoint(button.arrow_rect().left() / 2, button.height() / 2));
-    EXPECT_EQ(saved, 1);
-    EXPECT_EQ(menus, 0);
-    // The menu opens on the press; closed here as soon as it shows.
-    bool shown = false;
-    QTimer::singleShot(0, [&shown] {
-        if (QWidget* popup = QApplication::activePopupWidget()) {
-            shown = true;
-            popup->close();
-        }
-    });
-    QTest::mousePress(&button, Qt::LeftButton, {}, button.arrow_rect().center());
-    QTest::mouseRelease(&button, Qt::LeftButton, {}, button.arrow_rect().center());
-    EXPECT_TRUE(shown);
-    EXPECT_EQ(menus, 1);
-    EXPECT_EQ(saved, 1);
-    EXPECT_EQ(button.geometry(), before);
-
-    // From the keyboard: Alt+Down, and the menu key as a context menu.
-    const auto close_popup = [&shown] {
-        shown = false;
-        QTimer::singleShot(0, [&shown] {
-            if (QWidget* popup = QApplication::activePopupWidget()) {
-                shown = true;
-                popup->close();
-            }
-        });
+    const auto click_label = [&] {
+        const auto before = button.geometry();
+        const int saves = saved, opened = menus;
+        const int x = button.isRightToLeft() ? button.width() - 10 : button.arrow_rect().left() / 2;
+        QTest::mouseClick(&button, Qt::LeftButton, {}, QPoint(x, button.height() / 2));
+        EXPECT_EQ(saved, saves + 1);
+        EXPECT_EQ(menus, opened);
+        EXPECT_EQ(button.geometry(), before);
     };
-    close_popup();
-    QTest::keyClick(&button, Qt::Key_Down, Qt::AltModifier);
-    EXPECT_TRUE(shown);
-    EXPECT_EQ(menus, 2);
-    close_popup();
-    QContextMenuEvent from_keyboard(QContextMenuEvent::Keyboard, QPoint(2, 2), button.mapToGlobal(QPoint(2, 2)));
-    QApplication::sendEvent(&button, &from_keyboard);
-    EXPECT_TRUE(shown);
-    EXPECT_EQ(menus, 3);
-    EXPECT_EQ(saved, 1);
+    const auto opens_menu = [&](auto activate) {
+        const auto before = button.geometry();
+        const int saves = saved, opened = menus;
+        activate();
+        EXPECT_EQ(shown, opened + 1);
+        EXPECT_EQ(menus, opened + 1);
+        EXPECT_EQ(saved, saves);
+        EXPECT_EQ(button.geometry(), before);
+    };
+    const auto arrow = [&] {
+        const int opened = shown;
+        QTest::mousePress(&button, Qt::LeftButton, {}, button.arrow_rect().center());
+        EXPECT_EQ(shown, opened + 1);  // Press opens it, before release.
+        QTest::mouseRelease(&button, Qt::LeftButton, {}, button.arrow_rect().center());
+    };
+    click_label();
+    opens_menu(arrow);
+    opens_menu([&] { QTest::keyClick(&button, Qt::Key_Down, Qt::AltModifier); });
+    opens_menu([&] {
+        QContextMenuEvent event(QContextMenuEvent::Keyboard, QPoint(2, 2), button.mapToGlobal(QPoint(2, 2)));
+        QApplication::sendEvent(&button, &event);
+    });
 
     // Words when there's room: down to its glyph and arrow, which still save
     // and open Save as... (a narrow window never grows for its words).
@@ -174,22 +174,16 @@ TEST(QuickSave, SaveButtonsWordsSaveItsArrowOpensSaveAsAndItNarrowsToItsGlyph) {
     button.resize(button.minimumSizeHint());
     EXPECT_FALSE(button.shows_words());
     EXPECT_EQ(button.accessibleName().toStdString(), "Save graph");
-    QTest::mouseClick(&button, Qt::LeftButton, {}, QPoint(button.arrow_rect().left() / 2, button.height() / 2));
-    EXPECT_EQ(saved, 2);
+    click_label();
+    opens_menu(arrow);
 
     // Right-to-left (Arabic): the arrow is at its left, as the style mirrors
     // its glyph and words, and still opens Save as...; its words still save.
     button.resize(button.sizeHint());
     button.setLayoutDirection(Qt::RightToLeft);
     EXPECT_EQ(button.arrow_rect().left(), 0);
-    QTest::mouseClick(&button, Qt::LeftButton, {}, QPoint(button.width() - 10, button.height() / 2));
-    EXPECT_EQ(saved, 3);
-    close_popup();
-    QTest::mousePress(&button, Qt::LeftButton, {}, button.arrow_rect().center());
-    QTest::mouseRelease(&button, Qt::LeftButton, {}, button.arrow_rect().center());
-    EXPECT_TRUE(shown);
-    EXPECT_EQ(menus, 4);
-    EXPECT_EQ(saved, 3);
+    click_label();
+    opens_menu(arrow);
 }
 
 // A save button without Save as... (Metric Graphs' Save graph) has no arrow:
@@ -200,7 +194,7 @@ TEST(QuickSave, ASaveButtonWithoutSaveAsHasNoArrow) {
     button.save = [&saved] { ++saved; };
     EXPECT_EQ(button.sizeHint(), button.QPushButton::sizeHint());
     button.resize(button.sizeHint());
-    button.show();
+    EXPECT_TRUE(button.isEnabled());
     EXPECT_TRUE(button.arrow_rect().isEmpty());
     QTest::mouseClick(&button, Qt::LeftButton, {}, QPoint(button.width() - 3, button.height() / 2));
     EXPECT_EQ(saved, 1);
