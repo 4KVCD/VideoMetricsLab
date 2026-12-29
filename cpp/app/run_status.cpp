@@ -175,43 +175,36 @@ void RunStatus::counting_saved(std::size_t count) {
 }
 
 void RunStatus::draw_videos() {
-    for (const int index : window_.book.progress().running) {
-        if (!window_.book.over(index)) {
-            draw_video(index);
-        }
-    }
+    for (const int index : window_.book.progress().running) draw_video(index);
 }
 
 void RunStatus::update() {
     // Display queue counts and elapsed time. Overall queue ETA is intentionally omitted
     // because overlapping CPU/GPU queues and varying metric speeds make it swing wildly;
     // per-video ETAs are shown on each video's own line below.
-    if (hold_ == Hold::message) {
-        window_.show_status(hold_message_);
-        show_badge();  // Keep the badge panel's elapsed time updating under the held message
+    if (window_.book.counting_only()) {
+        if (hold_ == Hold::message) window_.show_status(hold_message_);
+        return;  // Counting alone leaves the previous run's badge intact.
+    }
+    const auto counts = window_.book.counts();
+    if (hold_ == Hold::none && counts.in_progress == 0 && !(window_.run_active() && !window_.book.jobs().empty())) {
         return;
     }
-    const int running = window_.book.videos_in_progress();
-    if (hold_ != Hold::paused && running == 0 && !(window_.run_active() && !window_.book.jobs().empty())) {
-        return;
-    }
-    window_.show_status(queue_line());
-    show_badge();
+    // The status line and open progress panel share the same clock reading and counts.
+    const QString queue = queue_line(counts.in_progress);
+    window_.show_status(hold_ == Hold::message ? hold_message_ : queue);
+    draw_badge(counts, queue);
 }
 
-QString RunStatus::queue_line() const {
-    const QString summary = window_.book.summary(window_.book.videos_in_progress(), window_.clock());
+QString RunStatus::queue_line(int running) const {
+    const QString summary = window_.book.summary(running, window_.clock());
     return hold_ == Hold::paused ? app::tr("Paused   ·   ") + summary : summary;
 }
 
-QString RunStatus::running_tooltip() const {
+QString RunStatus::running_tooltip(const QString& queue) const {
     // Show any held status message (e.g. Canceling... or counting saved frames) above the queue line.
-    QString html = hold_ == Hold::message ? tooltip_lines({hold_message_, queue_line()})
-                                                 : tooltip_lines({queue_line()});
+    QString html = hold_ == Hold::message ? tooltip_lines({hold_message_, queue}) : tooltip_lines({queue});
     for (const int index : window_.book.progress().running) {  // In start order
-        if (window_.book.over(index)) {
-            continue;
-        }
         QStringList lines;
         if (const auto drawn = drawn_.find(index); drawn != drawn_.end()) {
             const VideoWords words = words_of(index, drawn->second);
@@ -268,6 +261,12 @@ void RunStatus::check_ticks_soon() {
 }
 
 void RunStatus::show_badge() {
+    const bool running = badge_.phase() == RunBadge::Phase::running;
+    const auto counts = running ? window_.book.counts() : badge_.ended_counts();
+    draw_badge(counts, running ? queue_line(counts.in_progress) : QString());
+}
+
+void RunStatus::draw_badge(const RunCounts& counts, const QString& queue) {
     TitleButtons* const buttons = window_.badge();
     if (buttons == nullptr) {
         return;
@@ -275,13 +274,9 @@ void RunStatus::show_badge() {
     const RunBadge::Phase phase = badge_.phase();
     const bool running = phase == RunBadge::Phase::running;
     const bool ended = phase == RunBadge::Phase::done || phase == RunBadge::Phase::cancelled;
-    const BadgeLook look = badge_look(phase, hold_ == Hold::paused,
-                                      running ? window_.book.counts()
-                                      : ended ? badge_.ended_counts()
-                                              : RunCounts{},
-                                      window_.book.cancel_requested());
+    const BadgeLook look = badge_look(phase, hold_ == Hold::paused, counts, window_.book.cancel_requested());
     // Build Ready tooltip lazily on demand (when the panel opens or a run ends), not on every tick change.
-    QString tooltip = running ? running_tooltip()
+    QString tooltip = running ? running_tooltip(queue)
                       : ended ? badge_.ended_tooltip()
                               : tooltip_lines({ready_tooltip(listed_ticks(window_.ticks()))});
     const QString click = look.tone == BadgeLook::Tone::error
@@ -327,6 +322,7 @@ VideoWords RunStatus::words_of(int index, const VideoView& view) const {
 void RunStatus::draw_video(int index) {
     const std::optional<VideoView> view = window_.book.view(index, window_.clock());
     if (!view) {  // Show the video name until JobRun::begin reports the first stage
+        drawn_.erase(index);  // resumed before the first update: clear the paused tooltip too
         window_.lines.set(index, {.name = window_.book.job_label(index)});
         return;
     }

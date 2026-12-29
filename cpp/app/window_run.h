@@ -44,7 +44,7 @@ public:
     };
     // Live per-job progress state, reset on each run start.
     struct Progress {
-        std::vector<int> running;  // job indices in start order
+        std::vector<int> running;  // only active jobs, in start order
         std::set<int> finished;
         // Jobs cut short by cancellation (partial completed metrics kept).
         std::set<int> cut;
@@ -97,6 +97,7 @@ public:
 
     // Pause-aware run clock (elapsed() excludes paused intervals).
     void pause(double now) {
+        if (paused_since_) return;
         paused_since_ = now;
         progress_.paused = progress_.states;
     }
@@ -109,9 +110,9 @@ public:
 
     const Progress& progress() const { return progress_; }
     bool over(int index) const { return progress_.finished.contains(index) || progress_.cut.contains(index); }
-    void job_started(int index);
+    bool job_started(int index);  // false for duplicate or already finished jobs
     // Updates job `index`'s live VideoState and accumulates any fallback notes.
-    void set_state(int index, VideoState state, double now);
+    bool set_state(int index, VideoState state, double now);
     // Builds the display VideoView for job `index` at `now` (respecting Pause/Cancel).
     std::optional<VideoView> view(int index, double now) const;
     // Marks job `index` finished (or `cut` by cancellation) and clears live state.
@@ -130,7 +131,9 @@ public:
 
 private:
     // Returns the paused snapshot if paused, otherwise the latest live state.
-    const Progress::Told* shown_state(int index) const;
+    const std::map<int, Progress::Told>& shown_states() const {
+        return paused_since_ ? progress_.paused : progress_.states;
+    }
     // True if at least one finished or cancelled-partial video produced scores.
     bool has_scores() const;
     // Suffix " (N already scored, not recalculated)", or empty if `skipped_ == 0`.

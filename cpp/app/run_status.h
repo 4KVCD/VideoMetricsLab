@@ -89,9 +89,10 @@ private:
     // Formats a running video's localized status strings.
     VideoWords words_of(int index, const VideoView& view) const;
     // Formats the live queue status line (prefixed with "Paused" when paused).
-    QString queue_line() const;
+    QString queue_line(int running) const;
+    void draw_badge(const RunCounts& counts, const QString& queue);
     // Builds the rich-text ProgressPanel tooltip while a run is active.
-    QString running_tooltip() const;
+    QString running_tooltip(const QString& queue) const;
     // Builds the rich-text ProgressPanel tooltip once a run ends, listing any failed videos/metrics.
     QString ended_tooltip() const;
     int backup_count() const;

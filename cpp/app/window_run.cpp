@@ -89,28 +89,36 @@ void WindowRun::complete_record(double now, std::string finished_utc, MachineFac
     if (!record_ || !started_at_) {
         return;
     }
+    // A cancellation can arrive before the last scores. Only once the worker
+    // has ended do we know which started jobs had no terminal score event.
+    if (cancelled_) {
+        progress_.cut.insert(progress_.running.begin(), progress_.running.end());
+        progress_.running.clear();
+        progress_.states.clear();
+        progress_.paused.clear();
+    }
     record_->finished_utc = std::move(finished_utc);
     record_->wall_seconds = now - *started_at_;
     record_->paused_seconds = paused_total_ + (paused_since_ ? now - *paused_since_ : 0.0);
     record_->machine = std::move(machine);
 }
 
-void WindowRun::job_started(int index) {
-    if (std::find(progress_.running.begin(), progress_.running.end(), index) == progress_.running.end()) {
-        progress_.running.push_back(index);
-    }
+bool WindowRun::job_started(int index) {
+    auto& active = progress_.running;
+    if (over(index) || std::find(active.begin(), active.end(), index) != active.end()) return false;
+    active.push_back(index);
+    return true;
 }
 
 void WindowRun::mark_over(int index, bool cut) {
+    if (over(index)) return;
+    std::erase(progress_.running, index);
     (cut ? progress_.cut : progress_.finished).insert(index);
     progress_.states.erase(index);
     progress_.paused.erase(index);
 }
 
-int WindowRun::videos_in_progress() const {
-    return static_cast<int>(std::count_if(progress_.running.begin(), progress_.running.end(),
-                                          [this](int index) { return !over(index); }));
-}
+int WindowRun::videos_in_progress() const { return static_cast<int>(progress_.running.size()); }
 
 RunCounts WindowRun::counts() const {
     // Average progress across all jobs (unstarted or unknown-length videos
@@ -129,14 +137,15 @@ RunCounts WindowRun::counts() const {
         return counts;
     }
     double counted = static_cast<double>(progress_.finished.size());
-    for (const auto& [index, told] : progress_.states) {
-        counted += shown_state(index)->state.percent.value_or(0.0) / 100.0;
+    for (const auto& [index, told] : shown_states()) {
+        counted += told.state.percent.value_or(0.0) / 100.0;
     }
     counts.fraction = std::clamp(counted / counts.total, 0.0, 1.0);
     return counts;
 }
 
-void WindowRun::set_state(int index, VideoState state, double now) {
+bool WindowRun::set_state(int index, VideoState state, double now) {
+    if (over(index)) return false;
     // Deduplicate fallback notes per job for row tooltips and the end summary.
     for (const FallbackNote& note : state.fallbacks) {
         std::vector<BackupUsed>& backups = progress_.backups[index];
@@ -145,24 +154,22 @@ void WindowRun::set_state(int index, VideoState state, double now) {
         }
     }
     progress_.states[index] = {std::move(state), elapsed(now).value_or(0.0)};
+    return true;
 }
 
 std::optional<VideoView> WindowRun::view(int index, double now) const {
-    const Progress::Told* const told = shown_state(index);
-    if (told == nullptr) {
-        return std::nullopt;
-    }
     const Hold hold = cancel_requested_ ? Hold::canceling : paused_since_ ? Hold::paused : Hold::none;
-    return view_of(told->state, hold, elapsed(now).value_or(0.0) - told->at);
-}
-
-const WindowRun::Progress::Told* WindowRun::shown_state(int index) const {
-    for (const std::map<int, Progress::Told>* states : {&progress_.paused, &progress_.states}) {
-        if (const auto told = states->find(index); told != states->end()) {
-            return &told->second;
-        }
+    const auto& states = shown_states();
+    if (const auto found = states.find(index); found != states.end()) {
+        return view_of(found->second.state, hold, elapsed(now).value_or(0.0) - found->second.at);
     }
-    return nullptr;
+    // Pause may precede the first progress message. Keep the status visible
+    // but the figures unknown, even if live updates arrive while paused.
+    const auto& active = progress_.running;
+    if (hold != Hold::none && std::find(active.begin(), active.end(), index) != active.end()) {
+        return view_of(VideoState{}, hold, 0.0);
+    }
+    return std::nullopt;
 }
 
 QString WindowRun::summary(int running, std::optional<double> now) const {

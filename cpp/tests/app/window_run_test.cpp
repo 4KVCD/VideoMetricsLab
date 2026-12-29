@@ -40,6 +40,29 @@ TEST(WindowRun, ElapsedLeavesOutPausesAndTheRecordCountsAnOpenOne) {
     EXPECT_DOUBLE_EQ(run.record()->paused_seconds.value_or(0), 7.0);  // 3 s, then the 4 s still open
 }
 
+TEST(WindowRun, ActiveJobsStayInStartOrderAndLeaveOnce) {
+    WindowRun run;
+    run.start(rows(4), {}, 0, 0.0, {});
+    for (const int job : {2, 0, 1}) EXPECT_TRUE(run.job_started(job));
+    run.set_state(0, at(30), 1.0);
+    EXPECT_FALSE(run.job_started(0));  // a retry must not add another line
+    EXPECT_EQ(run.progress().running, (std::vector<int>{2, 0, 1}));
+    run.mark_over(0);
+    EXPECT_FALSE(run.job_started(0));
+    EXPECT_FALSE(run.set_state(0, at(40), 2.0));
+    run.mark_over(0, true);  // a late cancellation cannot recount a finished video
+    EXPECT_EQ(run.progress().running, (std::vector<int>{2, 1}));
+    EXPECT_EQ(run.counts().in_progress, 2);
+    EXPECT_DOUBLE_EQ(run.counts().fraction, 0.25);
+    run.request_cancel();
+    run.note_cancelled();
+    run.mark_over(1);  // the other worker still had a finished result to report
+    run.complete_record(3.0, "end", {});
+    EXPECT_TRUE(run.progress().running.empty());
+    EXPECT_EQ(run.counts().finished, 2);
+    EXPECT_EQ(run.summary(0), "4 videos: 2 done, 1 canceled, 1 not started");
+}
+
 TEST(WindowRun, CountsAVideoInProgressByItsPercent) {
     WindowRun run;
     run.start(rows(2), {}, 0, 0.0, {});
@@ -118,6 +141,37 @@ TEST(WindowRun, SaysHowTheRunEnded) {
     EXPECT_EQ(run.end_message(0, 5.0), "Canceled after 0:00:05. No scores were finished.");
     run.start(rows(1), {}, 0, 0.0, {});  // a new run starts its counts afresh
     EXPECT_EQ(run.end_message(0, 1.0), "Finished in 0:00:01.");
+}
+
+TEST(WindowRun, PauseBeforeFirstProgressKeepsTheFiguresUnknownUntilResume) {
+    WindowRun run;
+    run.start(rows(2), {}, 0, 0.0, {});
+    run.job_started(0);
+    run.pause(1.0);
+    for (const double percent : {10.0, 40.0}) {
+        run.set_state(0, at(percent), 2.0);
+        const auto view = run.view(0, 3.0);
+        ASSERT_TRUE(view);
+        EXPECT_EQ(view->happens, Happens::is_paused);
+        EXPECT_FALSE(view->percent);
+        EXPECT_FALSE(view->frames_done);
+        EXPECT_DOUBLE_EQ(run.counts().fraction, 0.0);
+    }
+    run.resume(4.0);
+    ASSERT_TRUE(run.view(0, 4.0));
+    EXPECT_EQ(run.view(0, 4.0)->percent, 40.0);
+    EXPECT_DOUBLE_EQ(run.counts().fraction, 0.2);
+
+    run.job_started(1);
+    run.pause(5.0);
+    run.mark_over(0);  // scores delivered while paused still count as finished
+    EXPECT_FALSE(run.view(0, 5.0));
+    run.set_state(1, at(50), 6.0);
+    run.request_cancel();
+    ASSERT_TRUE(run.view(1, 6.0));
+    EXPECT_EQ(run.view(1, 6.0)->happens, Happens::is_canceled);
+    EXPECT_FALSE(run.view(1, 6.0)->percent);
+    EXPECT_DOUBLE_EQ(run.counts().fraction, 0.5);
 }
 
 // Paused, a video stands where it was at the click, though its scorers go through some frames yet; and its time left does

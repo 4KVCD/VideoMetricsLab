@@ -570,6 +570,7 @@ void MainWindow::on_run_event(const RunEvent& event) {
 
 void MainWindow::on_job_scores(const run_events::JobScores& scores) {
     const auto index = static_cast<int>(scores.job);
+    if (run_book_.over(index)) return;
     switch (scores.kind) {
     case run_events::JobScores::Kind::so_far:
         on_result_updated(index, *scores.result);
@@ -856,11 +857,11 @@ void MainWindow::reset_pause_button() {
 }
 
 void MainWindow::on_job_started(int index) {
+    if (!run_book_.job_started(index)) return;
     // Mark the row as calculating and allocate its live progress line.
     if (const std::optional<int> row = rows_.index_of(run_book_.job_row(index).get())) {
         set_row_status(*row, RowState::calculating);
     }
-    run_book_.job_started(index);
     status_->job_started(index);
 }
 
@@ -887,19 +888,12 @@ RunTicks MainWindow::run_ticks() const {
 }
 
 void MainWindow::on_video_changed(int index, VideoState state) {
-    if (run_book_.over(index)) {
-        return;  // Job already finished; ignore late state updates.
-    }
-    run_book_.set_state(index, std::move(state), clock_());
-    status_->video_changed(index);
+    if (run_book_.set_state(index, std::move(state), clock_())) status_->video_changed(index);
 }
 
 void MainWindow::on_result_updated(int index, const ComparisonResult& result) {
     // Show partial results as soon as individual metric tasks finish so users
     // don't wait for slow metrics and progress survives crashes/closes.
-    if (run_book_.over(index)) {
-        return;  // Final result already arrived; ignore late partial update.
-    }
     on_job_finished(index, result, false);
 }
 
@@ -1052,6 +1046,7 @@ void MainWindow::settle_result(const RowData& row_data) {
 }
 
 void MainWindow::on_job_failed(int index, const QString& message, const QString& stderr_tail) {
+    if (run_book_.over(index)) return;
     run_book_.job_failed();  // Update failure count before mark_job_over refreshes status.
     settle_result(*run_book_.job_row(index));
     mark_job_over(index);
