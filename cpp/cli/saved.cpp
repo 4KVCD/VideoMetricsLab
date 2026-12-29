@@ -231,7 +231,8 @@ int relocate(const SavedArguments& arguments, const std::vector<SavedComparison>
                                          : std::filesystem::absolute(python_path(arguments.items[1]), ignored);
     std::vector<PlannedRelocation> plan = plan_relocation(all, from, to);
     if (plan.empty()) {
-        print_error("No saved comparison has a file in " + platform::path_text(from) + ".");
+        print_error("No saved paths would change from " + platform::path_text(from) + " to " +
+                    platform::path_text(to) + ".");
         return exit_input;
     }
     std::vector<RelocationResult> results(plan.size(), RelocationResult::not_verified);
