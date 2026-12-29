@@ -217,6 +217,10 @@ TEST(ExportIndicator, ALongLineIsCutRatherThanWidenTheWindow) {
     EXPECT_EQ(indicator.accessibleName(), long_note);  // said whole to a screen reader
     indicator.show_outcome({{"Y:/" + QString(400, 'y') + ".json"}, {}, {}});
     EXPECT_LT(indicator.sizeHint().width(), widest);
+    indicator.show_outcome({{"Y:/" + QString(400, 'y') + ".json"}, {}, {}, long_note});
+    EXPECT_LT(indicator.sizeHint().width(), widest);
+    EXPECT_TRUE(indicator.text().contains("Open folder"));
+    EXPECT_TRUE(line->toolTip().contains(long_note));
     indicator.show_outcome({{}, "Could not write " + QString(400, 'z'), "all of it"});
     EXPECT_LT(indicator.sizeHint().width(), widest);
     // Gone, it keeps its height (the status line doesn't move) but gives its

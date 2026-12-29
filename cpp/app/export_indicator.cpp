@@ -22,6 +22,7 @@
 #include <QToolTip>
 #include <QUrl>
 
+#include <algorithm>
 #include <utility>
 
 #include "i18n.h"
@@ -39,10 +40,6 @@ constexpr int saved_shown_ms = 6000;
 constexpr int fade_ms = 600;
 // Max displayed width in average characters (~600 px at 100%) before eliding; full text goes in tooltip.
 constexpr int shown_chars = 90;
-
-QString fitted(const QFontMetrics& metrics, const QString& text) {
-    return metrics.elidedText(text.simplified(), Qt::ElideRight, metrics.averageCharWidth() * shown_chars);
-}
 
 }  // namespace
 
@@ -113,6 +110,7 @@ ExportIndicator::ExportIndicator(QWidget* parent) : QWidget(parent) {
     set_accessible_role(this, QAccessible::StatusBar);  // a status line, said as it changes (show_text)
     label_ = new QLabel;
     label_->setTextFormat(Qt::RichText);
+    label_->setWordWrap(false);
     label_->setTextInteractionFlags(Qt::LinksAccessibleByMouse | Qt::LinksAccessibleByKeyboard);
     // Reached with Tab only, for its links (Enter opens one) and Esc (a
     // failure or kept note dismissed): it never takes the focus from what
@@ -325,11 +323,13 @@ void ExportIndicator::show_text() {
                        ? QStringLiteral("<span style=\"color: %1;\">&#x2713;</span> %2")
                              .arg(theme::color("good").name(), fit(note_).toHtmlEscaped())
                        : fit(note_).toHtmlEscaped();
-        case State::saved:
+        case State::saved: {
+            const QString file = fit(saved_text(outcome_.files));
+            const QString note = outcome_.note.isEmpty() ? QString() : dot + fit(outcome_.note).toHtmlEscaped();
             return QStringLiteral("<span style=\"color: %1;\">&#x2713;</span> %2")
-                       .arg(theme::color("good").name(), fit(saved_text(outcome_.files)).toHtmlEscaped()) +
-                   (outcome_.note.isEmpty() ? QString() : dot + fit(outcome_.note).toHtmlEscaped()) +
-                   dot + link(QStringLiteral("open"), app::tr("Open folder"));
+                       .arg(theme::color("good").name(), file.toHtmlEscaped()) +
+                   note + dot + link(QStringLiteral("open"), app::tr("Open folder"));
+        }
         case State::failed:
             if (note_failed_) {  // a note's: the cross and the line, all of it in the tooltip
                 return QStringLiteral("<span style=\"color: %1;\">&#x2715; %2</span>")
@@ -343,10 +343,32 @@ void ExportIndicator::show_text() {
         }
         return QString();
     };
-    // Shown cut to fit (fitted), so that it never widens the window; said
-    // whole.
     const QFontMetrics metrics = label_->fontMetrics();
-    const QString text = compose([&metrics](const QString& words) { return fitted(metrics, words); });
+    // Share one budget across the filename and optional note. Leave room for
+    // progress on the left and keep translated actions (Open folder, Details) intact.
+    int budget = metrics.averageCharWidth() * shown_chars;
+    if (const auto* parent = parentWidget()) {
+        const QString fixed = compose([](const QString&) { return QString(); });
+        const auto plain = QTextDocumentFragment::fromHtml(fixed).toPlainText();
+        // Preserve ordinary short notices in full. Combined export messages
+        // can take up to three fifths of the row, including the link.
+        const int available = state_ == State::saved || state_ == State::failed
+                                  ? parent->width() * 3 / 5
+                                  : parent->width() - metrics.horizontalAdvance(app::tr("Paused")) - 12;
+        budget = std::min(budget, available - metrics.horizontalAdvance(plain) - 24);
+    }
+    budget = std::max(budget, metrics.horizontalAdvance(QStringLiteral("...")) * 2);
+    int file_width = budget;
+    if (state_ == State::saved && !outcome_.note.isEmpty()) {
+        const int name = metrics.horizontalAdvance(saved_text(outcome_.files).simplified());
+        const int note = metrics.horizontalAdvance(outcome_.note.simplified());
+        file_width = std::min(name, budget - std::min(note, budget / 2));
+    }
+    const QString text = compose([&, width = file_width](const QString& words) mutable {
+        const auto shown = metrics.elidedText(words.simplified(), Qt::ElideRight, width);
+        width = budget - file_width;  // Remaining room for the optional note.
+        return shown;
+    });
     const QString whole = compose([](const QString& words) { return words.simplified(); });
     const bool cut = text != whole;
     label_->setText(text);
@@ -392,6 +414,9 @@ void ExportIndicator::fade() {
 }
 
 bool ExportIndicator::eventFilter(QObject* watched, QEvent* event) {
+    if (watched == parentWidget() && event->type() == QEvent::Resize && state_ != State::idle) {
+        show_text();
+    }
     // Esc, with the focus on it, dismisses what stays (stays()) as a click does.
     if (watched == label_ && event->type() == QEvent::KeyPress &&
         static_cast<QKeyEvent*>(event)->key() == Qt::Key_Escape && stays()) {
@@ -447,8 +472,10 @@ void ExportIndicator::hideEvent(QHideEvent* event) {
 }
 
 void ExportIndicator::changeEvent(QEvent* event) {
-    // Its colors are the theme's, set in its text: made again with them.
-    if ((event->type() == QEvent::PaletteChange || event->type() == QEvent::StyleChange) && state_ != State::idle) {
+    // The status row adopts the indicator after construction.
+    if (event->type() == QEvent::ParentChange && parentWidget()) parentWidget()->installEventFilter(this);
+    if ((event->type() == QEvent::PaletteChange || event->type() == QEvent::StyleChange ||
+         event->type() == QEvent::FontChange) && state_ != State::idle) {
         show_text();
     }
     QWidget::changeEvent(event);

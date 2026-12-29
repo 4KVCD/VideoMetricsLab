@@ -308,6 +308,17 @@ protected:
         return window_->rows_.reference() ? window_->rows_.reference()->path : std::filesystem::path();
     }
     static bool reading_a_reference() { return window_->reading_reference(); }
+    static void confirm_current_reference() {
+        window_->source_edit_->setText(window_->shown_source_path());
+        window_->source_edit_->setModified(true);
+        ASSERT_TRUE(window_->on_source_path_entered(true));
+    }
+    static void finish_remux_check() { window_->end_stream_status(); }
+    static void show_remux_check() { window_->show_stream_status("Checking remux"); }
+    static void reread_reference(long long modified) {
+        const VideoInfo info = *window_->rows_.reference();
+        window_->set_reference(info, MainWindow::ReferenceFrom::its_read, platform::FileStamp{100, modified});
+    }
     static Settings& settings() { return window_->settings_; }
     static Dialogs& dialogs() { return window_->dialogs_; }
     static std::function<int(CvvdpDisplayDialog&)>& cvvdp_dialog() { return window_->run_cvvdp_dialog_; }
@@ -666,6 +677,29 @@ TEST_F(WindowAskingTest, AVideoKeepsItsColourAsARunIsImportedInItsPlace) {
     EXPECT_EQ(colour_of("C:/clips/b.mkv"), colour);
 }
 
+TEST_F(WindowAskingTest, ConfirmingTheCurrentReferenceRetiresAnEarlierSelection) {
+    const auto original = reference();
+    const auto reading = start_reading_reference("C:/clips/other.mkv");
+    ASSERT_TRUE(reading_a_reference());
+    confirm_current_reference();
+    reference_read(reading, "C:/clips/other.mkv");
+    EXPECT_EQ(reference(), original);
+}
+
+TEST_F(WindowAskingTest, ReselectingKeepsRowsUntilTheReferenceFileChanges) {
+    reread_reference(1);
+    const auto row = add_row("C:/clips/test.mkv");
+    score(row);
+    const auto smaller = add_row("C:/clips/small.mkv");
+    smaller->options.resample_test = ResampleTarget{320, "180p"};
+    reread_reference(1);
+    ASSERT_NE(place(smaller), -1);
+    ASSERT_TRUE(row->completed_run);
+    reread_reference(2);
+    EXPECT_EQ(place(smaller), -1);
+    EXPECT_FALSE(row->completed_run);
+}
+
 TEST_F(WindowAskingTest, AnImportedRunKeepsItsReferenceWhileAnotherIsRead) {
     QString question;
     dialogs().ask = [&question](const QString&, const QString& text) {
@@ -764,6 +798,14 @@ TEST_F(WindowAskingTest, WhatWaitsForARunIsDoneAtItsEnd) {
     EXPECT_EQ(status(), "");
     said();
 
+    show_remux_check();
+    ASSERT_EQ(status(), "Checking remux");
+    start_counting(scored);
+    cancel_counting();
+    join_run();
+    EXPECT_EQ(status(), "");
+    said();
+
     start_counting(scored);
     choose_film_grain_default("without");
     EXPECT_EQ(a->video_info->with_film_grain, std::nullopt);
@@ -778,6 +820,22 @@ TEST_F(WindowAskingTest, WhatWaitsForARunIsDoneAtItsEnd) {
     EXPECT_EQ(a->video_info->with_film_grain, std::optional(false));
     settle();
     EXPECT_TRUE(left_out.contains("unreadable.mkv"));
+}
+
+TEST_F(WindowAskingTest, TheRunSummarySurvivesARemuxCheckUntilTheSelectionChanges) {
+    const auto row = add_row("C:/clips/a.mkv");
+    start_run();
+    finish_run();
+    settle();
+    const auto summary = status();
+    ASSERT_FALSE(summary.isEmpty());
+    show_remux_check();
+    EXPECT_EQ(status(), "Checking remux");
+    finish_remux_check();
+    EXPECT_EQ(status(), summary);
+    check(row, false);
+    settle();
+    EXPECT_TRUE(status().isEmpty());
 }
 
 TEST_F(WindowAskingTest, CalculateTakesTheVideosCheckedAsItWasClicked) {

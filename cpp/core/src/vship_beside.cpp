@@ -261,7 +261,8 @@ void VshipBeside::take_scores() {
     output.source_crop = work_.plan.source_crop;
     output.distorted_crop = work_.plan.distorted_crop;
     const auto [first, last] = pairs_in_range(frames_, pairs_);
-    output.compared_frame_count = (last - first) * frames_.step;
+    output.compared_frame_count =
+        last > first ? frames_.range.covered_until(frames_.range.decode_start + last * frames_.step) : 0;
 }
 
 }  // namespace vml

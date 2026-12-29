@@ -44,6 +44,15 @@ TEST(FrameLoop, PlaysAgainOnlyWherePlaybackStoppedByItself) {
     EXPECT_FALSE(loop.restarts(119, half_seconds, false));
 }
 
+TEST(FrameLoop, ZeroPrerollAtTheLastFrameStaysInsideTheVideo) {
+    FrameLoop loop;
+    loop.go_to(119);
+    const LoopSpan span{0, 1, 24, 119};
+    EXPECT_EQ(loop.frames(span), std::make_pair(118LL, 119LL));
+    EXPECT_EQ(loop.jump_to_start(span), 118);
+    EXPECT_FALSE(loop.restarts(0, LoopSpan{0, 1, 24, 0}, true));
+}
+
 TEST(FrameLoop, DoesNotJumpWithoutAFrameRate) {
     FrameLoop loop = around_48();
     const LoopSpan no_rate{0.5, 0.5, 0.0, 119};

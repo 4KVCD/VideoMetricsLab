@@ -464,8 +464,9 @@ options:
   @names:--cvvdp-fill@          scale compared frames to fill the CVVDP display (aspect
                         kept; default: @fill@, matching the official tool). Cached
                         separately
-  @names:--subsample@ N         score every N-th frame (default: @step@; CVVDP and XPSNR
-                        always score every frame)
+  @names:--subsample@ N         score every N-th frame (default: @step@). XPSNR always
+                        scores every frame. For N > 1, CVVDP is skipped if
+                        enabled by default and rejected if explicitly requested
   @names:--threads@ N           CPU threads for each metric calculated on the CPU
                         (default: automatic)
   @vmaf@   compute device for VMAF v0.6.1 and, without an option

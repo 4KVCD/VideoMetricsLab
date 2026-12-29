@@ -516,7 +516,8 @@ private:
         output.source_crop = videos_[0].crop;
         output.distorted_crop = videos_[1].crop;
         const auto [first, last] = pairs_in_range(frames_, pairs);
-        output.compared_frame_count = (last - first) * frames_.step;
+        output.compared_frame_count =
+            last > first ? frames_.range.covered_until(frames_.range.decode_start + last * frames_.step) : 0;
         output.failures = failures;
         const double elapsed =
             std::max(std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count(), 1e-6);

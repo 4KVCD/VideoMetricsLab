@@ -40,6 +40,7 @@
 #include "vml/python_text.h"
 #include "vml/result_json.h"
 #include "vml/results.h"
+#include "vml/run_checks.h"
 #include "vml/run_errors.h"
 #include "vml/run_events.h"
 #include "vml/run_record.h"
@@ -373,8 +374,21 @@ ComparisonResult JobRun::execute_task(std::size_t task) {
             }
         }
         const PassSampling sampling(planned.metric_keys, options.n_subsample);
-        if (sampling.xpsnr) options.ssim_step = sampling.output_step("ssim");
         options.n_subsample = sampling.lane_step(planned.on_gpu());
+        // Scorers sample relative to the first decoded pair. Rounding a lead up to the next
+        // sample would discard motion history and the first XPSNR pairs. In this case feed
+        // the pass at full rate and let conform() select the absolute reference indices.
+        const auto lead = options.pair_leads().source;
+        if (options.n_subsample > 1 && lead % options.n_subsample != 0 &&
+            std::ranges::any_of(planned.metric_keys, [](const auto& key) { return metric_definition(key).looks_around; })) {
+            const auto history = frame_range(options.compared_range(), job_.source_info.fps, 1, true);
+            const auto aligned = with_leads(FrameRange{}, options.pair_leads(), options.n_subsample);
+            if (history.decode_start < aligned.decode_start) options.n_subsample = 1;
+        }
+        if (sampling.xpsnr && sampling.requested > 1 &&
+            run_range(options, job_.source_info).decode_start % sampling.requested == 0) {
+            options.ssim_step = sampling.output_step("ssim");
+        }
         options.vship_beside = planned.vship_beside;
         options.cvvdp_beside = job_.cvvdp;
         options.structural_beside = planned.structural_beside;

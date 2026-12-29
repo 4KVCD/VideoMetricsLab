@@ -254,7 +254,8 @@ void StructuralBeside::finish() {
         }
         FrameRange scored = range_;
         scored.decode_start = scored.start;  // add_pair kept no frame before the range, nor one after it
-        work_.output.compared_frame_count = static_cast<long long>(scores_.size()) * step_;
+        work_.output.compared_frame_count =
+            scored.covered_until(scored.start + static_cast<long long>(scores_.size()) * step_);
         work_.output.metrics = std::move(scores_).take_results(step_, fps_, false, scored, std::nullopt,
                                                                work_.on_gpu, true);
     } catch (const std::exception& error) {

@@ -456,6 +456,7 @@ void MainWindow::begin_run(const std::vector<int>& checked, std::vector<std::sha
     for (const WindowRun::Job& job : run_book_.jobs()) {
         set_row_status(*rows_.index_of(job.row.get()), RowState::queued);
     }
+    run_summary_.clear();
     status_->begin();
     set_run_ui_active(true);
     status_->update();  // Show initial counts (including skipped) before any job starts.
@@ -523,7 +524,7 @@ std::optional<SaveTarget> MainWindow::resave_target_of(const RowData& row_data, 
 // (locks Saved Results and allows Cancel, but leaves Pause disabled and skips notifications).
 void MainWindow::start_count_run(const std::vector<int>& checked) {
     run_book_.start_count(rows_at(checked));
-    status_->begin_count(status_label_->full_text());
+    status_->begin_count(status_to_restore());
     set_run_ui_active(true);
     pause_button_->setEnabled(false);
     start_run({});
@@ -829,7 +830,6 @@ void MainWindow::on_cancel_clicked() {
         status_->hold(app::tr("Canceling..."));
     }
     status_->canceling();
-    show_status(app::tr("Canceling..."));
 }
 
 void MainWindow::on_pause_toggled(bool paused) {
@@ -1131,7 +1131,8 @@ std::set<const RowData*> MainWindow::settle_rows() {
 void MainWindow::tell_run_ended(const std::set<const RowData*>& not_started) {
     // Report run completion to the status line, log, Metric Graphs, deferred
     // auto-exports, and notifications.
-    show_status(status_->end_message());
+    run_summary_ = status_->end_message();
+    if (!closing_) show_status(run_summary_);
     {
         const InEnglish english;  // Always log status lines in English.
         logger.info("Run status: " + status_->end_message().toStdString());
@@ -1193,6 +1194,7 @@ MachineFacts MainWindow::current_machine() const {
 
 // Restore status after a count-only run and add remaining checked rows to the graph.
 void MainWindow::tell_count_ended() {
+    status_->check_ticks_soon();
     restore_status(status_->status_before_count());
     if (run_book_.cancelled()) {
         return;

@@ -244,6 +244,13 @@ QString RunStatus::ended_tooltip() const {
     return html;
 }
 
+void RunStatus::reset_summary() {
+    if (badge_.phase() == RunBadge::Phase::running) return;
+    badge_ = RunBadge{};
+    if (window_.clear_summary) window_.clear_summary();
+    show_badge();
+}
+
 void RunStatus::check_ticks_soon() {
     // Coalesce bursts of table edits into a single idle-time check when Done or Cancelled.
     const RunBadge::Phase phase = badge_.phase();
@@ -255,7 +262,7 @@ void RunStatus::check_ticks_soon() {
     QTimer::singleShot(0, this, [this] {
         ticks_check_due_ = false;
         if (!window_.run_active() && badge_.ticks_now(window_.ticks())) {
-            show_badge();
+            reset_summary();
         }
     });
 }

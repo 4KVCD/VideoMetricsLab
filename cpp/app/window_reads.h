@@ -20,6 +20,7 @@
 #include "vml/analysis_request.h"
 #include "vml/cancel.h"
 #include "vml/cvvdp.h"
+#include "vml/platform/paths.h"
 #include "vml/results.h"
 #include "vml/video.h"
 #include "vml/video_reader.h"
@@ -31,6 +32,7 @@ struct Probed {
     QString path;
     std::optional<VideoInfo> info;
     QString error;
+    std::optional<platform::FileStamp> stamp = {};
 };
 
 // Estimated video bitrate sampled from a slice of packets (applied via VideoInfo::take_bit_rate).
@@ -51,6 +53,7 @@ struct ReadAnswers {
     std::function<void(const RateEstimated& estimated)> rate_estimated = {};
     // Final callback after probing and any rate estimation finish.
     std::function<void()> finished = {};
+    bool reference = false;
 };
 
 // Probes `paths` concurrently on `reader` using `rules`, posting `answers` to the GUI thread via `post`.
@@ -69,6 +72,7 @@ public:
               std::function<void()> retired_reference = {});
     bool empty() const { return batches_.empty(); }
     bool reading() const;
+    long long unread_count() const;
     QString pending_reference() const;
     bool awaiting_reference() const;
     bool pending(const QString& path) const;

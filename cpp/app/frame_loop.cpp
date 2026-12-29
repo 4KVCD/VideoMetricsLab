@@ -20,10 +20,11 @@ std::optional<long long> loop_restart(long long frame, long long centre, double 
 
 std::pair<long long, long long> loop_frames(long long centre, double before, double after, double fps,
                                             long long last) {
-    const long long first = loop_start(centre, before, fps);
-    // At least a frame long, though it may then reach the last frame, where
-    // playback stops (FrameLoop::restarts).
-    const long long end = std::max(first + 1, std::min(centre + std::llround(after * std::max(0.0, fps)), last - 1));
+    if (last <= 0) return {0, 0};
+    // Play at least one interval. Starting on the last frame would restart the player at zero.
+    const long long first = std::min(loop_start(centre, before, fps), last - 1);
+    const long long wanted = centre + std::llround(after * std::max(0.0, fps));
+    const long long end = std::max(first + 1, std::min(wanted, last - 1));
     return {first, end};
 }
 
@@ -43,7 +44,7 @@ std::optional<long long> FrameLoop::jump_to_start(const LoopSpan& span) {
         return std::nullopt;
     }
     jump_pending_ = true;
-    return loop_start(centre_, span.before, span.fps);
+    return frames(span).first;
 }
 
 std::optional<long long> FrameLoop::played(long long frame, const LoopSpan& span) {
@@ -57,11 +58,11 @@ std::optional<long long> FrameLoop::played(long long frame, const LoopSpan& span
 }
 
 bool FrameLoop::restarts(long long frame, const LoopSpan& span, bool video_ended) const {
-    if (paused_by_user_) {
+    if (paused_by_user_ || span.last <= 0) {
         return false;
     }
     // A loop starting at or past the end of a video that ended early would only end again there.
-    return frame >= span.last || (video_ended && loop_start(centre_, span.before, span.fps) < frame);
+    return frame >= span.last || (video_ended && frames(span).first < frame);
 }
 
 }  // namespace vml::app

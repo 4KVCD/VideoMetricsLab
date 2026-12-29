@@ -42,6 +42,7 @@ public:
         std::function<std::optional<int>(const RowData*)> row_index_of;
         // Returns currently ticked videos and their requested metrics (MainWindow::run_ticks).
         std::function<RunTicks()> ticks;
+        std::function<void()> clear_summary = {};
     };
 
     // Constructed before the window layout so the progress button can be populated on build.
@@ -79,6 +80,7 @@ public:
     void show_badge();
     // Defers a tick check to the next idle turn so Done/Cancelled resets to Ready when ticks change.
     void check_ticks_soon();
+    void reset_summary();
 
 private:
     // Redraws every active video's progress line (on Pause/Resume/Cancel and every 1 s tick).

@@ -1,4 +1,5 @@
 #include "vml/frame_pairing.h"
+#include "vml/frame_range.h"
 
 #include <algorithm>
 #include <cctype>
@@ -31,40 +32,41 @@ long long length_frames(const VideoInfo& video) {
     return std::llround(video.length_seconds() * video.fps);
 }
 
-// Returns the start frame from a ranged metric's provenance ("range_frames"), or nullopt for full-video scores.
-std::optional<long long> range_start(const FrameMetricResult& metric) {
+// An open end means the sample intervals run to the end of the video.
+std::optional<FrameRange> recorded_range(const FrameMetricResult& metric) {
     const auto marked = metric.provenance.parameters.find("range_frames");
     if (marked == metric.provenance.parameters.end()) {
         return std::nullopt;
     }
     const nlohmann::json frames = nlohmann::json::parse(marked->second, nullptr, false);
     if (!frames.is_array() || frames.empty() || !frames[0].is_number_integer()) {
-        return 0LL;  // a range, from where not known
+        return FrameRange{};  // a range, from where not known
     }
-    return frames[0].get<long long>();
+    FrameRange range;
+    range.start = frames[0].get<long long>();
+    if (frames.size() > 1 && frames[1].is_number_integer()) range.end = frames[1].get<long long>();
+    return range;
 }
 
 // Counts compared frame pairs across ranged metrics (measured from range start
 // to the furthest scored frame + step). Returns nullopt if no metric is ranged.
 std::optional<long long> ranged_pairs(const ComparisonResult& result) {
     std::optional<long long> pairs;
-    long long reach = 0;
     for (const std::string& key : result.metric_results.keys()) {
         const FrameMetricResult* metric = result.metric_results.frame(key);
-        if (metric == nullptr || metric->frame.empty()) {
-            continue;
+        if (!metric || metric->frame.empty()) continue;
+        const auto range = recorded_range(*metric);
+        if (!range) continue;
+        const auto& frames = metric->frame;
+        long long step = 1;
+        if (frames.size() > 1) {
+            step = std::max(1, frames[1] - frames[0]);
+        } else if (const auto it = metric->provenance.parameters.find("coverage_step");
+                   it != metric->provenance.parameters.end()) {
+            const auto saved = nlohmann::json::parse(it->second, nullptr, false);
+            if (saved.is_number_integer()) step = std::max(1, saved.get<int>());
         }
-        const std::optional<long long> start = range_start(*metric);
-        if (!start) {
-            continue;
-        }
-        const std::vector<int>& frames = metric->frame;
-        const long long step = frames.size() > 1 ? std::max(1, frames[1] - frames[0]) : 1;
-        const long long end = frames.back() + step;
-        if (!pairs || end > reach) {
-            reach = end;
-            pairs = std::max(0LL, end - *start);
-        }
+        pairs = std::max(pairs.value_or(0), range->covered_until(frames.back() + step));
     }
     return pairs;
 }

@@ -77,6 +77,10 @@ std::optional<double> WindowRun::elapsed(double now) const {
     if (!started_at_) {
         return std::nullopt;
     }
+    // Status, tooltip, log and notification can be built on different seconds.
+    if (record_ && record_->wall_seconds) {
+        return std::max(0.0, *record_->wall_seconds - record_->paused_seconds.value_or(0.0));
+    }
     const double paused = paused_total_ + (paused_since_ ? now - *paused_since_ : 0.0);
     return std::max(0.0, now - *started_at_ - paused);
 }

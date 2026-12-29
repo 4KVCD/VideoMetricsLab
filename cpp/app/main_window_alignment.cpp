@@ -204,6 +204,16 @@ bool MainWindow::alignment_range_set(const RowData& row_data) const {
     return app::alignment_range_set(row_data, rows_.reference() ? rows_.reference()->fps : 0.0);
 }
 
+void MainWindow::clear_replaced_reference_alignment() {
+    // A replacement at the same path cannot be detected by settle_alignment's path comparison.
+    for (const auto& row : rows_) {
+        if (!row->paired_with) continue;
+        AlignmentStep step;
+        leave_former_reference(*row, step);
+        if (step.lost) lost_pairings_.append("  " + name_of(row->path) + " (" + lost_text(*step.lost) + ")");
+    }
+}
+
 void MainWindow::start_alignment_checks() {
     if (closing_) {
         // Do not start or resume checks during shutdown; in-flight checks are cancelled via tasks_.

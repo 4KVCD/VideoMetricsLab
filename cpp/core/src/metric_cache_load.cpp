@@ -127,13 +127,50 @@ bool of_whole_videos(const MetricResult& metric, const ComparisonRecipe& recipe)
     if (frames == nullptr || recipe.leads.source <= 0) {
         return false;
     }
-    const int step = frames->frame.size() > 1 ? frames->frame[1] - frames->frame[0] : 1;
+    const auto marked = parameter(frames->provenance, "range_frames");
+    // A temporal pass needs the exact lead, including for spatial metrics sampled
+    // from that pass. Independent spatial passes start on the first sample.
+    if (marked == nlohmann::json::array({recipe.leads.source, nullptr}) &&
+        (metric_definition(frames->key).looks_around || frames->provenance.parameters.contains("lead_history"))) {
+        return true;
+    }
+    if (metric_definition(frames->key).looks_around || frames->frame.empty()) return false;
+    const auto saved_step = parameter(frames->provenance, "coverage_step");
+    const int step = frames->frame.size() > 1 ? frames->frame[1] - frames->frame[0]
+                      : saved_step && saved_step->is_number_integer() ? std::max(1, saved_step->get<int>()) : 1;
     const long long start = with_leads(FrameRange{}, recipe.leads, step).start;
-    return parameter(frames->provenance, "range_frames") == nlohmann::json::array({start, nullptr});
+    return marked == nlohmann::json::array({start, nullptr});
 }
 
 // Validates and (for legacy duration-limited caches) trims `metric` to match `recipe`'s range.
 bool fit_to_range(MetricResult& metric, const ComparisonRecipe& recipe, const SavedFolder& folder) {
+    // Older shared passes rounded the reference lead up to a sample boundary. Their
+    // XPSNR timeline can be short even though the request in the archive says "full".
+    if (recipe.leads.source > 0) {
+        if (const auto* frames = std::get_if<FrameMetricResult>(&metric);
+            frames && metric_definition(frames->key).looks_around) {
+            double fps = 0;
+            try {
+                fps = source_of(folder).fps;
+            } catch (const nlohmann::json::exception&) {
+                return false;
+            } catch (const std::invalid_argument&) {
+                return false;
+            }
+            const auto range = frame_range(recipe.compared_range(), fps, 1, true);
+            const auto start = std::max(range.start, recipe.leads.source);
+            const auto marked_range = parameter(frames->provenance, "range_frames");
+            if (marked_range && marked_range->is_array() && !marked_range->empty() &&
+                marked_range->front() != start) return false;
+            if (frames->key == "xpsnr" && (frames->frame.empty() || frames->frame.front() != start)) return false;
+            // A range starting on the first sample can still have lost its preceding
+            // motion history. Older XPSNR archives do not retain the host pass's step.
+            if (start > recipe.leads.source && range.decode_start <= recipe.leads.source &&
+                !frames->provenance.parameters.contains("lead_history") &&
+                (frames->key == "xpsnr" || frames->frame.size() == 1 ||
+                 (frames->frame.size() > 1 && frames->frame[1] - frames->frame[0] > 1))) return false;
+        }
+    }
     if (recipe.range_start <= 0 && recipe.range_end <= 0) {
         return of_whole_videos(metric, recipe);
     }

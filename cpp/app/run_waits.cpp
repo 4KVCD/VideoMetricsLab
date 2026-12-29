@@ -158,7 +158,7 @@ void RunWaits::show_waiting(bool waiting) {
 }
 
 void RunWaits::show_waiting_to_run(const QString& text) {
-    status_before_waiting_ = window_.status.full_text();
+    status_before_waiting_ = window_.status_to_restore();
     window_.show_status(text);
     show_waiting(true);
 }

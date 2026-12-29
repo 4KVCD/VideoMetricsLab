@@ -303,17 +303,20 @@ private:
     bool reading_reference() const { return !read_batches_.pending_reference().isEmpty(); }
     bool awaiting_reference() const { return read_batches_.awaiting_reference(); }
     void on_source_probed(const std::filesystem::path& path, const Probed& probed);
-    void forget_recalculations_unless(const std::filesystem::path& reference);
+    void clear_replaced_reference_alignment();
     enum class ReferenceFrom { its_read, run_file, start_over };
     // Single entry point for changing the active reference (cancels any prior probe and updates rows).
-    void set_reference(const std::optional<VideoInfo>& reference, ReferenceFrom from);
-    void check_rows_against_new_source(const std::filesystem::path& path);
+    void set_reference(const std::optional<VideoInfo>& reference, ReferenceFrom from,
+                       std::optional<platform::FileStamp> stamp = std::nullopt);
+    void check_rows_against_new_source(const std::filesystem::path& path, bool unchanged = false,
+                                       bool invalidate = false);
     void invalidate_completed_results(const std::vector<int>& rows,
                                       const std::optional<std::vector<std::string>>& keys = std::nullopt,
                                       bool refresh_unscored = false);
     void show_reading(const QString& text);
-    void end_reading();
+    void refresh_reading();
     // Shows the status line from before a wait or a count again, unless it told of a reading that has ended since.
+    QString status_to_restore() const;
     void restore_status(const QString& before);
     std::vector<QString> remove_rows_owned_by_the_previous_source();
     void say_what_the_previous_source_took(const std::vector<QString>& dropped);
@@ -612,6 +615,7 @@ private:
     QElapsedTimer close_clock_;
     static constexpr qint64 notification_close_wait_ms = 3000;
     bool asking_frame_rates_ = false;
+    std::optional<platform::FileStamp> reference_stamp_;
     bool reference_frame_rate_asked_ = false;
     bool vship51_in_use_ = false;
     bool syncing_panel_ = false;
@@ -639,6 +643,7 @@ private:
         return start_lookup(std::move(lookup), std::move(answers), std::move(finished));
     }};
     QString stream_status_;
+    QString run_summary_;
     FileWrites* file_writes_ = nullptr;
     ExportIndicator* export_indicator_ = nullptr;
     // Declared before exports_ so window_exports_ outlives export documents that query it.

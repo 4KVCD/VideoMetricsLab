@@ -156,16 +156,14 @@ void MainWindow::on_stream_check_finished(bool was_current) {
 }
 
 void MainWindow::show_stream_status(const QString& text) {
-    if (run_active_) {
-        return;
-    }
+    if (run_active_ || closing_ || reading_videos() || waits_->showing_status()) return;
     stream_status_ = text;
     show_status(text);
 }
 
 void MainWindow::end_stream_status() {
-    if (!stream_status_.isEmpty() && status_label_->full_text() == stream_status_ && !run_active_) {
-        show_status(QString());
+    if (!stream_status_.isEmpty() && status_label_->full_text() == stream_status_ && !run_active_ && !closing_) {
+        show_status(run_summary_);
     }
     stream_status_.clear();
 }

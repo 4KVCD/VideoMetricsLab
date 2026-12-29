@@ -41,6 +41,11 @@ struct FrameRange {
 
     // Returns true if this covers the entire video from frame 0 to EOF.
     bool whole() const { return start == 0 && !end; }
+    // A final sample represents only the part of its interval inside the requested range.
+    long long covered_until(long long exclusive) const {
+        const auto stop = end && *end < exclusive ? *end : exclusive;
+        return stop > start ? stop - start : 0;
+    }
     bool operator==(const FrameRange&) const = default;
 };
 

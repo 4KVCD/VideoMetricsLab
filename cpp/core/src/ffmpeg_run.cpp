@@ -594,6 +594,9 @@ ComparisonResult score_pair_once(const RunEnvironment& environment, const VideoI
             MetricProvenance provenance =
                 run_provenance(key, key_model, options, environment.ffmpeg_version, environment.ffmpeg_build,
                                scores.cpu_keys, scores.gpu_keys, scores.gpu_backend);
+            if (range.leads.source > 0) {
+                provenance.parameters["lead_history"] = std::to_string(range.decode_start);
+            }
             mark_range(provenance, range);
             auto metric = take_column(part, key, std::move(provenance));
             if (const auto exact = part.exact.find(key);

@@ -43,6 +43,7 @@ int ReadBatches::start(const QStringList& paths, ReadAnswers answers, std::funct
     };
     Batch state;
     state.unread.insert(paths.begin(), paths.end());
+    answers.reference = reference;
     if (reference) cancel_reference();
     batches_.emplace(id, std::move(state));
     if (reference) reference_ = id;
@@ -64,6 +65,12 @@ int ReadBatches::start(const QStringList& paths, ReadAnswers answers, std::funct
 
 bool ReadBatches::reading() const {
     return std::ranges::any_of(batches_, [](const auto& item) { return !item.second.lane_taken; });
+}
+
+long long ReadBatches::unread_count() const {
+    long long count = 0;
+    for (const auto& [id, batch] : batches_) count += static_cast<long long>(batch.unread.size());
+    return count;
 }
 
 QString ReadBatches::pending_reference() const {
@@ -116,7 +123,8 @@ std::shared_ptr<VideoReads> read_videos(const QStringList& paths, VideoReader& r
         resolved_path(read.path);
         if (told->probed) {
             post([told, probed = Probed{paths[static_cast<qsizetype>(index)], read.info,
-                                        read.info ? QString() : QString::fromStdString(read.error())}]() mutable {
+                                        read.info ? QString() : QString::fromStdString(read.error()),
+                                        told->reference && read.info ? platform::file_stamp(read.path) : std::nullopt}]() mutable {
                 told->probed(std::move(probed));
             });
         }

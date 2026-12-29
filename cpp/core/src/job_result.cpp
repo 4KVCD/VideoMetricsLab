@@ -58,7 +58,15 @@ void conform(ComparisonResult& result, const VmafJob& job) {
     for (const auto& key : scores.keys()) {
         if (key == "xpsnr") continue;
         if (const auto* series = scores.frame(key)) {
-            if (auto subset = sampled_subset(*series, step)) scores.add(std::move(*subset));
+            if (auto subset = sampled_subset(*series, step)) {
+                subset->provenance.parameters["coverage_step"] = std::to_string(step);
+                scores.add(std::move(*subset));
+            } else if (series->frame.size() == 1) {
+                // A single sample has no adjacent index from which to infer the interval.
+                auto single = *series;
+                single.provenance.parameters["coverage_step"] = std::to_string(step);
+                scores.add(std::move(single));
+            }
         }
     }
 }

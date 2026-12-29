@@ -26,6 +26,7 @@ public:
         QPushButton& cancel;
         WaitingNote& note;     // Inline note next to Run/Cancel showing awaited video count
         ElidedLabel& status;   // Status bar label, restored when a temporary wait ends
+        std::function<QString()> status_to_restore;
         std::function<void(const QString&)> show_status;
         std::function<void(const QString&)> restore_status;  // Shows the line from before a wait, if it still holds
         std::function<void()> start_again;  // Retries starting the run (MainWindow::on_run_clicked(false))
@@ -55,6 +56,9 @@ public:
     void ffmpeg_checked();
     // Cancels an active GPU, FFmpeg, or saved-score wait; returns false if none was active.
     bool cancel();
+    bool showing_status() const {
+        return waits_for_saved_scores_ || waits_for_ffmpeg_check_ || gpu_check_watcher_ != nullptr;
+    }
     // Drops any pending wait because the video list or reference changed, notifying the user.
     void drop();
     // Silently clears all active waits (e.g. on window close or reference probe failure).

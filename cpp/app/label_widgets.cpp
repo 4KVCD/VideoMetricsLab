@@ -175,6 +175,11 @@ void ElidedLabel::showEvent(QShowEvent* event) {
     fit();
 }
 
+void ElidedLabel::changeEvent(QEvent* event) {
+    QLabel::changeEvent(event);
+    if (event->type() == QEvent::FontChange) fit();
+}
+
 void ElidedLabel::fit() {
     const int width = contentsRect().width();
     // Skip elision until visible and laid out; prefer full_, else shorter_ (elided if needed).

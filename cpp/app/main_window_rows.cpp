@@ -340,6 +340,7 @@ void MainWindow::start_read(const QStringList& paths, StreamScan scan, ReadAnswe
 
 std::function<void()> MainWindow::read_progress() {
     return [this] {
+        if (!reading_text_.isEmpty()) refresh_reading();
         if (waits_->waiting_for_reads())
             QTimer::singleShot(0, this, [this] { reads_progressed(); });
     };
@@ -367,7 +368,7 @@ void MainWindow::start_media_probe(const std::vector<std::filesystem::path>& pat
                {.probed = [this](Probed&& probed) { on_probed(std::move(probed)); },
                 .lane_probed = [this] { on_lane_probed(); },
                 .rate_estimated = [this](const RateEstimated& estimated) { on_rate_estimated(estimated); }});
-    show_reading(ntr("Reading {count} video...", "Reading {count} videos...", static_cast<long long>(paths.size())));
+    refresh_reading();
 }
 
 void MainWindow::on_probed(Probed&& probed) {
@@ -413,14 +414,13 @@ void MainWindow::on_lane_probed() {
     if (!probed_lookups_.empty()) {
         start_cache_lookup(std::exchange(probed_lookups_, {}));
     }
+    if (!reading_text_.isEmpty()) refresh_reading();
     if (reading_videos()) {
         return;  // Another probe batch is still running.
     }
     add_listed_variants();
     detect_bars_ahead();
-    if (!run_active_) {
-        end_reading();
-    }
+
     on_table_selection_changed();
     // Defer prompting so a modal dialog's event loop cannot re-enter this slot.
     QTimer::singleShot(0, this, [this] { ask_new_frame_rates(); });

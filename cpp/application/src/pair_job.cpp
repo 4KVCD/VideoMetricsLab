@@ -46,6 +46,8 @@ PairSetup pair_setup(const VideoInfo& source, const VideoInfo& test, VmafOptions
     // CVVDP always score every frame). Add +1 frame to open-ended estimates to
     // absorb duration rounding.
     const int step = std::ranges::all_of(metric_keys, needs_every_frame) ? 1 : std::max(1, options.n_subsample);
+    // Validate with the same grid the scorer uses, including the first pair after a lead.
+    const int asked = std::exchange(options.n_subsample, step);
     FrameRange range = run_range(options, source);
     if (!range.end) {
         if (const long long pairs = estimate_total_frames(source, options, options.resample_test ? nullptr : &test);
@@ -56,6 +58,7 @@ PairSetup pair_setup(const VideoInfo& source, const VideoInfo& test, VmafOptions
     if (const std::optional<std::string> problem = subsampled_range_problem(range, step)) {
         throw VmafRunError(*problem);
     }
+    options.n_subsample = asked;  // The run record distinguishes requested and effective steps.
     // Resolve the VMAF model from the compared dimensions (not the test video's
     // raw size, since one side is scaled before libvmaf). Re-evaluated after
     // auto-crop during the run.

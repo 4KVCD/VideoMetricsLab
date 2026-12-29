@@ -1313,7 +1313,8 @@ DirectTaskOutput score_cpu_task(const DirectMetricRequest& request, const std::v
     }
     MetricResultSet results =
         std::move(scores).take_results(step, source.fps, hdr, range, distorted.resample_via, use_vulkan, native);
-    const long long compared = static_cast<long long>(results.frame(keys.front())->frame.size()) * step;
+    const auto& indices = results.frame(keys.front())->frame;
+    const long long compared = indices.empty() ? 0 : range.covered_until(static_cast<long long>(indices.back()) + step);
     return DirectTaskOutput{std::move(results), source_crop, distorted_crop, compared, {}};
 }
 

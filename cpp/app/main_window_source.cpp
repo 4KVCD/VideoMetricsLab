@@ -2,6 +2,7 @@
 // row invalidation when the reference changes.
 #include "main_window.h"
 #include "run_waits.h"
+#include "run_status.h"
 #include "result_tabs.h"
 #include "remembered_videos.h"
 
@@ -45,16 +46,16 @@ void MainWindow::choose_source(const std::filesystem::path& path) {
     drop_opening_list_unless(path);
     waits_->drop();
     source_info_label_->setText(app::tr("Reading {name}...", {{"name", name_of(path)}}));
-    show_reading(app::tr("Reading reference video..."));
     try {
         start_read({text_of(path)}, StreamScan::every_codec,
                    {.probed = [this, path](const Probed& result) { on_source_probed(path, result); },
                     .lane_probed = [this] { on_source_lane_probed(); },
                     .rate_estimated = [this](const RateEstimated& rate) { on_rate_estimated(rate); }},
                    [this] { on_lane_probed(); });
+        refresh_reading();
     } catch (const std::exception& error) {
         // No worker will send the normal failure or lane completion.
-        end_reading();
+        refresh_reading();
         on_source_probed(path, Probed{text_of(path), {}, QString::fromUtf8(error.what())});
     }
 }
@@ -90,6 +91,14 @@ bool MainWindow::on_source_path_entered(bool asked) {
     text = text.trimmed();
     const QString shown = shown_source_path();
     if (text.isEmpty() || (!shown.isEmpty() && same_path(path_of(text), path_of(shown)))) {
+        // Clicking Browse also finishes editing. Retire the pending read only when
+        // the user explicitly returns to the current reference.
+        if (!text.isEmpty() && source_edit_->isModified() && reading_reference()) {
+            stop_reading_reference();
+            drop_opening_list_unless(path_of(shown));
+            show_source_label();
+            refresh_reading();
+        }
         source_edit_->setText(shown);
         return true;
     }
@@ -190,36 +199,58 @@ void MainWindow::on_source_probed(const std::filesystem::path& path, const Probe
     const std::optional<bool> held = opening_list_ && same_path(path, opening_list_->list.reference)
                                          ? opening_list_->list.reference_film_grain
                                          : std::nullopt;
-    const std::optional<bool> with = film_grain_choice_on_read(held, std::nullopt, settings_.film_grain_default);
+    const auto& previous = rows_.reference();
+    const bool unchanged = previous && probed.stamp && probed.stamp == reference_stamp_ &&
+                           same_file(previous->path, path);
+    if (unchanged && previous->timed_raw && reference.frame_rate_unknown()) {
+        reference.set_frame_rate(previous->fps);
+    }
+    const auto kept = unchanged ? previous->with_film_grain : std::nullopt;
+    const auto with = film_grain_choice_on_read(held, kept, settings_.film_grain_default);
     if (with && film_grain_choosable(reference) && !reference.with_film_grain) {
         reference.with_film_grain = *with;
     }
-    set_reference(reference, ReferenceFrom::its_read);
+    set_reference(reference, ReferenceFrom::its_read, probed.stamp);
     detect_bars_ahead();
 }
 
-void MainWindow::forget_recalculations_unless(const std::filesystem::path& reference) {
-    // Clear per-row forgotten-metric overrides unless the same reference file was re-selected.
-    if (rows_.reference() && same_file(rows_.reference()->path, reference)) {
-        return;
-    }
-    for (const std::shared_ptr<RowData>& row_data : rows_) {
-        row_data->forgotten_metrics.clear();
-    }
+namespace {
+
+// A late bitrate estimate or a manually assigned raw frame rate does not replace a video.
+bool changed_stream(const VideoInfo& before, const VideoInfo& after) {
+    return before.width != after.width || before.height != after.height ||
+           before.pix_fmt != after.pix_fmt || before.codec_name != after.codec_name ||
+           (before.stream_bytes > 0 && after.stream_bytes > 0 && before.stream_bytes != after.stream_bytes) ||
+           (before.nb_frames > 0 && after.nb_frames > 0 && before.nb_frames != after.nb_frames);
 }
 
-void MainWindow::set_reference(const std::optional<VideoInfo>& reference, ReferenceFrom from) {
+}  // namespace
+
+void MainWindow::set_reference(const std::optional<VideoInfo>& reference, ReferenceFrom from,
+                               std::optional<platform::FileStamp> stamp) {
     const std::filesystem::path path = reference ? reference->path : std::filesystem::path();
     if (from != ReferenceFrom::its_read) {  // choose_source() already stopped reads and checked opening_list_.
         stop_reading_reference();
         drop_opening_list_unless(path);
     }
+    const auto& old = rows_.reference();
+    const bool same = reference && old && same_file(old->path, path);
+    const bool replaced = same && from == ReferenceFrom::its_read &&
+                          ((stamp && reference_stamp_ && stamp != reference_stamp_) || changed_stream(*old, *reference));
+    // Imported runs have no file stamp. The first actual read can retain the row setup,
+    // but must verify scores through the normal saved-score lookup.
+    const bool unverified = same && from == ReferenceFrom::its_read && (!stamp || !reference_stamp_);
+    if (!same || replaced || unverified || from == ReferenceFrom::run_file) status_->reset_summary();
+    reference_stamp_ = stamp;
     if (reference) {
-        forget_recalculations_unless(path);
+        if (!same || replaced) {
+            for (const auto& row : rows_) row->forgotten_metrics.clear();
+        }
+        if (replaced) clear_replaced_reference_alignment();
         rows_.set_reference(*reference);
     } else {
         rows_.clear_reference();
-        end_reading();
+        refresh_reading();
     }
     reference_frame_rate_asked_ = false;
     source_edit_->setText(shown_source_path());
@@ -230,7 +261,7 @@ void MainWindow::set_reference(const std::optional<VideoInfo>& reference, Refere
                                              {"bitrate", bitrate_string(*reference)},
                                              {"duration", QString::fromStdString(format_hms(reference->duration, 1))}}));
     }
-    check_rows_against_new_source(path);
+    check_rows_against_new_source(path, same && !replaced, replaced || unverified);
     result_tabs_->sync_frame_compare_soon();
     bitrate_viewer_follows_videos();
 }
@@ -247,10 +278,11 @@ void MainWindow::show_source_label() {
     source_info_label_->setToolTip(film_grain_note(*rows_.reference()));
 }
 
-void MainWindow::check_rows_against_new_source(const std::filesystem::path& path) {
+void MainWindow::check_rows_against_new_source(const std::filesystem::path& path, bool unchanged, bool invalidate) {
     // Drop synthetic resolution tests tied to the old reference, update automatic
     // CVVDP displays, invalidate scores from different references, and reload cache.
-    const std::vector<QString> dropped = remove_rows_owned_by_the_previous_source();
+    std::vector<QString> dropped;
+    if (!unchanged) dropped = remove_rows_owned_by_the_previous_source();
     follow_reference_cvvdp();  // Must run before cache lookup so CVVDP display keys match.
     const auto grain = rows_.reference() ? film_grain_route_identity(*rows_.reference()) : std::nullopt;
     // Most completed rows share one source. Resolve aliases once per group, never across switches.
@@ -260,14 +292,18 @@ void MainWindow::check_rows_against_new_source(const std::filesystem::path& path
     std::vector<std::filesystem::path> paths;
     paths.reserve(rows_.size());
     for (int row = 0; row < static_cast<int>(rows_.size()); ++row) {
-        const RowData& row_data = *rows_[static_cast<std::size_t>(row)];
+        RowData& row_data = *rows_[static_cast<std::size_t>(row)];
+        if (row_data.options.resample_test && rows_.reference()) {
+            row_data.video_info = *rows_.reference();
+            set_resample_row_info(row, *row_data.options.resample_test);
+        }
         paths.push_back(row_data.path);
         const auto& run = row_data.completed_run;
         if (rows_.reference() && run && run->result.source != previous) {
             previous = run->result.source;
             matches = same_file(previous, path);
         }
-        if (!rows_.reference() || !run || !matches || film_grain_route_identity(run->result.source_info) != grain) {
+        if (invalidate || !rows_.reference() || !run || !matches || film_grain_route_identity(run->result.source_info) != grain) {
             stale.push_back(row);
         } else {
             set_row_metrics(row);
@@ -358,26 +394,41 @@ void MainWindow::invalidate_completed_results(const std::vector<int>& rows,
 
 void MainWindow::show_reading(const QString& text) {
     reading_text_ = text;
-    show_status(text);
+    if (!run_active_ && !closing_ && !waits_->showing_status()) show_status(text);
 }
 
-void MainWindow::end_reading() {
-    // Only overwrite our own "Reading..." message; leave other status messages intact.
-    if (status_label_->full_text() == reading_text_) {
-        show_status(QString());
+void MainWindow::refresh_reading() {
+    // Retired probes can still be winding down. Count only pending answers.
+    const auto count = read_batches_.unread_count();
+    if (count == 0) {
+        if (!reading_text_.isEmpty() && status_label_->full_text() == reading_text_) show_status(run_summary_);
+        reading_text_.clear();
+    } else if (count == 1 && reading_reference()) {
+        show_reading(app::tr("Reading reference video..."));
+    } else {
+        show_reading(ntr("Reading {count} video...", "Reading {count} videos...", count));
     }
 }
 
+QString MainWindow::status_to_restore() const {
+    // A wait can outlive a read, a remux check or a change of selection.
+    // Resolve these messages when the wait ends, never from a stale snapshot.
+    const QString text = status_label_->full_text();
+    if (text == stream_status_ || text == reading_text_ || text == run_summary_) return {};
+    return text;
+}
+
 void MainWindow::restore_status(const QString& before) {
-    show_status(before == reading_text_ && !reading_videos() ? QString() : before);
+    if (closing_) return;
+    if (!before.isEmpty()) show_status(before);
+    else if (reading_videos() && !reading_text_.isEmpty()) show_status(reading_text_);
+    else show_status(run_summary_);
 }
 
 void MainWindow::on_source_lane_probed() {
     remembered_->changed();  // Persist now that probing finished.
     add_listed_variants();
-    if (!run_active_) {
-        end_reading();
-    }
+    refresh_reading();
     on_table_selection_changed();
     // Defer modal frame-rate prompts out of the signal handler.
     QTimer::singleShot(0, this, [this] { ask_new_frame_rates(); });

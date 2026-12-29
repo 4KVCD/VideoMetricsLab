@@ -139,6 +139,10 @@ MainWindow::MainWindow(Settings settings, Session& session, std::future<ToolsSta
         .run_active = [this] { return run_active_; },
         .row_index_of = [this](const RowData* row_data) { return rows_.index_of(row_data); },
         .ticks = [this] { return run_ticks(); },
+        .clear_summary = [this] {
+            if (!run_summary_.isEmpty() && status_label_->full_text() == run_summary_) show_status({});
+            run_summary_.clear();
+        },
     });
     // Background file writer for saved scores; failures report on the status
     // line rather than stealing focus with a modal dialog.
@@ -832,6 +836,7 @@ void MainWindow::build_ui() {
         .cancel = *cancel_button_,
         .note = *reads_note_,
         .status = *status_label_,
+        .status_to_restore = [this] { return status_to_restore(); },
         .show_status = [this](const QString& text) { show_status(text); },
         .restore_status = [this](const QString& before) { restore_status(before); },
         .start_again = [this] { on_run_clicked(false); },

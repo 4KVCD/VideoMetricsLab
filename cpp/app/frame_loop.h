@@ -7,7 +7,7 @@
 
 namespace vml::app {
 
-// Loop range helpers around `centre` (clamped to [0, last - 1], minimum length 1 frame).
+// Loop range helpers around `centre` (bounded by the last valid frame).
 long long loop_start(long long centre, double before, double fps);
 std::optional<long long> loop_restart(long long frame, long long centre, double before, double after, double fps,
                                       long long last);

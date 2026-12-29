@@ -131,6 +131,14 @@ TEST(FramePairing, ARangeToTheEndIsNotCheckedAndCountsOnlyItsOwnPairs) {
     const nlohmann::ordered_json sync = frame_pairing_json(range);
     EXPECT_EQ(sync.at("status"), "not_checked");
     EXPECT_EQ(sync.at("compared_pairs"), 120);
+
+    FrameMetricResult sampled = *range.metric_results.frame("psnr");
+    sampled.frame = {120, 123, 126};
+    sampled.time = {5.0, 5.125, 5.25};
+    sampled.values.resize(3);
+    sampled.provenance.parameters["range_frames"] = "[120,128]";
+    range.metric_results.add(std::move(sampled));
+    EXPECT_EQ(frame_pairing_json(range).at("compared_pairs"), 8);
 }
 
 // The pairs always end with the video that has fewer frames, so of two
