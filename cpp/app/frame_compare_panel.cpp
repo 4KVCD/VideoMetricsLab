@@ -758,6 +758,11 @@ void FrameComparePanel::release_held() {
 }
 
 FrameComparePanel::~FrameComparePanel() {
+    // QWidget closes a focused editor after this panel's members have gone.
+    // Its final value change must no longer seek or update the frame labels.
+    timestamp_edit->disconnect(this);
+    frame_spin->disconnect(this);
+    frame_spin_edit_->disconnect(this);
     cancel();
     if (video_view != nullptr) {
         for (QThread* worker : video_view->live_workers()) {

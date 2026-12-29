@@ -440,6 +440,13 @@ TEST_F(FramePanelTest, AFrameBeingTypedIsNotWrittenOverByPlayback) {
     QTest::keyClick(time_box, Qt::Key_NumLock);
     played_to(*panel, 96);
     EXPECT_EQ(time_box->text().toStdString(), "0:00:04.000");
+
+    // Leaving the editor normally commits. Closing with a pending edit must
+    // not try to seek from QWidget's destructor.
+    type(time_box, "0:02", 97, 98);
+    QTest::keyClick(time_box, Qt::Key_Tab);
+    EXPECT_EQ(frame_box->value(), 48);
+    type(time_box, "0:01", 50, 51);
     panel->cancel();
 }
 
