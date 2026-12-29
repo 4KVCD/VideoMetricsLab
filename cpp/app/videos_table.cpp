@@ -1,13 +1,13 @@
 #include "videos_table.h"
 
+#include <QBrush>
 #include <QEvent>
 #include <QFont>
 #include <QFontMetrics>
 #include <QHeaderView>
 #include <QIcon>
-#include <QItemSelection>
 #include <QItemSelectionModel>
-#include <QTableWidgetItem>
+#include <QVariant>
 
 #include <algorithm>
 #include <cmath>
@@ -96,92 +96,161 @@ bool sort_less(const SortKey& a, const SortKey& b) {
     return a < b;
 }
 
-// Applies CellForeground to an item, preserving the exact QColor vs. QBrush
-// role representation expected by theme::recolour() and Qt item views.
-void write_foreground(QTableWidgetItem& item, const CellForeground& foreground) {
+// Keep the same foreground type used by Qt's delegates and the active theme.
+QVariant foreground_of(const CellForeground& foreground) {
     switch (foreground.write) {
-    case CellForeground::Write::keep:
-        break;
-    case CellForeground::Write::clear:
-        theme::foreground(&item, std::nullopt);
-        break;
-    case CellForeground::Write::colour:
-        theme::foreground(&item, foreground.colour);
-        break;
-    case CellForeground::Write::brush:
-        item.setForeground(foreground.colour);
-        break;
+    case CellForeground::Write::colour: return foreground.colour;
+    case CellForeground::Write::brush: return QBrush(foreground.colour);
+    default: return {};
     }
 }
 
-// Prepends U+26A0 for screen readers when a cell displays our drawn warning_icon().
-QString warned_text(const QString& text) { return QString::fromUtf8("\xE2\x9A\xA0 ") + text; }
-
-void apply(QTableWidgetItem& item, const MetricCellLook& look) {
-    const bool tick = look.kind == MetricCellLook::Kind::tick;
-    const bool score = look.kind == MetricCellLook::Kind::score;
-    auto flags = Qt::ItemIsEnabled | Qt::ItemIsSelectable;
-    if (tick) flags |= Qt::ItemIsUserCheckable;
-    item.setFlags(flags);
-    if (tick) item.setCheckState(look.ticked ? Qt::Checked : Qt::Unchecked);
-    else item.setData(Qt::CheckStateRole, QVariant());
-    item.setText(look.text);
-    item.setToolTip(look.tooltip);
-    item.setData(score_role, score && look.score ? QVariant(*look.score) : QVariant());
-    QFont font;
-    if (score) font.setBold(true);
-    item.setFont(font);
-    write_foreground(item, look.foreground);
+const VideoRowDisplay::Metric* metric_at(const VideoRowDisplay& row, int column) {
+    if (column < col_psnr || column >= col_remove) return nullptr;
+    const auto found = row.metrics.find(column);
+    return found == row.metrics.end() ? nullptr : &found->second;
 }
 
-void apply(QTableWidgetItem& item, const NameLook& look) {
-    item.setText(look.text);
-    item.setIcon(look.warns ? warning_icon() : QIcon());
-    item.setData(Qt::AccessibleTextRole, look.warns ? warned_text(look.text) : QVariant());
-    item.setToolTip(look.tooltip);
-    write_foreground(item, look.foreground);
-}
-
-void apply(QTableWidgetItem& item, const BarsLook& look) {
-    item.setText(look.text);
-    item.setToolTip(look.tooltip);
-    write_foreground(item, look.foreground);
-}
-
-void apply(QTableWidgetItem& item, const ScalingNote& note) {
-    item.setText(note.tag);
-    item.setToolTip(note.explanation);
-    item.setIcon(note.warns ? warning_icon() : QIcon());
-    item.setData(Qt::AccessibleTextRole, note.warns ? warned_text(note.tag) : QVariant());
-}
-
-void apply(QTableWidgetItem& item, const InfoLook& look) {
-    if (look.text) {
-        item.setText(*look.text);
+QVariant fixed_role(const VideoRowDisplay& row, int column, int role) {
+    if (role == Qt::DisplayRole || role == Qt::EditRole || role == Qt::ToolTipRole) {
+        const bool tip = role == Qt::ToolTipRole;
+        switch (column) {
+        case col_path: return tip ? row.name.tooltip : row.name.text;
+        case col_info: return tip ? row.info.tooltip : row.info.text;
+        case col_black_bars: return tip ? row.bars.tooltip : row.bars.text;
+        case col_scaling: return tip ? row.scaling.explanation : row.scaling.tag;
+        case col_bitrate: return tip ? row.bitrate_tip : row.bitrate;
+        default: return {};
+        }
     }
-    if (look.tooltip) {
-        item.setToolTip(*look.tooltip);
+    if (role == Qt::CheckStateRole) {
+        if (column == col_check) return row.checked ? Qt::Checked : Qt::Unchecked;
+    } else if (role == Qt::TextAlignmentRole) {
+        if (column == col_black_bars) return static_cast<int>(Qt::AlignCenter);
+    } else if (role == Qt::ForegroundRole) {
+        if (column == col_path) return foreground_of(row.name.foreground);
+        if (column == col_info) return foreground_of(row.info.foreground);
+        if (column == col_black_bars) return foreground_of(row.bars.foreground);
+    } else if (role == Qt::DecorationRole || role == Qt::AccessibleTextRole) {
+        const QString* text = nullptr;
+        if (column == col_path && row.name.warns) text = &row.name.text;
+        if (column == col_info && row.info.warns) text = &row.info.text;
+        if (column == col_scaling && row.scaling.warns) text = &row.scaling.tag;
+        if (text) {
+            if (role == Qt::DecorationRole) {
+                static const QIcon warning = warning_icon();  // engine draws in the current theme
+                return warning;
+            }
+            return QString::fromUtf8("\xE2\x9A\xA0 ") + *text;
+        }
     }
-    if (look.warns) {
-        item.setIcon(*look.warns ? warning_icon() : QIcon());
-        item.setData(Qt::AccessibleTextRole, *look.warns ? warned_text(item.text()) : QVariant());
-    }
-    write_foreground(item, look.foreground);
+    return {};
 }
-
-// Snapshot of width-affecting cell properties (text + icon presence; comparing
-// QIcon directly is unreliable since warning_icon() may return fresh instances).
-std::pair<QString, bool> fitted_content(const QTableWidgetItem& item) { return {item.text(), item.icon().isNull()}; }
 
 }  // namespace
 
+int VideosTable::rowCount(const QModelIndex& parent) const {
+    return parent.isValid() ? 0 : static_cast<int>(window_.rows.size());
+}
+
+int VideosTable::columnCount(const QModelIndex& parent) const { return parent.isValid() ? 0 : column_count; }
+
+QVariant VideosTable::headerData(int section, Qt::Orientation orientation, int role) const {
+    if (orientation != Qt::Horizontal) return QAbstractTableModel::headerData(section, orientation, role);
+    if (section < 0 || section >= headings_.size()) return {};
+    if (role == Qt::DisplayRole) return headings_[section];
+    if (role == Qt::ToolTipRole) return heading_tips_[section];
+    if (role == Qt::TextAlignmentRole && (section == col_path || section == col_info))
+        return static_cast<int>(Qt::AlignLeft | Qt::AlignVCenter);
+    return {};
+}
+
+QVariant VideosTable::data(const QModelIndex& cell, int role) const {
+    if (!cell.isValid() || cell.row() >= rowCount()) return {};
+    const auto& row = window_.rows[static_cast<std::size_t>(cell.row())]->display;
+    if (const auto* metric = metric_at(row, cell.column())) return metric_role(*metric, role);
+    return cell_role(cell, row, role);
+}
+
+QVariant VideosTable::cell_role(const QModelIndex& cell, const VideoRowDisplay& row, int role) const {
+    const int column = cell.column();
+    if (column == col_remove && role == Qt::AccessibleTextRole && marks_ && marks_->tooltip)
+        return marks_->tooltip(cell);
+    return fixed_role(row, column, role);
+}
+
+QVariant VideosTable::metric_role(const VideoRowDisplay::Metric& metric, int role) const {
+    const auto& look = metric.look;
+    switch (role) {
+    case Qt::DisplayRole:
+    case Qt::EditRole: return look.text;
+    case Qt::ToolTipRole: return look.tooltip;
+    case Qt::TextAlignmentRole: return static_cast<int>(Qt::AlignCenter);
+    case Qt::ForegroundRole: return foreground_of(look.foreground);
+    case Qt::BackgroundRole:
+        // Let the style paint its normal background without a transparent fill.
+        if (metric.background.alpha()) return metric.background;
+        break;
+    case Qt::CheckStateRole:
+        if (look.kind == MetricCellLook::Kind::tick) return look.ticked ? Qt::Checked : Qt::Unchecked;
+        break;
+    case Qt::FontRole:
+        if (look.kind == MetricCellLook::Kind::score) return score_font_;
+        break;
+    case score_role:
+        if (look.kind == MetricCellLook::Kind::score && look.score) return *look.score;
+        break;
+    }
+    return {};
+}
+
+void VideosTable::multiData(const QModelIndex& cell, QModelRoleDataSpan roles) const {
+    if (!cell.isValid() || cell.row() >= rowCount()) {
+        for (auto& value : roles) value.clearData();
+        return;
+    }
+    // The delegate reads several roles on every paint. Look up the score cell once.
+    const auto& row = window_.rows[static_cast<std::size_t>(cell.row())]->display;
+    if (const auto* metric = metric_at(row, cell.column())) {
+        for (auto& value : roles) value.data() = metric_role(*metric, value.role());
+    } else {
+        for (auto& value : roles) value.data() = cell_role(cell, row, value.role());
+    }
+}
+
+Qt::ItemFlags VideosTable::flags(const QModelIndex& cell) const {
+    if (!cell.isValid() || cell.row() >= rowCount()) return Qt::NoItemFlags;
+    auto result = Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemNeverHasChildren;
+    const auto& row = window_.rows[static_cast<std::size_t>(cell.row())]->display;
+    const auto* metric = metric_at(row, cell.column());
+    if (cell.column() == col_check || (metric && metric->look.kind == MetricCellLook::Kind::tick))
+        result |= Qt::ItemIsUserCheckable;
+    if (cell.column() > col_check && cell.column() < col_psnr) result |= Qt::ItemIsDragEnabled;
+    return result;
+}
+
+bool VideosTable::setData(const QModelIndex& cell, const QVariant& value, int role) {
+    if (role != Qt::CheckStateRole || !(flags(cell) & Qt::ItemIsUserCheckable)) return false;
+    const bool ticked = value.toInt() == Qt::Checked;
+    if (cell.column() == col_check) {
+        set_checked(cell.row(), ticked);
+    } else {
+        // The controller applies the click to selected rows, or rejects it during a run.
+        const auto& row = *window_.rows[static_cast<std::size_t>(cell.row())];
+        if (ticked != row_metric_enabled(row, cell.column())) emit metric_ticked(cell.row(), cell.column(), ticked);
+    }
+    return true;
+}
+
 VideosTable::VideosTable(Window window) : window_(std::move(window)) {
+    score_font_.setBold(true);
     best_worst_timer_.setSingleShot(true);
     best_worst_timer_.setInterval(0);
     connect(&best_worst_timer_, &QTimer::timeout, this, [this] { apply_best_worst(); });
 }
 
 VideosTable::~VideosTable() {
+    if (table_) table_->removeEventFilter(this);
     // Detach callbacks on `marks_` since `table_` outlives VideosTable.
     if (marks_ != nullptr) {
         marks_->tooltip = nullptr;
@@ -196,16 +265,17 @@ void VideosTable::build(const QMap<int, bool>& header_ticks, const std::function
     for (const MetricColumn& item : metric_columns()) {
         other_columns.push_back(item.column);
     }
-    table_ = new FillColumnTable(0, column_count, col_path, other_columns);
+    table_ = new FillColumnTable(*this, col_path, std::move(other_columns));
+    connect(table_, &QObject::destroyed, this, [this] {
+        table_ = nullptr;
+        marks_ = nullptr;
+        best_worst_timer_.stop();
+    });
     table_->installEventFilter(this);  // refits content columns on FontChange
     table_->setAccessibleName(app::tr("Test videos"));
     table_->keep_a_row_selected();  // keep Options panel populated
     build_header(header_ticks);
     build_marks();
-    // Pre-wrap header tooltips since WrapLongToolTips only handles item views, not headers.
-    for (const MetricColumn& item : metric_columns()) {
-        table_->horizontalHeaderItem(item.column)->setToolTip(wrapped_tool_tip(metric_tip(item.key)));
-    }
     // Black-bars column stays hidden; crop controls live in the row Options panel.
     table_->setColumnHidden(col_black_bars, true);
     header_->setContextMenuPolicy(Qt::CustomContextMenu);
@@ -221,8 +291,7 @@ void VideosTable::build(const QMap<int, bool>& header_ticks, const std::function
     table_->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(table_, &QWidget::customContextMenuRequested, this,
             [this](const QPoint& position) { emit menu_requested(position); });
-    connect(table_, &QTableWidget::itemSelectionChanged, this, [this] { emit selection_changed(); });
-    connect(table_, &QTableWidget::itemChanged, this, [this](QTableWidgetItem* item) { on_item_changed(item); });
+    connect(table_->selectionModel(), &QItemSelectionModel::selectionChanged, this, [this] { emit selection_changed(); });
     // Enable external file drops, internal row drag-reordering, and header sorting.
     table_->setDragEnabled(true);
     table_->setDragDropMode(QAbstractItemView::DragDrop);
@@ -235,12 +304,6 @@ void VideosTable::build(const QMap<int, bool>& header_ticks, const std::function
 
     // All columns are user-resizable; File name also expands to fill spare width.
     header_->setSectionResizeMode(QHeaderView::Interactive);
-    // Left-align File name and Media info headers to match their cell content.
-    for (const int column : {static_cast<int>(col_path), static_cast<int>(col_info)}) {
-        if (QTableWidgetItem* item = table_->horizontalHeaderItem(column)) {
-            item->setTextAlignment(Qt::AlignLeft | Qt::AlignVCenter);
-        }
-    }
     header_->setStretchLastSection(false);
     table_->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
     fit_to_headings();
@@ -257,7 +320,9 @@ void VideosTable::build_header(const QMap<int, bool>& header_ticks) {
     // Allow dragging metric columns to reorder them (frozen leading columns stay fixed).
     header_->setSectionsMovable(true);
     connect(header_, &QHeaderView::sectionMoved, this, [this](int column) { on_column_moved(column); });
-    connect(&metric_order_signal(), &MetricOrderSignal::changed, this, [this] { lay_out_metric_columns(); });
+    connect(&metric_order_signal(), &MetricOrderSignal::changed, this, [this] {
+        if (table_) lay_out_metric_columns();
+    });
     connect(header_, &CheckableHeaderView::sectionToggled, this,
             [this](int column, bool checked) { emit header_tick_toggled(column, checked); });
     // Wrap long centered headers onto two lines using bold metrics to keep columns compact.
@@ -265,26 +330,28 @@ void VideosTable::build_header(const QMap<int, bool>& header_ticks) {
     heading_font.setBold(true);
     const QFontMetrics heading_metrics(heading_font);
     const auto two_lines = [&heading_metrics](const QString& text) { return two_line_heading(text, heading_metrics); };
-    QStringList headings(column_count);  // col_remove and col_check have empty headers
-    headings[col_path] = app::tr("File name");
-    headings[col_info] = app::tr("Media info");
-    headings[col_black_bars] = two_lines(app::tr("Black bars"));
-    headings[col_scaling] = app::tr("Scaling");
-    headings[col_bitrate] = two_lines(app::tr("Approx. bitrate"));
+    heading_tips_ = QStringList(column_count);
+    headings_ = QStringList(column_count);  // col_remove and col_check have empty headers
+    headings_[col_path] = app::tr("File name");
+    headings_[col_info] = app::tr("Media info");
+    headings_[col_black_bars] = two_lines(app::tr("Black bars"));
+    headings_[col_scaling] = app::tr("Scaling");
+    headings_[col_bitrate] = two_lines(app::tr("Approx. bitrate"));
     for (const MetricColumn& item : metric_columns()) {
-        headings[item.column] = two_lines(qt_text(metric_definition(item.key).table_header));
+        headings_[item.column] = two_lines(qt_text(metric_definition(item.key).table_header));
+        heading_tips_[item.column] = wrapped_tool_tip(metric_tip(item.key));
     }
-    table_->setHorizontalHeaderLabels(headings);
+    emit headerDataChanged(Qt::Horizontal, 0, column_count - 1);
 }
 
 void VideosTable::build_marks() {
     // Configure the leading remove-icon column (frozen with checkbox and File name).
     marks_ = new RemoveMarkDelegate(table_);
     marks_->tooltip = [this](const QModelIndex& index) {
-        const QTableWidgetItem* name = table_->item(index.row(), col_path);
+        const auto name = text(index.row(), col_path);
         return window_.removal_locked()
                    ? app::tr("Locked while metrics are calculated.")
-                   : app::tr("Remove {name} from the list", {{"name", name != nullptr ? name->text() : QString()}});
+                   : app::tr("Remove {name} from the list", {{"name", name.value_or(QString{})}});
     };
     marks_->off = [this](const QModelIndex&) { return window_.removal_locked(); };
     table_->setItemDelegateForColumn(col_remove, marks_);
@@ -315,7 +382,7 @@ void VideosTable::fit_to_headings() {
     // Fix minimum header height across all columns (including hidden ones) so
     // unhiding a two-line header does not resize the header bar mid-session.
     int height = 0;
-    for (int column = 0; column < table_->columnCount(); ++column) {
+    for (int column = 0; column < columnCount(); ++column) {
         height = std::max(height, header_->content_size(column).height());
     }
     header_->setMinimumHeight(height);
@@ -365,122 +432,53 @@ void VideosTable::on_column_moved(int column) {
     lay_out_metric_columns();  // restore fixed columns and group planes after parent metrics
 }
 
-void VideosTable::on_item_changed(QTableWidgetItem* item) {
-    // Filter itemChanged down to actual user clicks on per-row metric checkboxes.
-    if (syncing_) {
-        return;
-    }
-    const int column = item->column();
-    if (metric_column_of(column) == nullptr) {
-        return;
-    }
-    const int row = item->row();
-    if (row >= static_cast<int>(window_.rows.size())) {
-        return;  // row is still being appended
-    }
-    if (!(item->flags() & Qt::ItemIsUserCheckable)) {
-        return;  // score or progress cell, not a checkbox
-    }
-    const bool ticked = item->checkState() == Qt::Checked;
-    if (ticked == row_metric_enabled(*window_.rows[static_cast<std::size_t>(row)], column)) {
-        // Ignore non-checkbox edits (text, color, font) that also trigger itemChanged.
-        return;
-    }
-    emit metric_ticked(row, column, ticked);
-}
-
 // --------------------------------------------------------- Row list mutations
 
 int VideosTable::append(std::shared_ptr<RowData> row_data) {
-    const int row = table_->rowCount();
-    table_->insertRow(row);
-
-    auto* check_item = new QTableWidgetItem;
-    check_item->setFlags(Qt::ItemIsUserCheckable | Qt::ItemIsEnabled | Qt::ItemIsSelectable);
-    check_item->setCheckState(Qt::Checked);
-    table_->setItem(row, col_check, check_item);
-    // Screen-reader item backed by RemoveMarkDelegate::tooltip.
-    table_->setItem(row, col_remove, marks_->new_item());
-
-    auto* path_item = new QTableWidgetItem(name_of(row_data->path));
-    path_item->setToolTip(text_of(row_data->path));  // full path on hover
-    table_->setItem(row, col_path, path_item);
-    table_->setItem(row, col_info, new QTableWidgetItem(app::tr("Probing...")));
-    auto* bars_item = new QTableWidgetItem;
-    bars_item->setTextAlignment(Qt::AlignCenter);
-    table_->setItem(row, col_black_bars, bars_item);
-    table_->setItem(row, col_scaling, new QTableWidgetItem(QString()));
-    table_->setItem(row, col_bitrate, new QTableWidgetItem(QString()));
+    const int row = rowCount();
+    auto& display = row_data->display;
+    display = {};
+    display.name.text = name_of(row_data->path);
+    display.name.tooltip = text_of(row_data->path);
+    display.info.text = app::tr("Probing...");
+    beginInsertRows({}, row, row);
     window_.rows.append(std::move(row_data));
+    endInsertRows();
     emit list_changed(ListChange::added);
     return row;
 }
 
 void VideosTable::remove_rows(const std::set<int, std::greater<>>& rows) {
     for (const int row : rows) {
-        table_->removeRow(row);
+        beginRemoveRows({}, row, row);
         window_.rows.remove(static_cast<std::size_t>(row));
+        endRemoveRows();
     }
-    if (!rows.empty()) {
-        emit list_changed(ListChange::removed);
-    }
+    if (!rows.empty()) emit list_changed(ListChange::removed);
 }
 
 void VideosTable::clear() {
-    if (window_.rows.empty()) {
-        return;
-    }
-    table_->setRowCount(0);
+    if (window_.rows.empty()) return;
+    beginRemoveRows({}, 0, rowCount() - 1);
     window_.rows.clear();
+    endRemoveRows();
     emit list_changed(ListChange::removed);
 }
 
 bool VideosTable::reorder(const std::vector<int>& order) {
-    if (!window_.rows.reorder(order)) return false;  // invalid or no-op permutation
-
-    // Table indices still refer to the old order. Restore only fully selected rows.
-    auto* selection = table_->selectionModel();
-    std::vector<bool> selected(order.size());
-    for (const QModelIndex& index : selection->selectedRows()) {
-        selected[static_cast<std::size_t>(index.row())] = true;
-    }
-    const QModelIndex current = table_->currentIndex();
-    const int columns = table_->columnCount();
-    table_->blockSignals(true);
-    selection->blockSignals(true);
-    syncing_ = true;
-    // Detach every moving item before filling any destination. Fixed rows stay in place.
-    std::vector<QTableWidgetItem*> cells;
-    cells.reserve(order.size() * static_cast<std::size_t>(columns));
-    QItemSelection restored;
-    int current_row = -1;
-    for (int row = 0; row < static_cast<int>(order.size()); ++row) {
-        const int old = order[static_cast<std::size_t>(row)];
-        if (selected[static_cast<std::size_t>(old)]) {
-            restored.select(table_->model()->index(row, 0), table_->model()->index(row, columns - 1));
+    QModelIndexList old_indexes, new_indexes;
+    const bool moved = window_.rows.reorder(order, [&](std::span<const int> destinations) {
+        emit layoutAboutToBeChanged({}, QAbstractItemModel::VerticalSortHint);
+        // Include the indexes Qt just created for selection and the current cell.
+        old_indexes = persistentIndexList();
+        new_indexes.reserve(old_indexes.size());
+        for (const auto& old : old_indexes) {
+            new_indexes.push_back(index(destinations[static_cast<std::size_t>(old.row())], old.column()));
         }
-        if (old == current.row()) current_row = row;
-        if (old == row) continue;
-        for (int column = 0; column < columns; ++column) {
-            cells.push_back(table_->takeItem(old, column));
-        }
-    }
-    auto next = cells.begin();
-    for (int row = 0; row < static_cast<int>(order.size()); ++row) {
-        if (order[static_cast<std::size_t>(row)] == row) continue;
-        for (int column = 0; column < columns; ++column) {
-            if (auto* item = *next++) table_->setItem(row, column, item);
-        }
-    }
-    table_->clearSelection();
-    selection->select(restored, QItemSelectionModel::Select);
-    if (current_row >= 0) {
-        selection->setCurrentIndex(table_->model()->index(current_row, current.column()), QItemSelectionModel::NoUpdate);
-    }
-    syncing_ = false;
-    selection->blockSignals(false);
-    table_->blockSignals(false);
-    table_->viewport()->update();
+    });
+    if (!moved) return false;
+    changePersistentIndexList(old_indexes, new_indexes);
+    emit layoutChanged({}, QAbstractItemModel::VerticalSortHint);
     emit list_changed(ListChange::reordered);
     return true;
 }
@@ -567,69 +565,69 @@ void VideosTable::clear_sort() {
 
 // -------------------------------------------------------------- Cell updates
 
+void VideosTable::changed(int row, int column) {
+    const auto cell = index(row, column);
+    emit dataChanged(cell, cell);
+}
+
+template <typename Look>
+static void update_look(Look& current, Look next) {
+    if (next.foreground.write == CellForeground::Write::keep) next.foreground = current.foreground;
+    current = std::move(next);
+}
+
 void VideosTable::show_metric_cells(int row, const std::function<MetricCellLook(const MetricColumn&)>& look_of) {
-    // Suppress on_item_changed() so programmatic updates are not treated as clicks.
-    syncing_ = true;
+    auto& cells = window_.rows[static_cast<std::size_t>(row)]->display.metrics;
+    int first = column_count;
+    int last = -1;
     for (const MetricColumn& metric : metric_columns()) {
         // MainWindow refreshes every row when a metric or its YUV planes become visible.
         if (table_->isColumnHidden(metric.column)) continue;
-        const MetricCellLook look = look_of(metric);
-        if (QTableWidgetItem* item = table_->item(row, metric.column)) {
-            apply(*item, look);
-        } else {
-            // Populate before insertion so Qt sees a single change for the new cell.
-            auto* cell = new QTableWidgetItem;
-            cell->setTextAlignment(Qt::AlignCenter);
-            cell->setBackground(QColor(0, 0, 0, 0));
-            apply(*cell, look);
-            table_->setItem(row, metric.column, cell);
-        }
+        update_look(cells[metric.column].look, look_of(metric));
+        first = std::min(first, metric.column);
+        last = std::max(last, metric.column);
     }
-    syncing_ = false;
+    if (first <= last) emit dataChanged(index(row, first), index(row, last));
 }
 
 void VideosTable::show_name(int row, const NameLook& look) {
-    if (QTableWidgetItem* item = table_->item(row, col_path)) {
-        apply(*item, look);
-    }
+    update_look(window_.rows[static_cast<std::size_t>(row)]->display.name, look);
+    changed(row, col_path);
 }
 
 void VideosTable::show_bars(int row, const BarsLook& look) {
-    if (QTableWidgetItem* item = table_->item(row, col_black_bars)) {
-        apply(*item, look);
-    }
+    update_look(window_.rows[static_cast<std::size_t>(row)]->display.bars, look);
+    changed(row, col_black_bars);
 }
 
 void VideosTable::show_scaling(int row, const ScalingNote& note) {
-    if (QTableWidgetItem* item = table_->item(row, col_scaling)) {
-        const std::pair<QString, bool> before = fitted_content(*item);
-        apply(*item, note);
-        fit_if_changed(col_scaling, before, *item);
-    }
+    auto& current = window_.rows[static_cast<std::size_t>(row)]->display.scaling;
+    if (current.tag != note.tag || current.warns != note.warns) fit_columns({col_scaling});
+    current = note;
+    changed(row, col_scaling);
 }
 
 void VideosTable::show_info(int row, const InfoLook& look) {
-    if (QTableWidgetItem* item = table_->item(row, col_info)) {
-        const std::pair<QString, bool> before = fitted_content(*item);
-        apply(*item, look);
-        fit_if_changed(col_info, before, *item);
-    }
+    auto& info = window_.rows[static_cast<std::size_t>(row)]->display.info;
+    if ((look.text && *look.text != info.text) || (look.warns && *look.warns != info.warns)) fit_columns({col_info});
+    if (look.text) info.text = *look.text;
+    if (look.tooltip) info.tooltip = *look.tooltip;
+    if (look.warns) info.warns = *look.warns;
+    if (look.foreground.write != CellForeground::Write::keep) info.foreground = look.foreground;
+    changed(row, col_info);
 }
 
 void VideosTable::show_bitrate(int row, const QString& text, const std::optional<QString>& tooltip) {
-    QTableWidgetItem* item = table_->item(row, col_bitrate);
-    const std::pair<QString, bool> before = fitted_content(*item);
-    item->setText(text);
-    if (tooltip) {
-        item->setToolTip(*tooltip);
-    }
-    fit_if_changed(col_bitrate, before, *item);
+    auto& display = window_.rows[static_cast<std::size_t>(row)]->display;
+    if (display.bitrate != text) fit_columns({col_bitrate});
+    display.bitrate = text;
+    if (tooltip) display.bitrate_tip = *tooltip;
+    changed(row, col_bitrate);
 }
 
 std::optional<QString> VideosTable::text(int row, int column) const {
-    if (const QTableWidgetItem* item = table_->item(row, column)) {
-        return item->text();
-    }
+    const QVariant value = data(index(row, column));
+    if (value.isValid()) return value.toString();
     return std::nullopt;
 }
 
@@ -637,21 +635,22 @@ std::optional<QString> VideosTable::text(int row, int column) const {
 
 std::vector<int> VideosTable::checked_rows() const {
     std::vector<int> rows;
-    for (int row = 0; row < table_->rowCount(); ++row) {
-        if (checked(row)) {
-            rows.push_back(row);
-        }
+    for (int row = 0; row < rowCount(); ++row) {
+        if (checked(row)) rows.push_back(row);
     }
     return rows;
 }
 
 bool VideosTable::checked(int row) const {
-    const QTableWidgetItem* item = table_->item(row, col_check);
-    return item != nullptr && item->checkState() == Qt::Checked;
+    return row >= 0 && row < rowCount() && window_.rows[static_cast<std::size_t>(row)]->display.checked;
 }
 
 void VideosTable::set_checked(int row, bool checked) {
-    table_->item(row, col_check)->setCheckState(checked ? Qt::Checked : Qt::Unchecked);
+    auto& current = window_.rows[static_cast<std::size_t>(row)]->display.checked;
+    if (current == checked) return;
+    current = checked;
+    const auto cell = index(row, col_check);
+    emit dataChanged(cell, cell, {Qt::CheckStateRole});
 }
 
 bool VideosTable::header_ticked(int column) const { return header_->is_checked(column); }
@@ -672,15 +671,8 @@ void VideosTable::set_column_shown(int column, bool shown) {
     table_->setColumnHidden(column, hidden);
     if (hidden && metric_column_of(column)) {
         // RowData keeps the scores and ticks. Drop the old highlights with the cells.
-        for (int row = 0; row < table_->rowCount(); ++row) {
-            delete table_->takeItem(row, column);
-        }
-    }
-}
-
-void VideosTable::fit_if_changed(int column, const std::pair<QString, bool>& before, const QTableWidgetItem& item) {
-    if (fitted_content(item) != before) {
-        fit_columns({column});
+        for (const auto& row : window_.rows) row->display.metrics.erase(column);
+        if (rowCount()) emit dataChanged(index(0, column), index(rowCount() - 1, column));
     }
 }
 
@@ -703,6 +695,7 @@ void VideosTable::fit_columns(std::initializer_list<int> columns) {
 }
 
 void VideosTable::fit_pending_columns() {
+    if (!table_) return;
     const std::set<int> columns = std::exchange(columns_to_fit_, {});
     // Temporarily hide the sort indicator while measuring so Qt does not add
     // extra sort-arrow width to every resized column.
@@ -722,45 +715,57 @@ void VideosTable::apply_best_worst() {
     // cells omit it because they are on a different scale).
     const bool on = window_.highlighted();
     const QColor none(0, 0, 0, 0);
-    // Suppress itemChanged while writing cell backgrounds.
-    const bool syncing = std::exchange(syncing_, true);
-    std::vector<QTableWidgetItem*> items;
+    std::vector<VideoRowDisplay::Metric*> cells;
     std::vector<std::optional<double>> scores;
     for (const MetricColumn& column : metric_columns()) {
         if (table_->isColumnHidden(column.column)) continue;
-        items.clear();
+        cells.clear();
         scores.clear();
-        for (int row = 0; row < table_->rowCount(); ++row) {
-            if (QTableWidgetItem* item = table_->item(row, column.column)) {
-                if (!on) {
-                    item->setData(Qt::BackgroundRole, none);
-                    continue;
-                }
-                const QVariant score = item->data(score_role);
-                items.push_back(item);
-                scores.push_back(score.isValid() ? std::optional(score.toDouble()) : std::nullopt);
+        for (const auto& row : window_.rows) {
+            auto& metrics = row->display.metrics;
+            const auto found = metrics.find(column.column);
+            auto* cell = found == metrics.end() ? nullptr : &found->second;
+            cells.push_back(cell);
+            if (on) {
+                scores.push_back(cell && cell->look.kind == MetricCellLook::Kind::score ? cell->look.score
+                                                                                        : std::nullopt);
             }
         }
-        if (items.empty()) continue;
-        const auto marks = metric_definition(column.key).best_and_worst(scores);
-        for (std::size_t index = 0; index < items.size(); ++index) {
-            items[index]->setData(Qt::BackgroundRole, marks[index] == ScoreMark::best    ? theme::color("best")
-                                                      : marks[index] == ScoreMark::worst ? theme::color("worst")
-                                                                                         : none);
+        if (cells.empty()) continue;
+        const auto marks = on ? metric_definition(column.key).best_and_worst(scores) : std::vector<ScoreMark>{};
+        int first = rowCount();
+        int last = -1;
+        for (std::size_t i = 0; i < cells.size(); ++i) {
+            if (!cells[i]) continue;
+            const QColor colour = on && marks[i] == ScoreMark::best    ? theme::color("best")
+                                : on && marks[i] == ScoreMark::worst   ? theme::color("worst")
+                                                                       : none;
+            if (cells[i]->background == colour) continue;
+            cells[i]->background = colour;
+            first = std::min(first, static_cast<int>(i));
+            last = static_cast<int>(i);
+        }
+        if (first <= last) {
+            emit dataChanged(index(first, column.column), index(last, column.column), {Qt::BackgroundRole});
         }
     }
-    syncing_ = syncing;
 }
 
 void VideosTable::recolour() {
-    // Update custom-colored cells to their active-theme equivalents.
-    for (int row = 0; row < table_->rowCount(); ++row) {
-        for (int column = 0; column < table_->columnCount(); ++column) {
-            if (QTableWidgetItem* item = table_->item(row, column)) {
-                theme::recolour(item);
-            }
+    const auto update = [](CellForeground& foreground) {
+        if (foreground.write != CellForeground::Write::colour && foreground.write != CellForeground::Write::brush) return;
+        if (const auto colour = theme::recoloured(foreground.colour)) {
+            foreground = {CellForeground::Write::colour, *colour};
         }
+    };
+    for (const auto& row : window_.rows) {
+        auto& display = row->display;
+        update(display.name.foreground);
+        update(display.info.foreground);
+        update(display.bars.foreground);
+        for (auto& [column, cell] : display.metrics) update(cell.look.foreground);
     }
+    if (rowCount()) emit dataChanged(index(0, 0), index(rowCount() - 1, column_count - 1), {Qt::ForegroundRole});
 }
 
 void VideosTable::repaint_marks() {

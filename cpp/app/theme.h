@@ -85,6 +85,9 @@ void style(QWidget* widget, const QString& template_text);
 // Sets a table cell's foreground color, or clears it to inherit the palette.
 void foreground(QTableWidgetItem* item, std::optional<QColor> colour);
 
+// Resolves a previously applied theme color after a palette change.
+std::optional<QColor> recoloured(const QColor& current);
+
 // Updates a table cell's foreground color to match the active theme if it uses
 // a known color from this module.
 void recolour(QTableWidgetItem* item);

@@ -351,6 +351,7 @@ MainWindow::~MainWindow() {
     }
     // Disconnect signals before member destruction tears down child widgets.
     tabs_->disconnect(this);
+    videos_->table().selectionModel()->disconnect(this);
     videos_->table().model()->disconnect(this);
 }
 
@@ -1531,7 +1532,8 @@ std::vector<QWidget*> MainWindow::add_file_buttons(FlowLayout* buttons) {
     };
     connect(model, &QAbstractItemModel::rowsInserted, this, table_changed);
     connect(model, &QAbstractItemModel::rowsRemoved, this, table_changed);
-    connect(model, &QAbstractItemModel::rowsMoved, status_.get(), &RunStatus::check_ticks_soon);
+    // Sorting or dragging changes the order in the completed run's tick snapshot.
+    connect(model, &QAbstractItemModel::layoutChanged, status_.get(), &RunStatus::check_ticks_soon);
     connect(model, &QAbstractItemModel::modelReset, status_.get(), &RunStatus::check_ticks_soon);
     connect(model, &QAbstractItemModel::dataChanged, this, [this](const QModelIndex&, const QModelIndex&,
                                                                 const QList<int>& roles) {

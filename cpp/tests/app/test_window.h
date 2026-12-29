@@ -132,6 +132,8 @@ protected:
 
     static void clear_rows() { window_->remove_all_rows(); }
     static bool run_started() { return window_->run_ != nullptr; }
+    static void finish_table_run(bool cancelled);
+    static QString run_summary() { return window_->run_summary_; }
     static void finish_run() {
         if (!window_->run_) return;
         window_->run_->cancel();

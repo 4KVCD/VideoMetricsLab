@@ -70,19 +70,20 @@ void RowsModel::clear() {
     rows_.clear();
 }
 
-bool RowsModel::reorder(const std::vector<int>& order) {
+bool RowsModel::reorder(const std::vector<int>& order, const BeforeReorder& before) {
     if (order.size() != rows_.size()) return false;
-    std::vector<bool> seen(order.size());
+    std::vector<int> destinations(order.size(), -1);
     bool changed = false;
     for (std::size_t i = 0; i < order.size(); ++i) {
         const auto old = static_cast<std::size_t>(order[i]);
-        if (old >= order.size() || seen[old]) return false;
-        seen[old] = true;
+        if (old >= order.size() || destinations[old] >= 0) return false;
+        destinations[old] = static_cast<int>(i);
         if (old != i) changed = true;
     }
     if (!changed) return false;
     Rows reordered;
     reordered.reserve(rows_.size());
+    if (before) before(destinations);
     for (const int old : order) reordered.push_back(std::move(rows_[static_cast<std::size_t>(old)]));
     rows_ = std::move(reordered);
     positions_.reset();

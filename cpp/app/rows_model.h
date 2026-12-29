@@ -7,6 +7,7 @@
 
 #include <cstddef>
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -17,6 +18,7 @@
 #include <utility>
 #include <vector>
 
+#include "row_cells.h"
 #include "row_state.h"
 #include "vml/cancel.h"
 #include "vml/compared_range.h"
@@ -141,6 +143,7 @@ struct RowData {
     std::map<std::string, std::set<std::string>> forgotten_metrics;
     // Content-alignment state when the test video's duration differs from the reference.
     std::optional<RowAlignment> alignment;
+    VideoRowDisplay display;
 
     // Returns the real media file path used for saved-score lookup (resolving synthetic paths).
     const std::filesystem::path& identity_path() const { return media_path ? *media_path : path; }
@@ -168,7 +171,9 @@ public:
     // A parent can have a twin and display variants of that twin. Valid until the list changes.
     std::span<const RowData* const> grain_twins(const std::filesystem::path& parent) const;
     // Reorders rows so new index `i` receives old row `order[i]`. Returns false if invalid or no-op.
-    bool reorder(const std::vector<int>& order);
+    // After validation and before changing the order, let the view map its persistent indexes.
+    using BeforeReorder = std::function<void(std::span<const int> new_positions)>;
+    bool reorder(const std::vector<int>& order, const BeforeReorder& before = {});
 
     // Weak handles to track a set of rows across asynchronous operations despite reorders/removals.
     using Held = std::vector<std::weak_ptr<RowData>>;

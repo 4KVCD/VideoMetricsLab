@@ -14,6 +14,7 @@
 #include <QPaintEvent>
 #include <QScrollBar>
 #include <QSignalSpy>
+#include <QStandardItemModel>
 #include <QTableWidget>
 #include <QTest>
 #include <QUrl>
@@ -23,9 +24,11 @@
 #include <algorithm>
 #include <cstdlib>
 #include <fstream>
+#include <set>
 #include <vector>
 
 #include "main_window.h"
+#include "run_status.h"
 #include "table_widgets.h"
 #include "test_names.h"
 #include "test_scopes.h"
@@ -33,6 +36,22 @@
 #include "vml/metrics.h"
 
 namespace vml::app {
+
+// Finish the checked rows without launching decoders. The status and table
+// signals are the window's own, including the deferred check after a sort.
+void WindowTest::finish_table_run(bool cancelled) {
+    auto& w = *window_;
+    std::vector<std::shared_ptr<RowData>> rows;
+    for (int row : w.videos_->checked_rows()) rows.push_back(w.rows_[static_cast<std::size_t>(row)]);
+    w.run_book_.start(rows, rows, 0, w.clock_(), {});
+    w.status_->begin();
+    if (cancelled) w.run_book_.note_cancelled();
+    for (int i = 0; i < static_cast<int>(rows.size()); ++i) w.run_book_.mark_over(i, cancelled);
+    w.status_->end();
+    w.run_summary_ = w.status_->end_message();
+    w.show_status(w.run_summary_);
+}
+
 namespace {
 
 std::vector<int> selected_rows(const FillColumnTable& table) {
@@ -47,14 +66,15 @@ std::vector<int> selected_rows(const FillColumnTable& table) {
 TEST(TableSelection, ANewRowIsSelectedOnlyWhenNoRowIs) {
     // As the Videos table: whole rows, several at a time, its first column
     // (the tick box) narrow and the second filling the space.
-    FillColumnTable table(0, 3, 1, {0, 2});
+    QStandardItemModel model(0, 3);
+    FillColumnTable table(model, 1, {0, 2});
     table.setSelectionBehavior(QAbstractItemView::SelectRows);
     table.setSelectionMode(QAbstractItemView::ExtendedSelection);
     table.setColumnHidden(0, true);
-    QSignalSpy changed(&table, &QTableWidget::itemSelectionChanged);
+    QSignalSpy changed(table.selectionModel(), &QItemSelectionModel::selectionChanged);
 
     // The first video added: its row is selected, the Options panel told.
-    table.setRowCount(1);
+    model.setRowCount(1);
     table.select_row_if_none_is(0);
     EXPECT_EQ(selected_rows(table), std::vector<int>{0});
     EXPECT_EQ(changed.count(), 1);
@@ -62,20 +82,20 @@ TEST(TableSelection, ANewRowIsSelectedOnlyWhenNoRowIs) {
     EXPECT_EQ(table.currentIndex(), table.model()->index(0, 1));
 
     // More videos added: the row already selected stays the one selected.
-    table.setRowCount(3);
+    model.setRowCount(3);
     table.select_row_if_none_is(1);
     EXPECT_EQ(selected_rows(table), std::vector<int>{0});
 
     // The user's own selection of several rows is left as it is.
     table.selectionModel()->select(QItemSelection(table.model()->index(1, 0), table.model()->index(2, 2)),
                                    QItemSelectionModel::ClearAndSelect);
-    table.setRowCount(4);
+    model.setRowCount(4);
     table.select_row_if_none_is(3);
     EXPECT_EQ(selected_rows(table), (std::vector<int>{1, 2}));
 
     // With nothing selected again, the next video added is.
     table.clearSelection();
-    table.setRowCount(5);
+    model.setRowCount(5);
     table.select_row_if_none_is(4);
     EXPECT_EQ(selected_rows(table), std::vector<int>{4});
 
@@ -91,7 +111,8 @@ TEST(TableSelection, ANewRowIsSelectedOnlyWhenNoRowIs) {
 // is no row does nothing, and whatever else leaves none selected selects the
 // last row selected again, or the nearest.
 TEST(TableSelection, ARowStaysSelectedWhileThereAreRows) {
-    FillColumnTable table(0, 3, 1, {0, 2});
+    QStandardItemModel model(0, 3);
+    FillColumnTable table(model, 1, {0, 2});
     table.setSelectionBehavior(QAbstractItemView::SelectRows);
     table.setSelectionMode(QAbstractItemView::ExtendedSelection);
     table.setColumnHidden(0, true);
@@ -105,7 +126,7 @@ TEST(TableSelection, ARowStaysSelectedWhileThereAreRows) {
     QCoreApplication::processEvents();
     EXPECT_TRUE(selected_rows(table).empty());
 
-    table.setRowCount(3);
+    model.setRowCount(3);
     table.select_row_if_none_is(1);
     ASSERT_EQ(selected_rows(table), std::vector<int>{1});
 
@@ -129,7 +150,7 @@ TEST(TableSelection, ARowStaysSelectedWhileThereAreRows) {
 
     // The row selected removed, the last: the one now last is selected, once
     // control is back in the event loop (not while rows are being removed).
-    table.removeRow(2);
+    model.removeRow(2);
     QCoreApplication::processEvents();
     EXPECT_EQ(selected_rows(table), std::vector<int>{1});
 
@@ -139,7 +160,7 @@ TEST(TableSelection, ARowStaysSelectedWhileThereAreRows) {
     EXPECT_EQ(selected_rows(table), std::vector<int>{1});
 
     // Every row removed: none to select.
-    table.setRowCount(0);
+    model.setRowCount(0);
     QCoreApplication::processEvents();
     EXPECT_TRUE(selected_rows(table).empty());
 }
@@ -195,12 +216,13 @@ TEST(TableSelection, ASelectedRowKeepsItsBestAndWorstColours) {
 // The drop handed to the table as the system's drag and drop hands it.
 class DropTable : public FillColumnTable {
 public:
-    DropTable() : FillColumnTable(0, 3, 1, {0, 2}) {}
+    explicit DropTable(QAbstractItemModel& model) : FillColumnTable(model, 1, {0, 2}) {}
     using FillColumnTable::dropEvent;
 };
 
 TEST(TableSelection, DroppedFilesAreSaidAfterTheDrop) {
-    DropTable table;
+    QStandardItemModel model(0, 3);
+    DropTable table(model);
     const QString file = QCoreApplication::applicationFilePath();  // a file that is there
     QMimeData mime;
     mime.setUrls({QUrl::fromLocalFile(file)});
@@ -228,17 +250,17 @@ std::vector<int> all_but_the_file_name() {
     return others;
 }
 
-void set_up_like_the_videos_table(FillColumnTable& table, QSize size) {
+void set_up_like_the_videos_table(FillColumnTable& table, QStandardItemModel& model, QSize size) {
     table.setSelectionBehavior(QAbstractItemView::SelectRows);
     table.setSelectionMode(QAbstractItemView::ExtendedSelection);
     table.verticalHeader()->setVisible(false);
-    for (int row = 0; row < table.rowCount(); ++row) {
-        auto* tick = new QTableWidgetItem();
+    for (int row = 0; row < model.rowCount(); ++row) {
+        auto* tick = new QStandardItem();
         tick->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsUserCheckable);
         tick->setCheckState(Qt::Unchecked);
-        table.setItem(row, 0, tick);
+        model.setItem(row, 0, tick);
         const std::string_view name = test_names::varied[static_cast<std::size_t>(row) % test_names::varied.size()];
-        table.setItem(row, 1, new QTableWidgetItem(test_names::qtext(name)));
+        model.setItem(row, 1, new QStandardItem(test_names::qtext(name)));
     }
     for (int column = 2; column < frozen_test_columns; ++column) {
         table.setColumnWidth(column, 80);
@@ -275,8 +297,9 @@ void paint_now(QWidget& window) {
 }
 
 TEST(TableSelection, FrozenColumnsStayWhileTheOthersScroll) {
-    FillColumnTable table(4, frozen_test_columns, 1, all_but_the_file_name());
-    set_up_like_the_videos_table(table, QSize(500, 200));
+    QStandardItemModel model(4, frozen_test_columns);
+    FillColumnTable table(model, 1, all_but_the_file_name());
+    set_up_like_the_videos_table(table, model, QSize(500, 200));
     ASSERT_TRUE(QTest::qWaitForWindowExposed(&table));
     auto* frozen = table.findChild<QTableView*>(QStringLiteral("frozenColumns"));
     ASSERT_NE(frozen, nullptr);
@@ -302,11 +325,11 @@ TEST(TableSelection, FrozenColumnsStayWhileTheOthersScroll) {
 
     // A click on a frozen tick box ticks it once; a shift-click on another
     // row's File name selects the rows between, in the table's selection.
-    QSignalSpy changed(&table, &QTableWidget::itemChanged);
+    QSignalSpy changed(&model, &QStandardItemModel::itemChanged);
     const QRect tick_cell = table.visualRect(table.model()->index(0, 0));
     QTest::mouseClick(frozen->viewport(), Qt::LeftButton, {}, tick_cell.center());
     EXPECT_EQ(changed.count(), 1);
-    EXPECT_EQ(table.item(0, 0)->checkState(), Qt::Checked);
+    EXPECT_EQ(model.item(0, 0)->checkState(), Qt::Checked);
     QTest::mouseClick(frozen->viewport(), Qt::LeftButton, Qt::ShiftModifier,
                       table.visualRect(table.model()->index(2, 1)).center());
     EXPECT_EQ(selected_rows(table), (std::vector<int>{0, 1, 2}));
@@ -323,7 +346,7 @@ TEST(TableSelection, FrozenColumnsStayWhileTheOthersScroll) {
     const QRect tick_rtl = table.visualRect(table.model()->index(3, 0));
     QTest::mouseClick(frozen->viewport(), Qt::LeftButton, {},
                       frozen->viewport()->mapFrom(table.viewport(), tick_rtl.center()));
-    EXPECT_EQ(table.item(3, 0)->checkState(), Qt::Checked);
+    EXPECT_EQ(model.item(3, 0)->checkState(), Qt::Checked);
 }
 
 TEST(TableSelection, FrozenColumnsLetTheTableScrollWithoutRepaintingIt) {
@@ -333,13 +356,15 @@ TEST(TableSelection, FrozenColumnsLetTheTableScrollWithoutRepaintingIt) {
     // over it (frozen_ as it was) it painted nothing at all, leaving the
     // cells where they were before the scroll. Left to right and right to
     // left; frozen_ and its heading stay at the leading edge.
-    FillColumnTable table(40, frozen_test_columns, 1, all_but_the_file_name());
-    // Keep scroll distances integral in device pixels at quarter-step scale factors.
+    QStandardItemModel model(40, frozen_test_columns);
+    FillColumnTable table(model, 1, all_but_the_file_name());
+    // Multiples of 16 keep displacements integral even when a quarter-step
+    // Qt scale is applied on top of a quarter-step system scale.
     // Fractional scrolls can trigger a full repaint even without overlapping widgets.
     table.verticalHeader()->setDefaultSectionSize(32);
-    set_up_like_the_videos_table(table, QSize(600, 300));
+    set_up_like_the_videos_table(table, model, QSize(600, 300));
     ASSERT_TRUE(QTest::qWaitForWindowExposed(&table));
-    table.horizontalScrollBar()->setSingleStep(72);
+    table.horizontalScrollBar()->setSingleStep(80);
     auto* frozen = table.findChild<QTableView*>(QStringLiteral("frozenColumns"));
     ASSERT_NE(frozen, nullptr);
     QWidget* port = table.viewport();
@@ -382,8 +407,9 @@ TEST(TableSelection, FrozenColumnsLetTheTableScrollWithoutRepaintingIt) {
 // table's header (under the frozen heading, so not painted at all), and the
 // frozen one went on showing the order before: ▼ on File name sorted A to Z.
 TEST(TableSelection, TheFrozenHeadingRedrawsTheSortArrowAsItTurns) {
-    FillColumnTable table(4, frozen_test_columns, 1, all_but_the_file_name());
-    set_up_like_the_videos_table(table, QSize(500, 200));
+    QStandardItemModel model(4, frozen_test_columns);
+    FillColumnTable table(model, 1, all_but_the_file_name());
+    set_up_like_the_videos_table(table, model, QSize(500, 200));
     ASSERT_TRUE(QTest::qWaitForWindowExposed(&table));
     auto* frozen = table.findChild<QHeaderView*>(QStringLiteral("frozenHeader"));
     ASSERT_NE(frozen, nullptr);
@@ -461,11 +487,11 @@ TEST_F(VideosHeading, AQuickSecondClickSortsAgain) {
     auto* table = window_->findChild<FillColumnTable*>();
     ASSERT_NE(table, nullptr);
     emit table->filesDropped(paths);
-    ASSERT_EQ(table->rowCount(), 3);
+    ASSERT_EQ(table->model()->rowCount(), 3);
     const auto names = [table] {
         QStringList shown;
-        for (int row = 0; row < table->rowCount(); ++row) {
-            shown << table->item(row, col_path)->text();
+        for (int row = 0; row < table->model()->rowCount(); ++row) {
+            shown << table->model()->index(row, col_path).data().toString();
         }
         return shown;
     };
@@ -515,16 +541,51 @@ TEST_F(VideosHeading, AQuickSecondClickSortsAgain) {
     EXPECT_EQ(names(), descending);              // and nothing sorted
 }
 
+class TableRun : public WindowTest {};
+
+TEST_F(TableRun, ReorderingCheckedVideosClearsTheOldRunAndKeepsTheCurrentVideo) {
+    add_psnr_row("b.mkv");
+    add_psnr_row("a.mkv");
+    auto* table = window_->findChild<FillColumnTable*>();
+    ASSERT_NE(table, nullptr);
+    auto* videos = qobject_cast<VideosTable*>(table->model());
+    ASSERT_NE(videos, nullptr);
+    auto* frozen = table->findChild<QTableView*>(QStringLiteral("frozenColumns"));
+    ASSERT_NE(frozen, nullptr);
+    videos->select_if_none(0);
+    QApplication::processEvents();
+    for (bool cancelled : {false, true}) {
+        SCOPED_TRACE(cancelled);
+        finish_table_run(cancelled);
+        ASSERT_FALSE(videos->reorder({0, 1}));
+        QApplication::processEvents();
+        ASSERT_FALSE(run_summary().isEmpty());
+        if (cancelled) {
+            ASSERT_TRUE(videos->move_rows({1}, 0));
+        } else {
+            ASSERT_TRUE(videos->sort_by(col_path));
+        }
+        QApplication::processEvents();
+        EXPECT_TRUE(run_summary().isEmpty());
+        const int row = cancelled ? 0 : 1;
+        EXPECT_EQ(videos->selected_rows(), std::set<int>{row});
+        EXPECT_EQ(table->currentIndex().row(), row);
+        EXPECT_EQ(frozen->currentIndex(), table->currentIndex());
+        EXPECT_EQ(videos->index(row, col_path).data().toString(), "b.mkv");
+    }
+}
+
 // Files dragged over the frozen columns (the tick box and File name) and
 // dropped there are dropped on the table. The frozen view took the drag and
 // passed it on, and Qt handed each of its moves straight back to the view,
 // the widget that took its start: the app overflowed its stack and closed,
 // on any drag over File name, a test video's row or a file from outside.
 TEST(TableSelection, FilesDroppedOnTheFrozenColumnsReachTheTable) {
-    FillColumnTable table(4, frozen_test_columns, 1, all_but_the_file_name());
+    QStandardItemModel model(4, frozen_test_columns);
+    FillColumnTable table(model, 1, all_but_the_file_name());
     table.setDragEnabled(true);  // as MainWindow sets up the Videos table
     table.setDragDropMode(QAbstractItemView::DragDrop);
-    set_up_like_the_videos_table(table, QSize(500, 200));
+    set_up_like_the_videos_table(table, model, QSize(500, 200));
     ASSERT_TRUE(QTest::qWaitForWindowExposed(&table));
     auto* frozen = table.findChild<QTableView*>(QStringLiteral("frozenColumns"));
     ASSERT_NE(frozen, nullptr);

@@ -1,12 +1,11 @@
-// Controller for the Videos tab's test-video table (FillColumnTable,
-// CheckableHeaderView, delegates, and cells). Owns all mutations to `RowsModel`
-// so the model and QTableWidget never diverge. Emits signals for user actions
-// and lets MainWindow decide how to handle them (e.g. ignoring edits during runs).
+// The Videos table model and its two views share the same RowsModel.
+// User actions are forwarded to MainWindow, which decides which edits to accept.
 #pragma once
 
+#include <QAbstractTableModel>
+#include <QFont>
 #include <QList>
 #include <QMap>
-#include <QObject>
 #include <QPoint>
 #include <QRect>
 #include <QString>
@@ -25,15 +24,13 @@
 #include "row_cells.h"
 #include "rows_model.h"
 
-class QTableWidgetItem;
-
 namespace vml::app {
 
 class CheckableHeaderView;
 class FillColumnTable;
 class RemoveMarkDelegate;
 
-class VideosTable : public QObject {
+class VideosTable : public QAbstractTableModel {
     Q_OBJECT
 
 public:
@@ -52,6 +49,15 @@ public:
     ~VideosTable() override;
     VideosTable(const VideosTable&) = delete;
     VideosTable& operator=(const VideosTable&) = delete;
+
+    int rowCount(const QModelIndex& parent = {}) const override;
+    int columnCount(const QModelIndex& parent = {}) const override;
+    QVariant headerData(int section, Qt::Orientation orientation, int role = Qt::DisplayRole) const override;
+    QVariant data(const QModelIndex& cell, int role = Qt::DisplayRole) const override;
+    void multiData(const QModelIndex& cell, QModelRoleDataSpan roles) const override;
+    Qt::ItemFlags flags(const QModelIndex& cell) const override;
+    bool setData(const QModelIndex& cell, const QVariant& value, int role = Qt::EditRole) override;
+    Qt::DropActions supportedDropActions() const override { return Qt::CopyAction | Qt::MoveAction; }
 
     // Constructs the table, checkable header, delegates, and frozen columns.
     // Calls `show_columns` after column creation so hidden metrics are set
@@ -154,9 +160,12 @@ private:
     void lay_out_metric_columns();
     // Handles user column drags: emits metric_moved for primary metrics, snaps others back.
     void on_column_moved(int column);
-    void on_item_changed(QTableWidgetItem* item);
-    // Schedules column refit if `item`'s text or icon presence changed from `before`.
-    void fit_if_changed(int column, const std::pair<QString, bool>& before, const QTableWidgetItem& item);
+    QVariant cell_role(const QModelIndex& cell, const VideoRowDisplay& row, int role) const;
+    QVariant metric_role(const VideoRowDisplay::Metric& metric, int role) const;
+    void changed(int row, int column);
+    QStringList headings_;
+    QStringList heading_tips_;
+    QFont score_font_;  // Only the weight is explicit. Qt resolves the rest against the current view font.
     // Coalesces resizeColumnToContents() calls onto the next event-loop turn.
     void fit_columns(std::initializer_list<int> columns);
     void fit_pending_columns();
@@ -170,8 +179,6 @@ private:
     QTimer best_worst_timer_;
     std::optional<int> sort_column_;
     Qt::SortOrder sort_order_ = Qt::AscendingOrder;
-    // Suppresses on_item_changed() during programmatic metric cell updates.
-    bool syncing_ = false;
     bool laying_out_columns_ = false;  // suppresses on_column_moved() during programmatic moves
     std::set<int> columns_to_fit_;
 };

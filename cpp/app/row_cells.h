@@ -1,19 +1,21 @@
 // Column indices and cell presentation models for the Videos table.
-// Pure functions here compute cell looks from RowData; VideosTable applies them to
-// QTableWidgetItems using the exact Qt roles expected by theme::recolour and screen readers.
+// Pure functions compute each look once when the row changes. Both the
+// scrolling and frozen views read the same presentation through VideosTable.
 #pragma once
 
 #include <QColor>
 #include <QString>
 
+#include <map>
 #include <optional>
 #include <vector>
 
 #include "row_state.h"
-#include "rows_model.h"
+#include "vml/video.h"
 
 namespace vml::app {
 
+struct RowData;
 class RowMetrics;
 
 // Stable physical column indices for the Videos table (append new columns at the end).
@@ -53,14 +55,12 @@ constexpr int score_role = Qt::UserRole;
 QString size_text(int width, int height);
 
 // Describes how a cell's foreground color should be written.
-// theme::foreground stores a QColor (or clears the role) while setForeground stores a QBrush;
-// theme::recolour inspects both, so each cell preserves the write mode it expects.
 struct CellForeground {
     enum class Write {
         keep,    // Leave unchanged
-        clear,   // Clear via theme::foreground(std::nullopt) to use default text color
-        colour,  // Set QColor via theme::foreground(colour)
-        brush,   // Set QBrush via item->setForeground(colour)
+        clear,   // Use the default text color
+        colour,  // Supply a QColor
+        brush,   // Supply a QBrush
     };
     Write write = Write::keep;
     QColor colour;
@@ -116,6 +116,23 @@ struct InfoLook {
     // Warning glyph and screen-reader prefix flag; nullopt leaves unchanged.
     std::optional<bool> warns;
     CellForeground foreground;
+};
+
+// Attached to the row, so a permutation changes only RowsModel's pointer
+// order. Hidden metrics have no cached text, tooltip or highlight.
+struct VideoRowDisplay {
+    bool checked = true;
+    NameLook name;
+    NameLook info;
+    BarsLook bars;
+    ScalingNote scaling;
+    QString bitrate;
+    QString bitrate_tip;
+    struct Metric {
+        MetricCellLook look;
+        QColor background{0, 0, 0, 0};
+    };
+    std::map<int, Metric> metrics;
 };
 
 }  // namespace vml::app

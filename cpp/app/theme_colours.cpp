@@ -484,6 +484,10 @@ void recolour(QTableWidgetItem* item) {
         return;
     }
     const QColor current = data.canConvert<QBrush>() ? data.value<QBrush>().color() : data.value<QColor>();
+    if (const auto updated = recoloured(current)) item->setData(Qt::ForegroundRole, *updated);
+}
+
+std::optional<QColor> recoloured(const QColor& current) {
     // Several tokens can share a colour. Keep the first semantic key in map order.
     static const auto names = [] {
         std::map<QString, QString> keys;
@@ -498,8 +502,9 @@ void recolour(QTableWidgetItem* item) {
         return keys;
     }();
     if (const auto found = names.find(current.name().toLower()); found != names.end()) {
-        item->setData(Qt::ForegroundRole, color(found->second.toUtf8().constData()));
+        return color(found->second.toUtf8().constData());
     }
+    return std::nullopt;
 }
 
 std::optional<QColor> accent_of(const std::string& colour) {

@@ -93,22 +93,19 @@ public:
 
     // Enables hover repaints on `view`'s viewport (disabled by default on item views).
     static void track_hover(QAbstractItemView* view);
-
-    // Creates a table item whose accessible text dynamically queries `tooltip`
-    // so screen readers announce the row's current remove action.
-    QTableWidgetItem* new_item() const;
 };
 
-// QTableWidget whose `fill_column` automatically expands to fill remaining
+// QTableView whose `fill_column` automatically expands to fill remaining
 // viewport width while remaining user-resizable (unlike Qt's Stretch mode).
 // Supports external file drops (filesDropped), internal row reordering
 // (rowsMoved, leaving actual data moves to the owner), and optionally freezing
 // leading columns during horizontal scrolling (freeze_leading_columns).
-class FillColumnTable : public QTableWidget {
+class FillColumnTable : public QTableView {
     Q_OBJECT
 
 public:
-    FillColumnTable(int rows, int columns, int fill_column, std::vector<int> other_columns, QWidget* parent = nullptr);
+    FillColumnTable(QAbstractItemModel& source, int fill_column, std::vector<int> other_columns,
+                    QWidget* parent = nullptr);
 
     void setHorizontalHeader(QHeaderView* header);
 
@@ -149,7 +146,7 @@ signals:
     // Emitted queued after external file drops complete (issue #202).
     void filesDropped(const QStringList& paths);
     // Emitted when rows are dragged internally: sorted source row indices and
-    // the destination row index before which to insert (`rowCount()` for end).
+    // the destination row index before which to insert (the row count for end).
     void rowsMoved(const QList<int>& rows, int target);
 
 protected:
@@ -219,7 +216,7 @@ private:
 void quick_clicks_count(QHeaderView* header);
 
 // Makes a table show data only: its cells cannot be edited and its rows have no numbers.
-void make_read_only(QTableWidget* table);
+void make_read_only(QTableView* table);
 
 // Fixes a table's height to fit its header, up to `rows` rows, and any active
 // horizontal scrollbar so the enclosing tab scrolls instead of the table.

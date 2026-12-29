@@ -357,7 +357,8 @@ TEST_F(MetricsPanelInWindow, ShowingAMetricLeavesWhatRowsCalculate) {
     ASSERT_NE(header, nullptr);
     const auto cleanup = qScopeGuard([] { clear_rows(); });
     add_psnr_row("test.mkv");  // Row opts out even though the column header is ticked.
-    EXPECT_EQ(table->item(0, col_cambi), nullptr);
+    const auto cambi = table->model()->index(0, col_cambi);
+    EXPECT_FALSE(cambi.data(Qt::DisplayRole).isValid());
     EXPECT_TRUE(table->isColumnHidden(col_cambi));
     EXPECT_TRUE(header->is_checked(col_cambi));  // ticked but hidden at first
     EXPECT_TRUE(header->is_checked(col_psnr_yuv));
@@ -367,22 +368,22 @@ TEST_F(MetricsPanelInWindow, ShowingAMetricLeavesWhatRowsCalculate) {
     list->box("psnr_yuv")->click();
     EXPECT_FALSE(table->isColumnHidden(col_cambi));
     EXPECT_TRUE(header->is_checked(col_cambi));
-    ASSERT_NE(table->item(0, col_cambi), nullptr);
-    EXPECT_EQ(table->item(0, col_cambi)->checkState(), Qt::Unchecked);
+    ASSERT_TRUE(cambi.data(Qt::CheckStateRole).isValid());
+    EXPECT_EQ(cambi.data(Qt::CheckStateRole).toInt(), Qt::Unchecked);
     EXPECT_TRUE(table->isColumnHidden(col_psnr_yuv_y));
     list->planes_box()->click();
     EXPECT_FALSE(table->isColumnHidden(col_psnr_yuv_y));
-    const auto* plane = table->item(0, col_psnr_yuv_y);
-    ASSERT_NE(plane, nullptr);
-    EXPECT_FALSE(plane->data(Qt::CheckStateRole).isValid());
-    EXPECT_TRUE(plane->toolTip().contains("PSNR"));
+    const auto plane = table->model()->index(0, col_psnr_yuv_y);
+    EXPECT_FALSE(plane.data(Qt::CheckStateRole).isValid());
+    EXPECT_TRUE(plane.data(Qt::ToolTipRole).toString().contains("PSNR"));
     EXPECT_TRUE(table->isColumnHidden(col_ssim_yuv_y));  // its metric hidden
     const Settings saved = saved_settings();
     EXPECT_TRUE(saved.show_yuv_planes);
     EXPECT_TRUE(saved.default_compute_cambi);
     EXPECT_EQ(std::count(saved.hidden_metrics.begin(), saved.hidden_metrics.end(), "cambi"), 0);
     EXPECT_EQ(std::count(saved.hidden_metrics.begin(), saved.hidden_metrics.end(), "ssim_yuv"), 1);
-    EXPECT_TRUE(table->horizontalHeaderItem(col_psnr_yuv_y)->toolTip().contains("the Y plane alone"));
+    const auto tip = table->model()->headerData(col_psnr_yuv_y, Qt::Horizontal, Qt::ToolTipRole);
+    EXPECT_TRUE(tip.toString().contains("the Y plane alone"));
     list->window()->close();
 }
 

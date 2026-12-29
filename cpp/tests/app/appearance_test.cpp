@@ -34,7 +34,6 @@
 #include <QStyle>
 #include <QStyleOption>
 #include <QTabWidget>
-#include <QTableWidget>
 #include <QTextDocument>
 #include <QTimeEdit>
 #include <QToolTip>
@@ -56,6 +55,7 @@
 #include "main_window.h"
 #include "options_panel.h"
 #include "table_widgets.h"
+#include "videos_table.h"
 #include "test_window.h"
 #include "quick_save.h"
 #include "rate_curve_chart.h"
@@ -329,19 +329,25 @@ TEST(VideoLines, ProgressFillsFromTheReadingEdge) {
 }
 
 TEST(RowMarks, AreSaidAsWhatAClickDoes) {
-    QTableWidget table(2, 1);
-    auto* marks = new RemoveMarkDelegate(&table);
-    marks->tooltip = [](const QModelIndex& index) { return QStringLiteral("Remove row %1").arg(index.row()); };
-    table.setItemDelegateForColumn(0, marks);
-    table.setItem(0, 0, marks->new_item());
-    table.setItem(1, 0, marks->new_item());
-    QTableWidgetItem* first = table.takeItem(0, 0);
-    QTableWidgetItem* second = table.takeItem(1, 0);
-    table.setItem(0, 0, second);  // the rows swapped, as the Videos table reorders them
-    table.setItem(1, 0, first);
-    EXPECT_EQ(table.model()->index(0, 0).data(Qt::AccessibleTextRole).toString(), "Remove row 0");
-    EXPECT_EQ(first->data(Qt::AccessibleTextRole).toString(), "Remove row 1");
-    EXPECT_TRUE(first->text().isEmpty());  // nothing drawn under the mark
+    RowsModel rows;
+    std::unique_ptr<FillColumnTable> table;
+    VideosTable videos({.rows = rows,
+                        .removal_locked = [] { return false; },
+                        .highlighted = [] { return false; },
+                        .before_best_worst = [] {}});
+    videos.build({}, [] {});
+    table.reset(&videos.table());
+    for (const auto* path : {"first.mkv", "second.mkv"}) {
+        auto row = std::make_shared<RowData>();
+        row->path = path;
+        videos.append(row);
+    }
+    const QPersistentModelIndex first = videos.index(0, col_remove);
+    ASSERT_TRUE(videos.reorder({1, 0}));
+    EXPECT_TRUE(videos.index(0, col_remove).data(Qt::AccessibleTextRole).toString().contains("second.mkv"));
+    EXPECT_EQ(first.row(), 1);
+    EXPECT_TRUE(first.data(Qt::AccessibleTextRole).toString().contains("first.mkv"));
+    EXPECT_TRUE(first.data().toString().isEmpty());  // nothing drawn under the mark
 }
 
 // Watch only the ring itself for restacking or painting, or a tab and its
@@ -525,12 +531,12 @@ TEST_F(Appearance, VideosTableTakesTheSpareHeightAndFitsItsHeadings) {
     for (const MetricColumn& item : metric_columns()) {
         const QSize needed = header->content_size(item.column);
         const bool hidden = table->isColumnHidden(item.column);
-        auto* heading = table->horizontalHeaderItem(item.column);
-        ASSERT_NE(heading, nullptr);
-        if (std::string_view(item.key) == "psnr_yuv_mse") long_heading = heading->text();
+        const QString heading = table->model()->headerData(item.column, Qt::Horizontal).toString();
+        ASSERT_FALSE(heading.isEmpty());
+        if (std::string_view(item.key) == "psnr_yuv_mse") long_heading = heading;
         table->setColumnHidden(item.column, false);
         EXPECT_GE(table->columnWidth(item.column), needed.width())
-            << heading->text().toStdString();
+            << heading.toStdString();
         table->setColumnHidden(item.column, hidden);
         tallest = std::max(tallest, needed.height());
     }

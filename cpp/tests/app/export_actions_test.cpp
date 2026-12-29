@@ -8,6 +8,7 @@
 #include <QMenu>
 #include <QPushButton>
 #include <QRadioButton>
+#include <QStandardItemModel>
 #include <QTableWidget>
 #include <QTabWidget>
 #include <QTemporaryDir>
@@ -137,7 +138,8 @@ protected:
     BitratePanel bitrate{&colors, test_session().work(), panelExports, bitrateHost};
     SavedResultsPanel saved{settings, dialogs, writes, savedHost};
     QTabWidget tabs;
-    FillColumnTable table{0, 1, 0, {}};
+    QStandardItemModel model{0, 1};
+    FillColumnTable table{model, 0, {}};
     QPushButton button;
     std::vector<PendingBundle> bundles;
     Exports exports{{settings, dialogs, writes, status, [this](PendingBundle b) { bundles.push_back(std::move(b)); }}};
@@ -170,7 +172,7 @@ protected:
         auto& run = row->completed_run;
         run->label = label;
         run->result = *lineFor(file, 125000, 84);
-        table.insertRow(table.rowCount());
+        model.insertRow(model.rowCount());
         rows.append(row);
         return *row;
     }

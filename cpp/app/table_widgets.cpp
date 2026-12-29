@@ -25,7 +25,6 @@
 #include <QMimeData>
 #include <QMouseEvent>
 #include <QPainter>
-#include <QPointer>
 #include <QPainterPath>
 #include <QPaintEvent>
 #include <QPixmap>
@@ -252,9 +251,10 @@ private:
 
 // --------------------------------------------------------------- FillColumnTable
 
-FillColumnTable::FillColumnTable(int rows, int columns, int fill_column, std::vector<int> other_columns,
+FillColumnTable::FillColumnTable(QAbstractItemModel& source, int fill_column, std::vector<int> other_columns,
                                  QWidget* parent)
-    : QTableWidget(rows, columns, parent), fill_column_(fill_column), other_columns_(std::move(other_columns)) {
+    : QTableView(parent), fill_column_(fill_column), other_columns_(std::move(other_columns)) {
+    setModel(&source);
     connect(horizontalHeader(), &QHeaderView::sectionResized, this, &FillColumnTable::on_section_resized);
     // Let Tab move focus to the next widget instead of stepping between cells.
     setTabKeyNavigation(false);
@@ -270,12 +270,12 @@ std::set<int> FillColumnTable::selected_rows() const {
 }
 
 void FillColumnTable::select_row_if_none_is(int row) {
-    if (row < 0 || row >= rowCount() || selectionModel()->hasSelection()) {
+    if (row < 0 || row >= verticalHeader()->count() || selectionModel()->hasSelection()) {
         return;
     }
     // Place the current cell in the first visible column for keyboard navigation.
     int column = 0;
-    while (column < columnCount() - 1 && isColumnHidden(column)) {
+    while (column < horizontalHeader()->count() - 1 && isColumnHidden(column)) {
         ++column;
     }
     selectionModel()->setCurrentIndex(model()->index(row, column),
@@ -290,17 +290,22 @@ QItemSelectionModel::SelectionFlags FillColumnTable::selectionCommand(const QMod
         (event->type() == QEvent::MouseButtonPress || event->type() == QEvent::MouseMove)) {
         return QItemSelectionModel::NoUpdate;
     }
-    return QTableWidget::selectionCommand(index, event);
+    return QTableView::selectionCommand(index, event);
 }
 
 void FillColumnTable::keep_a_row_selected() {
     keeps_a_row_ = true;
-    connect(selectionModel(), &QItemSelectionModel::selectionChanged, this, [this] {
-        const QModelIndexList rows = selectionModel()->selectedRows();
-        if (!rows.isEmpty()) {
-            last_selected_row_ = currentRow() >= 0 && selectionModel()->isRowSelected(currentRow(), {})
-                                     ? currentRow()
-                                     : rows.front().row();
+    const auto remember_selection = [this] {
+        const auto current = currentIndex();
+        if (current.isValid() && selectionModel()->isRowSelected(current.row(), {})) {
+            last_selected_row_ = current.row();
+        } else if (const auto rows = selectionModel()->selectedRows(); !rows.isEmpty()) {
+            last_selected_row_ = rows.front().row();
+        }
+    };
+    connect(selectionModel(), &QItemSelectionModel::selectionChanged, this, [this, remember_selection] {
+        if (selectionModel()->hasSelection()) {
+            remember_selection();
             return;
         }
         // Defer re-selection to the event loop: owners remove rows one by one
@@ -310,28 +315,32 @@ void FillColumnTable::keep_a_row_selected() {
             reselect_pending_ = true;
             QMetaObject::invokeMethod(this, [this] {
                 reselect_pending_ = false;
-                if (rowCount() > 0) {
-                    select_row_if_none_is(std::clamp(last_selected_row_, 0, rowCount() - 1));
+                if (model() && verticalHeader()->count() > 0) {
+                    select_row_if_none_is(std::clamp(last_selected_row_, 0, verticalHeader()->count() - 1));
                 }
             }, Qt::QueuedConnection);
         }
     });
+    // Existing selections can move without selectionChanged. Update the fallback
+    // position without creating a selection just because the user sorted.
+    connect(model(), &QAbstractItemModel::layoutChanged, this, remember_selection);
+    connect(model(), &QAbstractItemModel::rowsRemoved, this, remember_selection);
 }
 
 void FillColumnTable::mousePressEvent(QMouseEvent* event) {
     // Ignore clicks on empty viewport space so Qt does not clear the selection
     // or start a rubber-band drag from outside any row.
-    if (keeps_a_row_ && rowCount() > 0 && !indexAt(event->position().toPoint()).isValid()) {
+    if (keeps_a_row_ && verticalHeader()->count() > 0 && !indexAt(event->position().toPoint()).isValid()) {
         event->accept();
         return;
     }
-    QTableWidget::mousePressEvent(event);
+    QTableView::mousePressEvent(event);
 }
 
 void FillColumnTable::setHorizontalHeader(QHeaderView* header) {
     // Reconnect sectionResized on the replacement header so the fill column
     // continues tracking column resizes.
-    QTableWidget::setHorizontalHeader(header);
+    QTableView::setHorizontalHeader(header);
     connect(header, &QHeaderView::sectionResized, this, &FillColumnTable::on_section_resized);
     if (frozen_ != nullptr) {
         watch_sort_arrow(header);
@@ -341,7 +350,7 @@ void FillColumnTable::setHorizontalHeader(QHeaderView* header) {
 }
 
 void FillColumnTable::resizeEvent(QResizeEvent* event) {
-    QTableWidget::resizeEvent(event);
+    QTableView::resizeEvent(event);
     recalculate_fill_column();
 }
 
@@ -372,7 +381,7 @@ int FillColumnTable::insertion_row(QDropEvent* event) const {
     const int y = event->position().toPoint().y();
     const int row = rowAt(y);
     if (row < 0) {
-        return y > 0 ? rowCount() : 0;
+        return y > 0 ? verticalHeader()->count() : 0;
     }
     const int middle = rowViewportPosition(row) + rowHeight(row) / 2;
     return y < middle ? row : row + 1;
@@ -415,7 +424,7 @@ void FillColumnTable::dragMoveEvent(QDragMoveEvent* event) {
 void FillColumnTable::dragLeaveEvent(QDragLeaveEvent* event) {
     drag_action_ = Qt::IgnoreAction;
     set_drop_line(std::nullopt);
-    QTableWidget::dragLeaveEvent(event);
+    QTableView::dragLeaveEvent(event);
 }
 
 void FillColumnTable::dropEvent(QDropEvent* event) {
@@ -449,7 +458,7 @@ void FillColumnTable::dropEvent(QDropEvent* event) {
 }
 
 void FillColumnTable::paintEvent(QPaintEvent* event) {
-    QTableWidget::paintEvent(event);
+    QTableView::paintEvent(event);
     paint_drop_line(viewport());
 }
 
@@ -458,10 +467,10 @@ void FillColumnTable::paint_drop_line(QWidget* port) const {
         return;
     }
     int y = 0;
-    if (*drop_line_ < rowCount()) {
+    if (*drop_line_ < verticalHeader()->count()) {
         y = rowViewportPosition(*drop_line_);
-    } else if (rowCount() > 0) {
-        const int last = rowCount() - 1;
+    } else if (verticalHeader()->count() > 0) {
+        const int last = verticalHeader()->count() - 1;
         y = rowViewportPosition(last) + rowHeight(last) - 1;
     }
     QPainter painter(port);
@@ -471,14 +480,14 @@ void FillColumnTable::paint_drop_line(QWidget* port) const {
 
 // Repaint the frozen overlay so its focus frame tracks the table's focus state.
 void FillColumnTable::focusInEvent(QFocusEvent* event) {
-    QTableWidget::focusInEvent(event);
+    QTableView::focusInEvent(event);
     if (frozen_ != nullptr) {
         frozen_->viewport()->update();
     }
 }
 
 void FillColumnTable::focusOutEvent(QFocusEvent* event) {
-    QTableWidget::focusOutEvent(event);
+    QTableView::focusOutEvent(event);
     if (frozen_ != nullptr) {
         frozen_->viewport()->update();
     }
@@ -537,7 +546,7 @@ void FillColumnTable::freeze_leading_columns(int count) {
     view->setSelectionModel(selectionModel());
     delete own_selection;
     view->setItemDelegate(itemDelegate());
-    for (int column = 0; column < columnCount(); ++column) {
+    for (int column = 0; column < horizontalHeader()->count(); ++column) {
         view->setItemDelegateForColumn(column, itemDelegateForColumn(column));  // e.g. RemoveMarkDelegate
     }
     view->setSelectionBehavior(selectionBehavior());
@@ -581,7 +590,7 @@ void FillColumnTable::freeze_leading_columns(int count) {
         for (int visual = 0; visual < count && visual < header->count(); ++visual) {
             columns->moveSection(columns->visualIndex(header->logicalIndex(visual)), visual);
         }
-        for (int column = 0; column < columnCount(); ++column) {
+        for (int column = 0; column < horizontalHeader()->count(); ++column) {
             columns->setSectionHidden(column, !is_frozen(column) || isColumnHidden(column));
             if (is_frozen(column)) {
                 columns->resizeSection(column, columnWidth(column));
@@ -675,32 +684,32 @@ QModelIndex FillColumnTable::indexAt(const QPoint& position) const {
     if (frozen_ != nullptr && !frozen_->isHidden() && frozen_strip().contains(position)) {
         return frozen_->indexAt(position - frozen_offset());
     }
-    return QTableWidget::indexAt(position);
+    return QTableView::indexAt(position);
 }
 
 QRect FillColumnTable::visualRect(const QModelIndex& index) const {
     if (frozen_ != nullptr && !frozen_->isHidden() && index.isValid() && is_frozen(index.column())) {
         return frozen_->visualRect(index).translated(frozen_offset());
     }
-    return QTableWidget::visualRect(index);
+    return QTableView::visualRect(index);
 }
 
 void FillColumnTable::updateGeometries() {
-    QTableWidget::updateGeometries();
+    QTableView::updateGeometries();
     place_frozen_view();
 }
 
 void FillColumnTable::scrollContentsBy(int dx, int dy) {
     // Scrolling the viewport shifts child widgets with it; reposition frozen_
     // back to the leading strip immediately afterward.
-    QTableWidget::scrollContentsBy(dx, dy);
+    QTableView::scrollContentsBy(dx, dy);
     place_frozen_view();
 }
 
 void FillColumnTable::scrollTo(const QModelIndex& index, ScrollHint hint) {
     QScrollBar* bar = horizontalScrollBar();
     const int before = bar->value();
-    QTableWidget::scrollTo(index, hint);
+    QTableView::scrollTo(index, hint);
     if (frozen_ == nullptr || frozen_->isHidden() || !index.isValid()) {
         return;
     }
@@ -739,17 +748,19 @@ bool FillColumnTable::eventFilter(QObject* watched, QEvent* event) {
     if (frozen_ != nullptr && event->type() == QEvent::Paint && watched == horizontalHeader()->viewport()) {
         follow_sort_arrow();
     }
-    return QTableWidget::eventFilter(watched, event);
+    return QTableView::eventFilter(watched, event);
 }
 
 void MarkedCellDelegate::paint(QPainter* painter, const QStyleOptionViewItem& option, const QModelIndex& index) const {
-    // Extract explicit cell background color (ignoring unset/transparent brushes).
+    // Only selection can obscure a highlight. In all other rows let Qt
+    // request the background once, together with the other paint roles.
+    if (!(option.state & QStyle::State_Selected)) {
+        QStyledItemDelegate::paint(painter, option, index);
+        return;
+    }
     const QVariant background = index.data(Qt::BackgroundRole);
     const QBrush brush = background.value<QBrush>();
-    const QColor mark = background.typeId() == QMetaType::QColor ? background.value<QColor>()
-                        : brush.style() == Qt::NoBrush             ? QColor(0, 0, 0, 0)
-                                                                   : brush.color();
-    if (!(option.state & QStyle::State_Selected) || mark.alpha() == 0) {
+    if (brush.style() == Qt::NoBrush || brush.color().alpha() == 0) {
         QStyledItemDelegate::paint(painter, option, index);
         return;
     }
@@ -850,29 +861,6 @@ bool RemoveMarkDelegate::helpEvent(QHelpEvent* event, QAbstractItemView* view, c
     return true;
 }
 
-namespace {
-// Table item backed by RemoveMarkDelegate::tooltip for screen-reader text.
-// Kept selectable so row selection highlights extend across the icon cell.
-class MarkItem : public QTableWidgetItem {
-public:
-    explicit MarkItem(const RemoveMarkDelegate* marks) : marks_(marks) {
-        setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable);
-    }
-
-    QVariant data(int role) const override {
-        if (role == Qt::AccessibleTextRole && !marks_.isNull() && marks_->tooltip && tableWidget() != nullptr) {
-            return marks_->tooltip(tableWidget()->indexFromItem(this));
-        }
-        return QTableWidgetItem::data(role);
-    }
-
-private:
-    QPointer<const RemoveMarkDelegate> marks_;
-};
-}  // namespace
-
-QTableWidgetItem* RemoveMarkDelegate::new_item() const { return new MarkItem(this); }
-
 void quick_clicks_count(QHeaderView* header) {
     QObject::connect(header, &QHeaderView::sectionDoubleClicked, header, [header](int column) {
         // Match QHeaderView's click behavior: flip order on the active column, else ascending.
@@ -883,7 +871,7 @@ void quick_clicks_count(QHeaderView* header) {
     });
 }
 
-void make_read_only(QTableWidget* table) {
+void make_read_only(QTableView* table) {
     table->setEditTriggers(QAbstractItemView::NoEditTriggers);
     table->verticalHeader()->hide();
 }
