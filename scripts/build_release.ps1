@@ -195,10 +195,11 @@ if (-not (Test-Path $vvdecVulkan)) {
     throw 'resources/native has no vvdecvk_frames.dll: build it with scripts/build_vvdecvk_frames.ps1'
 }
 $vvdecVulkanCommit = Get-Pin 'vvdec_vulkan_commit'
-$module = (Get-FileHash (Join-Path $projectDirectory 'native/vvdecvk_frames.cpp') -Algorithm SHA256).Hash
-$builtFrom = Get-Content "$vvdecVulkan.source" -ErrorAction SilentlyContinue
-if ($builtFrom -ne "$vvdecVulkanCommit $module") {
-    throw "vvdecvk_frames.dll was built from '$builtFrom', not vvdec-vulkan $vvdecVulkanCommit and this tree's native/vvdecvk_frames.cpp ($module): build it with scripts/build_vvdecvk_frames.ps1"
+. (Join-Path $PSScriptRoot 'vvdecvk_inputs.ps1')
+$module = Get-VvdecvkInputs (Join-Path $projectDirectory 'native')
+$builtFrom = Get-Content -LiteralPath "$vvdecVulkan.source" -Raw -ErrorAction SilentlyContinue
+if (!$builtFrom -or $builtFrom.TrimEnd() -ne "$vvdecVulkanCommit $module") {
+    throw 'vvdecvk_frames.dll needs a matching vvdec-vulkan commit, adapter and headers. Rebuild it with scripts/build_vvdecvk_frames.ps1.'
 }
 Copy-Item $vvdecVulkan $native
 Copy-Item (Join-Path $projectDirectory 'resources/tools/ffmpeg/licenses/COPYING.vvdec.txt') (Join-Path $native 'licenses')

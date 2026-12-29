@@ -50,7 +50,8 @@ Invoke-Program 'building vvdecvk_frames.dll' {
 # What it was built from, as git cannot say for a DLL it ignores: scripts/build_release.ps1 checks it.
 $commit = (& git -C $Source rev-parse HEAD).Trim()
 if (& git -C $Source status --porcelain) { $commit += '-with-changes' }
-$module = (Get-FileHash (Join-Path $native 'vvdecvk_frames.cpp') -Algorithm SHA256).Hash
+. (Join-Path $PSScriptRoot 'vvdecvk_inputs.ps1')
+$module = Get-VvdecvkInputs $native
 Set-Content -Encoding ascii -Path (Join-Path $outputDirectory 'vvdecvk_frames.dll.source') -Value "$commit $module"
 Write-Host "vvdecvk_frames.dll: $(Join-Path $outputDirectory 'vvdecvk_frames.dll')"
 # Others can be built, to try them; build_release.ps1 takes only the pinned commit.
