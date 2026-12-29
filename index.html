@@ -530,9 +530,9 @@ footer {
 <main>
   <section class="hero">
     <div class="container">
-      <div class="hero-badge"><strong>v3.4 Released</strong> &middot; Four new metrics, more of them on the GPU, faster 12-bit and ProRes scoring</div>
+      <div class="hero-badge"><strong>v3.4 Released</strong> &middot; 4 new metrics, all 23 metrics on GPU, faster 12-bit &amp; ProRes, major UI polish</div>
       <h1>23 Video Quality Metrics on Any GPU, With Frame-Exact A/B Playback</h1>
-      <p class="lead">Measure and compare video encodes 2x–15x faster on CPU and 10x–37x faster on GPU across VMAF, HDR VMAF, SSIMULACRA2, Butteraugli, ColorVideo VDP, MS-SSIM, CAMBI, CIEDE2000, PSNR, SSIM, and XPSNR—on NVIDIA, AMD, Intel, and Apple GPUs.</p>
+      <p class="lead">Measure and compare video encodes 2x–15x faster on CPU and 10x–37x faster on GPU across VMAF, HDR VMAF, SSIMULACRA2, Butteraugli, ColorVideo VDP, 3-SSIM, HDR PSNR/SSIM/MS-SSIM, MS-SSIM, CAMBI, CIEDE2000, PSNR, SSIM, and XPSNR—with all 23 metrics runnable on NVIDIA, AMD, Intel, and Apple GPUs.</p>
       <div class="buttons">
         <a class="btn primary" href="https://github.com/4KVCD/VideoMetricsLab/releases/latest">Download v3.4 (Windows &amp; macOS)</a>
         <a class="btn" href="https://github.com/4KVCD/VideoMetricsLab">View on GitHub</a>
@@ -573,10 +573,12 @@ footer {
           <a href="https://github.com/4KVCD/VideoMetricsLab/releases/tag/v3.4">Read full v3.4 changelog &rarr;</a>
         </div>
         <ul class="release-grid">
-          <li><strong>Four new metrics.</strong> 3-SSIM weighs errors in edges, textures and smooth areas separately. HDR PSNR, HDR SSIM and HDR MS-SSIM measure HDR10 video by how bright differences look to the eye.</li>
-          <li><strong>44% faster PSNR, SSIM and XPSNR.</strong> They now run on the GPU: 422 &rarr; 606 fps for all three at 4K on an RTX 5090, with 54% less CPU use.</li>
-          <li><strong>2.8x faster 12-bit ProRes 4444.</strong> A 4K run of VMAF, PSNR, SSIM and XPSNR went from 15.6 to 5.6 seconds on an RTX 5090. On a Radeon 780M, 12-bit VMAF and NEG went from 97 to 302 fps (3.1x).</li>
-          <li><strong>2.2x faster jumps in Video Compare.</strong> Jumping between keyframes in HEVC went from 77 to 36 ms on a Radeon 780M, and from 68 to 42 ms in 4K on an RTX 5090.</li>
+          <li><strong>Four new metrics (23 total).</strong> 3-SSIM weights errors in edges, textures, and smooth areas separately. HDR PSNR, HDR SSIM, and HDR MS-SSIM (PU21) measure HDR10 video in human visual brightness space.</li>
+          <li><strong>All 23 metrics on the GPU.</strong> PSNR, PSNR YUV, SSIM, SSIM YUV, XPSNR, and PSNR-HVS-M now run on Vulkan&mdash;up to <strong>44% faster</strong> at 4K (422 &rarr; 606 fps on RTX 5090) with <strong>36–80% less CPU use</strong> and shared decoding alongside VMAF.</li>
+          <li><strong>Major UI &amp; usability polish.</strong> One <strong>Calculate metrics on</strong> control replaces up to nine compute dropdowns, <strong>CPU threads</strong> governs every CPU metric, nearly 200 tooltips and messages were rewritten across 20 languages, and accidental scroll-wheel edits and over a dozen layout/high-DPI bugs were fixed.</li>
+          <li><strong>Up to 3.1x faster 12-bit &amp; ProRes scoring.</strong> 4K ProRes 4444 scoring (VMAF + PSNR + SSIM + XPSNR) dropped from 15.6 to 5.6 s (<strong>2.8x</strong>) with less than half the RAM; 12-bit VMAF + NEG jumped from 97 to 302 fps (<strong>3.1x</strong>) on Radeon 780M.</li>
+          <li><strong>More accurate PSNR-HVS-M &amp; faster Video Compare.</strong> Precise accumulation eliminates libvmaf's rounding drift on CPU and GPU (agreeing within millionths of a dB), and 4K HEVC keyframe jumps are up to <strong>2.2x faster</strong> (77 &rarr; 36 ms on Radeon 780M; 68 &rarr; 42 ms on RTX 5090).</li>
+          <li><strong>Extensive architectural refactoring.</strong> Over 200 commits unified the scoring, retry, playback, caching, and export pipelines, replaced Google Highway with native SIMD, and removed thousands of lines of duplicated code.</li>
         </ul>
       </div>
     </div>
@@ -743,7 +745,7 @@ footer {
               <td><span class="chip gpu">CPU &amp; GPU</span></td>
               <td><span class="speed">7.4–7.9x</span></td>
               <td>&mdash;</td>
-              <td>Ported in-app with AVX2/AVX-512/NEON SIMD; shares GPU VMAF's decode instead of decoding videos a second time</td>
+              <td>Custom Vulkan compute shader with shared GPU decode + AVX2/AVX-512/NEON SIMD on CPU</td>
             </tr>
             <tr>
               <td><strong>PSNR-HVS-M (8:1:1)</strong></td>
@@ -757,14 +759,14 @@ footer {
               <td><span class="chip gpu">CPU &amp; GPU</span></td>
               <td><span class="speed">6.3–10.2x</span></td>
               <td>&mdash;</td>
-              <td>Custom AVX2/AVX-512/NEON SIMD kernels; shares GPU VMAF's decode (18% less CPU on letterboxed films)</td>
+              <td>Custom Vulkan compute shader with shared GPU decode + AVX2/AVX-512/NEON SIMD on CPU</td>
             </tr>
             <tr>
               <td><strong>PSNR</strong>, <strong>PSNR YUV (6:1:1)</strong> &amp; <strong>avg. dB</strong></td>
               <td><span class="chip gpu">CPU &amp; GPU</span></td>
               <td><span class="speed">1.2–1.7x</span></td>
               <td>&mdash;</td>
-              <td>Custom AVX2/AVX-512/NEON SIMD kernels; shares GPU VMAF's decode (supports both avg. MSE and avg. dB)</td>
+              <td>Custom Vulkan compute shader with shared GPU decode + AVX2/AVX-512/NEON SIMD on CPU (supports both avg. MSE and avg. dB)</td>
             </tr>
           </tbody>
         </table>
@@ -783,7 +785,7 @@ footer {
         <div class="card">
           <h3>Native Decoding &amp; Alignment</h3>
           <ul>
-            <li><strong>Hardware &amp; in-app decoding:</strong> H.264, HEVC, AV1, VP9, VVC, AV2, ProRes 422, 4:2:2 &amp; 4:4:4 (8/10-bit), raw <code>.266</code>/<code>.265</code>/<code>.yuv</code> streams, plus an experimental GPU VVC decoder on Windows.</li>
+            <li><strong>Hardware &amp; in-app decoding:</strong> H.264, HEVC, AV1, VP9, VVC, AV2, ProRes 422/4444, DNxHD/DNxHR, 4:2:2 &amp; 4:4:4 (8/10/12-bit), raw <code>.266</code>/<code>.265</code>/<code>.yuv</code> streams, plus an experimental GPU VVC decoder on Windows.</li>
             <li><strong>Automatic video alignment:</strong> GPU-accelerated content matching automatically aligns videos with different lengths, start offsets, different releases, or short clips cut from a full film.</li>
             <li><strong>Smart black-bar &amp; shifted-crop detection:</strong> HandBrake-accurate auto detection (with automatic shifted-crop alignment), Source-only mode, or manual crops.</li>
             <li><strong>Film grain &amp; resolution tests:</strong> Score VVC, AV1, and AFGS1 film grain on or off, and run custom resolution tests up to <strong>27x faster</strong> than FFmpeg.</li>
