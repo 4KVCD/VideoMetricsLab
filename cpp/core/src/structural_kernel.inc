@@ -354,6 +354,13 @@ inline D square(D v) {
 #else
 #define VML_INLINE __forceinline
 #endif
+#if VML_WIDTH == 16 && defined(__x86_64__)
+__attribute__((noinline)) F fused_lanes(F a, F b, F c) {
+    F result{};
+    for (Size i = 0; i < floats; ++i) result[i] = std::fma(a[i], b[i], c[i]);
+    return result;
+}
+#endif
 VML_INLINE F fmadd_f(F a, F b, F c) {
 #if VML_WIDTH == 32
     return reinterpret_cast<F>(
@@ -369,7 +376,26 @@ VML_INLINE F fmadd_f(F a, F b, F c) {
     // lose precision when the Gaussian moments nearly cancel.
     return std::fma(a, b, c);
 #else
-    return a * b + c;
+    // SSE2 has no FMA. A float product fits exactly in double (48 bits).
+    // Rounding the sum twice can only matter at a float midpoint. Check
+    // the 29 extra fraction bits before narrowing, and let fma handle
+    // ties and the irregular spacing at the underflow boundary.
+    const auto low = [](F x) { return promote(__builtin_shufflevector(x, x, 0, 1)); };
+    const auto high = [](F x) { return promote(__builtin_shufflevector(x, x, 2, 3)); };
+    const D lo = low(a) * low(b) + low(c);
+    const D hi = high(a) * high(b) + high(c);
+    const I bits = __builtin_shufflevector(__builtin_bit_cast(I, lo), __builtin_bit_cast(I, hi), 0, 2, 4, 6);
+    const I midpoint = (bits & 0x1fffffff) == 0x10000000;
+    const Half first = __builtin_convertvector(lo, Half);
+    const Half last = __builtin_convertvector(hi, Half);
+    const F result = __builtin_shufflevector(first, last, 0, 1, 2, 3);
+    const I upper = __builtin_shufflevector(__builtin_bit_cast(I, lo), __builtin_bit_cast(I, hi), 1, 3, 5, 7);
+    const I magnitude = upper & 0x7fffffff;
+    // 0x38100000 is the high word of the smallest normal float widened to double.
+    const I tiny = (magnitude > 0) & (magnitude < 0x38100000);
+    if (_mm_movemask_ps(reinterpret_cast<__m128>(midpoint | tiny)))
+        return fused_lanes(a, b, c);
+    return result;
 #endif
 }
 inline double add_f(double total, F v, Size n) {
