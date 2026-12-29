@@ -19,9 +19,17 @@ TEST(GpuFrames, AnnexBStartCodesAreNeitherVvcLengthFieldsNorFreeBytes) {
     EXPECT_EQ(nal_length_size("vvc", Bytes{0, 0, 1, 0, 0x49, 0x80}), 0);
     EXPECT_EQ(nal_length_size("vvc", Bytes{0, 0, 0, 1, 0, 0x49, 0x80}), 0);
     const Bytes nal{2, 0x65, 0x80};
+    const Bytes expected{0, 0, 0, 1, 0x65, 0x80};
+    for (std::size_t room = 0; room < expected.size(); ++room) {
+        Bytes out;
+        EXPECT_FALSE(length_prefixed_to_annex_b(nal, 1, out, room)) << room;
+        EXPECT_TRUE(out.empty()) << room;
+    }
     Bytes out;
-    EXPECT_FALSE(length_prefixed_to_annex_b(nal, 1, out, 3));
-    EXPECT_TRUE(out.empty());
+    EXPECT_TRUE(length_prefixed_to_annex_b(nal, 1, out, expected.size()));
+    EXPECT_EQ(out, expected);
+    EXPECT_FALSE(length_prefixed_to_annex_b(nal, 1, out, 2 * expected.size() - 1));
+    EXPECT_EQ(out, expected);
 }
 
 TEST(NumberFormat, GroupsTheLargestNegativeMagnitudeWithoutNegatingIt) {
