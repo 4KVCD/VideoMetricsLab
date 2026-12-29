@@ -6,6 +6,7 @@
 #include <sstream>
 #include <string>
 
+#include "codes.h"
 #include "compare_parts.h"
 #include "vml/backend_probes.h"
 #include "vml/geometry.h"
@@ -127,6 +128,7 @@ inline int print_preview(const Comparisons& comparisons, const std::string& ffmp
     };
     PreviewDevices devices(cancel);
     bool failed = false;
+    bool has_metric_failure = false;
     for (const auto& group : comparisons) {
         text << "Reference  " << platform::path_text(group->reference);
         if (!group->planner) {
@@ -144,6 +146,16 @@ inline int print_preview(const Comparisons& comparisons, const std::string& ffmp
             if (!video.display.empty()) text << "  " << video.display;
             if (video.info) describe(*video.info);
             else text << '\n';
+            for (const auto& [key, why] : video.failures) {
+                text << "  Cannot calculate  " << key << ": " << why << '\n';
+                has_metric_failure = true;
+            }
+            for (const auto& [key, outcome] : video.not_applicable) {
+                text << "  Not applicable  " << key << ": " << outcome.why << '\n';
+            }
+            for (std::size_t i = 0; i < video.note_codes.size(); ++i) {
+                if (video.note_codes[i] == codes::metric_left_out) text << "  Skipped  " << video.notes[i] << '\n';
+            }
             if (!video.error.empty()) {
                 text << "  Cannot compare  " << video.error << '\n';
                 failed = true;
@@ -191,7 +203,8 @@ inline int print_preview(const Comparisons& comparisons, const std::string& ffmp
         }
     }
     if (!platform::write_text(platform::Stream::output, text.str())) return exit_failed;
-    return failed ? exit_input : exit_ok;
+    if (failed) return exit_input;
+    return has_metric_failure ? exit_failed : exit_ok;
 }
 
 }  // namespace vml::cli
