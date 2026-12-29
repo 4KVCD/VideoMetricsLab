@@ -11,7 +11,6 @@
 #include <map>
 #include <regex>
 #include <set>
-#include <span>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -56,57 +55,103 @@ std::vector<std::vector<std::string>> table_rows(const std::string& doc, const s
     return rows;
 }
 
-// Compare the documented rows with what the CLI actually publishes.
-TEST(Describe, PublishedCodesAreUniqueAndMatchTheGuide) {
-    const auto guide = std::filesystem::path(VML_SOURCE_DIR).parent_path() / "docs" / "RESULTS_JSON.md";
-    const auto rows = table_rows(read_whole_file(guide), "| Code | Kind |");
-    const std::span<const CodeFact> codes = code_facts();
-    ASSERT_EQ(rows.size(), code_table_rows());
-    ASSERT_LE(rows.size(), codes.size());
-    for (std::size_t index = 0; index < rows.size(); ++index) {
-        const auto& code = codes[index];
-        EXPECT_EQ(rows[index], (std::vector<std::string>{"`" + std::string(code.code) + "`", std::string(code.kind),
-                                                         std::string(code.where), std::string(code.meaning)}));
-    }
-    const auto& published = description().at("codes");
-    ASSERT_EQ(published.size(), codes.size());
-    std::set<std::string> seen;
-    for (const auto& entry : published) {
-        const auto key = entry.at("code").get<std::string>();
-        EXPECT_TRUE(seen.insert(key).second) << key << " twice";
-    }
-    for (const auto& code : codes) EXPECT_TRUE(seen.contains(std::string(code.code))) << code.code;
+using Json = nlohmann::ordered_json;
+
+const std::string& results_guide() {
+    static const auto guide =
+        read_whole_file(std::filesystem::path(VML_SOURCE_DIR).parent_path() / "docs" / "RESULTS_JSON.md");
+    return guide;
 }
 
-// The documents: RESULTS_JSON.md's table of them, row for row (format,
-// what writes it, schema); every schema in docs/schemas is one's, and holds
-// its format.
+// Use the printed JSON key so the number 2 and the string "2" remain distinct.
+std::map<std::string, const Json*> indexed(const Json& entries, const char* field) {
+    std::map<std::string, const Json*> result;
+    EXPECT_TRUE(entries.is_array());
+    for (const auto& entry : entries) {
+        const auto key = entry.at(field).dump();
+        EXPECT_TRUE(result.emplace(key, &entry).second) << "Duplicate " << field << ' ' << key;
+    }
+    return result;
+}
+
+Json quoted_names(const std::string& text) {
+    static const std::regex name("`([^`]+)`");
+    Json names = Json::array();
+    for (std::sregex_iterator it(text.begin(), text.end(), name), end; it != end; ++it) names.push_back(it->str(1));
+    return names;
+}
+
+std::string listed_names(const Json& names) {
+    EXPECT_TRUE(names.is_array());
+    std::string text;
+    for (const auto& name : names) {
+        if (name.is_string()) {
+            const auto& item = name.get_ref<const std::string&>();
+            EXPECT_FALSE(item.empty());
+            EXPECT_EQ(item.find(','), std::string::npos);
+        }
+        if (!text.empty()) text += ", ";
+        text += name.is_string() ? name.get<std::string>() : name.dump();
+    }
+    return text;
+}
+
+TEST(Describe, PublishedCodesAreUniqueAndMatchTheGuide) {
+    const auto rows = table_rows(results_guide(), "| Code | Kind |");
+    const auto codes = code_facts();
+    const auto published = indexed(description().at("codes"), "code");
+    ASSERT_EQ(rows.size(), code_table_rows());
+    ASSERT_LE(rows.size(), codes.size());
+    ASSERT_EQ(published.size(), codes.size());
+    for (std::size_t index = 0; index < codes.size(); ++index) {
+        const auto& code = codes[index];
+        SCOPED_TRACE(std::string(code.code));
+        if (index < rows.size()) {
+            EXPECT_EQ(rows[index], (std::vector<std::string>{"`" + std::string(code.code) + "`", std::string(code.kind),
+                                                             std::string(code.where), std::string(code.meaning)}));
+        }
+        const auto key = Json(std::string(code.code)).dump();
+        ASSERT_TRUE(published.contains(key));
+        const auto& entry = *published.at(key);
+        EXPECT_EQ(entry.at("meaning"), std::string(code.meaning));
+        EXPECT_EQ(entry.at("where"), quoted_names(std::string(code.where)));
+        EXPECT_EQ(listed_names(entry.at("kinds")), code.kind);
+        EXPECT_EQ(listed_names(entry.at("in")), code.in);
+    }
+}
+
 TEST(Describe, DocumentsAreTheResultsFilesTableAndEverySchema) {
-    const auto guide = std::filesystem::path(VML_SOURCE_DIR).parent_path() / "docs" / "RESULTS_JSON.md";
-    const auto rows = table_rows(read_whole_file(guide), "| `format` | The file |");
-    const std::span<const DocumentFact> documents = document_facts();
+    const auto rows = table_rows(results_guide(), "| `format` | The file |");
+    const auto documents = document_facts();
+    const auto published = indexed(description().at("documents"), "format");
     ASSERT_EQ(rows.size(), documents.size());
+    ASSERT_EQ(published.size(), documents.size());
+    std::set<std::string> named;
     for (std::size_t index = 0; index < rows.size(); ++index) {
         ASSERT_EQ(rows[index].size(), 4u);
-        EXPECT_EQ(documents[index].format, rows[index][0]);
-        EXPECT_EQ(documents[index].written_by, rows[index][2]) << rows[index][0];
-        EXPECT_EQ(documents[index].schema, rows[index][3]) << rows[index][0];
-    }
-    const auto& described = description();
-    std::set<std::string> named, formats;
-    for (const auto& document : described["documents"]) {
-        formats.insert(document.at("format").dump());
-        if (document["schema"].is_null()) {
+        const auto& row = rows[index];
+        SCOPED_TRACE(row[0]);
+        EXPECT_EQ(documents[index].format, row[0]);
+        EXPECT_EQ(documents[index].written_by, row[2]);
+        EXPECT_EQ(documents[index].schema, row[3]);
+        const auto format = row[0].substr(1, row[0].size() - 2);
+        ASSERT_TRUE(published.contains(format));
+        const auto& document = *published.at(format);
+        EXPECT_EQ(document.at("written_by_text"), row[2]);
+        EXPECT_EQ(document.at("written_by"), quoted_names(row[2].substr(0, row[2].find(", read by "))));
+        if (row[3].starts_with("none")) {
+            EXPECT_TRUE(document.at("schema").is_null());
             continue;
         }
-        const auto name = std::filesystem::path(document["schema"].get<std::string>()).filename();
-        named.insert(name.string());
+        const auto name = row[3].substr(1, row[3].size() - 2);
+        EXPECT_EQ(document.at("schema"), "docs/schemas/" + name);
+        named.insert(name);
         const auto loaded = nlohmann::json::parse(read_whole_file(std::filesystem::path(VML_SCHEMA_DIR) / name));
         // Its format's const: at the top, or in its document's definition (results', which may also be a batch).
         const nlohmann::json::json_pointer top("/properties/format/const");
         const nlohmann::json::json_pointer defined("/$defs/document/properties/format/const");
         ASSERT_TRUE(loaded.contains(top) || loaded.contains(defined)) << name;
-        EXPECT_EQ(loaded.contains(top) ? loaded[top] : loaded[defined], document["format"]) << name;
+        EXPECT_EQ(loaded.contains(top) ? loaded[top] : loaded[defined], document.at("format")) << name;
     }
     std::set<std::string> on_disk;
     for (const auto& entry : std::filesystem::directory_iterator(VML_SCHEMA_DIR)) {
@@ -114,14 +159,12 @@ TEST(Describe, DocumentsAreTheResultsFilesTableAndEverySchema) {
     }
     EXPECT_EQ(named, on_disk);
     // Each code's documents are among them.
-    for (const auto& code : described["codes"]) {
-        for (const auto& format : code["in"]) {
-            EXPECT_TRUE(formats.contains(format.dump())) << code["code"] << " in " << format;
+    for (const auto& code : description().at("codes")) {
+        for (const auto& format : code.at("in")) {
+            EXPECT_TRUE(published.contains(format.dump())) << code.at("code") << " in " << format;
         }
     }
 }
-
-using Json = nlohmann::ordered_json;
 
 void check_metric_list(std::string text) {
     std::multiset<std::string> keys, printed;
