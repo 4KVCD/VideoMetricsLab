@@ -94,8 +94,12 @@ TEST(ComparisonRun, FailedAndCancelledJobsNeverPublishOrSaveScores) {
                 run.wait();
             }
         }  // On failure the owner relies on destruction to join the worker.
-        if (mode != FakeRun::none) EXPECT_EQ(ended, 1);
-        if (mode == FakeRun::failing) EXPECT_NE(trace.failure.find("fake"), std::string::npos) << trace.failure;
+        if (mode != FakeRun::none) {
+            EXPECT_EQ(ended, 1);
+        }
+        if (mode == FakeRun::failing) {
+            EXPECT_NE(trace.failure.find("fake"), std::string::npos) << trace.failure;
+        }
         if (mode == FakeRun::endless) {
             trace.expect({JobStarted{}, JobFacts{}, RunCancelled{}});
         } else {

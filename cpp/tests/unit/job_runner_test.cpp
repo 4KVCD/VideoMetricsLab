@@ -804,7 +804,9 @@ TEST(JobRunner, VshipKeepsCompletedScoresAndReplacesProvisionalOnes) {
         Reported reported([&](std::size_t, const VideoState& state) {
             if (initial.empty()) initial = groups(state);
             for (const auto& pass : state.passes) {
-                if (pass.phase == PassPhase::ended && pass.frames > 0) EXPECT_EQ(pass.fps, 12.0);
+                if (pass.phase == PassPhase::ended && pass.frames > 0) {
+                    EXPECT_EQ(pass.fps, 12.0);
+                }
             }
         });
         // Both tasks use the same serial GPU lane.

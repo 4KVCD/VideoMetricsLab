@@ -114,7 +114,9 @@ TEST_F(GraphTest, TablesAndReadoutsMatchTheReference) {
             SCOPED_TRACE(column);
             const auto* header = stats.horizontalHeaderItem(column);
             ASSERT_NE(header, nullptr);
-            if (column == stats.details_column()) EXPECT_EQ(header->text(), "Median");
+            if (column == stats.details_column()) {
+                EXPECT_EQ(header->text(), "Median");
+            }
             EXPECT_EQ(Json(header->text().toStdString()), expected.at("headers").at(column));
             for (int row = 0; row < stats.rowCount(); ++row) {
                 const auto* cell = stats.item(row, column);

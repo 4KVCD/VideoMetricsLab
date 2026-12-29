@@ -141,7 +141,9 @@ struct Rig {
         EXPECT_EQ(panel->timeline->value(), number);
         const QString line = panel->detail_label->full_text();
         EXPECT_TRUE(line.startsWith(QStringLiteral("Frame %1   ·   ").arg(number))) << line.toStdString();
-        if (!detail.isEmpty()) EXPECT_TRUE(line.contains(detail)) << line.toStdString();
+        if (!detail.isEmpty()) {
+            EXPECT_TRUE(line.contains(detail)) << line.toStdString();
+        }
     }
     void next_stop(const char* identity, const char* metric, int frame, bool segment = false) const {
         SCOPED_TRACE(frame);

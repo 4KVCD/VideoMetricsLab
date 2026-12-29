@@ -51,8 +51,11 @@ void sampled_pictures(std::vector<std::string> keys, bool hdr = false) {
         const float identity = key == "hdr_psnr" ? 120.f : key == "ssimulacra2" ? 100.f :
                                key == "butteraugli" ? 0.f : 1.f;
         EXPECT_NEAR(series->values[0], identity, 1e-4);
-        if (key == "butteraugli") EXPECT_GT(series->values[1], identity);
-        else EXPECT_LT(series->values[1], identity);
+        if (key == "butteraugli") {
+            EXPECT_GT(series->values[1], identity);
+        } else {
+            EXPECT_LT(series->values[1], identity);
+        }
     }
 }
 TEST(PicturePipes, LumaOnly) { sampled_pictures({"3ssim"}); }

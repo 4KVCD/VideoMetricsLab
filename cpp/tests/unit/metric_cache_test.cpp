@@ -1961,7 +1961,9 @@ struct Streams : StreamPair {
         EXPECT_EQ(found.has_value(), answer == Remux::hit);
         EXPECT_EQ(access.whole_wanted, answer == Remux::deferred);
         EXPECT_EQ(reads, work);
-        if (answer == Remux::cancelled) EXPECT_TRUE(announced.empty());
+        if (answer == Remux::cancelled) {
+            EXPECT_TRUE(announced.empty());
+        }
         if (found) {
             EXPECT_EQ(found->first.source, folder / ref);
             EXPECT_EQ(found->first.distorted, folder / test);

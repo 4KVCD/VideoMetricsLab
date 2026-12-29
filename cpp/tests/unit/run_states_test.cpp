@@ -499,7 +499,9 @@ TEST(RunStates, TheScorerSaysItsLastFrameIsIn) {
         watched.cpu(job_of({{TaskKind::ffmpeg, {"psnr"}}}), [&](const auto& progress, const auto&) {
             for (const long long done : {50LL, 99LL, 100LL}) {
                 progress(done, whole_so_far(done, promised));
-                if (done == 99 && promised == 100) EXPECT_EQ(watched.pass("psnr").length, 100);
+                if (done == 99 && promised == 100) {
+                    EXPECT_EQ(watched.pass("psnr").length, 100);
+                }
             }
             if (promised == 100) {
                 const auto at_estimate = watched.pass("psnr");

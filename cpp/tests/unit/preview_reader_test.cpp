@@ -78,7 +78,9 @@ TEST(CropSamples, CancelledPreviewWorkersReleaseTheCallerWithoutOpeningARealInpu
     info.codec_name = "h264";
     CancelToken cancel;
     cancel.cancel();
-    KeyframePrefetch jobs(VML_REPLY_TOOL, info, {0., 4.}, cancel, BeforeSampling{.own_depth = true});
+    BeforeSampling sampling{};
+    sampling.own_depth = true;
+    KeyframePrefetch jobs(VML_REPLY_TOOL, info, {0., 4.}, cancel, sampling);
     EXPECT_THROW(jobs.take(0), Cancelled);
     jobs.stop_after(0);
 }

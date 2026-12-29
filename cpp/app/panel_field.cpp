@@ -140,7 +140,8 @@ bool apply_field(PanelField field, const VmafOptions& panel, VmafOptions& target
     }
     // Compare only the members this edit can change, including resolved model paths.
     const auto copy = [&](auto... members) {
-        if (((target.*members == panel.*members) && ...)) return false;
+        const bool unchanged = ((target.*members == panel.*members) && ...);
+        if (unchanged) return false;
         ((target.*members = panel.*members), ...);
         return true;
     };

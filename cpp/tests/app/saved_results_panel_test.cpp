@@ -332,7 +332,9 @@ TEST_F(SavedResultsPanelTest, FilteringDropsHiddenSelectionsAndUnlocksSingleRefe
             const auto action = std::ranges::find(actions, name, &QAction::text);
             ASSERT_NE(action, actions.end()) << name.toStdString();
             EXPECT_EQ((*action)->isEnabled(), enabled) << name.toStdString();
-            if (!enabled) EXPECT_TRUE((*action)->toolTip().contains("one reference"));
+            if (!enabled) {
+                EXPECT_TRUE((*action)->toolTip().contains("one reference"));
+            }
         }
         if (enabled) archive->trigger();
     };
