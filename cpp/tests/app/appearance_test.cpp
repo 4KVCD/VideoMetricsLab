@@ -20,6 +20,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMargins>
+#include <QPainter>
 #include <QPalette>
 #include <QPushButton>
 #include <QRegularExpression>
@@ -35,7 +36,6 @@
 #include <QStyleOption>
 #include <QTabWidget>
 #include <QTextDocument>
-#include <QTimeEdit>
 #include <QToolTip>
 #include <QWidget>
 #include <QTabBar>
@@ -56,6 +56,7 @@
 #include "options_panel.h"
 #include "table_widgets.h"
 #include "videos_table.h"
+#include "row_cells.h"
 #include "test_window.h"
 #include "quick_save.h"
 #include "rate_curve_chart.h"
@@ -153,9 +154,11 @@ protected:
         "This platform does not take the app's dark (Qt's offscreen one): run with VML_TEST_ON_SCREEN=1.";
 
     static bool draw_dark(const QString& look) {
+        const bool switching_scheme = !theme::is_dark();
         theme::apply_theme("dark", "light", look);
         if (!theme::is_dark()) return false;
-        theme::apply_appearance(accent);
+        // A change of look within Dark already refreshes the whole window.
+        if (switching_scheme) theme::apply_appearance(accent);
         check_look(true);
         draw_tabs("modern-" + look);
         return true;
@@ -169,11 +172,13 @@ protected:
             // grab() paints synchronously. Settle geometry without painting a second time.
             if (folder.isEmpty()) QApplication::sendPostedEvents(nullptr, QEvent::LayoutRequest);
             else QApplication::processEvents();
-            const auto image = window_->grab().toImage();
             auto* page = tabs_->currentWidget();
             ASSERT_TRUE(page->isVisible());
+            // The check only examines the page. Keep full windows for requested snapshots.
+            QWidget* target = folder.isEmpty() ? page : window_;
+            const auto image = target->grab().toImage();
             ASSERT_FALSE(image.isNull());
-            const auto origin = page->mapTo(window_, QPoint(0, 0));
+            const auto origin = folder.isEmpty() ? QPoint() : page->mapTo(window_, QPoint());
             const auto at = [&](int x, int y) { return image.pixel((origin + QPoint(x, y)) * image.devicePixelRatio()); };
             const auto ground = at(8, 8);
             // The empty Worst Frames page may have just one line of centered text.
@@ -333,14 +338,23 @@ TEST(RowMarks, AreSaidAsWhatAClickDoes) {
     std::unique_ptr<FillColumnTable> table;
     VideosTable videos({.rows = rows,
                         .removal_locked = [] { return false; },
-                        .highlighted = [] { return false; },
+                        .highlighted = [] { return true; },
                         .before_best_worst = [] {}});
     videos.build({}, [] {});
     table.reset(&videos.table());
     for (const auto* path : {"first.mkv", "second.mkv"}) {
         auto row = std::make_shared<RowData>();
         row->path = path;
-        videos.append(row);
+        const int index = videos.append(row);
+        videos.show_metric_cells(index, [index](const MetricColumn& column) {
+            MetricCellLook look;
+            if (column.column == col_psnr) {
+                look.kind = MetricCellLook::Kind::score;
+                look.score = index == 0 ? 30.0 : 40.0;
+                look.text = QString::number(*look.score);
+            }
+            return look;
+        });
     }
     const QPersistentModelIndex first = videos.index(0, col_remove);
     ASSERT_TRUE(videos.reorder({1, 0}));
@@ -348,6 +362,24 @@ TEST(RowMarks, AreSaidAsWhatAClickDoes) {
     EXPECT_EQ(first.row(), 1);
     EXPECT_TRUE(first.data(Qt::AccessibleTextRole).toString().contains("first.mkv"));
     EXPECT_TRUE(first.data().toString().isEmpty());  // nothing drawn under the mark
+
+    // Check the actual selected-cell paint after a reorder, before any timer can run.
+    videos.apply_best_worst();
+    const auto highlight = [&](int row) {
+        const auto cell = videos.index(row, col_psnr);
+        QImage image(160, 36, QImage::Format_ARGB32_Premultiplied);
+        image.fill(Qt::transparent);
+        QStyleOptionViewItem option;
+        option.initFrom(table.get());
+        option.widget = table.get();
+        option.rect = image.rect();
+        option.state = QStyle::State_Enabled | QStyle::State_Selected;
+        QPainter painter(&image);
+        table->itemDelegateForIndex(cell)->paint(&painter, option, cell);
+        return image.pixelColor(image.width() - 8, image.height() / 2);
+    };
+    EXPECT_EQ(highlight(0), theme::color("best"));
+    EXPECT_EQ(highlight(1), theme::color("worst"));
 }
 
 // Watch only the ring itself for restacking or painting, or a tab and its
@@ -763,6 +795,15 @@ TEST_F(Appearance, ModernMocha) {
     EXPECT_EQ(theme::modern_colour("card", true), QColor("#251c16"));
     EXPECT_NE(theme::modern_colour("card", true), theme::modern_colour("card", false));
     EXPECT_EQ(QApplication::palette().color(QPalette::Accent), accent);  // the one chosen
+}
+
+// Exercise palette changes after the main window has closed.
+TEST(ModernLooks, DarkThemesReleaseTheAccentBackToQt) {
+    const StyleDiagnostics diagnostics;
+    theme::apply_theme("dark", "light", "mocha");
+    if (!theme::is_dark()) GTEST_SKIP() << "This platform does not take the app's dark.";
+    theme::apply_appearance(accent);
+    EXPECT_EQ(QApplication::palette().color(QPalette::Accent), accent);
     theme::apply_appearance(std::nullopt);
     EXPECT_EQ(QApplication::palette().color(QPalette::Accent), *theme::look_accent("mocha"));
     // Back to Dark's own look: Modern's own dark colours, at once.
@@ -773,7 +814,6 @@ TEST_F(Appearance, ModernMocha) {
     EXPECT_NE(QApplication::palette().color(QPalette::Accent), *theme::look_accent("mocha"));  // the system's again
 }
 
-// Exercise palette changes after the main window has closed.
 TEST(ModernLooks, LightThemesReleaseTheAccentBackToQt) {
     theme::apply_theme("light", "dim", "dark");
     theme::apply_appearance(std::nullopt);
