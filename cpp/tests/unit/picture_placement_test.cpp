@@ -316,6 +316,13 @@ TEST(PicturePlacement, OnlyBoxesInsideTheirOwnFrameAreReused) {
             EXPECT_THROW(detect(), Cancelled);
         }
     }
+
+    // A cache hit on one side must not hide cancellation on the other.
+    // The reference runs on a worker, the test on the calling thread.
+    const auto& cached = entries[1].info;
+    const auto& missing = entries[0].info;
+    EXPECT_THROW(detect_pair("", cached, missing, cancelled, {}, {}, "bicubic"), Cancelled);
+    EXPECT_THROW(detect_pair("", missing, cached, cancelled, {}, {}, "bicubic"), Cancelled);
 }
 
 // An encode cut to the source's bars (the usual one) decodes no pictures to be placed: its own black bars show no
