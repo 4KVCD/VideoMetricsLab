@@ -195,6 +195,18 @@ TEST(RunStates, AMetricLeavesTheGpuAlone) {
                "runs | CPU metrics: PSNR, CAMBI   10.0%", "Finishing | CPU metrics done"}));
 }
 
+// SSIMULACRA2 takes its frames from PSNR's GPU pass, without VMAF: both are GPU metrics from the first word on.
+TEST(RunStates, VshipBesideAnotherGpuPassIsAGpuMetric) {
+    VmafJob job = job_of({{TaskKind::ffmpeg, {"psnr"}}});
+    for (auto* keys : {&job.metric_keys, &job.tasks[0].metric_keys}) keys->push_back("ssimulacra2");
+    job.tasks[0].engine_lane = true;
+    job.tasks[0].gpu_planned = {"psnr"};
+    job.tasks[0].vship_beside = {"ssimulacra2"};
+    Watched watched;
+    watched.cpu(job, [](const auto& progress, const auto&) { progress(50, 100); });
+    EXPECT_EQ(watched.said.front(), "Starting | GPU metrics: PSNR, SSIMULACRA2");
+}
+
 // Frames counted from the start again with no word of why: it starts over, and its percent does not just fall.
 TEST(RunStates, ACountThatFallsIsAStartOver) {
     Watched watched;
