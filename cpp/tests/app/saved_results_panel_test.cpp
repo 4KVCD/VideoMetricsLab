@@ -127,7 +127,12 @@ static std::vector<SavedComparison> versions(const test::Folder& folder) {
     const auto source = folder / "s.mkv", video = folder / "t.mkv";
     const auto first = test::comparison(source, video, {test::scores("vmaf", {90, 80})});
     const auto older = test::save(cache, first, "t") / "vmaf_0000000000000000.npz";
-    const auto original = list_saved_comparisons(cache).at(0).scores.at(0).file;
+    // The first save has one archive. Build the index only after both versions exist.
+    fs::path original;
+    for (const auto& entry : fs::directory_iterator(older.parent_path())) {
+        if (entry.path().extension() == ".npz") original = entry.path();
+    }
+    EXPECT_FALSE(original.empty());
     fs::rename(original, older);
     fs::last_write_time(older, fs::last_write_time(older) - std::chrono::hours(24));
     test::save(cache, test::comparison(source, video, {test::scores("vmaf", {70, 60}), test::scores("psnr", {40, 30})}), "t");

@@ -53,7 +53,14 @@ add_executable(vml_tests
     unit/library_test.cpp
     unit/libvmaf_test.cpp
     unit/memory_fit_test.cpp
+    unit/cache_fixture.cpp
     unit/metric_cache_test.cpp
+    unit/saved_scaler_test.cpp
+    unit/saved_index_test.cpp
+    unit/saved_streams_test.cpp
+    unit/saved_compatibility_test.cpp
+    unit/saved_relocation_test.cpp
+    unit/saved_audit_test.cpp
     unit/metric_switches_test.cpp
     unit/metrics_test.cpp
     unit/notifications_test.cpp
