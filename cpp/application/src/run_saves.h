@@ -57,16 +57,17 @@ private:
     // Submits `work` to the WriteQueue followed by `told(error)` (empty error on
     // success). Keeps `pending_` incremented until both finish, or decrements
     // immediately if submission throws.
-    void write(std::function<void()> work, std::function<void(const std::string& error)> told);
+    void write(std::size_t bytes, std::function<void()> work, std::function<void(const std::string& error)> told);
 
     // Marks one queued write complete and wakes waiters.
-    void done();
+    void done(std::size_t bytes);
 
     WriteQueue& writes_;
     const RunEventSink& on_event_;
     std::mutex mutex_;
     std::condition_variable written_;
     std::size_t pending_ = 0;
+    std::size_t pending_bytes_ = 0;
     std::map<std::size_t, JobFiles> files_;  // Accessed only on the write queue until wait() returns.
 };
 

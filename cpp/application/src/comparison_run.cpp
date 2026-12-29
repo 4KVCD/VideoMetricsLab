@@ -145,11 +145,30 @@ void tell_safely(const RunEventSink& on_event, RunEvent event) {
     }
 }
 
+// Bound the large arrays retained by asynchronous snapshots. A later snapshot
+// can share earlier series, so charge their full capacities conservatively.
+std::size_t series_bytes(const MetricResultSet& scores) {
+    const auto storage = [](const auto& series) {
+        return series.frame.capacity() * sizeof(int) + series.time.capacity() * sizeof(double) +
+               series.values.capacity() * sizeof(float);
+    };
+    std::size_t bytes = 0;
+    for (const auto& key : scores.keys()) {
+        if (const auto* frames = scores.frame(key)) {
+            bytes += storage(*frames) + frames->exact.capacity() * sizeof(double);
+        } else if (const auto* sequence = scores.sequence(key)) {
+            bytes += storage(*sequence);
+        }
+    }
+    return bytes;
+}
+
 }  // namespace
 
 void RunSaves::save(std::size_t job, const SaveTarget& target, std::shared_ptr<const ComparisonResult> result) {
     auto folder = std::make_shared<std::filesystem::path>();
-    write([this, job, target, result = std::move(result), folder] { *folder = store(job, target, *result); },
+    const auto bytes = series_bytes(result->metric_results);
+    write(bytes, [this, job, target, result = std::move(result), folder] { *folder = store(job, target, *result); },
           [this, job, folder](const std::string& error) {
               if (error.empty()) {
                   tell_safely(on_event_, ScoresSaved{job, *folder});
@@ -160,7 +179,8 @@ void RunSaves::save(std::size_t job, const SaveTarget& target, std::shared_ptr<c
 }
 
 void RunSaves::save_quietly(const SaveTarget& target, std::shared_ptr<const ComparisonResult> result) {
-    write([target, result = std::move(result)] { store(target, *result, nullptr); },
+    const auto bytes = series_bytes(result->metric_results);
+    write(bytes, [target, result = std::move(result)] { store(target, *result, nullptr); },
           [label = target.label](const std::string& error) {
               if (!error.empty()) {
                   logger.warning("Could not save the frame counts of " + label + ": " + error);
@@ -169,7 +189,7 @@ void RunSaves::save_quietly(const SaveTarget& target, std::shared_ptr<const Comp
 }
 
 void RunSaves::take_back(std::size_t job, const MetricResultSet& scores) {
-    write([this, job, scores] { files_[job].wrong.merge(withdraw_scores(scores, files_[job].written)); },
+    write(series_bytes(scores), [this, job, scores] { files_[job].wrong.merge(withdraw_scores(scores, files_[job].written)); },
           [job](const std::string& error) {
               if (!error.empty()) {
                   logger.warning("Could not delete withdrawn scores of video " + std::to_string(job + 1) + ": " +
@@ -219,24 +239,38 @@ void RunSaves::wait() {
     written_.wait(lock, [this] { return pending_ == 0; });
 }
 
-void RunSaves::write(std::function<void()> work, std::function<void(const std::string& error)> told) {
+void RunSaves::write(std::size_t bytes, std::function<void()> work,
+                     std::function<void(const std::string& error)> told) {
     {
-        const std::lock_guard lock(mutex_);
+        // Only scoring producers wait. The UI and the writer itself can keep
+        // submitting unrelated work. Always admit one oversized result alone.
+        constexpr std::size_t budget = 64 * 1024 * 1024;
+        std::unique_lock lock(mutex_);
+        written_.wait(lock, [&] {
+            return pending_ == 0 || (pending_ < 64 && bytes <= budget && pending_bytes_ <= budget - bytes);
+        });
+        pending_bytes_ += bytes;
         ++pending_;
     }
     try {
-        writes_.submit(std::move(work), [this, told = std::move(told)](const std::string& error) {
-            told(error);
-            done();
+        writes_.submit(std::move(work), [this, bytes, told = std::move(told)](const std::string& error) {
+            try {
+                told(error);
+            } catch (...) {
+                // WriteQueue completion callbacks must not throw.
+                logger.error("Could not report the outcome of a score save");
+            }
+            done(bytes);
         });
     } catch (...) {
-        done();
+        done(bytes);
         throw;
     }
 }
 
-void RunSaves::done() {
+void RunSaves::done(std::size_t bytes) {
     const std::lock_guard lock(mutex_);
+    pending_bytes_ -= bytes;
     --pending_;
     written_.notify_all();
 }
