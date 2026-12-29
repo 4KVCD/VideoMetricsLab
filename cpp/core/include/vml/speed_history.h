@@ -77,6 +77,9 @@ private:
     static nlohmann::json json_of(const Samples& samples, bool metric = false);
     static void read_into(Samples& samples, const nlohmann::json& data, bool metric = false);
 
+    std::string estimate_id(const MachineFacts& machine, Device on, bool structural) const;
+    // Map the selector known before scoring to the model actually used by Vulkan.
+    std::map<std::string, std::string> structural_gpu_;
     Samples samples_;  // per-metric samples
     Samples passes_;   // whole-pass samples (Device::gpu if any metric ran on GPU)
 };

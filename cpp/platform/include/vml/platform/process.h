@@ -19,6 +19,19 @@
 
 namespace vml::platform {
 
+#ifdef _WIN32
+// Each immediate child owns a Windows job containing its descendants.
+// Report the largest single job peak, never a sum of unrelated peaks.
+struct ChildUsage {
+    double cpu_seconds = 0;
+    std::size_t largest_peak_bytes = 0;
+    bool cpu_available = true;
+    bool peak_available = true;
+};
+void measure_child_jobs(bool enable);
+ChildUsage child_usage();
+#endif
+
 // Thrown when a child process cannot be started.
 class ProcessError : public std::runtime_error {
 public:

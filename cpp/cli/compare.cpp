@@ -279,6 +279,7 @@ private:
 };
 
 int CompareCommand::run() {
+    const BenchmarkScope benchmark(given_.benchmark);
     if (given_.plan) read_only_gpu_checks();
     // In `--progress jsonl` mode, route app logs and errors to JSONL events until return.
     const struct LinesAsEvents {
@@ -344,7 +345,7 @@ int CompareCommand::run() {
         if (gpu_checks.capabilities.valid()) gpu_checks.capabilities.wait();
         if (gpu_checks.decoders.valid()) gpu_checks.decoders.wait();
         say_notes();
-        return print_preview(comparisons_);
+        return print_preview(comparisons_, tools_.ffmpeg.path, cancel_);
     }
     outcome_.written = !arguments_.save_list || save_list(python_path(*arguments_.save_list), *comparisons_.front());
     say_notes();

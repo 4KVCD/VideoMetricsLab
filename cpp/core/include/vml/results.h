@@ -16,6 +16,7 @@
 #include "vml/bitrate_stats.h"
 #include "vml/device.h"
 #include "vml/options.h"
+#include "vml/scoring_adapter.h"
 #include "vml/video.h"
 
 namespace vml {
@@ -36,6 +37,7 @@ struct MetricProvenance {
     std::string made_by{};
     // Informational FFmpeg build identifier (parse_build()); not used for cache lookup.
     std::string implementation_build{};
+    ScoringAdapter adapter{};  // Worker IPC only. Never used for saved-score identity.
 };
 
 // Exact checks for GPU or CPU provenance ("unknown" returns false for both).

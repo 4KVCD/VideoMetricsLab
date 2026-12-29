@@ -18,13 +18,18 @@ namespace vml {
 namespace {
 
 nlohmann::json provenance_json(const MetricProvenance& provenance) {
-    return {{"implementation", provenance.implementation},
+    nlohmann::json result{{"implementation", provenance.implementation},
             {"implementation_version", provenance.implementation_version},
             {"compute_backend", provenance.compute_backend},
             {"implementation_compatibility_id", provenance.implementation_compatibility_id},
             {"parameters", provenance.parameters},
             {"made_by", provenance.made_by},
             {"implementation_build", provenance.implementation_build}};
+    const auto& gpu = provenance.adapter;
+    if (!gpu.model.empty())
+        result["adapter"] = {{"model", gpu.model}, {"uuid", gpu.uuid}, {"single", gpu.single},
+                             {"duplicate_name", gpu.duplicate_name}};
+    return result;
 }
 
 MetricProvenance provenance_from(const nlohmann::json& text) {
@@ -37,6 +42,12 @@ MetricProvenance provenance_from(const nlohmann::json& text) {
     text.at("made_by").get_to(provenance.made_by);
     // Optional field added when FFmpeg build metadata began being recorded.
     provenance.implementation_build = text.value("implementation_build", std::string());
+    if (const auto gpu = text.find("adapter"); gpu != text.end()) {
+        gpu->at("model").get_to(provenance.adapter.model);
+        gpu->at("uuid").get_to(provenance.adapter.uuid);
+        gpu->at("single").get_to(provenance.adapter.single);
+        gpu->at("duplicate_name").get_to(provenance.adapter.duplicate_name);
+    }
     return provenance;
 }
 

@@ -22,8 +22,7 @@ public:
     // Updates the pass's metric keys without resetting accumulated timing.
     void rename(std::vector<std::string> keys) { keys_ = std::move(keys); }
 
-    // The first progress report marks the end of setup. Later reports
-    // measure pair delivery without the final scorer drain.
+    // The first progress report marks the end of setup.
     void report(double now, double paused, long long count);
 
     // The open pass's FPS up to `now`, by the rule of close(); 0 before the first progress callback.
@@ -48,7 +47,6 @@ private:
     double paused_at_first_report_ = 0.0;
     long long count_at_first_report_ = 0;
     long long last_count_ = 0;
-    std::optional<double> delivery_fps_;
     bool restarted_ = false;
 };
 

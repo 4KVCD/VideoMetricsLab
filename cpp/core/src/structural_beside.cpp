@@ -242,6 +242,7 @@ void StructuralBeside::finish() {
             if (const std::optional<StructuralScores> result = gpu_->drain()) {
                 record_score(gpu_completed_++, *result);
             }
+            scores_.adapter = gpu_->adapter();
             gpu_.reset();
             if (gpu_completed_ != scored_) {
                 throw std::runtime_error("Incomplete structural GPU scores");

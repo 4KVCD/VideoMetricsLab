@@ -5,6 +5,7 @@
 #include <string_view>
 #include "structural_tables.h"
 #include "vml/gpu_frames.h"
+#include "vml/python_text.h"
 #include "vml/platform/this_process.h"
 #include <semaphore>
 #include <future>
@@ -192,6 +193,7 @@ struct StructuralGpu::State {
     bool direct = false;
     std::array<Buffer, 5> buffers{};
     std::string name;
+    ScoringAdapter selected_adapter;
     StructuralOptions options{};
     U w = 0, h = 0, pitch = 0, used = 0;
     Slice error, regions;
@@ -376,11 +378,11 @@ struct StructuralGpu::State {
         check(EnumeratePhysicalDevices(instance, &n, nullptr));
         std::vector<VkPhysicalDevice> devices(n);
         check(EnumeratePhysicalDevices(instance, &n, devices.data()));
+        std::vector<VulkanDevice> found;
         if (index == -1) {
             // Use the same ordinals, suitability and user selection as vv_device,
             // without loading a second engine and creating another instance.
             const auto features = library.function<PFN_vkGetPhysicalDeviceFeatures>("vkGetPhysicalDeviceFeatures");
-            std::vector<VulkanDevice> found;
             for (U i = 0; i < n; ++i) {
                 VkPhysicalDeviceProperties p{};
                 VkPhysicalDeviceFeatures f{};
@@ -405,17 +407,37 @@ struct StructuralGpu::State {
         const Adapter adapter{props.deviceName, props.vendorID == apple_vendor,
                               props.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU, capacity};
         name = adapter.model;
+        selected_adapter.model = name;
+        selected_adapter.single = n == 1;
+        for (U i = 0; i < n; ++i) {
+            if (devices[i] == physical) continue;
+            VkPhysicalDeviceProperties other{};
+            if (found.empty()) GetPhysicalDeviceProperties(devices[i], &other);
+            const std::string_view model = found.empty() ? std::string_view(other.deviceName) : found[i].name;
+            if (ascii_lower(name) == ascii_lower(model))
+                selected_adapter.duplicate_name = true;
+        }
         // Enable subgroup shuffles on any Vulkan 1.1+ adapter with 32-wide
         // compute subgroups; fused pyramid and packed/local-Sobel paths have
         // no subgroup dependency and apply to all adapters.
-        if (!baseline && props.apiVersion >= VK_API_VERSION_1_1) {
+        if (props.apiVersion >= VK_API_VERSION_1_1) {
+            VkPhysicalDeviceIDProperties id{};
+            id.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ID_PROPERTIES;
             VkPhysicalDeviceSubgroupProperties sg{};
             sg.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_PROPERTIES;
+            sg.pNext = &id;
             VkPhysicalDeviceProperties2 info{};
             info.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
             info.pNext = &sg;
             library.function<PFN_vkGetPhysicalDeviceProperties2>("vkGetPhysicalDeviceProperties2")(physical, &info);
-            wave = sg.subgroupSize == 32 && (sg.supportedStages & VK_SHADER_STAGE_COMPUTE_BIT) &&
+            if (std::ranges::any_of(id.deviceUUID, [](auto byte) { return byte != 0; })) {
+                constexpr char hex[] = "0123456789abcdef";
+                for (auto byte : id.deviceUUID) {
+                    selected_adapter.uuid += hex[byte >> 4];
+                    selected_adapter.uuid += hex[byte & 15];
+                }
+            }
+            wave = !baseline && sg.subgroupSize == 32 && (sg.supportedStages & VK_SHADER_STAGE_COMPUTE_BIT) &&
                    (sg.supportedOperations & VK_SUBGROUP_FEATURE_BASIC_BIT) &&
                    (sg.supportedOperations & VK_SUBGROUP_FEATURE_SHUFFLE_BIT);
         }
@@ -953,6 +975,10 @@ StructuralGpu::StructuralGpu(int device, unsigned width, unsigned height, Struct
     }
     state_->options = options;
     state_->init(device, upload, separate);
+    if (!state_->selected_adapter.uuid.empty())
+        state_->name += " (UUID " + state_->selected_adapter.uuid + ")";
+    else if (state_->selected_adapter.duplicate_name)
+        state_->name += " (ambiguous adapter)";
     if (state_->policy.concurrent) {
         try {
             state_->start_copy_thread();
@@ -968,6 +994,7 @@ StructuralGpu::~StructuralGpu() {
     // A timed-out decoder can still be writing to this worker's storage.
     if (!state_->flight.stop()) (void)state_.release();
 }
+const ScoringAdapter& StructuralGpu::adapter() const { return state_->selected_adapter; }
 const std::string& StructuralGpu::name() const { return state_->name; }
 std::optional<StructuralScores> StructuralGpu::push(const void* source, const void* test) {
     if (state_->first.depth)

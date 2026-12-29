@@ -37,7 +37,14 @@ def gpu_adapter(name):
                       r"mapped YUV420|GPU-resident YUV420)\)", name)
     if not match or not name[:match.start()].strip():
         raise ValueError(f"Missing GPU or transfer route in {name}")
-    return name[:match.start()]
+    # Older logs contain only the model. A missing UUID cannot match a
+    # recorded one, including between variants in a single strict run.
+    suffix = name[match.end():]
+    ids = re.findall(r"\(UUID ([0-9a-f]{32})\)", suffix)
+    if ("(ambiguous adapter)" in suffix or suffix.count("(UUID") != len(ids)
+            or len(ids) > 1 or "0" * 32 in ids):
+        raise ValueError(f"Ambiguous GPU identity in {name}")
+    return name[:match.start()], ids[0] if ids else None
 
 
 def checked_blocks(log: str, keys: set[str], blocks: int, cpu: bool):

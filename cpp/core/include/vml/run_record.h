@@ -15,6 +15,7 @@
 #include "vml/hardware_decoding.h"
 #include "vml/options.h"
 #include "vml/results.h"
+#include "vml/scoring_adapter.h"
 #include "vml/task_kinds.h"
 #include "vml/video.h"
 #include "vml/vship.h"
@@ -38,10 +39,11 @@ struct PassTiming {
     std::optional<HardwareDecoding> decode;
     SoftwareDecodingWhy decode_why;       // reasons any side remained on CPU decode
     std::vector<std::string> gpu_keys{};  // internal: metrics offloaded to GPU (omitted from JSON)
-    // Input pairs delivered through the scoring pipeline between progress
-    // reports, before final drain. Never a standalone decoder benchmark.
-    std::optional<double> delivery_fps{};
+    // CLI benchmark only. Paired decoder outputs in the running scoring pipeline.
+    std::optional<double> decoder_fps{};
+    bool restarted = false;
     bool whole_pass_fps = false;  // Too little progress after setup to isolate steady throughput.
+    ScoringAdapter adapter{};
     bool operator==(const PassTiming&) const = default;
 };
 
@@ -101,6 +103,7 @@ struct MachineFacts {
     std::string ffmpeg_path;
     // Internal GPU identifier for speed_history.h (omitted from results JSON).
     std::string scoring_gpu{};
+    bool apple_auto = false;  // Automatic Apple Silicon selection, even before any device probe.
 };
 
 // Collects current MachineFacts without blocking on new GPU probes.

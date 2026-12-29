@@ -290,6 +290,9 @@ TEST(CommandLine, ListSuppliesVideosAndMetricsIncludingVmafForVmafYuv) {
     initial.plan(tested.path, [&] { return CommandRead{tested, {}}; }, "no ffmpeg");
     const ComparisonList list = std::move(initial.list);
     ComparisonCase run(listed);
+    // An Auto model must follow the comparison size of each replayed variant.
+    run.group.source.width = 3840;
+    run.group.source.height = 2160;
     tested.with_film_grain.reset();  // A list provides the choice for each saved variant.
     auto& planner = run.reset_plan(metrics);
     std::vector<std::size_t> probes;
@@ -314,6 +317,7 @@ TEST(CommandLine, ListSuppliesVideosAndMetricsIncludingVmafForVmafYuv) {
         EXPECT_EQ(job.distorted_info.with_film_grain, i % 2 == 0);
         EXPECT_EQ(job.options.scale_direction, i < 2 ? ScaleDirection::source_to_distorted
                                                      : ScaleDirection::distorted_to_source);
+        EXPECT_EQ(job.options.model, i < 2 ? "version=vmaf_v0.6.1" : "version=vmaf_4k_v0.6.1");
         EXPECT_EQ(targets[i]->variant.ends_with(" [without film grain]"), i % 2 == 1);
     }
     RunRequest request;

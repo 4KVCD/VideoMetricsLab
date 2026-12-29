@@ -87,6 +87,53 @@ TEST(MetricCache, SharedEstimatesDoNotAgeOutAnObservedSoloPass) {
     EXPECT_FALSE(loaded.estimate(pass, 100, machine));
 }
 
+TEST(MetricCache, WorkerNamesTheStructuralGpuBeforeTheNextLaunchHasProbedAnything) {
+    MachineFacts mac;
+    mac.cpu = "Apple M1 Pro";
+    mac.apple_auto = true;
+    PassState plan;
+    plan.metrics = {{"hdr_psnr", Device::gpu}};
+    RunFacts facts;
+    facts.settings.source.width = facts.settings.source.height = 10;
+    auto& run = facts.passes.emplace_back();
+    run.metric_keys = {"hdr_psnr"};
+    run.on = Device::gpu;
+    run.seconds = 2;
+    run.frames = 100;
+    run.fps = 50;
+    run.end = "done";
+    SpeedHistory history;
+    EXPECT_FALSE(history.add_run(facts, mac));  // Anonymous.
+    run.adapter = {"Apple M1 Pro GPU", {}, false, false};
+    EXPECT_FALSE(history.add_run(facts, mac));  // No unique automatic choice.
+    run.adapter.single = true;
+    ASSERT_TRUE(history.add_run(facts, mac));
+    const auto saved = history.to_json();
+    EXPECT_EQ(saved.at("samples").at("hdr_psnr").at("gpu").at(0).at(2), "gpu:Apple M1 Pro + Apple M1 Pro GPU");
+    const auto next = SpeedHistory::from_json(saved);
+    EXPECT_DOUBLE_EQ(next.estimate(plan, 100, mac).value().seconds_per_frame, .02);
+    MachineFacts selected = mac;
+    selected.apple_auto = false;
+    selected.scoring_gpu = "M1 Pro";
+    EXPECT_FALSE(next.estimate(plan, 100, selected));
+    ASSERT_TRUE(history.add_run(facts, selected));
+    EXPECT_EQ(SpeedHistory::from_json(history.to_json()).estimate(plan, 100, selected).value().basis,
+              SpeedBasis::pass);
+    run.adapter = {"Apple M1 Pro GPU", {}, false, true};
+    EXPECT_FALSE(history.add_run(facts, selected));
+    run.on = Device::cpu;
+    run.adapter = {};
+    ASSERT_TRUE(history.add_run(facts, mac));
+    EXPECT_EQ(history.estimate_metric("hdr_psnr", Device::cpu, 100, mac).value().basis, SpeedBasis::solo);
+
+    SpeedHistory legacy;
+    legacy.add("hdr_psnr", {Device::gpu, 100, .5, "gpu:Apple M1 Pro + Apple M1 Pro"});
+    EXPECT_DOUBLE_EQ(legacy.estimate(plan, 100, mac).value().seconds_per_frame, .5);
+    mac.gpus.resize(2);
+    EXPECT_FALSE(legacy.estimate(plan, 100, mac));
+    EXPECT_FALSE(next.estimate(plan, 100, mac));
+}
+
 TEST(MetricCache, SpeedsAreKeptFromRunsAndScaledToTheVideo) {
     MachineFacts pc;
     pc.cpu = "Ryzen 5 7500X3D";

@@ -75,6 +75,17 @@ Device device_of(const std::vector<std::pair<std::string, Device>>& metrics) {
                : Device::cpu;
 }
 
+std::string structural_selection(const MachineFacts& machine) {
+    // Before the first Vulkan call on Apple Silicon, the CPU model and
+    // automatic selection are known but there are no platform GPU names.
+    return machine.apple_auto ? "apple-auto:" + machine.cpu : speed_machine(machine, Device::gpu);
+}
+
+std::string gpu_id(const MachineFacts& machine, const std::string& model) {
+    if (machine.cpu.empty() || model.empty()) return {};
+    return "gpu:" + machine.cpu + " + " + model;
+}
+
 }  // namespace
 
 std::string speed_machine(const MachineFacts& machine, Device on) {
@@ -84,7 +95,25 @@ std::string speed_machine(const MachineFacts& machine, Device on) {
     if (on != Device::gpu) {
         return "cpu:" + machine.cpu;
     }
-    return machine.scoring_gpu.empty() ? std::string() : "gpu:" + machine.cpu + " + " + machine.scoring_gpu;
+    return gpu_id(machine, machine.scoring_gpu);
+}
+
+std::string SpeedHistory::estimate_id(const MachineFacts& machine, Device on, bool structural) const {
+    if (on == Device::gpu && !machine.cpu.empty()) {
+        if (structural) {
+            const auto found = structural_gpu_.find(structural_selection(machine));
+            if (found != structural_gpu_.end()) {
+                if (machine.apple_auto && (machine.gpus.size() > 1 ||
+                    (!machine.scoring_gpu.empty() && machine.scoring_gpu != found->second))) return {};
+                return gpu_id(machine, found->second);
+            }
+        }
+        // Prior versions recorded the chip name on single-GPU Macs. Use
+        // that key for lookup only, never to invent an anonymous sample.
+        if (machine.apple_auto && machine.scoring_gpu.empty() && machine.gpus.empty())
+            return gpu_id(machine, machine.cpu);
+    }
+    return speed_machine(machine, on);
 }
 
 void SpeedHistory::add(const std::string& key, SpeedSample sample) { add_to(samples_, key, std::move(sample)); }
@@ -105,7 +134,7 @@ bool SpeedHistory::add_run(const RunFacts& facts, const MachineFacts& machine) {
     if (pixels <= 0) return false;
     bool recorded = false;
     const auto cpu = speed_machine(machine, Device::cpu);
-    const auto gpu = speed_machine(machine, Device::gpu);
+    const auto default_gpu = speed_machine(machine, Device::gpu);
     for (const PassTiming& pass : facts.passes) {
         if (pass.end != "done" || pass.frames <= 0 || !(pass.fps > 0) || pass.metric_keys.empty()) continue;
         // Older passes only identify the device for the entire pass.
@@ -117,6 +146,16 @@ bool SpeedHistory::add_run(const RunFacts& facts, const MachineFacts& machine) {
             metrics.emplace_back(key, on_gpu ? Device::gpu : Device::cpu);
         }
         const Device on = device_of(metrics);
+        auto gpu = default_gpu;
+        if (on == Device::gpu && !pass.adapter.model.empty()) {
+            // A model name alone cannot distinguish duplicate boards. Nor
+            // can a probe-free launch tell which of several Macs' GPUs won.
+            if (pass.adapter.duplicate_name || (machine.apple_auto && (!pass.adapter.single || machine.gpus.size() > 1)))
+                continue;
+            gpu = gpu_id(machine, pass.adapter.model);
+            const auto selection = structural_selection(machine);
+            if (!gpu.empty() && !selection.empty()) structural_gpu_[selection] = pass.adapter.model;
+        }
         const auto& id = on == Device::gpu ? gpu : cpu;
         if (id.empty()) continue;
         recorded = true;
@@ -138,7 +177,7 @@ std::optional<SpeedEstimate> SpeedHistory::estimate_metric(const std::string& ke
                                                            const MachineFacts& machine) const {
     if (pixels <= 0) return {};
     for (Device device : {on, on == Device::gpu ? Device::cpu : Device::gpu}) {
-        const auto id = speed_machine(machine, device);
+        const auto id = estimate_id(machine, device, scorer_of(key) == MetricScorer::structural);
         if (id.empty()) continue;
         const auto found = samples_.find({key, device, id});
         if (found != samples_.end() && !found->second.empty())
@@ -155,7 +194,10 @@ std::optional<SpeedEstimate> SpeedHistory::estimate(const PassState& pass, long 
         metrics.emplace_back(metric.key, metric.place);
     }
     const Device on = device_of(metrics);
-    const auto found = passes_.find({sort_and_key(metrics), on, speed_machine(machine, on)});
+    const bool structural = std::ranges::any_of(metrics, [](const auto& metric) {
+        return metric.second == Device::gpu && scorer_of(metric.first) == MetricScorer::structural;
+    });
+    const auto found = passes_.find({sort_and_key(metrics), on, estimate_id(machine, on, structural)});
     if (found != passes_.end() && !found->second.empty())
         return scaled_to(found->second, pixels, SpeedBasis::pass);
     if (pass.metrics.size() != 1) return {};
@@ -164,7 +206,9 @@ std::optional<SpeedEstimate> SpeedHistory::estimate(const PassState& pass, long 
 }
 
 nlohmann::json SpeedHistory::to_json() const {
-    return {{"format", speeds_format}, {"samples", json_of(samples_, true)}, {"passes", json_of(passes_)}};
+    nlohmann::json data{{"format", speeds_format}, {"samples", json_of(samples_, true)}, {"passes", json_of(passes_)}};
+    if (!structural_gpu_.empty()) data["structural_gpu"] = structural_gpu_;
+    return data;
 }
 
 nlohmann::json SpeedHistory::json_of(const Samples& from, bool metric) {
@@ -192,6 +236,12 @@ SpeedHistory SpeedHistory::from_json(const nlohmann::json& data) {
         return history;
     }
     read_into(history.samples_, data["samples"], true);
+    if (const auto models = data.find("structural_gpu"); models != data.end() && models->is_object()) {
+        for (const auto& [selection, model] : models->items()) {
+            if (!selection.empty() && model.is_string() && model != "")
+                history.structural_gpu_[selection] = model.get<std::string>();
+        }
+    }
     if (data.contains("passes") && data["passes"].is_object()) {  // Optional: absent in older v2 files.
         read_into(history.passes_, data["passes"]);
     }

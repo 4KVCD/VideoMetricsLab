@@ -57,6 +57,7 @@ long long expected_frames(const VideoInfo& source, const VideoInfo& distorted, c
 // column at the sampled pair index. The caller serializes writes.
 class DirectScores {
 public:
+    ScoringAdapter adapter{};
     DirectScores() = default;
     explicit DirectScores(const std::vector<std::string>& keys);
     void keep(std::size_t index, std::span<const double> row);

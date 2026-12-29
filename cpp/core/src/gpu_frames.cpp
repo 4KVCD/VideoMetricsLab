@@ -1,4 +1,5 @@
 #include "vml/gpu_frames.h"
+#include "vml/decode_timing.h"
 
 #include <algorithm>
 #include <array>
@@ -46,6 +47,7 @@ constexpr std::chrono::seconds feeder_timeout(30);
 }  // namespace
 
 struct GpuFrameStream::State {
+    decode_timing::Stream* timing = nullptr;
     std::optional<RangeSeek> seek;
     std::string codec;                      // From the decode plan.
     std::optional<StreamFormat> format;     // From the decode plan, when chroma is not 4:2:0.
@@ -301,6 +303,7 @@ GpuFrameStream::~GpuFrameStream() {
 }
 
 void GpuFrameStream::start() {
+    if (decode_timing::worker) state_->timing = decode_timing::worker->attach();
     if (!state_->reader_started) {
         state_->reader->start();  // AV2 is read in-process, so there is no startup latency to hide.
         state_->reader_started = true;
@@ -353,6 +356,7 @@ std::optional<GpuFrameStream::Picture> GpuFrameStream::next_picture(const Cancel
                 throw state.checks_failed(error);
             }
             if (!discarded) {
+                if (state.timing) state.timing->picture(std::chrono::steady_clock::now());
                 return Picture{slot, pts};
             }
             release(slot);

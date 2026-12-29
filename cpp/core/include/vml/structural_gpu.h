@@ -1,5 +1,6 @@
 #pragma once
 #include "vml/structural.h"
+#include "vml/scoring_adapter.h"
 #include <memory>
 #include <optional>
 #include <string>
@@ -25,6 +26,7 @@ public:
                   StructuralInput b = {});
     ~StructuralGpu();
     const std::string& name() const;
+    const ScoringAdapter& adapter() const;
     // Push returns the preceding result in pipelined mode. Drain once at EOF.
     std::optional<StructuralScores> push(const void* source, const void* test);
     void bind(GpuFrameStream& a, GpuFrameStream& b, bool share_slots = false);

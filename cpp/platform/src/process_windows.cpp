@@ -7,6 +7,7 @@
 #include "vml/platform/process.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <cstddef>
 #include <cstdint>
@@ -23,6 +24,31 @@
 namespace vml::platform {
 
 namespace {
+
+// Observe existing jobs without duplicating their kill-on-close handles.
+// A job is accounted once, on destruction or as part of a live snapshot.
+struct JobMeasurements {
+    std::mutex mutex;
+    std::vector<HANDLE> live;
+    ChildUsage finished;
+
+    static void add(ChildUsage& usage, HANDLE job) {
+        JOBOBJECT_BASIC_ACCOUNTING_INFORMATION times{};
+        if (QueryInformationJobObject(job, JobObjectBasicAccountingInformation, &times, sizeof times, nullptr)) {
+            usage.cpu_seconds += static_cast<double>(times.TotalKernelTime.QuadPart + times.TotalUserTime.QuadPart) / 1e7;
+        } else {
+            usage.cpu_available = false;
+        }
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION memory{};
+        if (QueryInformationJobObject(job, JobObjectExtendedLimitInformation, &memory, sizeof memory, nullptr)) {
+            usage.largest_peak_bytes = std::max(usage.largest_peak_bytes, memory.PeakJobMemoryUsed);
+        } else {
+            usage.peak_available = false;
+        }
+    }
+};
+
+std::atomic<JobMeasurements*> measuring{nullptr};
 
 // RAII wrapper for a Win32 HANDLE (treats INVALID_HANDLE_VALUE as null).
 class Handle {
@@ -168,6 +194,26 @@ ProcessCall ntdll_call(const char* name) {
 
 }  // namespace
 
+void measure_child_jobs(bool enable) {
+    // Like the POSIX reaper, keep the mutex alive for detached workers
+    // that can still finish while process statics are being destroyed.
+    static JobMeasurements* const counters = new JobMeasurements;
+    const std::lock_guard lock(counters->mutex);
+    counters->finished = {};
+    counters->live.clear();
+    measuring = enable ? counters : nullptr;
+}
+
+ChildUsage child_usage() {
+    if (auto* counters = measuring.load()) {
+        const std::lock_guard lock(counters->mutex);
+        ChildUsage snapshot = counters->finished;
+        for (HANDLE job : counters->live) JobMeasurements::add(snapshot, job);
+        return snapshot;
+    }
+    return {0, 0, false, false};
+}
+
 struct ChildProcess::State {
     Handle process;
     Handle job;
@@ -208,6 +254,10 @@ struct ChildProcess::State {
 
     ~State() {
         if (process) {
+            if (auto* counters = measuring.load()) {
+                const std::lock_guard lock(counters->mutex);
+                if (std::erase(counters->live, job.get())) JobMeasurements::add(counters->finished, job.get());
+            }
             TerminateJobObject(job.get(), 1);
         }
     }
@@ -303,6 +353,10 @@ ChildProcess ChildProcess::start(const std::vector<std::string>& arguments, cons
     CloseHandle(started.hThread);
     state->id = started.dwProcessId;
     state->job = std::move(job);
+    if (auto* counters = measuring.load()) {
+        const std::lock_guard lock(counters->mutex);
+        counters->live.push_back(state->job.get());
+    }
     state->stop_input = std::move(stop_input);
 
     // Close parent's copies of child write ends so readers observe EOF when the child exits.

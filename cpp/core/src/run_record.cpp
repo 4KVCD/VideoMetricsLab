@@ -377,10 +377,7 @@ MachineFacts this_machine(const std::string& ffmpeg_path, const std::string& ffm
                               : machine.gpus.size() == 1 ? machine.gpus.front().name
                                                          : std::string();
     }
-    // Apple Silicon has one integrated GPU named for the chip. Structural-only
-    // runs need no Vship probe, and POSIX supplies no DXGI adapter names.
-    if (machine.scoring_gpu.empty() && platform::has_video_toolbox && machine.cpu.starts_with("Apple M"))
-        machine.scoring_gpu = machine.cpu;
+    machine.apple_auto = !chosen && platform::has_video_toolbox && machine.cpu.starts_with("Apple M");
     return machine;
 }
 

@@ -59,7 +59,8 @@ TEST(RunJson, WorkerScoresPreservePrecisionAndRejectDamagedPayloads) {
     const test::Folder folder;
     check_gpu_columns(folder);
     DirectTaskOutput output;
-    const FrameMetricResult frame{"ssimulacra2", {0, 7}, {0.0, 7.0 / 24}, {92.5f, 81.f}, {}};
+    FrameMetricResult frame{"ssimulacra2", {0, 7}, {0.0, 7.0 / 24}, {92.5f, 81.f}, {}};
+    frame.provenance.adapter = {"Radeon", "00112233445566778899aabbccddeeff", false, true};
     const SequenceMetricResult sequence{"cvvdp", 8.0000000001, {"Vship", "1", "gpu", "v2", {}}, {0}, {0.0}, {8.f}};
     output.metrics.add(frame);
     output.metrics.add(sequence);
@@ -75,6 +76,7 @@ TEST(RunJson, WorkerScoresPreservePrecisionAndRejectDamagedPayloads) {
     EXPECT_EQ(frames->frame, frame.frame);
     EXPECT_EQ(frames->time, frame.time);
     EXPECT_EQ(frames->values, frame.values);
+    EXPECT_EQ(frames->provenance.adapter, frame.provenance.adapter);
     EXPECT_EQ(timeline->frame, sequence.frame);
     EXPECT_EQ(timeline->time, sequence.time);
     EXPECT_EQ(timeline->values, sequence.values);

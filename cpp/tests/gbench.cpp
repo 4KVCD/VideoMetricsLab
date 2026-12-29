@@ -82,6 +82,7 @@ int main(int argc, char** argv) try {
     StructuralScratch s;
     std::array<std::array<double, 12>, 16> elapsed{};
     Values errors{};
+    std::optional<ScoringAdapter> measured;
     std::vector<Values> solo(batch);
     if (cpuOnly && (device < 1 || device > 8))
         throw std::invalid_argument("Use 1 to 8 CPU workers");
@@ -187,6 +188,11 @@ int main(int argc, char** argv) try {
                 if (kernels)
                     printf("init %d %.6f ms\n", variant,
                            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - setup).count());
+                if (strict) {
+                    if (!measured) measured = gpu.adapter();
+                    if (*measured != gpu.adapter() || (measured->duplicate_name && measured->uuid.empty()))
+                        throw std::runtime_error("Ambiguous or changing Vulkan adapter");
+                }
                 if (block == 0)
                     fprintf(stderr, "%s mask %d variant %d\n", gpu.name().c_str(), k, variant);
                 gpu.score(rgb.data(), rgb.data() + size);

@@ -1,6 +1,7 @@
 // A pass's times (pass_clock.h), from plain numbers: the run's clock, paused
 // time and the task's progress count at its start, first report and end.
 #include "vml/pass_clock.h"
+#include "vml/decode_timing.h"
 
 #include <gtest/gtest.h>
 
@@ -17,7 +18,7 @@ TEST(PassClock, AReportedPassIsTimedFromItsFirstReport) {
     EXPECT_TRUE(clock.awaits_first_report());
     clock.report(12.0, 1.0, 24);
     EXPECT_FALSE(clock.awaits_first_report());
-    clock.report(13.0, 1.0, 36);  // the second measures delivery before the drain
+    clock.report(13.0, 1.0, 36);
     const std::optional<PassTiming> pass = clock.close(16.0, 2.0, 48);
     ASSERT_TRUE(pass);
     EXPECT_FALSE(clock.is_open());
@@ -27,9 +28,33 @@ TEST(PassClock, AReportedPassIsTimedFromItsFirstReport) {
     EXPECT_EQ(pass->setup_seconds, 2.0);
     EXPECT_EQ(pass->frames, 48);
     EXPECT_FALSE(pass->whole_pass_fps);
-    EXPECT_EQ(pass->delivery_fps, 12.0);
+    EXPECT_FALSE(pass->decoder_fps);  // No progress report can establish decoder speed.
     EXPECT_DOUBLE_EQ(pass->fps, 24.0 / 3.0);  // 24 frames after the report, over 4 s less 1 s paused
     EXPECT_FALSE(clock.close(17.0, 2.0, 48));  // closed: nothing more
+}
+
+TEST(PassClock, DecoderRateUsesCompletePairsBeforeDrain) {
+    using namespace std::chrono_literals;
+    const decode_timing::Stream::Clock::time_point start{};
+    decode_timing::Pair timing;
+    auto* a = timing.attach();
+    auto* b = timing.attach();
+    a->picture(start);
+    b->picture(start + 1s);
+    a->picture(start + 1010ms);
+    b->picture(start + 1020ms);
+    a->picture(start + 1040ms);
+    b->picture(start + 1030ms);
+    EXPECT_FALSE(timing.measured());  // Only 40 ms after both sides started.
+    a->picture(start + 1500ms);
+    b->picture(start + 1300ms);
+    b->picture(start + 2s);  // No matching reference picture.
+    const auto result = timing.measured();
+    ASSERT_TRUE(result);
+    EXPECT_EQ(result->pairs, 4);
+    EXPECT_DOUBLE_EQ(result->fps, 6.0);  // Three new pairs in 0.5 s.
+    timing.attach();  // A fallback opened another decoder.
+    EXPECT_FALSE(timing.measured());
 }
 
 // A pass that never reported: all setup where it scored nothing, unknown where

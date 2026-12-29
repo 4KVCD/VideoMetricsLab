@@ -1,4 +1,5 @@
 #include "vml/pass_sampling.h"
+#include "vml/decode_timing.h"
 #include "job_run.h"
 #include "vml/job_runner.h"
 
@@ -675,6 +676,7 @@ bool JobRun::run_task(std::size_t task, std::optional<int> gpu_room_mb) {
         if (const std::exception_ptr cut_short = cut_short_before(task)) {
             std::rethrow_exception(cut_short);
         }
+        if (decode_timing::enabled) decode_timing::task = {};
         output = execute_task(task);
     } catch (...) {
         // Let sibling tasks finish so one task's failure does not discard the video's other metrics.
@@ -708,7 +710,8 @@ bool JobRun::run_task(std::size_t task, std::optional<int> gpu_room_mb) {
                non_direct_ok                  ? "done"
                : error && holds<Cancelled>(error) ? "cancelled"
                                                   : "failed",
-               non_direct_ok ? std::optional(output->compared_frame_count) : std::nullopt);
+               non_direct_ok ? std::optional(output->compared_frame_count) : std::nullopt,
+               output ? &*output : nullptr);
     if (error) {
         state.error = error;
         failed_.push_back(task);
@@ -990,7 +993,8 @@ void JobRun::open_pass(std::size_t task, const std::vector<std::string>& keys) {
     state.pass_clock.open(keys, scheduler_.cancel.now(), scheduler_.cancel.paused_seconds(), state.counted);
 }
 
-void JobRun::close_pass(std::size_t task, const std::string& end, std::optional<long long> frames) {
+void JobRun::close_pass(std::size_t task, const std::string& end, std::optional<long long> frames,
+                        const ComparisonResult* output) {
     TaskState& state = tasks_[task];
     std::optional<PassTiming> pass =
         state.pass_clock.close(scheduler_.cancel.now(), scheduler_.cancel.paused_seconds(), state.counted, frames);
@@ -1008,9 +1012,26 @@ void JobRun::close_pass(std::size_t task, const std::string& end, std::optional<
     const bool gpu_route = plan_[task].on_gpu() && !state.on_cpu;
     pass->on = gpu_route || all_on_gpu ? Device::gpu : Device::cpu;
     pass->gpu_keys = video_.on_gpu(task, keys);
+    // A direct pass may close before the whole task returns its combined result.
+    if (!output && state.pass_gave_scores && state.result) output = &*state.result;
+    if (output) {
+        for (const auto& key : pass->gpu_keys) {
+            const auto* frame = output->metric_results.frame(key);
+            if (frame && !frame->provenance.adapter.model.empty()) {
+                pass->adapter = frame->provenance.adapter;
+                break;
+            }
+        }
+    }
     pass->end = state.pass_gave_scores ? "done" : end;  // Mark done if scores were already emitted.
     pass->decode = shown_decoding(state);
     pass->decode_why = decode_why(state, pass->decode);
+    if (decode_timing::enabled && state.timings.empty() && pass->end == "done" && pass->paused_seconds == 0) {
+        const auto& timing = decode_timing::task;
+        if (timing.requests == 1 && timing.measured.pairs == pass->frames && timing.measured.fps > 0) {
+            pass->decoder_fps = timing.measured.fps;
+        }
+    }
     state.timings.push_back(std::move(*pass));
 }
 

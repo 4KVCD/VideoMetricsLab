@@ -1,4 +1,5 @@
 #include "cli_guide.h"
+#include "comparison_preview.h"
 
 #include <gtest/gtest.h>
 
@@ -19,6 +20,31 @@ TEST(CliGuide, FileOperandsAndNamedPresetsUseTheCompareParser) {
     EXPECT_THROW(parse_arguments({"a.mkv", "b.mkv", "--controls", "--cancel-on-stdin-eof"}), UsageError);
     EXPECT_THROW(parse_arguments({"a.mkv", "b.mkv", "-m", "select", "--json", "-"}), UsageError);
     EXPECT_TRUE(parse_arguments({"devices", "--diagnose"}).devices.diagnose);
+}
+
+TEST(CliGuide, ComparisonPlanShowsPostCropDimensionsAndTheResolutionTestRoundTrip) {
+    VmafJob job;
+    job.source_info.width = 1920;
+    job.source_info.height = 1080;
+    job.distorted_info.width = 1280;
+    job.distorted_info.height = 720;
+    auto& options = job.options;
+    options.gpu_decode = false;
+    options.crop_mode = CropMode::manual;
+    options.manual_source_crop = {120, 120, 0, 0};
+    options.manual_test_crop = {80, 80, 0, 0};
+    const auto crops = job_crops(job, "", CancelToken{});
+    const auto show = [&] { return preview_geometry(job.source_info, job.distorted_info, options, crops, false); };
+    EXPECT_NE(show().find("reference crop=1920:840:0:120"), std::string::npos);
+    EXPECT_NE(show().find("reference 1920x840 -> 1280x560"), std::string::npos);
+    EXPECT_EQ(preview_decode(job, ""), "  Decode  reference CPU  test CPU\n");
+    options.scale_direction = ScaleDirection::distorted_to_source;
+    EXPECT_NE(show().find("test 1280x560 -> 1920x840"), std::string::npos);
+    options.resample_test = ResampleTarget{960, "half", "lanczos"};
+    EXPECT_NE(show().find("1920x840 -> 960x420 -> 1920x840 with lanczos"), std::string::npos);
+    EXPECT_EQ(preview_decode(job, ""), "  Decode  reference CPU\n");
+    options.resample_test->width = 1920;
+    EXPECT_THROW(show(), DirectRunError);
 }
 
 TEST(CliGuide, TopicsDirectoryAndCompletionsExposeActualChoices) {

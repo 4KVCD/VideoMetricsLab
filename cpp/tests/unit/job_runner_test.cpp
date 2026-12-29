@@ -588,10 +588,11 @@ TEST(JobRunner, AVideosFactsSayHowItsMetricsCameOutAndHowLongItsPassesTook) {
     const auto cpu = std::ranges::find(video.passes, TaskKind::ffmpeg, &PassTiming::task);
     ASSERT_NE(cpu, video.passes.end());
     // Two active seconds and 24 frames before the first progress report.
+    // The paused fake has scoring progress but no native decoder timestamps.
     EXPECT_EQ(
         *cpu,
         (PassTiming{
-            TaskKind::ffmpeg, {"psnr", "xpsnr"}, Device::cpu, 4.0, 2.0, 1.0, 48, 24.0, "done", decode, {"", why}, {}, 16.0}));
+            TaskKind::ffmpeg, {"psnr", "xpsnr"}, Device::cpu, 4.0, 2.0, 1.0, 48, 24.0, "done", decode, {"", why}, {}, std::nullopt}));
     const auto& shown = reported.states.at(0);
     EXPECT_TRUE(std::any_of(shown.passes.begin(), shown.passes.end(), [](const PassState& pass) {
         return pass.phase == PassPhase::ended && pass.frames == 40 && pass.fps == 24.0;

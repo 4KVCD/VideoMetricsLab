@@ -882,6 +882,7 @@ MetricResultSet DirectScores::take_results(int step, double fps, bool hdr, const
                                     structural ? score_identity::structural(key) : score_identity::libjxl_cpu(key),
                                     std::move(parameters),
                                     build_stamp()};
+        if (structural && gpu) provenance.adapter = adapter;
         mark_range(provenance, range);
         const bool last = &column == &columns_.back();
         results.add(FrameMetricResult{key, last ? std::move(frames) : frames, last ? std::move(times) : times,
@@ -1067,7 +1068,9 @@ static DirectScores score_planes(GpuFrameStream& a, GpuFrameStream& b,
             keep_structural(book, completed++, *result);
         if (completed != count)
             throw DirectRunError("Incomplete structural plane scores");
-        return book.take();
+        auto scores = book.take();
+        scores.adapter = scorer->adapter();
+        return scores;
     }
     return {};
 }
@@ -1296,6 +1299,7 @@ DirectTaskOutput score_cpu_task(const DirectMetricRequest& request, const std::v
             }
         }
     }
+    if (!native && use_vulkan && scores.size()) scores.adapter = gpu.get()->adapter();
     const auto total = static_cast<long long>(scores.size());
     if (const std::optional<std::string> short_reason = short_of_its_videos(
             expected, total * step, range.decode_start, source.fps, step, range,

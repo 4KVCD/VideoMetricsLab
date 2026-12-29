@@ -222,6 +222,27 @@ Scores one or more test videos against a reference, prints formatted tables (plu
 
 ---
 
+### Benchmarking a comparison
+
+Run `vml compare source.mkv test.mkv -m vmaf,psnr --benchmark --no-cache` to time a fresh
+comparison. Without `--no-cache`, cached scores are identified and have no new timing.
+Metrics sharing a pass share its measurements. Each rate counts pairs once.
+
+- **Startup** runs from the start of the pass to its first scoring progress report.
+- **Decoder output** measures the interval from the first complete pair to the last at the
+  two native decoder outputs. The scoring pipeline can slow consumption. This measures
+  delivered pairs per second during scoring, without a separate decode run. It requires
+  a full-rate pass starting at frame zero without alignment offsets or frame resampling.
+  External decoder pipes and ambiguous frame counts show `unavailable`.
+- **Steady scoring** covers the pairs after the first progress report through final drain.
+  Rates require at least 0.1 seconds of measurement. Paused or unsuccessful passes show
+  `unavailable` instead of a steady rate.
+- **Resources** cover the CLI and its workers and helpers through scoring, including probes.
+  CPU seconds include user and kernel time. Windows reports the CLI peak working set and
+  the largest single child job's peak committed memory, including its descendants. On
+  macOS and Linux, worker counters cover reaped children only and show the peak resident
+  size reported by the OS. Separate peaks can occur at different times.
+
 ## Profiles, Streams & Fallbacks
 
 - **Settings & `VML_HOME`:** Options omitted on the command line inherit your GUI's `settings.json`. For deterministic scripts, pass `--no-settings` or `--settings FILE`. To isolate everything (settings, cache, logs, GPU checks, `speeds.json`), set the `VML_HOME` environment variable to a dedicated folder (also respected by the GUI).
@@ -242,6 +263,7 @@ With `--progress jsonl`, every line on `stderr` is a JSON object with `event`, `
 | `run_started` | Run begins (`jobs`: total videos plus extra CVVDP displays). |
 | `video_started` | Job begins (`job`, `path`, optional `cvvdp_display`). |
 | `progress` | Periodic update (≤1/s): `job`, `path`, `tasks` (each with `metrics`, `state`: `starting`/`waiting`/`running`/`done`/`failed`/`cancelled`, `done`, `total`, `fps`). |
+| `benchmark` | When requested, one line of the benchmark report (`text`). |
 | `video_done` | Job finished (`job`, `path`, `status`: `done`/`partial`/`failed`/`cancelled`/`timed_out`, `text`). |
 | `message`, `problem` | Informational or error line (`text`). `problem` lines appear even with `-q` (including exit-2 CLI errors, which omit `run_done`). |
 | `log` | Log entry (`level`: `ERROR`/`WARNING`/`INFO`, `logger`, `text`). |

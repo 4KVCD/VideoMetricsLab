@@ -121,6 +121,24 @@ class Verdicts(unittest.TestCase):
             with self.assertRaises(ValueError):
                 compare(old, new)
 
+    def test_same_model_and_selector_but_different_vulkan_adapters(self):
+        first, second = "(UUID " + "a" * 32 + ")", "(UUID " + "b" * 32 + ")"
+        recorded = log().replace(") mask", f") {first} mask")
+        parsed = parse(recorded)
+        for other in (log(), recorded.replace(first, second)):
+            with self.assertRaises(ValueError):
+                compare(parsed, parse(other))
+        for invalid in (recorded.replace(first, second, 1), recorded.replace(first, "(ambiguous adapter)")):
+            with self.assertRaises(ValueError):
+                parse(invalid)
+        with tempfile.TemporaryDirectory() as root:
+            folder = Path(root)
+            _, route, _ = capture(folder, 3)
+            def capture_id(tag):
+                return production(folder, "mapped YUV420", 3, log=route.replace(") for", f") {tag} for"))
+            with self.assertRaises(ValueError):
+                compare(capture_id(first), capture_id(second))
+
     def test_bad_runs(self):
         for before, after in [("3840x2160", "0x0"), ("blocks 32", "blocks 31"), ("input 2 ", "input 1 "),
                               ("(A) (staged)", "(B) (staged)"),

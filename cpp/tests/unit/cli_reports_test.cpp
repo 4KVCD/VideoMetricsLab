@@ -5,6 +5,7 @@
 #include <string>
 #include <vector>
 
+#include "benchmark.h"
 #include "compare_reads.h"
 #include "devices.h"
 #include "report.h"
@@ -21,6 +22,30 @@ namespace vml::cli {
 namespace {
 
 using platform::path_text;
+
+TEST(CommandLine, BenchmarkSeparatesSharedDecoderAndScoringRates) {
+    PassTiming pass;
+    pass.metric_keys = {"psnr", "ssim"};
+    pass.frames = 90;
+    pass.end = "done";
+    pass.setup_seconds = 0.25;
+    pass.decoder_fps = 60;
+    pass.fps = 45;
+    VmafOptions options;
+    const auto line = [&] { return pass_measurement(pass, options); };
+    EXPECT_NE(line().find("(shared)"), std::string::npos);
+    EXPECT_NE(line().find("startup 0.250 s"), std::string::npos);
+    EXPECT_NE(line().find("decoder output 60.00 fps"), std::string::npos);
+    EXPECT_NE(line().find("steady scoring 45.00 fps"), std::string::npos);
+    pass.whole_pass_fps = true;
+    EXPECT_NE(line().find("steady scoring unavailable"), std::string::npos);
+    pass.whole_pass_fps = false;
+    pass.paused_seconds = 1;
+    EXPECT_EQ(line().find(" fps"), std::string::npos);
+    pass.paused_seconds = 0;
+    options.n_subsample = 4;
+    EXPECT_NE(line().find("decoder output unavailable"), std::string::npos);
+}
 
 SavedArguments saved_command(const test::SavedScores& scores, const char* action) {
     SavedArguments args;

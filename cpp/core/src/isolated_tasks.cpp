@@ -1,6 +1,7 @@
 // Child-process side of isolated.h: child initialization, parent messaging, and task dispatch.
 
 #include "isolated_parts.h"
+#include "vml/decode_timing.h"
 
 #include <nlohmann/json.hpp>
 
@@ -168,7 +169,13 @@ constexpr IsolatedTask app_tasks[] = {
     {"vship-pass", vship_pass_task},
     {"av2-probe", [](const nlohmann::json& request, const std::filesystem::path&) { return av2_probe_task(request); }},
     {"gpu-kind",
-     [](const nlohmann::json&, const std::filesystem::path&) -> nlohmann::json {
+     [](const nlohmann::json& request, const std::filesystem::path&) -> nlohmann::json {
+         // Structural-only previews have no VMAF probe. Resolve the same Vulkan
+         // selection as the scorer without running a frame or opening a device.
+         if (request.value("name_only", false)) {
+             const auto gpu = chosen_vulkan_device(vulkan_devices());
+             return {{"name", gpu ? gpu->name : std::string{}}};
+         }
          const std::optional<bool> small = chosen_gpu_small_integrated();
          return {{"available", small.has_value()}, {"small_integrated", small.value_or(false)}};
      }},
@@ -233,13 +240,24 @@ int run_task(std::string_view task, const std::filesystem::path& request_file,
             throw std::invalid_argument("there is no task " + std::string(task));
         }
         stop_token().throw_if_cancelled();  // Honor stop signal received before task execution began.
+        if (is_pass_task(task) && request.value("time_decoder", false)) {
+            static decode_timing::Pair timing;  // One task per isolated process.
+            decode_timing::worker = &timing;
+        }
         nlohmann::json result = found->run(request, request_file.parent_path());
         // Most workers only reuse proofs supplied by the parent.
         if (range_proof_count() != imported) {
             const auto proofs = range_proofs_of(request_videos(request));
             if (!proofs.empty()) send_isolated_message({{"range_proofs", range_proofs_json(proofs)}});
         }
-        send_isolated_message({{"result", std::move(result)}});
+        nlohmann::json reply;
+        reply["result"] = std::move(result);
+        if (decode_timing::worker) {
+            if (const auto measurement = decode_timing::worker->measured()) {
+                reply["decoder"] = {{"pairs", measurement->pairs}, {"fps", measurement->fps}};
+            }
+        }
+        send_isolated_message(reply);
     } catch (const std::exception& error) {
         send_isolated_message(child_error_json(error));
         exit_code = 1;

@@ -1,4 +1,5 @@
 #include "vml/isolated.h"
+#include "vml/decode_timing.h"
 
 #include <chrono>
 #include <condition_variable>
@@ -309,6 +310,10 @@ void ChildConversation::take(const std::string& text) {
         state_->child.end_at_normal_priority();
         answered = std::chrono::steady_clock::now();
         if (reply != message.end()) {
+            if (decode_timing::enabled && message.contains("decoder")) {
+                const auto& timing = message.at("decoder");
+                decode_timing::task.measured = {timing.at("pairs").get<long long>(), timing.at("fps").get<double>()};
+            }
             result = std::move(*reply);
         } else {
             error = std::move(message);
@@ -539,6 +544,10 @@ nlohmann::json run_isolated(std::string_view task, std::string_view what, nlohma
     cancel.throw_if_cancelled();
     if (!program()) {
         throw std::logic_error("no program to run " + std::string(what) + " in");
+    }
+    if (decode_timing::enabled && is_pass_task(task)) {
+        ++decode_timing::task.requests;
+        request["time_decoder"] = true;
     }
     // Propagate run-wide range-seek disablement to the child process.
     if (range_seek_turned_off()) {

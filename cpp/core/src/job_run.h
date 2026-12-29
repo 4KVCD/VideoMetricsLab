@@ -165,7 +165,8 @@ private:
     // Starts PassClock for `keys` continuing from TaskState::counted.
     void open_pass(std::size_t task, const std::vector<std::string>& keys);
     // Closes the active pass clock and records a PassTiming entry.
-    void close_pass(std::size_t task, const std::string& end, std::optional<long long> frames = std::nullopt);
+    void close_pass(std::size_t task, const std::string& end, std::optional<long long> frames = std::nullopt,
+                    const ComparisonResult* output = nullptr);
     // Emits RunEvents::job_facts once with final per-metric outcomes and pass timings.
     void send_facts(const std::optional<ComparisonResult>& result, const MetricFailures& failed);
 
