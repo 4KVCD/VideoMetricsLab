@@ -364,6 +364,10 @@ VML_INLINE F fmadd_f(F a, F b, F c) {
 #elif VML_WIDTH == 16 && defined(__aarch64__)
     return reinterpret_cast<F>(vfmaq_f32(reinterpret_cast<float32x4_t>(c), reinterpret_cast<float32x4_t>(a),
                                          reinterpret_cast<float32x4_t>(b)));
+#elif VML_WIDTH == 0
+    // Match the single rounding used by AVX and NEON. Separate operations
+    // lose precision when the Gaussian moments nearly cancel.
+    return std::fma(a, b, c);
 #else
     return a * b + c;
 #endif
@@ -399,8 +403,8 @@ double psnr_only(const std::uint8_t* a, const std::uint8_t* b, Size w, Size h, c
         const std::uint8_t* ra = a + 6 * row * w;
         const std::uint8_t* rb = b + 6 * row * w;
         Size i = 0;
-#if VML_WIDTH
         D acc{};
+#if VML_WIDTH
         for (; i + floats <= w; i += floats) {
             const F l = luminance(ra + 6 * i, &tables, c.red, c.blue),
                     r = luminance(rb + 6 * i, &tables, c.red, c.blue);
@@ -412,8 +416,20 @@ double psnr_only(const std::uint8_t* a, const std::uint8_t* b, Size w, Size h, c
                 acc = fmadd_d(d, d, acc);
             }
         }
-        error = add(error, acc, doubles);
 #endif
+        // The shared pass reduces one row at a time in groups of doubles.
+        // A final group can still fit after the last full RGB conversion.
+        // On the scalar path this loop handles the whole row.
+        for (; i + doubles <= w; i += doubles) {
+            float left[doubles], right[doubles];
+            for (Size j = 0; j < doubles; ++j) {
+                left[j] = scalar::luminance(ra + 6 * (i + j), &tables, c.red, c.blue);
+                right[j] = scalar::luminance(rb + 6 * (i + j), &tables, c.red, c.blue);
+            }
+            const D d = promote(load<Half>(left)) - promote(load<Half>(right));
+            acc = fmadd_d(d, d, acc);
+        }
+        error = add(error, acc, doubles);
         for (; i < w; ++i) {
             const double l = scalar::luminance(ra + 6 * i, &tables, c.red, c.blue);
             const double r = scalar::luminance(rb + 6 * i, &tables, c.red, c.blue);
