@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <fstream>
 #include <stdexcept>
 #include <system_error>
 #include <utility>
@@ -12,6 +13,7 @@
 #include "vml/metrics.h"
 #include "vml/platform/system.h"
 #include "vml/score_identity.h"
+#include "vml/sha256.h"
 #include "vml/vship.h"
 
 namespace vml {
@@ -112,7 +114,23 @@ MetricBackends metric_backends_of(const DeviceChoices& devices) {
     return backends;
 }
 
-MetricRequestSpec metric_spec(const VmafOptions& options, const MetricDefinition& metric, const CvvdpSettings& cvvdp) {
+namespace {
+
+// A replacement model can keep its size and timestamp. Read all bytes, once per set
+// of requests, so VMAF and its YUV planes always refer to the same revision.
+std::string model_digest(const std::filesystem::path& path) {
+    std::ifstream input(path, std::ios::binary);
+    Sha256 hash;
+    char buffer[16384];
+    while (input) {
+        input.read(buffer, sizeof(buffer));
+        hash.update(buffer, static_cast<std::size_t>(input.gcount()));
+    }
+    return input.eof() && !input.bad() ? hash.hexdigest() : std::string{};
+}
+
+MetricRequestSpec make_spec(const VmafOptions& options, const MetricDefinition& metric, const CvvdpSettings& cvvdp,
+                            std::optional<std::string>& model_hash) {
     const auto key = metric.key;
     MetricRequestSpec spec;
     spec.key = key;
@@ -148,6 +166,10 @@ MetricRequestSpec metric_spec(const VmafOptions& options, const MetricDefinition
                            {"model_choice", choice},
                            {"custom_model",
                             path.empty() ? std::string() : stamped_path(platform::path_from_text(path), "")}};
+        if (choice == custom_model_choice && !path.empty()) {
+            if (!model_hash) model_hash = model_digest(platform::path_from_text(path));
+            spec.parameters["custom_model_sha256"] = *model_hash;
+        }
     } else if (key == "vmaf_v1" || key == "vmaf_hdr") {
         const std::string& choice = key == "vmaf_v1" ? options.model_choice_v1 : options.model_choice_hdr;
         spec.parameters = {{"model", choice == auto_model_choice ? std::string() : choice}, {"model_choice", choice}};
@@ -159,12 +181,20 @@ MetricRequestSpec metric_spec(const VmafOptions& options, const MetricDefinition
     return spec;
 }
 
+}  // namespace
+
+MetricRequestSpec metric_spec(const VmafOptions& options, const MetricDefinition& metric, const CvvdpSettings& cvvdp) {
+    std::optional<std::string> model_hash;
+    return make_spec(options, metric, cvvdp, model_hash);
+}
+
 std::vector<MetricRequestSpec> metric_specs(const VmafOptions& options, const std::vector<std::string>& keys,
                                             const CvvdpSettings& cvvdp) {
     std::vector<MetricRequestSpec> specs;
     specs.reserve(keys.size());
+    std::optional<std::string> model_hash;
     for (const auto& key : keys) {
-        specs.push_back(metric_spec(options, metric_definition(key), cvvdp));
+        specs.push_back(make_spec(options, metric_definition(key), cvvdp, model_hash));
     }
     return specs;
 }
@@ -220,13 +250,14 @@ std::vector<MetricRequestSpec> supplemental_metrics(const VmafOptions& options, 
     // The table lists frame-based FFmpeg scores first, then direct metrics, each in registry order.
     std::vector<MetricRequestSpec> specs;
     specs.reserve(metrics().size());
+    std::optional<std::string> model_hash;
     for (const bool ffmpeg : {true, false}) {
         for (const auto& metric : metrics()) {
             if (metric.ffmpeg_binding.has_value() != ffmpeg || (ffmpeg && metric.kind != MetricKind::frame)) {
                 continue;
             }
             if (!requested.metric(metric.key)) {
-                specs.push_back(metric_spec(options, metric, cvvdp));
+                specs.push_back(make_spec(options, metric, cvvdp, model_hash));
             }
         }
     }

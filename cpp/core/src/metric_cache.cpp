@@ -149,6 +149,7 @@ std::vector<FoundScore> vmaf_equivalents(const std::filesystem::path& directory,
         const auto& request = member_object(record.metadata, "request");
         const auto& stored = member_object(request, "parameters");
         if (!same_request(request, wanted) ||
+            field_of(stored, "custom_model_sha256") != field_of(parameters, "custom_model_sha256") ||
             stored.value("custom_model", nlohmann::json("")) != parameters.value("custom_model", nlohmann::json(""))) {
             return std::nullopt;
         }
@@ -256,6 +257,8 @@ std::vector<std::pair<nlohmann::json, double>> other_parameters(const SavedFolde
 }
 
 std::optional<MetricResult> load_metric(const SavedFolder& folder, const MetricRequestSpec& spec, Device backend) {
+    // A model we couldn't read cannot establish a cache match.
+    if (field_of(spec.parameters, "custom_model_sha256") == "") return std::nullopt;
     const std::filesystem::path& directory = folder.directory;
     const DecodingMarks& marks = folder.pair.marks;
     const auto stale = [&folder](const MetricResult& metric) {

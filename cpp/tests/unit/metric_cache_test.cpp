@@ -1105,6 +1105,10 @@ TEST_F(ScalerReuse, OldAndNewFolderNamesRespectScaling) {
         const auto base = folder / (scaled ? "scaled" : "same");
         const auto now = put(base, automatic, scaled ? result : unscaled);
         fs::rename(now, now.parent_path() / old);
+        EXPECT_EQ(metric_count(read(base, automatic)), request.metrics.size());
+        EXPECT_TRUE(fs::is_directory(now.parent_path() / old));
+        EXPECT_EQ(recipe_directory(base, source, distorted, automatic), now);
+        EXPECT_TRUE(fs::is_directory(now));
         EXPECT_EQ(metric_count(read(base, lanczos)), scaled ? 0U : request.metrics.size());
         EXPECT_EQ(metric_count(read(base, automatic)), request.metrics.size());
     }
@@ -3312,6 +3316,36 @@ TEST(MetricCache, ClearsAsThePythonApp) {
         std::sort(left.begin(), left.end());
         EXPECT_EQ(json(left), item.at("left"));
     }
+}
+
+TEST(MetricCache, ReplacingAnEqualSizeCustomModelAtTheSameTimestampMisses) {
+    Cache pair;
+    const auto file = pair.folder / "model.json";
+    touch(file, R"({"weight":1})");
+    const auto stamp = fs::last_write_time(file);
+    VmafOptions options;
+    options.model_choice = string(custom_model_choice);
+    options.custom_model_path = platform::path_text(file);
+    const auto request = [&] { return analysis_request(options, {"vmaf"}, {}, {}, {}, {}); };
+    pair.request = request();
+    pair.result.metric_results = only_metric(pair.frame("vmaf"));
+    pair.result.model_choice = options.model_choice;
+    // Saving the old stamped-path identity exercises the equivalent-model lookup too.
+    pair.request.metrics.front().parameters.erase("custom_model_sha256");
+    pair.store();
+    pair.request = request();
+    EXPECT_FALSE(pair.lookup());
+    pair.store();
+    pair.request = request();
+    ASSERT_TRUE(pair.lookup());
+    touch(file, R"({"weight":2})");
+    fs::last_write_time(file, stamp);
+    pair.request = request();
+    EXPECT_FALSE(pair.lookup());
+    touch(file, R"({"weight":1})");
+    fs::last_write_time(file, stamp);
+    pair.request = request();
+    EXPECT_TRUE(pair.lookup());
 }
 
 // Each VMAF score retains its model even after a different save rewrites context.json.
