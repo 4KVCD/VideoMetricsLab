@@ -15,6 +15,7 @@
 #include <QImage>
 #include <QLabel>
 #include <QKeyEvent>
+#include <QMouseEvent>
 #include <QPropertyAnimation>
 #include <QShowEvent>
 #include <QTextDocumentFragment>
@@ -117,8 +118,11 @@ ExportIndicator::ExportIndicator(QWidget* parent) : QWidget(parent) {
     // failure or kept note dismissed): it never takes the focus from what
     // the user is doing as it appears or is clicked.
     label_->setFocusPolicy(Qt::TabFocus);
+    dismissal_ = new QTimer(this);
+    dismissal_->setSingleShot(true);
+    connect(dismissal_, &QTimer::timeout, this, &ExportIndicator::dismiss_failure);
     connect(label_, &QLabel::linkActivated, this, [this](const QString& link) {
-        dismiss_pending_ = false;
+        cancel_dismissal();
         if (link == QStringLiteral("open")) {
             if (open_folder) {
                 open_folder(saved_folder(outcome_.files));
@@ -180,6 +184,7 @@ void ExportIndicator::go_on_saving() {
 }
 
 void ExportIndicator::say_saving(const QString& why) {
+    cancel_dismissal();
     keep_behind();  // a kept note comes back once the save is said (go_idle)
     state_ = State::saving;
     failed_ = false;
@@ -201,6 +206,7 @@ void ExportIndicator::show_outcome(const ExportOutcome& outcome, bool begun_befo
         outcomes_behind_.push_back(outcome);
         return;
     }
+    cancel_dismissal();
     keep_behind();
     fading_->stop();
     opacity_->setOpacity(1.0);
@@ -218,17 +224,20 @@ void ExportIndicator::show_outcome(const ExportOutcome& outcome, bool begun_befo
 }
 
 void ExportIndicator::show_note(const QString& note, Note kind, const QString& details, const QString& from) {
+    // Even a transient update that cannot displace a save retires its own reminder.
+    if (!from.isEmpty() && behind_.from == from) behind_ = {};
     const bool fades = kind == Note::done || kind == Note::info;
     // The sender's own failure or kept note shown: this note is the latest
     // word on it.
     if (fades && !shows_own(from) && (stays() || state_ == State::saving)) {
         return;  // what stays, stays until clicked; a save under way says so
     }
+    cancel_dismissal();
     if (!shows_own(from)) {  // the sender's own is replaced for good
         keep_behind();
     }
-    if (kind == Note::kept && behind_ == note) {
-        behind_.clear();  // shown again: not twice
+    if (kind == Note::kept && behind_.text == note && behind_.from == from) {
+        behind_ = {};  // shown again: not twice
     }
     fading_->stop();
     fade_timer_->stop();
@@ -247,8 +256,8 @@ void ExportIndicator::show_note(const QString& note, Note kind, const QString& d
 }
 
 void ExportIndicator::dismiss_note(const QString& note) {
-    if (behind_ == note) {
-        behind_.clear();
+    if (behind_.text == note) {
+        behind_ = {};
     }
     if (state_ == State::kept_note && note_ == note) {
         go_idle();
@@ -257,11 +266,13 @@ void ExportIndicator::dismiss_note(const QString& note) {
 
 void ExportIndicator::keep_behind() {
     if (state_ == State::kept_note) {
-        behind_ = note_;
+        behind_ = {note_, note_from_};
     }
 }
 
 void ExportIndicator::go_idle() {
+    cancel_dismissal();
+    state_ = State::idle;  // a resumed save must not keep the dismissed reminder again
     failed_ = false;
     if (!outcomes_behind_.empty()) {
         const ExportOutcome next = outcomes_behind_.front();
@@ -273,25 +284,17 @@ void ExportIndicator::go_idle() {
         say_saving({});
         return;
     }
-    if (behind_.isEmpty()) {
-        state_ = State::idle;
+    if (behind_.text.isEmpty()) {
         hide();
         return;
     }
     // The kept note another line took the place of, back until clicked.
-    fade_timer_->stop();
-    fading_->stop();
-    opacity_->setOpacity(1.0);
-    note_ = std::exchange(behind_, QString());
-    note_from_.clear();
-    note_details_.clear();
-    note_failed_ = false;
-    note_done_ = false;
-    state_ = State::kept_note;
-    show_text();
+    const auto reminder = std::exchange(behind_, Reminder{});
+    show_note(reminder.text, Note::kept, {}, reminder.from);
 }
 
 void ExportIndicator::dismiss_from(const QString& from) {
+    if (!from.isEmpty() && behind_.from == from) behind_ = {};
     if (shows_own(from)) {
         dismiss_failure();
     }
@@ -396,7 +399,8 @@ void ExportIndicator::show_text() {
                   (outcome_.note.isEmpty() ? QString() : QStringLiteral("\n\n") + outcome_.note);
         break;
     case State::failed:
-        tooltip = note_failed_ ? (note_details_.isEmpty() ? note_ : note_details_) : outcome_.details;
+        tooltip = note_failed_ ? (note_details_.isEmpty() ? note_ : note_details_)
+                               : (outcome_.details.isEmpty() ? outcome_.error : outcome_.details);
         break;
     }
     label_->setToolTip(tooltip);
@@ -429,16 +433,24 @@ bool ExportIndicator::eventFilter(QObject* watched, QEvent* event) {
         dismiss_failure();
         return true;
     }
-    // Click on non-link failure text dismisses it; defer to next tick so linkActivated runs first.
-    if (watched == label_ && event->type() == QEvent::MouseButtonRelease && stays()) {
-        dismiss_pending_ = true;
-        QTimer::singleShot(0, this, [this] {
-            if (dismiss_pending_) {
-                dismiss_failure();
+    // Only a left click begun and ended inside this same notice dismisses it.
+    if (watched == label_ && (event->type() == QEvent::MouseButtonPress || event->type() == QEvent::MouseButtonRelease)) {
+        const auto* mouse = static_cast<QMouseEvent*>(event);
+        if (mouse->button() == Qt::LeftButton) {
+            const bool inside = stays() && label_->rect().contains(mouse->position().toPoint());
+            if (event->type() == QEvent::MouseButtonPress) {
+                pressed_ = inside;
+            } else if (std::exchange(pressed_, false) && inside) {
+                dismissal_->start(0);  // linkActivated can cancel this before the next event loop
             }
-        });
+        }
     }
     return QWidget::eventFilter(watched, event);
+}
+
+void ExportIndicator::cancel_dismissal() {
+    pressed_ = false;
+    dismissal_->stop();
 }
 
 bool ExportIndicator::stays() const {

@@ -32,6 +32,58 @@ void finish_fade(ExportIndicator& indicator) {
     fade->setCurrentTime(fade->duration());
 }
 
+TEST(ExportIndicator, AClickOnlyDismissesTheNoticeItStartedOn) {
+    ExportIndicator indicator;
+    auto* line = indicator.findChild<QLabel*>();
+    ASSERT_NE(line, nullptr);
+    indicator.show_note("First", Note::failed);
+    QTest::mouseClick(line, Qt::RightButton);
+    QCoreApplication::processEvents();
+    EXPECT_TRUE(indicator.failed());
+
+    indicator.show_note("Second", Note::failed);
+    QTest::mousePress(line, Qt::LeftButton);
+    indicator.show_note("Third", Note::failed);
+    QTest::mouseRelease(line, Qt::LeftButton);
+    QCoreApplication::processEvents();
+    EXPECT_TRUE(indicator.failed());
+
+    indicator.show_note("Fourth", Note::failed);
+    QTest::mouseClick(line, Qt::LeftButton);
+    indicator.show_outcome({{}, "disk full", {}});
+    QCoreApplication::processEvents();
+    EXPECT_TRUE(indicator.failed());
+    EXPECT_TRUE(line->toolTip().contains("disk full"));
+}
+
+TEST(ExportIndicator, AHiddenReminderRetainsItsSenderUntilWithdrawn) {
+    ExportIndicator indicator;
+    const QString owner = note_from::run;
+    const auto interrupt = [&] {
+        indicator.show_note("Retry", Note::kept, {}, owner);
+        indicator.show_saving();
+    };
+    interrupt();
+    indicator.dismiss_from(owner);
+    indicator.show_outcome({});
+    EXPECT_FALSE(indicator.isVisible());
+    interrupt();
+    indicator.show_note("Working", Note::info, {}, owner);
+    indicator.show_outcome({});
+    EXPECT_FALSE(indicator.isVisible());
+    interrupt();
+    indicator.show_outcome({});
+    indicator.dismiss_from(owner);
+    EXPECT_FALSE(indicator.isVisible());
+
+    indicator.still_saving = [] { return true; };
+    indicator.show_note("Restart", Note::kept);
+    indicator.dismiss_note("Restart");
+    indicator.still_saving = {};
+    indicator.show_outcome({});
+    EXPECT_FALSE(indicator.isVisible());
+}
+
 TEST(ExportIndicator, SavedAndFailedLinksUseTheFullOutcome) {
     ExportIndicator indicator;
     auto* line = indicator.findChild<QLabel*>();

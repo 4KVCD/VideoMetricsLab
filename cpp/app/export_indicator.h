@@ -107,6 +107,7 @@ private:
     bool shows_own(const QString& from) const;
     // A failure shown, clicked away.
     void dismiss_failure();
+    void cancel_dismissal();
     // A kept note shown, about to give its place to another line: kept
     // behind it, to come back when that line goes.
     void keep_behind();
@@ -124,13 +125,18 @@ private:
     ExportOutcome outcome_;
     QString note_;
     QString note_from_;  // its sender (note_from), where it has one
-    QString behind_;     // a kept note another line took the place of (keep_behind)
+    struct Reminder {
+        QString text;
+        QString from;
+    };
+    Reminder behind_;  // a kept note another line took the place of (keep_behind)
     std::vector<ExportOutcome> outcomes_behind_;  // to say after the failure shown (show_outcome)
     bool note_failed_ = false;  // the failure shown is a note's (show_note), not an export's
     bool note_done_ = false;    // the note shown is of something done: drawn with its check
     QString note_details_;
     QString saving_why_;
-    bool dismiss_pending_ = false;  // a click to dismiss a failure, unless it was on a link
+    QTimer* dismissal_ = nullptr;  // defer until a link has had a chance to handle the click
+    bool pressed_ = false;
     bool failed_ = false;
 };
 
