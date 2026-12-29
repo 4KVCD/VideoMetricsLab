@@ -4,6 +4,7 @@
 // the same (FlowLayout).
 #include <QApplication>
 #include <QCheckBox>
+#include <QProxyStyle>
 #include <QPushButton>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -68,6 +69,42 @@ TEST(WrappingLabel, GrowsToItsTextAndKeepsItsHeightUntilCleared) {
     EXPECT_LT(narrow, label->height() + half_line)
         << "narrow " << narrow << ", wide " << label->height() << ", line spacing "
         << label->fontMetrics().lineSpacing() << ", empty line " << one_line;
+}
+
+TEST(FlowLayout, UsesControlSpacingWhenTheStyleHasNoFixedGap) {
+    class Style final : public QProxyStyle {
+        int pixelMetric(PixelMetric metric, const QStyleOption* option, const QWidget* widget) const override {
+            if (metric == PM_LayoutHorizontalSpacing || metric == PM_LayoutVerticalSpacing) {
+                return -1;
+            }
+            return QProxyStyle::pixelMetric(metric, option, widget);
+        }
+
+        int layoutSpacing(QSizePolicy::ControlType, QSizePolicy::ControlType, Qt::Orientation axis,
+                          const QStyleOption*, const QWidget*) const override {
+            return axis == Qt::Horizontal ? 7 : 11;
+        }
+    } style;
+    QWidget host;
+    host.setStyle(&style);
+    host.setLayoutDirection(Qt::LeftToRight);
+    auto* flow = new FlowLayout;
+    host.setLayout(flow);
+    flow->setContentsMargins(0, 0, 0, 0);
+    for (int i = 0; i < 3; ++i) {
+        auto* group = new QWidget;
+        group->setFixedSize(100, 20);
+        flow->addWidget(group);
+    }
+    EXPECT_EQ(flow->sizeHint(), QSize(314, 20));
+    EXPECT_EQ(flow->heightForWidth(207), 51);
+    flow->setGeometry({0, 0, 207, 51});
+    EXPECT_EQ(flow->itemAt(1)->geometry().topLeft(), QPoint(107, 0));
+    EXPECT_EQ(flow->itemAt(2)->geometry().topLeft(), QPoint(0, 31));
+
+    flow->setSpacing(0);
+    EXPECT_EQ(flow->sizeHint(), QSize(300, 20));
+    EXPECT_EQ(flow->heightForWidth(200), 51);
 }
 
 // A row of groups with separators between them (Metric Graphs' bar under

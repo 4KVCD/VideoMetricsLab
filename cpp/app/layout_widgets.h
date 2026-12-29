@@ -12,6 +12,7 @@ class QFormLayout;
 
 namespace vml::app {
 
+int control_spacing(const QWidget* parent, Qt::Orientation axis);
 void add_labelled_field(QFormLayout* form, const QString& title, QWidget* field);
 
 // Scrollable tab page wrapper that fills the tab seamlessly when space permits

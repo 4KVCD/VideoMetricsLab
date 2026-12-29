@@ -110,23 +110,25 @@ QLayoutItem* FlowLayout::takeAt(int index) {
     return item;
 }
 
-int FlowLayout::gap() const {
-    if (const int set = spacing(); set >= 0) {
-        return set;
+int control_spacing(const QWidget* parent, Qt::Orientation axis) {
+    const QStyle* style = parent ? parent->style() : QApplication::style();
+    const auto metric = axis == Qt::Horizontal ? QStyle::PM_LayoutHorizontalSpacing : QStyle::PM_LayoutVerticalSpacing;
+    if (const int pixels = style->pixelMetric(metric, nullptr, parent); pixels >= 0) {
+        return pixels;
     }
-    const QWidget* parent = parentWidget();
-    return (parent != nullptr ? parent->style() : QApplication::style())
-        ->pixelMetric(QStyle::PM_LayoutHorizontalSpacing, nullptr, parent);
+    // A negative metric asks for control-specific spacing on macOS. Use one
+    // representative pair for mixed groups so measurement and placement agree.
+    const int gap = style->layoutSpacing(QSizePolicy::PushButton, QSizePolicy::PushButton, axis, nullptr, parent);
+    return gap >= 0 ? gap : 6;
+}
+
+int FlowLayout::gap() const {
+    const int set = spacing();
+    return set >= 0 ? set : control_spacing(parentWidget(), Qt::Horizontal);
 }
 
 int FlowLayout::line_gap() const {
-    // When explicit horizontal spacing is set, use the style's vertical spacing between wrapped lines.
-    if (spacing() < 0) {
-        return gap();
-    }
-    const QWidget* parent = parentWidget();
-    return (parent != nullptr ? parent->style() : QApplication::style())
-        ->pixelMetric(QStyle::PM_LayoutVerticalSpacing, nullptr, parent);
+    return control_spacing(parentWidget(), Qt::Vertical);
 }
 
 int FlowLayout::heightForWidth(int width) const { return lay_out(QRect(0, 0, width, 0), false); }
@@ -144,13 +146,14 @@ QSize FlowLayout::minimumSize() const {
 
 QSize FlowLayout::sizeHint() const {
     // Single-line preferred size.
+    const int space = gap();
     int width = 0;
     int height = 0;
     for (const QLayoutItem* item : items_) {
         const bool is_separator = separators_.contains(item);  // Count even if hidden.
         if (!item->isEmpty() || is_separator) {
             const QSize hint = is_separator ? separator_size(item) : item->sizeHint();
-            width += (width > 0 ? gap() : 0) + hint.width();
+            width += (width > 0 ? space : 0) + hint.width();
             height = std::max(height, hint.height());
         }
     }

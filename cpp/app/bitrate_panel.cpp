@@ -15,7 +15,6 @@
 #include <QPushButton>
 #include <QRadioButton>
 #include <QScopedValueRollback>
-#include <QStyle>
 #include <QTableWidget>
 #include <QTableWidgetItem>
 #include <QTimer>
@@ -453,8 +452,7 @@ void BitratePanel::add_plot_controls(QBoxLayout* root) {
     frame_types->addWidget(frame_types_legend);
     choices->addLayout(frame_types);
     // Keep horizontal spacing consistent between control groups and within nested layouts.
-    const int spacing = root->spacing() >= 0 ? root->spacing()
-                                             : style()->pixelMetric(QStyle::PM_LayoutHorizontalSpacing, nullptr, this);
+    const int spacing = root->spacing() >= 0 ? root->spacing() : control_spacing(this, Qt::Horizontal);
     choices->setSpacing(18 + 2 * spacing);
     view_choice->setSpacing(spacing);
     frame_types->setSpacing(spacing);
