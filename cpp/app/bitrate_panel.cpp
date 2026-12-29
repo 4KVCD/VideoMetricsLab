@@ -819,13 +819,21 @@ void BitratePanel::start_pending(const QString& failed) {
     }
     // `this` is only handed to the calls posted, which run on the window's
     // thread while the panel is there (tasks_).
-    CancelToken cancel = tasks_.run(
+    CancelToken cancel = tasks_.run_or_report(
         pool_, TaskPool::When::later,
         [this, ffprobe = host_.ffprobe(), jobs = std::move(jobs), store = host_.store_folder()](
             const BackgroundTasks::Post& post, const CancelToken& cancel) {
             scan(ffprobe, jobs, store, this, post, cancel);
         },
-        [this] { on_scan_finished(); });
+        [this] { on_scan_finished(); },
+        [this, keys](const std::string& reason) {
+            if (queue_.stopping()) return;
+            const auto error = QString::fromStdString(reason);
+            for (const auto& key : keys) {
+                queue_.failed(key);
+                show_failed(key, error);
+            }
+        });
     queue_.started(keys, std::move(cancel), failed);
     update_buttons();
     progress->setValue(0);

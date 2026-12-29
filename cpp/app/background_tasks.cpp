@@ -5,6 +5,7 @@
 
 #include <exception>
 #include <string>
+#include <system_error>
 #include <utility>
 
 #include "vml/app_log.h"
@@ -32,6 +33,13 @@ void BackgroundTasks::Post::operator()(std::function<void()> call) const {
         Qt::QueuedConnection);
 }
 
+void BackgroundTasks::Post::finish(std::function<void()> finished) const {
+    (*this)([state = state_, finished = std::move(finished)] {
+        --state->running;
+        if (finished) finished();
+    });
+}
+
 BackgroundTasks::BackgroundTasks() : state_(std::make_shared<Post::State>()) {}
 
 BackgroundTasks::~BackgroundTasks() {
@@ -40,7 +48,6 @@ BackgroundTasks::~BackgroundTasks() {
 }
 
 CancelToken BackgroundTasks::run(TaskPool& pool, TaskPool::When when, Work work, std::function<void()> finished) {
-    ++state_->running;
     CancelToken token = cancel_.child();
     pool.submit(
         [post = Post(state_), token, work = std::move(work), finished = std::move(finished)]() mutable {
@@ -55,15 +62,34 @@ CancelToken BackgroundTasks::run(TaskPool& pool, TaskPool::When when, Work work,
                 }
             }
             // Always decrement `running` and invoke `finished` even if cancelled, so waiters unblock.
-            post([state = post.state_, finished = std::move(finished)] {
-                --state->running;
-                if (finished) {
-                    finished();
-                }
-            });
+            post.finish(std::move(finished));
         },
         when);
+    // Submission can throw. Completion is queued to this GUI thread, so it cannot
+    // decrement the count until after we have recorded the accepted task.
+    ++state_->running;
     return token;
+}
+
+CancelToken BackgroundTasks::run_or_report(TaskPool& pool, TaskPool::When when, Work work,
+                                           std::function<void()> finished, Rejected rejected) {
+    try {
+        return run(pool, when, std::move(work), finished);
+    } catch (const std::system_error& error) {
+        app_log::write(app_log::Level::error, "vml.background", error.what());
+        // Callers install their state after this method returns. Give them a token
+        // to withdraw the pending error in the meantime, just as with real work.
+        CancelToken token = cancel_.child();
+        if (rejected) {
+            post()([token, rejected = std::move(rejected), reason = std::string(error.what())] {
+                if (!token.cancelled()) rejected(reason);
+            });
+        }
+        // Reporting the error can destroy the owner. Check its lifetime again.
+        post().finish(std::move(finished));
+        ++state_->running;
+        return token;
+    }
 }
 
 std::size_t BackgroundTasks::running() const { return state_->running; }

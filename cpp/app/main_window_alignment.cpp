@@ -303,7 +303,7 @@ void MainWindow::start_alignment_check(const std::shared_ptr<RowData>& row_data)
     alignment.id = ++next_alignment_id_;
     alignment.stopper = std::make_shared<RowAlignment::Stopper>();
     const int id = alignment.id;
-    alignment.stopper->cancel = tasks_.run(
+    alignment.stopper->cancel = tasks_.run_or_report(
         alignment_pool_, TaskPool::When::later,
         [this, request = std::move(request), id](const BackgroundTasks::Post& post, const CancelToken& cancel) {
             try {
@@ -322,6 +322,9 @@ void MainWindow::start_alignment_check(const std::shared_ptr<RowData>& row_data)
                     on_alignment_ended(id, std::nullopt, why, false);
                 });
             }
+        },
+        {}, [this, id](const std::string& reason) {
+            on_alignment_ended(id, std::nullopt, QString::fromStdString(reason), false);
         });
     row_data->alignment = std::move(alignment);
 }

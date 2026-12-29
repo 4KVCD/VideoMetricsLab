@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <functional>
 #include <memory>
+#include <string>
 
 #include "vml/cancel.h"
 #include "vml/task_pool.h"
@@ -27,6 +28,7 @@ public:
 
     private:
         friend class BackgroundTasks;
+        void finish(std::function<void()> finished) const;
         struct State;
         explicit Post(std::shared_ptr<State> state) : state_(std::move(state)) {}
         std::shared_ptr<State> state_;
@@ -43,6 +45,12 @@ public:
     // of cancellation. Returns a child CancelToken (cancelling skips unstarted work and stops
     // attached child processes).
     CancelToken run(TaskPool& pool, TaskPool::When when, Work work, std::function<void()> finished = {});
+
+    // For UI requests, deliver a worker launch failure like any other asynchronous error.
+    // Cancellation suppresses the error but still runs finished. Both are dropped on destruction.
+    using Rejected = std::function<void(const std::string&)>;
+    CancelToken run_or_report(TaskPool& pool, TaskPool::When when, Work work,
+                              std::function<void()> finished = {}, Rejected rejected = {});
 
     // Returns a Post handle for callbacks originating outside a run() task (e.g. reader listeners).
     Post post() const { return Post(state_); }

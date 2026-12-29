@@ -648,7 +648,7 @@ void FrameComparePanel::stop_saving_stills() {
 }
 
 void FrameComparePanel::run_still_save(StillSaveJob job) {
-    still_save_ = tasks_.run(
+    still_save_ = tasks_.run_or_report(
         pool_, TaskPool::When::now,
         [this, job = std::move(job)](const BackgroundTasks::Post& post, const CancelToken& cancel) {
             save_stills(job, this, post, cancel);
@@ -657,7 +657,8 @@ void FrameComparePanel::run_still_save(StillSaveJob job) {
             still_save_.reset();
             update_enabled_state();
             emit stills_finished();
-        });
+        },
+        [this](const std::string& reason) { emit still_failed(QString::fromStdString(reason)); });
     save_still_button->refresh();
 }
 

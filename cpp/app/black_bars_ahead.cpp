@@ -2,6 +2,7 @@
 
 #include <exception>
 #include <optional>
+#include <system_error>
 
 #include "vml/crop_detect.h"
 
@@ -13,14 +14,19 @@ void BlackBarsAhead::detect(const std::string& ffmpeg, const std::vector<VideoIn
         if (info.scaled_to || kept_crop_answer(info) || !started_.insert(info.path).second) {
             continue;
         }
-        tasks_.run(pool_, TaskPool::When::later,
-                   [ffmpeg, info, scale_algorithm](const BackgroundTasks::Post&, const CancelToken& cancel) {
-                       try {
-                           detect_crop(ffmpeg, info, cancel, std::nullopt, scale_algorithm);  // Result cached for the run
-                       } catch (const std::exception&) {
-                           // Logged by detect_crop; the scoring run will retry and report any failure.
-                       }
-                   });
+        try {
+            tasks_.run(pool_, TaskPool::When::later,
+                       [ffmpeg, info, scale_algorithm](const BackgroundTasks::Post&, const CancelToken& cancel) {
+                           try {
+                               detect_crop(ffmpeg, info, cancel, std::nullopt, scale_algorithm);  // Result cached for the run
+                           } catch (const std::exception&) {
+                               // Logged by detect_crop; the scoring run will retry and report any failure.
+                           }
+                       });
+        } catch (const std::system_error&) {
+            // Speculative only. Allow the next request to retry this file.
+            started_.erase(info.path);
+        }
     }
 }
 

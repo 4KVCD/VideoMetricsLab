@@ -10,7 +10,9 @@
 
 #include <future>
 #include <memory>
+#include <stdexcept>
 #include <string>
+#include <system_error>
 #include <thread>
 #include <vector>
 
@@ -53,26 +55,78 @@ TEST(BackgroundTasks, RunsATasksCallsInOrderThenFinished) {
     EXPECT_TRUE(on_window);
 }
 
-// A task cancelled before it starts never runs its work; its `finished`
-// still comes, so that what waits for the tasks goes on.
-TEST(BackgroundTasks, ACancelledTaskSkipsItsWorkButFinishes) {
+TEST(BackgroundTasks, ARejectedLaunchLeavesNoPendingWork) {
     BackgroundTasks tasks;
-    bool worked = false;
-    bool finished = false;
+    int completed = 0;
+    const auto submit = [&](TaskPool& pool) {
+        return tasks.run(pool, TaskPool::When::now, [](const auto&, const auto&) {}, [&] { ++completed; });
+    };
+    {
+        TaskPool unavailable(1, 1, [](std::function<void()>) -> std::thread {
+            throw std::runtime_error("no worker");
+        });
+        EXPECT_THROW(submit(unavailable), std::runtime_error);
+    }
+    QCoreApplication::processEvents();
+    EXPECT_EQ(tasks.running(), 0U);
+    EXPECT_EQ(completed, 0);
+    {
+        TaskPool available(1);
+        submit(available);
+    }
+    EXPECT_EQ(tasks.running(), 1U);
+    QCoreApplication::processEvents();
+    EXPECT_FALSE(tasks.busy());
+    EXPECT_EQ(completed, 1);
+}
+
+TEST(BackgroundTasks, ReportingALaunchFailureCanCloseTheWindow) {
+    TaskPool pool(1, 1, [](std::function<void()>) -> std::thread {
+        throw std::system_error(std::make_error_code(std::errc::resource_unavailable_try_again));
+    });
+    auto tasks = std::make_unique<BackgroundTasks>();
+    bool completed = false;
+    tasks->run_or_report(pool, TaskPool::When::now, [](const auto&, const auto&) { ADD_FAILURE(); },
+                         [&] { completed = true; }, [&](const std::string&) { tasks.reset(); });
+    ASSERT_TRUE(tasks);
+    EXPECT_TRUE(tasks->busy());
+    QCoreApplication::processEvents();
+    EXPECT_FALSE(tasks);
+    EXPECT_FALSE(completed);
+}
+
+TEST(BackgroundTasks, CancellingOneOrAllDoesNotCancelFutureTasks) {
+    BackgroundTasks tasks;
+    std::vector<int> worked;
+    std::vector<int> finished;
     {
         TaskPool pool(1);
         std::promise<void> release;
         hold(pool, release);
-        CancelToken token = tasks.run(
-            pool, TaskPool::When::now, [&](const BackgroundTasks::Post&, const CancelToken&) { worked = true; },
-            [&] { finished = true; });
-        token.cancel();
+        const auto queue = [&](int id) {
+            return tasks.run(
+                pool, TaskPool::When::now,
+                [&, id](const auto&, const auto&) { worked.push_back(id); },
+                [&, id] { finished.push_back(id); });
+        };
+        auto first = queue(1);
+        const auto second = queue(2);
+        first.cancel();
+        EXPECT_TRUE(first.cancelled());
+        EXPECT_FALSE(second.cancelled());
+        tasks.cancel_all();
+        EXPECT_TRUE(second.cancelled());
+        queue(3);
+        auto last = queue(4);
+        last.cancel();  // No group cancellation can mask this one.
         release.set_value();
-    }  // the pool runs what is queued before it goes
+    }
+    EXPECT_EQ(worked, (std::vector<int>{3}));
+    EXPECT_EQ(tasks.running(), 4U);
+    EXPECT_TRUE(finished.empty());
     QCoreApplication::processEvents();
     EXPECT_FALSE(tasks.busy());
-    EXPECT_FALSE(worked);
-    EXPECT_TRUE(finished);
+    EXPECT_EQ(finished, (std::vector<int>{1, 2, 3, 4}));
 }
 
 // Calls posted after their owner has gone are dropped.

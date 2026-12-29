@@ -1,5 +1,5 @@
 // Bitrate Viewer. Most cases deliver the worker's replies directly. Only the
-// saved-data and failed-lookup checks need the background queue.
+// launch, saved-data and failed-lookup checks need the background queue.
 #include "bitrate_panel.h"
 
 #include <QCheckBox>
@@ -23,6 +23,8 @@
 #include <filesystem>
 #include <memory>
 #include <optional>
+#include <system_error>
+#include <thread>
 #include <tuple>
 #include <utility>
 #include <vector>
@@ -77,6 +79,41 @@ void type_time(QLineEdit* box, const QString& text, bool press_enter = true) {
 }
 
 }  // namespace
+
+TEST(BitrateLaunch, AFailedStartCanBeRetriedAndStopped) {
+    test::Folder folder;
+    VideoColors colors;
+    FakeExports exports;
+    FakeBitrateHost host;
+    TaskPool pool(1, 1, [](std::function<void()>) -> std::thread {
+        throw std::system_error(std::make_error_code(std::errc::resource_unavailable_try_again), "no worker");
+    });
+    BitratePanel panel(&colors, pool, exports, host);
+    panel.add_files({folder / "first.mkv", folder / "second.mkv"});
+    ASSERT_EQ(panel.table->rowCount(), 2);
+    auto& calculate = *panel.analyze_button;
+    calculate.click();
+    EXPECT_TRUE(panel.busy());
+    QCoreApplication::processEvents();
+    EXPECT_FALSE(panel.busy());
+    EXPECT_TRUE(calculate.isEnabled());
+    EXPECT_EQ(calculate.text(), "Calculate bitrate");
+    for (int row : {0, 1}) {
+        auto* status = panel.table->item(row, col_status);
+        ASSERT_NE(status, nullptr);
+        EXPECT_EQ(status->text(), "Failed");
+        EXPECT_TRUE(status->toolTip().contains("no worker"));
+    }
+
+    calculate.click();
+    EXPECT_TRUE(panel.busy());
+    calculate.click();
+    QCoreApplication::processEvents();
+    EXPECT_FALSE(panel.busy());
+    EXPECT_TRUE(calculate.isEnabled());
+    EXPECT_EQ(calculate.text(), "Calculate bitrate");
+    for (int row : {0, 1}) EXPECT_EQ(panel.table->item(row, col_status)->text(), "Stopped");
+}
 
 class BitratePanelTest : public ::testing::Test {
 protected:

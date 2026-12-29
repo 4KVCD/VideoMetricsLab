@@ -2076,12 +2076,17 @@ void FrameComparePanel::request_current_frames() {
     cancel_frame_extracts();
     // `this` is only dereferenced in callbacks posted to the UI thread via tasks_,
     // which drops callbacks if the panel is destroyed.
-    frame_extract_ = tasks_.run(
+    const auto rejected = [this, generation = generation_, sides](const std::string& reason) {
+        const auto error = QString::fromStdString(reason);
+        for (const auto side : sides) on_frame_failed(generation, static_cast<int>(side), error);
+    };
+    frame_extract_ = tasks_.run_or_report(
         pool_, TaskPool::When::now,
         [this, job = FrameExtractJob{generation_, host_.ffmpeg(), entry->comparison, frame_, std::move(sides),
                                      color_settings()}](const BackgroundTasks::Post& post, const CancelToken& cancel) {
             extract_frames(job, this, post, cancel);
-        });
+        },
+        {}, rejected);
 }
 
 // ------------------------------------------------------------------ Black-bar detection
@@ -2141,14 +2146,18 @@ void FrameComparePanel::ensure_auto_crop(const FrameComparisonEntry* entry) {
         return;
     }
     const std::uint64_t number = black_bars_.new_detection();
-    CancelToken cancel = tasks_.run(
+    CancelToken cancel = tasks_.run_or_report(
         pool_, TaskPool::When::later,
         [this, key,
          job = CropDetectJob{host_.ffmpeg(), source, distorted, source_crop, distorted_crop, key.test_full_frame}](
             const BackgroundTasks::Post& post, const CancelToken& cancel) {
             detect_crops(key, job, this, post, cancel);
         },
-        [this, key, number] { black_bars_.ended(key, number); });
+        [this, key, number] {
+            black_bars_.ended(key, number);
+            const auto* current = current_entry();
+            if (current && current->comparison.auto_crop_pending && pair_key(*current) == key) update_labels();
+        });
     black_bars_.started(key, number, std::move(cancel));
     update_labels();
 }
@@ -2161,7 +2170,7 @@ PairKey FrameComparePanel::pair_key(const FrameComparisonEntry& entry) const {
 void FrameComparePanel::reread_file(const std::filesystem::path& path) {
     // Run FileChecks disk stat on the worker pool so slow network shares do not stall the UI.
     auto facts = std::make_shared<std::optional<FileChecks::Facts>>();
-    tasks_.run(
+    tasks_.run_or_report(
         pool_, TaskPool::When::now,
         [path, facts](const BackgroundTasks::Post&, const CancelToken& cancel) {
             if (!cancel.cancelled()) {

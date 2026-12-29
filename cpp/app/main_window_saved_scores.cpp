@@ -77,7 +77,7 @@ SavedScoresQuery MainWindow::saved_scores_query(const RowData& row_data) const {
 
 CancelToken MainWindow::start_lookup(SavedLookups::Request lookup, LookupAnswers answers,
                                      std::function<void()> finished) {
-    return tasks_.run(
+    return tasks_.run_or_report(
         session_.work(), TaskPool::When::later,
         [lookup = std::move(lookup), answers = std::move(answers)](const BackgroundTasks::Post& post,
                                                                    const CancelToken& cancel) {
