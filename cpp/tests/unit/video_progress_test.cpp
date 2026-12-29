@@ -68,8 +68,7 @@ public:
         writer_.says(task, status);
         look();
     }
-    void waits_for_others(double seconds) {
-        holds_the_gpu();
+    void release_gpu_after(double seconds) {
         now_ += seconds;
         writer_.waits({std::nullopt, std::nullopt});
         look();
@@ -79,24 +78,33 @@ public:
         writer_.waits({std::nullopt, TaskWait{{}, true}});
         look();
     }
+    void start_untimed_gpu_pass(long long length, double cpu_fps) {
+        takes(cpu_task);
+        plays(cpu_task, 0, length, length, cpu_fps);
+        EXPECT_FALSE(state_.seconds_left);
+        ends(cpu_task);
+        takes(gpu_task);
+    }
     void ends_video() {
         writer_.ends_video(VideoEnd::finished);
         look();
     }
 
     const VideoState& state() const { return state_; }
-    double percent() const { return state_.percent.value_or(-1.0); }
-    double seconds_left() const { return state_.seconds_left.value_or(-1.0); }
+    double percent() const { return state_.percent.value(); }
+    double seconds_left() const { return state_.seconds_left.value(); }
 
 private:
     // What is shown now, with what holds at every moment of every run.
     void look() {
-        const double before = percent();
+        const auto before = state_.percent;
         state_ = writer_.state();
         progress_.work_out(state_, now_);
         EXPECT_EQ(broken_rule(state_), "");
-        EXPECT_GE(percent(), before) << "a percent that falls, at " << now_;
-        EXPECT_LE(percent(), state_.end == VideoEnd::none ? 99.9 : 100.0);
+        EXPECT_GE(state_.percent, before) << "a percent that falls, at " << now_;
+        if (state_.percent) {
+            EXPECT_LE(*state_.percent, state_.end == VideoEnd::none ? 99.9 : 100.0);
+        }
     }
 
     StateWriter writer_;
@@ -151,12 +159,9 @@ TEST(VideoProgress, AMetricThatJoinsDoesNotMoveThePercent) {
 // long. No time is said until that pass plays; the percent never falls (Played::look).
 TEST(VideoProgress, AFirstRunSaysWhatItKnows) {
     for (const double fps : {375.0, 42.0}) {  // the table: 125 fps
+        SCOPED_TRACE(fps);
         Played run(10000);
-        run.takes(cpu_task);
-        run.plays(cpu_task, 0, 10000, 10000, 200.0);
-        EXPECT_EQ(run.state().seconds_left, std::nullopt);
-        run.ends(cpu_task);
-        run.takes(gpu_task);
+        run.start_untimed_gpu_pass(10000, 200.0);
         run.plays(gpu_task, 0, 5000, 10000, fps);
         EXPECT_NEAR(run.seconds_left(), 5000.0 / fps, 3.0);
         run.plays(gpu_task, 5000, 10000, 10000, fps);
@@ -168,10 +173,7 @@ TEST(VideoProgress, AFirstRunSaysWhatItKnows) {
 // goes on all the same, as much in each part of it as that part is of what was left.
 TEST(VideoProgress, AGuessTooShortDoesNotStopThePercent) {
     Played run(10000);
-    run.takes(cpu_task);
-    run.plays(cpu_task, 0, 10000, 10000, 200.0);
-    run.ends(cpu_task);
-    run.takes(gpu_task);
+    run.start_untimed_gpu_pass(10000, 200.0);
     run.plays(gpu_task, 0, 2000, 10000, 12.5);
     for (long long frames = 2000; frames < 8000; frames += 2000) {
         const double left = 100.0 - run.percent();
@@ -285,7 +287,8 @@ TEST(VideoProgress, ASlowStartIsNoPace) {
     run.takes(cpu_task);
     run.plays(cpu_task, 0, 1, 1000, 4.0);
     run.plays(cpu_task, 1, 2, 1000, 0.1);  // 10 s
-    EXPECT_LT(run.seconds_left(), 15.0);
+    ASSERT_TRUE(run.state().seconds_left);
+    EXPECT_DOUBLE_EQ(run.seconds_left(), 998 * 0.01 + 1000 * 0.001);
     run.plays(cpu_task, 2, 300, 1000, 100.0);
     EXPECT_NEAR(run.seconds_left(), 8.0, 1.0);
 }
@@ -295,11 +298,9 @@ TEST(VideoProgress, ASlowStartIsNoPace) {
 // is shown until what follows tells one.
 TEST(VideoProgress, TheWaitForTheGpusProgramsIsInNoFps) {
     for (const double wait : {6.0, 0.5}) {
+        SCOPED_TRACE(wait);
         Played run(480);
-        run.takes(cpu_task);
-        run.plays(cpu_task, 0, 480, 480, 480.0);
-        run.ends(cpu_task);
-        run.takes(gpu_task);
+        run.start_untimed_gpu_pass(480, 480.0);
         run.plays(gpu_task, 0, 1, 480, 4.0);
         run.plays(gpu_task, 1, 2, 480, 1.0 / wait);
         EXPECT_EQ(run.state().passes[1].fps, 0.0);
@@ -325,7 +326,7 @@ TEST(VideoProgress, ASlowMetricOnTheCpuShowsMeasuredFps) {
     EXPECT_NEAR(run.state().passes[0].fps, 0.25, 0.01);
 }
 
-// The GPU fails at 90 %, and the pass begins again: the percent keeps what it had and goes on from there, more slowly, the
+// The CPU pass fails at 90 %, and the pass begins again: the percent keeps what it had and goes on from there, more slowly, the
 // time left grows at once.
 TEST(VideoProgress, AStartOverKeepsThePercent) {
     Played run(1000, {{"ssimulacra2", 0.001}});
@@ -351,7 +352,7 @@ TEST(VideoProgress, WaitingForOthersIsNoProgress) {
     EXPECT_NEAR(before, 50.0, 0.5);
     run.holds_the_gpu();
     EXPECT_EQ(run.state().seconds_left, std::nullopt);  // not one that stands still
-    run.waits_for_others(1000.0);
+    run.release_gpu_after(1000.0);
     EXPECT_DOUBLE_EQ(run.percent(), before);
     EXPECT_NEAR(run.seconds_left(), 100.0, 0.5);
 }
