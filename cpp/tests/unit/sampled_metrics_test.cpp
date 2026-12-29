@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <utility>
 #include <vector>
 
 #include "structural_native.h"
@@ -48,6 +49,42 @@ TEST(Structural, TenBitReferenceEdgesUseTheVisibleStudioRange) {
     const auto field = structural_field(keys.front());
     ASSERT_NE(field, nullptr);
     EXPECT_NEAR(structural_yuv420(options, pair, w, h, scratch).*field, expected, 1e-5);
+}
+
+TEST(Structural, OnlyStandaloneThreeSsimCanDropChroma) {
+    constexpr int w = 176, h = 176;  // Smallest picture for HDR MS-SSIM.
+    const VideoColour pq{9, 16, 9, false};
+    std::vector<std::uint8_t> y(w * h), u(w * h / 4, 80), v(w * h / 4, 176);
+    for (int i = 0; i < w * h; ++i) y[i] = static_cast<std::uint8_t>(32 + i % 176);
+    FramePlanes planes{};
+    planes[0] = {y.data(), w};
+    planes[1] = {u.data(), w / 2};
+    planes[2] = {v.data(), w / 2};
+    StructuralScratch scratch;
+    const auto compare = [&](const StructuralOptions& options) {
+        std::array pair{structural_picture(pq, false), structural_picture(pq, false)};
+        auto test = planes;
+        std::swap(test[1], test[2]);  // Same luma, visibly different colours.
+        point_at(pair[0], planes, options.luma_only());
+        point_at(pair[1], test, options.luma_only());
+        return structural_yuv420(options, pair, w, h, scratch);
+    };
+    const auto alone = structural_options({"3ssim"}, pq, pq);
+    ASSERT_TRUE(alone.luma_only());
+    EXPECT_NEAR(compare(alone).three, 1., 1e-7);
+    for (const char* other : {"hdr_psnr", "hdr_ssim", "hdr_ms_ssim"}) {
+        SCOPED_TRACE(other);
+        const auto both = structural_options({"3ssim", other}, pq, pq);
+        ASSERT_FALSE(both.luma_only());
+        const auto result = compare(both);
+        EXPECT_NEAR(result.three, 1., 1e-7);
+        const auto field = structural_field(other);
+        ASSERT_NE(field, nullptr);
+        const auto separate = structural_options({other}, pq, pq);
+        ASSERT_FALSE(separate.luma_only());
+        EXPECT_NEAR(result.*field, compare(separate).*field, 1e-7);
+        EXPECT_LT(result.*field, both.psnr ? 60. : .999);
+    }
 }
 
 TEST(Bitrate, Av2AccountsForSequenceHeadersAndTheLastPartialGroup) {
