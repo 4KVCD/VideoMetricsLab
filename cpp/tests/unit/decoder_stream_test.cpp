@@ -112,7 +112,17 @@ TEST_F(DecoderProcess, ChangingSizeNeedsRescaling) {
 TEST_F(DecoderProcess, ForeignTimestampCannotBeScored) {
     auto stream = open(3);
     stream.start();
-    EXPECT_THROW(stream.next({}), GpuDecodeFailedError);
+    try {
+        (void)stream.next({});
+        FAIL() << "Accepted a picture whose timestamp skipped the first packet";
+    } catch (const GpuDecodeFailedError& error) {
+        EXPECT_EQ(error.backend(), intel_decoder);
+        EXPECT_TRUE(error.gpu_decoder());
+        EXPECT_EQ(error.kind(), DecodeFailure::other);
+        const std::string_view why(error.what());
+        EXPECT_NE(why.find("0 pictures"), std::string_view::npos) << why;
+        EXPECT_NE(why.find("1 packet"), std::string_view::npos) << why;
+    }
 }
 TEST_F(DecoderProcess, RefusalBeforeStartAllowsAnotherDecoder) {
     try {

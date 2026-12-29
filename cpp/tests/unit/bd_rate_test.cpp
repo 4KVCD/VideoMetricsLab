@@ -352,12 +352,17 @@ TEST(BdRate, ResultsJsonSkipsVariantsAndUnratedRanges) {
         {"batch", {document, {{"reference", "Y:/clips/gone.y4m"}, {"error", "not found"}}, document}}};
     EXPECT_EQ(read_rate_file("\xEF\xBB\xBF" + batch.dump(), "batch.json").encodes.size(), 6U);
     EXPECT_FALSE(read_rate_file(document.dump(), "results.json", "min").encodes.at(0).scores.at("vmaf"));
-    EXPECT_THROW(read_rate_file("sequence,kbps,vmaf\nclip,100,90\n", "a.csv", "min"), std::runtime_error);
-    EXPECT_EQ(read_rate_file("sequence,kbps,vmaf\nclip,100,90\n", "a.csv").encodes.size(), 1U);
+    const auto csv = "sequence,kbps,vmaf\nclip,100,90\n";
+    ASSERT_EQ(read_rate_file(csv, "a.csv").encodes.size(), 1U);
+    const auto unsupported = test::rejection<std::runtime_error>([&] { read_rate_file(csv, "a.csv", "min"); });
+    EXPECT_NE(unsupported.find("min"), std::string::npos) << unsupported;
+    EXPECT_NE(unsupported.find("CSV"), std::string::npos) << unsupported;
     const auto empty = nlohmann::json{{"videos", {failed}}}.dump();
     const auto message = test::rejection<std::runtime_error>([&] { read_rate_file(empty, "empty.json"); });
     EXPECT_TRUE(message.starts_with("empty.json: ")) << message;
-    EXPECT_THROW(read_rate_file("{not json", "broken.json"), std::runtime_error);
+    const auto broken = test::rejection<std::runtime_error>([] { read_rate_file("{not json", "broken.json"); });
+    EXPECT_TRUE(broken.starts_with("broken.json: ")) << broken;
+    EXPECT_NE(broken.find("JSON"), std::string::npos) << broken;
 }
 
 TEST(BdRate, FindsTheSettingForAScore) {

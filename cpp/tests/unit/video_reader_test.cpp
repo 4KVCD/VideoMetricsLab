@@ -113,13 +113,16 @@ TEST(VideoReads, CancellingAnActiveBatchDiscardsALateSuccess) {
 }
 
 TEST(VideoReads, RejectingPartOfABatchPublishesNoResults) {
+    struct NoSecondWorker : std::runtime_error {
+        NoSecondWorker() : std::runtime_error("no worker") {}
+    };
     static thread_local std::future<void> start;
     std::promise<void> submitted;
     start = submitted.get_future();
     Events events;
     {
         TaskPool pool(2, 1, [](std::function<void()> work) {
-            if (!start.valid()) throw std::runtime_error("no worker");
+            if (!start.valid()) throw NoSecondWorker();
             return std::thread([gate = std::move(start), work = std::move(work)] {
                 gate.wait();
                 work();
@@ -130,8 +133,9 @@ TEST(VideoReads, RejectingPartOfABatchPublishesNoResults) {
         listener.all_read = [&] { events.add("all"); };
         listener.done = [&] { events.add("done"); };
         const auto read = [](const auto&, const auto&, auto&) { return VideoInfo{}; };
-        EXPECT_THROW(VideoReads::start(pool, {"a.mkv", "b.mkv"}, read, listener), std::runtime_error);
+        EXPECT_THROW(VideoReads::start(pool, {"a.mkv", "b.mkv"}, read, listener), NoSecondWorker);
         submitted.set_value();
+        EXPECT_FALSE(start.valid());  // The first launch consumed the gate before the second was refused.
     }
     EXPECT_TRUE(events.said.empty());
 }

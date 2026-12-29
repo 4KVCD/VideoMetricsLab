@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <stdexcept>
 
+#include "reference.h"
 #include "test_scopes.h"
 #include "crop_detect_parts.h"
 #include "crop_previews.h"
@@ -43,7 +44,11 @@ TEST(CropSamples, UnknownDurationUsesOnePreviewStreamAndReloadsOnlySuccessfulAns
     EXPECT_FALSE(kept_crop_answer(info));
     info.path = temp.path() / "no-pictures.avi";
     test::write_verified_fixture(info.path, "unreadable");
-    EXPECT_THROW(detect_crop(VML_REPLY_TOOL, info, {}, {}, "bicubic"), CropDetectError);
+    // picture_source exits with 2 for this input. A failure to start it must not pass.
+    const auto failure = test::rejection<CropDetectError>(
+        [&] { detect_crop(VML_REPLY_TOOL, info, {}, {}, "bicubic"); });
+    EXPECT_NE(failure.find("no-pictures.avi"), std::string::npos) << failure;
+    EXPECT_NE(failure.find("code 2"), std::string::npos) << failure;
     EXPECT_FALSE(kept_crop_answer(info));
     EXPECT_FALSE(detection_progress(info.path));
 }

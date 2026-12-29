@@ -8,6 +8,7 @@
 #include "benchmark.h"
 #include "compare_reads.h"
 #include "devices.h"
+#include "reference.h"
 #include "report.h"
 #include "vml/python_text.h"
 #include "saved.h"
@@ -80,7 +81,9 @@ TEST(CommandLine, SavedShowDeduplicatesIdsAndDeleteOnlyRemovesTheSavedCopy) {
     args.action = "delete";
     args.output.json_path.reset();
     args.items = {path_text(scores.folder / "encode.mp4")};
-    EXPECT_THROW(saved(args, {}), UsageError);
+    const auto refusal = test::rejection<UsageError>([&] { saved(args, {}); });
+    EXPECT_NE(refusal.find(args.items.front()), std::string::npos) << refusal;
+    EXPECT_NE(refusal.find("ID"), std::string::npos) << refusal;
     EXPECT_TRUE(std::filesystem::exists(stored));
     args.items = {id};
     ASSERT_EQ(saved(args, {}), exit_ok);

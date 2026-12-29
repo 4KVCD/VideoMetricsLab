@@ -103,8 +103,15 @@ TEST(ExportCsv, FilesAreKeptApartAndReplacedWhole) {
               platform::name_as_compared(platform::path_text(second.filename())));
 
     write_file_whole(first, [](std::ostream& file) { file << "kept"; });
-    EXPECT_THROW(write_file_whole(first, [](std::ostream& file) { file.setstate(std::ios::failbit); }),
-                 std::runtime_error);
+    ASSERT_EQ(read_stored_text(first).text, "kept");
+    bool wrote_partial = false;
+    const auto interrupted = [&](std::ostream& file) {
+        file << "partial replacement";
+        wrote_partial = file.good();
+        file.setstate(std::ios::failbit);
+    };
+    EXPECT_THROW(write_file_whole(first, interrupted), std::runtime_error);
+    EXPECT_TRUE(wrote_partial);  // An unrelated open failure would also leave the old file intact.
     EXPECT_EQ(read_stored_text(first).text, "kept");
     EXPECT_EQ(std::distance(std::filesystem::directory_iterator(first.parent_path()),
                             std::filesystem::directory_iterator()),

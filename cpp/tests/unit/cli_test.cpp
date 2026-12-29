@@ -11,6 +11,7 @@
 #include <set>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -879,8 +880,14 @@ TEST(CommandLine, BatchGroupsReferencesAndNamesEveryVariantFromItsOwnRow) {
     EXPECT_EQ(groups[1].rows[0].sequence, "");
     const auto missing_test = [&] { read_batch_file("reference,video\nref.mkv,a.mkv\n", folder, "list.csv"); };
     EXPECT_EQ(rejection<std::runtime_error>(missing_test), "list.csv: no test column");
-    EXPECT_THROW(read_batch_file("reference,test\nref.mkv,\n", folder, "list.csv"), std::runtime_error);
-    EXPECT_THROW(read_batch_file("reference,test\n", folder, "list.csv"), std::runtime_error);
+    const auto refused = [&](const char* csv) {
+        return rejection<std::runtime_error>([&] { read_batch_file(csv, folder, "list.csv"); });
+    };
+    const auto blank = refused("reference,test\nref.mkv,\n");
+    EXPECT_NE(blank.find("line 2"), std::string::npos) << blank;
+    EXPECT_NE(blank.find("test"), std::string::npos) << blank;
+    const auto header_only = refused("reference,test\n");
+    EXPECT_NE(header_only.find("no rows"), std::string::npos) << header_only;
 
     // A row can produce two named videos but only one point for BD-rate. Batch
     // metadata must not replace measured rates and scores, or expose hidden scores.
@@ -962,7 +969,9 @@ TEST(CommandLine, AdditionalCvvdpDisplaysReuseTheComparedRangeAndFailIndependent
     // A time to look around: its video's is found with it, one of its own is refused.
     asked.source_lead_near = 8.0;
     EXPECT_EQ(with_queued_part(asked, asked, queued).compared_range(), queued.compared_range());
-    EXPECT_THROW(with_queued_part(asked, VmafOptions(), queued), std::runtime_error);
+    const auto mismatch = rejection<std::runtime_error>([&] { with_queued_part(asked, VmafOptions(), queued); });
+    EXPECT_NE(mismatch.find("lead"), std::string::npos) << mismatch;
+    EXPECT_NE(mismatch.find("time"), std::string::npos) << mismatch;
 
     const test::Folder files;
     ComparisonCase run;
@@ -1089,7 +1098,9 @@ TEST(CommandLine, NamedReportsPreservePriorRunsAndRejectInputCollisions) {
     const auto* vmaf = reopened.metric_results.frame("vmaf");
     ASSERT_NE(vmaf, nullptr);
     EXPECT_EQ(vmaf->values, (std::vector<float>{96.0F, 80.0F}));
-    EXPECT_THROW(read_comparison("abcdef123456", temporary / "empty", run.settings), std::runtime_error);
+    const auto unknown = rejection<std::runtime_error>(
+        [&] { read_comparison("abcdef123456", temporary / "empty", run.settings); });
+    EXPECT_NE(unknown.find("no saved comparison"), std::string::npos) << unknown;
 
     // A malformed run must not hide the other run's scores or let --json replace its input.
     const Path output = temporary / "report.json";
@@ -1332,11 +1343,15 @@ TEST(CommandLine, SettingsAndSavedScoresUseTheSelectedProfile) {
     EXPECT_TRUE(no_cache.at("settings_file").is_null());
     EXPECT_EQ(no_cache.at("saved_scores"), (Json{{"folder", nullptr}, {"read", false}, {"save", false}}));
 
-    temporary.write("broken.json", "{\"weak_segment_min_frames\": ");
+    test::write_verified_fixture(temporary / "broken.json", "{\"weak_segment_min_frames\": ");
+    ASSERT_FALSE(std::filesystem::exists(temporary / "missing.json"));
     for (const char* name : {"missing.json", "broken.json"}) {
         ProfileArguments missing;
         missing.settings_file = path_text(temporary / name);
-        EXPECT_THROW(choose_settings(missing), SettingsUnreadable) << name;
+        const auto failure = rejection<SettingsUnreadable>([&] { choose_settings(missing); });
+        EXPECT_NE(failure.find(name), std::string::npos) << failure;
+        const auto reason = std::string_view(name) == "broken.json" ? "JSON" : "no such file";
+        EXPECT_NE(failure.find(reason), std::string::npos) << failure;
     }
     EXPECT_FALSE(std::filesystem::exists(temporary / "broken.json.unreadable"));
 
@@ -1587,10 +1602,15 @@ TEST(CommandLine, CalculatesBdRatesFromTwoCsvFiles) {
     EXPECT_EQ(json["groups"][0]["group"], "A, B");
 
     arguments.group_by = "vmaf";  // a score column, not a group
-    EXPECT_THROW(bd_rate_report(anchor, test, bd_rate_options(arguments)), std::runtime_error);
+    const auto bad_group = rejection<std::runtime_error>(
+        [&] { bd_rate_report(anchor, test, bd_rate_options(arguments)); });
+    EXPECT_NE(bad_group.find("--group-by"), std::string::npos) << bad_group;
+    EXPECT_NE(bad_group.find("vmaf"), std::string::npos) << bad_group;
     EXPECT_EQ(rejection<std::runtime_error>([] { read_rate_table("sequence,kbps\r\ns1,fast\r\n", "a.csv"); }),
               "a.csv: line 2: kbps is not a number: 'fast'");
-    EXPECT_THROW(read_rate_table("sequence,vmaf\ns1,30\n", "a.csv"), std::runtime_error);
+    const auto no_rate = rejection<std::runtime_error>(
+        [] { read_rate_table("sequence,vmaf\ns1,30\n", "a.csv"); });
+    EXPECT_NE(no_rate.find("kbps"), std::string::npos) << no_rate;
 
     // As a spreadsheet saves it: two unnamed empty columns, a row of empty
     // fields after the data

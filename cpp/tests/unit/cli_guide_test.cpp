@@ -1,5 +1,6 @@
 #include "cli_guide.h"
 #include "comparison_preview.h"
+#include "reference.h"
 
 #include <gtest/gtest.h>
 
@@ -16,9 +17,18 @@ TEST(CliGuide, FileOperandsAndNamedPresetsUseTheCompareParser) {
     EXPECT_EQ(parsed.compare.metrics, (std::vector<std::string>{"psnr", "ssim", "xpsnr"}));
     EXPECT_TRUE(parsed.compare.plan && parsed.compare.profile.no_save);
     EXPECT_TRUE(parse_arguments({"compare", "a", "b", "-m", "select"}).compare.interactive);
-    EXPECT_THROW(parse_arguments({"a.mkv", "b.mkv", "--plan", "--save-list", "list.json"}), UsageError);
-    EXPECT_THROW(parse_arguments({"a.mkv", "b.mkv", "--controls", "--cancel-on-stdin-eof"}), UsageError);
-    EXPECT_THROW(parse_arguments({"a.mkv", "b.mkv", "-m", "select", "--json", "-"}), UsageError);
+    EXPECT_TRUE(parse_arguments({"a.mkv", "b.mkv", "--controls"}).compare.controls);
+    const auto conflict = [](const std::vector<std::string>& args, const char* option) {
+        try {
+            parse_arguments(args);
+            FAIL() << "accepted conflicting " << option;
+        } catch (const UsageError& error) {
+            EXPECT_NE(error.error().find(option), std::string::npos) << error.error();
+        }
+    };
+    conflict({"a.mkv", "b.mkv", "--plan", "--save-list", "list.json"}, "--plan");
+    conflict({"a.mkv", "b.mkv", "--controls", "--cancel-on-stdin-eof"}, "--cancel-on-stdin-eof");
+    conflict({"a.mkv", "b.mkv", "-m", "select", "--json", "-"}, "--json -");
     EXPECT_TRUE(parse_arguments({"devices", "--diagnose"}).devices.diagnose);
 }
 
@@ -44,7 +54,7 @@ TEST(CliGuide, ComparisonPlanShowsPostCropDimensionsAndTheResolutionTestRoundTri
     EXPECT_NE(show().find("1920x840 -> 960x420 -> 1920x840 with lanczos"), std::string::npos);
     EXPECT_EQ(preview_decode(job, ""), "  Decode  reference CPU\n");
     options.resample_test->width = 1920;
-    EXPECT_THROW(show(), DirectRunError);
+    EXPECT_EQ(test::rejection<DirectRunError>(show), resample_not_smaller);
 }
 
 TEST(CliGuide, TopicsDirectoryAndCompletionsExposeActualChoices) {
@@ -52,7 +62,8 @@ TEST(CliGuide, TopicsDirectoryAndCompletionsExposeActualChoices) {
     ASSERT_TRUE(brief);
     EXPECT_NE(brief->find("--help metrics"), std::string::npos);
     EXPECT_EQ(parse_arguments({"compare", "--help", "all"}).print_and_exit, command_facts("compare").help);
-    EXPECT_THROW(parse_arguments({"compare", "--help", "missing"}), UsageError);
+    const auto unknown = test::rejection<UsageError>([] { parse_arguments({"compare", "--help", "missing"}); });
+    EXPECT_NE(unknown.find("help topic"), std::string::npos) << unknown;
     EXPECT_NE(metric_directory("butteraugli").find("lower is better"), std::string::npos);
     EXPECT_NE(metric_directory("vmaf_hdr").find("PQ HDR10"), std::string::npos);
     for (const auto* shell : {"powershell", "bash", "zsh"}) {

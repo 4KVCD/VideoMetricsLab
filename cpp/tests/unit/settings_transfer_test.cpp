@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 
+#include "reference.h"
 #include "test_scopes.h"
 #include "vml/platform/system.h"
 
@@ -56,7 +57,9 @@ TEST(SettingsTransfer, ProfileFilesRequireAnExplicitDefaultAndKeepTheFirstOfEach
     EXPECT_EQ(replaced.settings.weak_segment_min_frames, 5);
     EXPECT_EQ(changed_settings(here, replaced.settings),
               (std::set<std::string>{"weak_segment_conditions", "weak_segment_min_frames"}));
-    EXPECT_THROW(export_segment_profiles(source, {"No such"}), std::invalid_argument);
+    const auto refusal = test::rejection<std::invalid_argument>(
+        [&] { export_segment_profiles(source, {"Default", "No such"}); });
+    EXPECT_NE(refusal.find("No such"), std::string::npos) << refusal;
 }
 
 TEST(SettingsTransfer, ImportErrorsDistinguishNewerFormatsFromMissingData) {
