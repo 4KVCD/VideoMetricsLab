@@ -36,7 +36,7 @@
 #include <vector>
 
 #include "d3d11_scale.h"
-#include "frame_queue.h"
+#include "returned_slots.h"
 #include "gpu_frames.h"
 #include "onevpl/vpl/mfxdispatcher.h"
 #include "onevpl/vpl/mfxvideo.h"
@@ -276,7 +276,7 @@ struct MadePicture {
     std::vector<uint8_t> scaled;  // Full scaled frame (surface released immediately after)
 };
 
-struct Decoder : FrameQueue {
+struct Decoder : ReturnedSlots {
     Params params{};
     StreamFormat format{};  // Input/output chroma (4:2:0 unless opened via nvf_open_stream)
     std::vector<unsigned char> extradata;
@@ -295,8 +295,6 @@ struct Decoder : FrameQueue {
     std::deque<mfxFrameSurface1 *> in_flight;
 
     std::vector<mfxFrameSurface1 *> slots;  // Mapped surface per slot (nullptr if free or scaled)
-    std::deque<int> free_slots;
-    std::deque<int> returned;  // Slots released by consumer, awaiting unmap/release on feeding thread
 
     bool packed() const { return format.chroma != CHROMA_420; }
     bool y410() const { return format.chroma == CHROMA_444 && params.bit_depth > 8; }
@@ -324,21 +322,6 @@ void recycle(Decoder *d) {
         }
     }
     for (mfxFrameSurface1 *surface : back) give_back(surface);
-}
-
-// Blocks until a slot is free, recycling returned surfaces; returns -1 if stopped.
-int take_slot(Decoder *d) {
-    while (true) {
-        recycle(d);
-        std::unique_lock<std::mutex> guard(d->mutex);
-        if (d->aborted || d->failed) return -1;
-        if (!d->free_slots.empty()) {
-            int slot = d->free_slots.front();
-            d->free_slots.pop_front();
-            return slot;
-        }
-        d->changed.wait(guard, [d] { return !d->free_slots.empty() || !d->returned.empty() || d->aborted || d->failed; });
-    }
 }
 
 // Scales a video-memory surface on the GPU into `out`; sets `why` on failure.
@@ -697,7 +680,7 @@ NVF_API void *nvf_open_stream(const Params *params, const StreamFormat *format, 
         return nullptr;
     }
     d->slots.assign(params->pool, nullptr);
-    for (int slot = 0; slot < params->pool; slot++) d->free_slots.push_back(slot);
+    d->start_slots(params->pool);
     return d;
 }
 
@@ -743,9 +726,7 @@ NVF_API int nvf_finish(void *handle) {
     return d->finish();
 }
 
-NVF_API int nvf_pop(void *handle, int timeout_ms, int *slot, long long *pts) {
-    return static_cast<Decoder *>(handle)->pop(timeout_ms, slot, pts);
-}
+#include "returned_slot_exports.h"
 
 // Copies the slot's cropped (and scaled, if enabled) packed planar picture into `host`.
 NVF_API int nvf_download(void *handle, int slot, void *host) {
@@ -798,25 +779,6 @@ NVF_API int nvf_download_own_chroma(void *handle, int slot, void *u, void *v) {
 NVF_API int nvf_copy_luma(void *, int, unsigned long long, long long) {
     return NVF_ERROR;  // Surfaces are in system memory; no GPU-to-GPU copy path
 }
-
-NVF_API void nvf_release(void *handle, int slot) {
-    Decoder *d = static_cast<Decoder *>(handle);
-    std::lock_guard<std::mutex> guard(d->mutex);
-    d->returned.push_back(slot);
-    d->changed.notify_all();
-}
-
-NVF_API void nvf_abort(void *handle) { static_cast<Decoder *>(handle)->abort(); }
-
-NVF_API void nvf_close(void *handle) {
-    if (handle) destroy(static_cast<Decoder *>(handle));
-}
-
-NVF_API int nvf_error(void *handle, char *out, int size) {
-    return static_cast<Decoder *>(handle)->error_text(out, size);
-}
-
-NVF_API int nvf_failure_kind(void *handle) { return static_cast<Decoder *>(handle)->kind(); }
 
 // Returns the reason CPU scaling is being used if GPU scaling was requested but fell back.
 NVF_API int nvf_scale_note(void *handle, char *out, int size) {

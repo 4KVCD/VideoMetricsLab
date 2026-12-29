@@ -31,7 +31,7 @@
 #include "amd/hevc_start.h"
 #include "amd_device.h"
 #include "d3d11_scale.h"
-#include "frame_queue.h"
+#include "returned_slots.h"
 #include "gpu_frames.h"
 // Suppress `-Woverloaded-virtual` from AMF SDK interface headers.
 #pragma GCC diagnostic push
@@ -206,7 +206,7 @@ bool open_session(int adapter, int codec, int bit_depth, int width, int height,
 
 // ----------------------------------------------------------------- decoder
 
-struct Decoder : FrameQueue {
+struct Decoder : ReturnedSlots {
     Params params{};
     std::vector<unsigned char> extradata;
     PlaneScaler scaler;  // CPU reference/fallback scaler.
@@ -231,8 +231,6 @@ struct Decoder : FrameQueue {
     hevc_start::StreamStart hevc_stream;  // Feed thread only.
 
     std::vector<amf::AMFSurface *> slots;  // Per-slot surface (host or held D3D11), or nullptr.
-    std::deque<int> free_slots;
-    std::deque<int> returned;  // Slots released by consumer, recycled by feed/collector thread.
     // Hand-over collector thread and EOF flag (set on `AMF_EOF` after `Drain()`).
     std::thread collector;
     bool drained = false;
@@ -272,21 +270,6 @@ void recycle(Decoder *d) {
         back.insert(back.end(), done.begin(), done.end());
     }
     for (amf::AMFSurface *surface : back) surface->Release();
-}
-
-// Blocks until a free slot is available (recycling returned slots first), or returns -1 if stopped.
-int take_slot(Decoder *d) {
-    while (true) {
-        recycle(d);
-        std::unique_lock<std::mutex> guard(d->mutex);
-        if (d->aborted || d->failed) return -1;
-        if (!d->free_slots.empty()) {
-            int slot = d->free_slots.front();
-            d->free_slots.pop_front();
-            return slot;
-        }
-        d->changed.wait(guard, [d] { return !d->free_slots.empty() || !d->returned.empty() || d->aborted || d->failed; });
-    }
 }
 
 // Crops (and optionally scales) a host-memory `AMFSurface` into tightly packed planar `out`.
@@ -719,7 +702,7 @@ NVF_API void *nvf_open(const Params *params, char *error, int error_size) {
         return nullptr;
     }
     d->slots.assign(params->pool, nullptr);
-    for (int slot = 0; slot < params->pool; slot++) d->free_slots.push_back(slot);
+    d->start_slots(params->pool);
     if (d->hand_over) {
         try {
             d->collector = std::thread(collect_thread, d);
@@ -797,9 +780,7 @@ NVF_API int nvf_finish(void *handle) {
     return d->finish();
 }
 
-NVF_API int nvf_pop(void *handle, int timeout_ms, int *slot, long long *pts) {
-    return static_cast<Decoder *>(handle)->pop(timeout_ms, slot, pts);
-}
+#include "returned_slot_exports.h"
 
 // Downloads `slot`'s cropped (and optionally scaled) frame into tightly packed planar `host`.
 NVF_API int nvf_download(void *handle, int slot, void *host) {
@@ -817,25 +798,6 @@ NVF_API int nvf_download(void *handle, int slot, void *host) {
     if (!surface) return NVF_ERROR;
     return host_picture(d, surface, static_cast<uint8_t *>(host)) ? 0 : NVF_ERROR;
 }
-
-NVF_API void nvf_release(void *handle, int slot) {
-    Decoder *d = static_cast<Decoder *>(handle);
-    std::lock_guard<std::mutex> guard(d->mutex);
-    d->returned.push_back(slot);
-    d->changed.notify_all();
-}
-
-NVF_API void nvf_abort(void *handle) { static_cast<Decoder *>(handle)->abort(); }
-
-NVF_API void nvf_close(void *handle) {
-    if (handle) destroy(static_cast<Decoder *>(handle));
-}
-
-NVF_API int nvf_error(void *handle, char *out, int size) {
-    return static_cast<Decoder *>(handle)->error_text(out, size);
-}
-
-NVF_API int nvf_failure_kind(void *handle) { return static_cast<Decoder *>(handle)->kind(); }
 
 // Copies the CPU-scaling fallback reason into `out` and returns its length.
 NVF_API int nvf_scale_note(void *handle, char *out, int size) {
