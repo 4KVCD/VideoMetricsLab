@@ -302,8 +302,13 @@ TEST(CommandLine, WeakReportLimitsTheTableButWritesEverySegment) {
     rules.merge_frames = 0;
     rules.min_frames = 1;
     const auto table = segments_text(videos, rules, 1);
-    EXPECT_NE(table.find("Weak by"), std::string::npos) << table;
-    EXPECT_NE(table.find("and 1 more"), std::string::npos) << table;
+    const auto heading = table.find("Weak by");
+    ASSERT_NE(heading, std::string::npos) << table;
+    const auto rows = table.substr(heading);
+    EXPECT_NE(rows.find("0:00:01.000"), std::string::npos) << table;
+    EXPECT_NE(rows.find("psnr<30"), std::string::npos) << table;
+    EXPECT_EQ(rows.find("0:00:04.000"), std::string::npos) << table;
+    EXPECT_NE(rows.find("and 1 more"), std::string::npos) << table;
     const auto dips = worst_text(videos, 1);
     EXPECT_NE(dips.find("0:00:04"), std::string::npos) << dips;
     EXPECT_NE(dips.find("0:00:01"), std::string::npos) << dips;
@@ -312,9 +317,22 @@ TEST(CommandLine, WeakReportLimitsTheTableButWritesEverySegment) {
     ASSERT_EQ(video.segment_files.size(), 2U);
     const auto json = test::read_json(video.segment_files.front());
     EXPECT_EQ(json.at("segment_count"), 2);
-    const auto csv = read_whole_file(video.segment_files.back());
-    EXPECT_NE(csv.find("\n1,1,"), std::string::npos);
-    EXPECT_NE(csv.find("\n4,4,"), std::string::npos);
+    const auto& segments = json.at("segments");
+    ASSERT_EQ(segments.size(), 2U);
+    const auto expect_segment = [&](std::size_t index, int frame, const char* trigger) {
+        SCOPED_TRACE(index);
+        const auto& segment = segments.at(index);
+        EXPECT_EQ(segment.at("first_frame"), frame);
+        EXPECT_EQ(segment.at("last_frame"), frame);
+        EXPECT_EQ(segment.at("weak_by"), nlohmann::json::array({trigger}));
+    };
+    expect_segment(0, 1, "psnr<30");
+    expect_segment(1, 4, "vmaf<80");
+    EXPECT_EQ(read_whole_file(video.segment_files.back()),
+              "first_frame,last_frame,start_time,end_time,frames,"
+              "vmaf_min,vmaf_max,vmaf_mean,psnr_min,psnr_max,psnr_mean\r\n"
+              "1,1,1.0,2.0,1,,,,20.0,20.0,20.0\r\n"
+              "4,4,4.0,5.0,1,55.0,55.0,55.0,40.0,40.0,40.0\r\n");
     EXPECT_TRUE(videos.back().segment_files.empty());
 }
 
