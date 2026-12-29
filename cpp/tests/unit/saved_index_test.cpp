@@ -1,5 +1,6 @@
 #include "cache_fixture.h"
 #ifdef _WIN32
+#include <windows.h>
 #include <sddl.h>
 #endif
 

@@ -1,4 +1,7 @@
+#include <condition_variable>
 #include <future>
+#include <mutex>
+#include <thread>
 
 #include "cache_fixture.h"
 #include "sqlite3.h"

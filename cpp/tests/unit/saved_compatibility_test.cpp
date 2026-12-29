@@ -29,6 +29,16 @@ TEST(MetricCache, ResavedScoresKeepTheirOwnBuild) {
     }
 }
 
+// Both metrics must survive together. A miss has no comparison at all.
+const Strings frame_and_sequence{"vmaf", "cvvdp"};
+
+void expect_pair(const optional<CachedComparison>& hit, bool reusable = true) {
+    ASSERT_EQ(hit.has_value(), reusable);
+    if (hit) {
+        EXPECT_EQ(hit->first.metric_results.keys(), frame_and_sequence);
+    }
+}
+
 // Reinterpret the metadata as an older app would have written it, without changing its scores.
 TEST(MetricCache, DecoderChangesInvalidateOnlyIncompatibleLegacyScores) {
     Cache scores({"vmaf", "cvvdp"});
@@ -42,20 +52,21 @@ TEST(MetricCache, DecoderChangesInvalidateOnlyIncompatibleLegacyScores) {
         context.publish({{"distorted_info", {{field, value}}}});
     };
     auto& current = scores.request.recipe.distorted_profile;
-    EXPECT_EQ(loaded_metric_count(scores.lookup()), 2U);
+    expect_pair(scores.lookup());
     edit("profile", lossless);
     EXPECT_FALSE(scores.lookup());
     current = "High 10";
     EXPECT_FALSE(scores.lookup()) << "a known saved profile takes precedence";
     edit("profile", nullptr);
-    EXPECT_EQ(loaded_metric_count(scores.lookup()), 2U);
+    expect_pair(scores.lookup());
     current = lossless;
     EXPECT_FALSE(scores.lookup());
     current.clear();
     EXPECT_FALSE(scores.lookup());
     for (const string codec : {"hevc", "mpeg2video", "mpeg4"}) {
         edit("codec_name", codec);
-        EXPECT_EQ(loaded_metric_count(scores.lookup()), codec == "hevc" ? 2U : 0U) << codec;
+        SCOPED_TRACE(codec);
+        expect_pair(scores.lookup(), codec == "hevc");
     }
 
     // New scores need both decoding fixes. Only the file missing a mark becomes outdated.
@@ -64,7 +75,7 @@ TEST(MetricCache, DecoderChangesInvalidateOnlyIncompatibleLegacyScores) {
     video.codec_name = "mpeg2video";
     video.profile.clear();
     ASSERT_EQ(scores.store(), saved);
-    EXPECT_EQ(loaded_metric_count(scores.lookup()), 2U);
+    expect_pair(scores.lookup());
     const auto vmaf = metric_path(saved, scores.spec("vmaf"));
     EXPECT_FALSE(read_saved_score(vmaf).value().outdated);
     patch_metadata(vmaf, [](json& fields) { fields.erase("exact_lossless_h264"); });
@@ -83,11 +94,11 @@ TEST(MetricCache, BlackBarRuleChangesKeepScoresUntilTheActualCropChanges) {
     for (const int rule : {1, 2}) {
         SCOPED_TRACE(rule);
         context.publish({{"black_bars_rule", rule == 1 ? json(nullptr) : json(rule)}});
-        EXPECT_EQ(loaded_metric_count(scores.lookup()), 2U);
+        expect_pair(scores.lookup());
         EXPECT_EQ(scores.displays(scores.request.recipe).value().size(), 1U);
     }
     scores.write({scores.spec("vmaf")});
-    EXPECT_EQ(loaded_metric_count(scores.lookup()), 2U);
+    expect_pair(scores.lookup());
     scores.result.source_crop.reset();
     scores.write({scores.spec("vmaf")});
     const auto found = scores.found();
@@ -119,13 +130,13 @@ protected:
     }
     static constexpr unsigned av1 = film_grain_av1;
 #ifdef _WIN32
-    static constexpr std::size_t unmarked_count = 2;
+    static constexpr bool reuse_unmarked = true;
 #else
-    static constexpr std::size_t unmarked_count = 0;
+    static constexpr bool reuse_unmarked = false;
 #endif
 
     void expect_saved(const fs::path& directory, const ComparisonResult& expected, bool marked,
-                      std::size_t reusable_count) const {
+                      bool reusable) const {
         const auto files = npz_files(directory);
         ASSERT_EQ(files.size(), 2U);
         MetricResultSet read;
@@ -141,23 +152,23 @@ protected:
         EXPECT_EQ(frame_of(read, "vmaf").av1_grain_dav1d, optional(marked));
         EXPECT_EQ(sequence_of(read).av1_grain_dav1d, optional(marked));
         const auto loaded = lookup();
-        ASSERT_EQ(loaded_metric_count(loaded), reusable_count);
-        if (!reusable_count) return;
+        expect_pair(loaded, reusable);
+        if (!loaded) return;
         const auto& metrics = loaded->first.metric_results;
         EXPECT_EQ(frame_of(metrics, "vmaf").av1_grain_dav1d, optional(marked));
         EXPECT_EQ(sequence_of(metrics).av1_grain_dav1d, optional(marked));
     }
-    void save_and_check(const string& name, const ComparisonResult& scored, bool marked, std::size_t count) {
+    void save_and_check(const string& name, const ComparisonResult& scored, bool marked, bool reusable = true) {
         SCOPED_TRACE(name);
         cache = folder / name;
-        expect_saved(store(scored), scored, marked, count);
+        expect_saved(store(scored), scored, marked, reusable);
     }
 };
 
 TEST_F(Av1GrainMark, FreshScoresReflectGrainInThePair) {
-    save_and_check("synthesized", marked_result("av1", av1, false, nullopt), true, 2);
-    save_and_check("excluded", marked_result("av1", av1, true, nullopt), false, 2);
-    save_and_check("scan failed", marked_result("av1", nullopt, false, nullopt), true, 2);
+    save_and_check("synthesized", marked_result("av1", av1, false, nullopt), true);
+    save_and_check("excluded", marked_result("av1", av1, true, nullopt), false);
+    save_and_check("scan failed", marked_result("av1", nullopt, false, nullopt), true);
 
     const auto unrelated = [&](const string& codec, optional<unsigned> grain) {
         SCOPED_TRACE(codec);
@@ -176,8 +187,8 @@ TEST_F(Av1GrainMark, FreshScoresReflectGrainInThePair) {
 }
 
 TEST_F(Av1GrainMark, ImportedScoresKeepTheirMark) {
-    save_and_check("imported unmarked", marked_result("av1", av1, false, false), false, unmarked_count);
-    save_and_check("imported marked", marked_result("av1", nullopt, false, true), true, 2);
+    save_and_check("imported unmarked", marked_result("av1", av1, false, false), false, reuse_unmarked);
+    save_and_check("imported marked", marked_result("av1", nullopt, false, true), true);
 }
 
 TEST_F(Av1GrainMark, UnmarkedImportsReplaceOnlyObsoleteFiles) {
@@ -192,32 +203,32 @@ TEST_F(Av1GrainMark, UnmarkedImportsReplaceOnlyObsoleteFiles) {
     imported.metric_results.add(cvvdp);
 
     ASSERT_EQ(store(imported), saved);
-    expect_saved(saved, original, true, 2);
+    expect_saved(saved, original, true, true);
     for (const auto& file : npz_files(saved)) {
         patch_metadata(file, [](json& fields) { fields["format_version"] = -1; });
     }
     ASSERT_EQ(store(imported), saved);
-    expect_saved(saved, imported, false, unmarked_count);
+    expect_saved(saved, imported, false, reuse_unmarked);
 }
 
 TEST_F(Av1GrainMark, LegacyContextAndRunReuseRespectPlatformGrainRules) {
     const auto directory = store(marked_result("hevc", nullopt, false, nullopt));
     JsonEdits context{directory / "context.json"};
-    const auto check = [&](const json& patch, std::size_t expected) {
+    const auto check = [&](const json& patch, bool reusable) {
         context.publish({{"distorted_info", patch}});
-        EXPECT_EQ(loaded_metric_count(lookup()), expected);
+        expect_pair(lookup(), reusable);
     };
-    check({{"codec_name", "av1"}}, unmarked_count);
-    check({{"film_grain", "av1"}}, unmarked_count);
-    check({{"codec_name", nullptr}}, 0);
+    check({{"codec_name", "av1"}}, reuse_unmarked);
+    check({{"film_grain", "av1"}}, reuse_unmarked);
+    check({{"codec_name", nullptr}}, false);
 
     const auto kept = [&](const ComparisonResult& scored) {
         return reusable_keys(scored, request.metrics, request.metric_backends,
-                             [](const string&) { return true; }, {}).size();
+                             [](const string&) { return true; }, {});
     };
     const auto keepable = kept(marked_result("hevc", nullopt, false, false));
-    ASSERT_GT(keepable, 0U);
-    const auto unmarked = unmarked_count ? keepable : 0U;
+    ASSERT_EQ(keepable, frame_and_sequence);
+    const auto unmarked = reuse_unmarked ? keepable : Strings{};
     EXPECT_EQ(kept(marked_result("av1", av1, false, false)), unmarked);
     EXPECT_EQ(kept(marked_result("av1", nullopt, false, false)), unmarked);
     EXPECT_EQ(kept(marked_result("av1", av1, false, nullopt)), keepable);

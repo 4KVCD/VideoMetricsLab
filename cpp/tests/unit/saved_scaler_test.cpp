@@ -1,6 +1,5 @@
 #include "cache_fixture.h"
 
-
 namespace vml {
 namespace {
 using namespace cache_fixture;
@@ -30,10 +29,23 @@ protected:
         copy.metric_results = only_metric(score);
         return copy;
     }
-    void expect_psnr(const ComparisonRecipe& recipe, float first, std::size_t count = 1) const {
+    using Keys = std::multiset<string>;
+    Keys requested() const {
+        Keys keys;
+        for (const auto& metric : request.metrics) keys.insert(metric.key);
+        return keys;
+    }
+    static Keys keys_of(const MetricResultSet& scores) {
+        return {scores.keys().begin(), scores.keys().end()};
+    }
+    static Keys loaded_keys(const optional<CachedComparison>& hit) {
+        return keys_of(hit.value().first.metric_results);
+    }
+    void expect_psnr(const ComparisonRecipe& recipe, float first, const Keys& expected = {"psnr"}) const {
         SCOPED_TRACE(recipe.identity().dump());
         const auto loaded = load(recipe);
-        ASSERT_EQ(loaded_metric_count(loaded), count);
+        ASSERT_TRUE(loaded);
+        EXPECT_EQ(loaded_keys(loaded), expected);
         EXPECT_EQ(frame_of(loaded.value().first.metric_results, "psnr").values.at(0), first);
     }
     // v2.4–v3.1.1 sometimes renamed another scaler's folder. Keep the original context intact.
@@ -59,15 +71,16 @@ TEST_F(ScalerReuse, AutoCanSupplySourceOnlyWhenItKeptTheTestFrame) {
     EXPECT_FALSE(loaded.distorted_crop);
     EXPECT_EQ(loaded.metric_results.keys(), result.metric_results.keys());
     const auto again = load(source_only, {"vmaf"}).value().first;
-    EXPECT_FALSE(again.has_metric("vmaf"));
-    EXPECT_EQ(again.metric_results.keys().size(), request.metrics.size() - 1);
+    auto remaining = requested();
+    ASSERT_EQ(remaining.erase("vmaf"), 1U);
+    EXPECT_EQ(keys_of(again.metric_results), remaining);
 
     auto own = psnr(1);
     own.source_crop = CropBox{1920, 804, 0, 138};
     save(source_only, own);
     expect_psnr(source_only, 1);  // conflicting bars
     save(source_only, psnr(1));
-    expect_psnr(source_only, 1, request.metrics.size());
+    expect_psnr(source_only, 1, requested());
 }
 
 TEST_F(ScalerReuse, ReuseRespectsDirectionAndResolutionTests) {
@@ -82,7 +95,8 @@ TEST_F(ScalerReuse, ReuseRespectsDirectionAndResolutionTests) {
     automatic.resample_test = source_only.resample_test = ResampleTarget{1280, "720p"};
     save(automatic, cropped);
     const auto tested = load(source_only);
-    ASSERT_EQ(loaded_metric_count(tested), request.metrics.size());
+    ASSERT_TRUE(tested);
+    EXPECT_EQ(loaded_keys(tested), requested());
     EXPECT_EQ(tested->first.distorted_crop, result.source_crop);
 }
 
@@ -91,7 +105,9 @@ TEST_F(ScalerReuse, UnscaledScoresCanChangeScalerOrDirection) {
     const auto other = load(lanczos).value().first;
     EXPECT_EQ(other.scale_algorithm, "lanczos");
     EXPECT_FALSE(other.source_crop);
-    EXPECT_EQ(loaded_metric_count(load(lanczos, {"vmaf"})), request.metrics.size() - 1);
+    auto remaining = requested();
+    ASSERT_EQ(remaining.erase("vmaf"), 1U);
+    EXPECT_EQ(loaded_keys(load(lanczos, {"vmaf"})), remaining);
     auto up = automatic;
     up.scale_direction = ScaleDirection::distorted_to_source;
     EXPECT_EQ(load(up).value().first.scale_direction, up.scale_direction);
@@ -103,7 +119,7 @@ TEST_F(ScalerReuse, UnscaledScoresCanChangeScalerOrDirection) {
     own.source_crop.reset();
     own.distorted_crop.reset();
     save(lanczos, own);
-    expect_psnr(lanczos, 1, request.metrics.size());
+    expect_psnr(lanczos, 1, requested());
 }
 
 TEST_F(ScalerReuse, OldAndNewFolderNamesRespectScaling) {
@@ -114,7 +130,7 @@ TEST_F(ScalerReuse, OldAndNewFolderNamesRespectScaling) {
         EXPECT_EQ(clear(other), 0);
     }
     EXPECT_EQ(recipe_directory(cache, source, distorted, lanczos), dir);
-    EXPECT_EQ(loaded_metric_count(load(lanczos)), request.metrics.size());
+    EXPECT_EQ(loaded_keys(load(lanczos)), requested());
 }
 
 TEST_F(ScalerReuse, MigrateExplicitBicubicAndReuseOnlyUnscaledScores) {
@@ -127,12 +143,17 @@ TEST_F(ScalerReuse, MigrateExplicitBicubicAndReuseOnlyUnscaledScores) {
         const auto base = folder / (scaled ? "scaled" : "same");
         const auto now = put(base, automatic, scaled ? result : unscaled);
         fs::rename(now, now.parent_path() / old);
-        EXPECT_EQ(loaded_metric_count(read(base, automatic)), request.metrics.size());
+        EXPECT_EQ(loaded_keys(read(base, automatic)), requested());
         EXPECT_TRUE(fs::is_directory(now.parent_path() / old));
         EXPECT_EQ(recipe_directory(base, source, distorted, automatic), now);
         EXPECT_TRUE(fs::is_directory(now));
-        EXPECT_EQ(loaded_metric_count(read(base, lanczos)), scaled ? 0U : request.metrics.size());
-        EXPECT_EQ(loaded_metric_count(read(base, automatic)), request.metrics.size());
+        const auto alternative = read(base, lanczos);
+        if (scaled) {
+            EXPECT_FALSE(alternative);
+        } else {
+            EXPECT_EQ(loaded_keys(alternative), requested());
+        }
+        EXPECT_EQ(loaded_keys(read(base, automatic)), requested());
     }
 }
 
@@ -152,7 +173,7 @@ TEST_F(ScalerReuse, RankScoresAcrossFoldersAndFilterRecalculatedDisplays) {
     }
     touch(dir / "context.json", "[]");
     const auto fallback = load(source_only).value().first.metric_results;
-    EXPECT_EQ(fallback.keys().size(), request.metrics.size());
+    EXPECT_EQ(keys_of(fallback), requested());
     EXPECT_EQ(frame_of(fallback, "ssimulacra2").provenance.compute_backend, "gpu");
 }
 
@@ -169,7 +190,7 @@ TEST_F(ScalerReuse, MisplacedScoresAnswerOnlyTheirOwnRecipeAndMoveBackAtSave) {
     const auto cancelled = lookup_with_displays(
         cache, source, distorted, {lanczos, request.metrics, request.metric_backends}, {}, {}, &reads,
         [&](CachedComparison&& answer) {
-            EXPECT_EQ(answer.first.metric_results.keys().size(), request.metrics.size());
+            EXPECT_EQ(keys_of(answer.first.metric_results), requested());
             ++delivered;
             reads.cancel.cancel();
         });
@@ -179,7 +200,7 @@ TEST_F(ScalerReuse, MisplacedScoresAnswerOnlyTheirOwnRecipeAndMoveBackAtSave) {
     EXPECT_FALSE(fs::exists(named(automatic)));
     EXPECT_EQ(save(automatic, psnr(2)), named(automatic));
     expect_psnr(automatic, 2);
-    expect_psnr(lanczos, 1, request.metrics.size());
+    expect_psnr(lanczos, 1, requested());
 }
 
 class ConflictingScaler : public ScalerReuse, public ::testing::WithParamInterface<bool> {};
@@ -228,7 +249,7 @@ TEST_F(ScalerReuse, BlockedRestorationKeepsScoresInPlace) {
     touch(root() / ".replaced", "");
     whole_test.metric_results = only_metric(frame("ssimulacra2"));
     EXPECT_EQ(save(lanczos, whole_test), named(automatic));
-    expect_psnr(lanczos, 1, 2);
+    expect_psnr(lanczos, 1, {"psnr", "ssimulacra2"});
     EXPECT_THROW(save(automatic, psnr(2)), std::runtime_error);
     EXPECT_EQ(npz_files(named(automatic)).size() + npz_files(named(lanczos)).size(), 3U);
 }
@@ -258,10 +279,10 @@ TEST_F(ScalerReuse, MisplacedScoresSurviveAnotherSaveAndCanShareUnscaledPictures
     misplace(lanczos, whole_test, automatic);
     save(automatic, psnr(2));
     expect_psnr(automatic, 2);
-    EXPECT_EQ(loaded_metric_count(load(lanczos)), request.metrics.size());
+    EXPECT_EQ(loaded_keys(load(lanczos)), requested());
     cache = folder / "same";
     misplace(lanczos, unscaled, automatic);
-    EXPECT_EQ(loaded_metric_count(load(automatic)), request.metrics.size());
+    EXPECT_EQ(loaded_keys(load(automatic)), requested());
 }
 
 }  // namespace
