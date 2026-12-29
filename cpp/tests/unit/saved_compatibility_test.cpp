@@ -655,6 +655,11 @@ TEST(Npz, ReadsWhatItWrites) {
     EXPECT_EQ(npy_numbers(arrays->at("values")), (vector<double>{1.5, -0.0, 3.25}));
     EXPECT_EQ(npy_numbers(arrays->at("score")), (vector<double>{9.75}));
     EXPECT_EQ(arrays->at("score").shape, vector<std::size_t>{});
+    const auto scalar = read_npz(folder / "a.npz", {"score", "metadata"});
+    ASSERT_TRUE(scalar);
+    EXPECT_EQ(scalar->size(), 2u);
+    EXPECT_EQ(npy_numbers(scalar->at("score")), (vector<double>{9.75}));
+    EXPECT_EQ(npy_text_value(scalar->at("metadata")), npy_text_value(arrays->at("metadata")));
     test::write_verified_fixture(folder / "b.npz", "not a zip");
     EXPECT_FALSE(read_npz(folder / "b.npz").has_value());
 }
@@ -679,6 +684,7 @@ TEST(Npz, RefusesAMatrixInFortranOrder) {
     };
     EXPECT_TRUE(read_array_of("(6,)"));
     EXPECT_FALSE(read_array_of("(2, 3)"));
+    EXPECT_FALSE(read_npz(folder / "a.npz", {"score"}));  // Even an omitted member must be valid.
 }
 
 // The Videos rule overrides device and engine preferences, then falls back to the newest readable score.

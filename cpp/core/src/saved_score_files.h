@@ -52,8 +52,10 @@ struct SavedScoreRecord {
     std::map<std::string, NpyArray> arrays;
 };
 
+enum class ScoreRead { all, scalar };
+
 // Reads and validates a score .npz file; returns nullopt if unreadable or malformed.
-std::optional<SavedScoreRecord> read_score(const std::filesystem::path& path);
+std::optional<SavedScoreRecord> read_score(const std::filesystem::path& path, ScoreRead mode = ScoreRead::all);
 
 // Extracts the scalar "score" value from a sequence metric record, or nullopt if absent.
 std::optional<double> single_score(const SavedScoreRecord& record);
@@ -89,6 +91,7 @@ using ScoreMatch = std::optional<std::pair<int, MetricRequestSpec>>;
 // accepted by `match`, sorted by rank ascending then filename.
 std::vector<FoundScore> matching_scores(const std::filesystem::path& directory, const std::string& key,
                                         const std::function<ScoreMatch(const SavedScoreRecord&)>& match,
-                                        const std::filesystem::path& but = {});
+                                        const std::filesystem::path& but = {},
+                                        ScoreRead mode = ScoreRead::all);
 
 }  // namespace vml::cache_parts

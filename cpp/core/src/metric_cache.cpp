@@ -247,7 +247,7 @@ std::vector<std::pair<nlohmann::json, double>> other_parameters(const SavedFolde
         return std::pair{0, stored_request(spec, spec.key, parameters)};
     };
     std::vector<std::pair<nlohmann::json, double>> found;
-    for (FoundScore& score : matching_scores(folder.directory, spec.key, match)) {
+    for (FoundScore& score : matching_scores(folder.directory, spec.key, match, {}, ScoreRead::scalar)) {
         // Read only the scalar score (per-second timelines may be truncated).
         if (const std::optional<double> value = single_score(score.record); value && std::isfinite(*value)) {
             found.emplace_back(std::move(score.request.parameters), *value);

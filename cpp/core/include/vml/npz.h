@@ -4,6 +4,7 @@
 
 #include <cstddef>
 #include <filesystem>
+#include <initializer_list>
 #include <map>
 #include <optional>
 #include <string>
@@ -34,8 +35,10 @@ std::optional<std::vector<double>> npy_numbers(const NpyArray& array);
 // Decodes a `<U` Unicode scalar to UTF-8 (trimming trailing NULs), or std::nullopt.
 std::optional<std::string> npy_text_value(const NpyArray& array);
 
-// Reads all `.npy` members of an `.npz` archive keyed by stem name, or std::nullopt on error.
-std::optional<std::map<std::string, NpyArray>> read_npz(const std::filesystem::path& path);
+// Validate every array, returning only the named members (all if keep is empty).
+// Even unrequested arrays must pass ZIP integrity and NPY shape checks.
+std::optional<std::map<std::string, NpyArray>> read_npz(
+    const std::filesystem::path& path, std::initializer_list<std::string_view> keep = {});
 
 // Serializes `arrays` into a deflated `.npz` zip archive (compatible with
 // `np.savez_compressed`). Throws std::runtime_error on compression failure.

@@ -259,7 +259,7 @@ std::size_t item_size(const std::string& descr) {
 }
 
 // Parses an .npy v1/v2/v3 buffer into an NpyArray, or nullopt if invalid/unsupported.
-std::optional<NpyArray> parse_npy(std::string_view bytes) {
+std::optional<NpyArray> parse_npy(std::string_view bytes, bool retain) {
     if (bytes.size() < 10 || bytes.substr(0, 6) != "\x93NUMPY") {
         return std::nullopt;
     }
@@ -292,7 +292,7 @@ std::optional<NpyArray> parse_npy(std::string_view bytes) {
     if (size == 0 || data.size() != item_count(array->shape) * size) {
         return std::nullopt;
     }
-    array->data = std::string(data);
+    if (retain) array->data = std::string(data);
     return array;
 }
 
@@ -368,7 +368,8 @@ std::optional<std::string> npy_text_value(const NpyArray& array) {
     return text;
 }
 
-std::optional<std::map<std::string, NpyArray>> read_npz(const std::filesystem::path& path) {
+std::optional<std::map<std::string, NpyArray>> read_npz(
+    const std::filesystem::path& path, std::initializer_list<std::string_view> keep) {
     const std::optional<std::string> file = platform::read_file(path);
     if (!file) {
         return std::nullopt;
@@ -395,13 +396,15 @@ std::optional<std::map<std::string, NpyArray>> read_npz(const std::filesystem::p
             good = false;
             break;
         }
-        std::optional<NpyArray> array = parse_npy(std::string_view(static_cast<const char*>(bytes), size));
+        const std::string key = name.substr(0, name.size() - 4);
+        const bool retain = keep.size() == 0 || std::ranges::find(keep, key) != keep.end();
+        auto array = parse_npy(std::string_view(static_cast<const char*>(bytes), size), retain);
         mz_free(bytes);
         if (!array) {
             good = false;
             break;
         }
-        arrays[name.substr(0, name.size() - 4)] = std::move(*array);
+        if (retain) arrays[key] = std::move(*array);
     }
     mz_zip_reader_end(&zip);
     if (!good) {

@@ -138,8 +138,10 @@ void store_metric(const std::filesystem::path& path, const SequenceMetricResult&
     write_atomically(path, npz_bytes(arrays));
 }
 
-std::optional<SavedScoreRecord> read_score(const std::filesystem::path& path) {
-    std::optional<std::map<std::string, NpyArray>> arrays = read_npz(path);
+std::optional<SavedScoreRecord> read_score(const std::filesystem::path& path, ScoreRead mode) {
+    // Scalar display lookups still validate every member, but need not keep
+    // the per-frame arrays of every matching display in memory.
+    auto arrays = mode == ScoreRead::scalar ? read_npz(path, {"metadata", "score"}) : read_npz(path);
     if (!arrays || !arrays->contains("metadata")) {
         return std::nullopt;
     }
@@ -283,14 +285,14 @@ std::vector<std::filesystem::path> score_files(const std::filesystem::path& dire
 
 std::vector<FoundScore> matching_scores(const std::filesystem::path& directory, const std::string& key,
                                         const std::function<ScoreMatch(const SavedScoreRecord&)>& match,
-                                        const std::filesystem::path& but) {
+                                        const std::filesystem::path& but, ScoreRead mode) {
     std::vector<std::pair<int, FoundScore>> ranked;
     for (const std::filesystem::path& path : score_files(directory, key)) {
         if (path == but) {
             continue;
         }
         try {
-            std::optional<SavedScoreRecord> record = read_score(path);
+            std::optional<SavedScoreRecord> record = read_score(path, mode);
             if (!record || !current_format(record->metadata) ||
                 record->metadata.value("key", nlohmann::json()) != key) {
                 continue;
