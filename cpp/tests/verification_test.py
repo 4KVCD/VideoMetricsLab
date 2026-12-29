@@ -11,7 +11,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 from structural_check import benchmark, compare, production
-from structural_run import capture_options, measurements
+from structural_run import capture_identity, capture_options, measurements
 
 golden = runpy.run_path(str(Path(__file__).parent / "golden/golden.py"))
 
@@ -181,6 +181,26 @@ class Verdicts(unittest.TestCase):
                 export.write_text(json.dumps(dict(data, rows=rows)), encoding="utf8")
                 with self.subTest(column=column, value=value), self.assertRaises(ValueError):
                     production(folder, route, 3)
+
+    def test_capture_keeps_the_requested_reference_and_test_in_order(self):
+        with tempfile.TemporaryDirectory() as root:
+            folder = Path(root)
+            data, log, record = capture(folder, 3)
+            inputs = [r"C:\My clips\original\video.mkv", r"C:\My clips\encode\video.mkv"]
+            command = log.replace("compare a b ", f'compare "{inputs[0]}" "{inputs[1]}" ')
+            export = folder / "out/test.frames.json"
+            data.update(reference="c:/My clips/original/video.mkv", test=inputs[1])
+            export.write_text(json.dumps(data), encoding="utf8")
+            scope = record["scope"]
+            capture_identity(folder, scope, log=command, inputs=inputs)
+
+            data["reference"], data["test"] = data["test"], data["reference"]
+            export.write_text(json.dumps(data), encoding="utf8")
+            with self.assertRaisesRegex(ValueError, "Exported reference"):
+                capture_identity(folder, scope, log=command)
+            swapped = log.replace("compare a b ", f'compare "{inputs[1]}" "{inputs[0]}" ')
+            with self.assertRaisesRegex(ValueError, "Logged inputs"):
+                capture_identity(folder, scope, log=swapped, inputs=inputs)
 
     def test_whole_job_and_first_pair_have_independent_clocks(self):
         with tempfile.TemporaryDirectory() as root:

@@ -13,7 +13,7 @@ import re
 import subprocess
 import time
 from concurrent.futures import ThreadPoolExecutor
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from threading import Event
 
 from structural_check import METRICS, ROUTES, TIMED_PAIRS, compare, number, production
@@ -101,6 +101,22 @@ def capture_options(frames, gpu):
             "--no-cache", "--no-settings", "--black-bars", "none", "--bitrate-stats", "off"]
 
 
+def capture_identity(folder, scope, *, log=None, inputs=None):
+    """Match the collector's fixed positional arguments to the exported pair in order."""
+    identity, _ = production(folder, scope["route"], scope["frames"], log=log)
+    options = capture_options(scope["frames"], identity["gpu"])
+    if scope["options"] != options or identity["request"][2:] != options:
+        raise ValueError("Capture options differ from the CLI or requested workload")
+    # Captures are made on Windows, but can be reviewed on another host.
+    logged = [PureWindowsPath(path) for path in identity["request"][:2]]
+    exported = [PureWindowsPath(identity[key]) for key in ("reference", "test")]
+    if logged != exported:
+        raise ValueError("Exported reference and test differ from the logged inputs")
+    if inputs is not None and logged != [PureWindowsPath(path) for path in inputs]:
+        raise ValueError("Logged inputs differ from the requested reference and test")
+    return identity
+
+
 def capture(args):
     if os.name != "nt" or "QueryPerformanceCounter" not in time.get_clock_info("perf_counter").implementation:
         raise ValueError("This collector requires Windows QPC and an MSVC build")
@@ -134,7 +150,7 @@ def capture(args):
         gpu.close()
     if code:
         raise ValueError(f"CLI failed with exit {code}, see {folder / 'console.log'}")
-    production(folder, args.route, args.frames)
+    capture_identity(folder, scope, inputs=inputs)
     record = dict(scope=scope, exe=digest(args.exe), start=start, end=end, cpu=sum(cpu.values()),
                   rss=max(rss, default=None), dedicated=max(dedicated, default=None),
                   samples=len(rss), gpu_samples=len(dedicated))
@@ -153,10 +169,7 @@ def measurements(folder):
             or not all(re.fullmatch("[0-9a-f]{64}", digest) for digest in inputs)):
         raise ValueError("Missing host, input hashes or sampling period")
     log = (folder / "route.log").read_text(encoding="utf-8")
-    identity, _ = production(folder, scope["route"], frames, log=log)
-    options = capture_options(frames, identity["gpu"])
-    if scope["options"] != options or identity["request"][2:] != options:
-        raise ValueError("Capture options differ from the CLI or requested workload")
+    identity = capture_identity(folder, scope, log=log)
     identity["scope"] = scope
 
     start, end = data["start"], data["end"]
