@@ -115,11 +115,6 @@ void take_picture(Decoder *d, vvdecFrame *frame) {
     vvdec_frame_unref(d->dec, frame);
 }
 
-int status(Decoder *d) {
-    std::lock_guard<std::mutex> guard(d->mutex);
-    return d->aborted ? NVF_ABORTED : d->failed ? NVF_ERROR : 0;
-}
-
 void destroy(Decoder *d) {
     if (d->dec) {
         std::lock_guard<std::mutex> lock(d->vvdec_lock);
@@ -187,7 +182,7 @@ NVF_API void *nvf_open(const Params *params, char *error, int error_size) {
 // Blocks while the slot pool is full.
 NVF_API int nvf_push(void *handle, const unsigned char *data, int size, long long pts) {
     Decoder *d = static_cast<Decoder *>(handle);
-    if (d->stopped()) return status(d);
+    if (const int status = d->status()) return status;
     std::lock_guard<std::mutex> lock(d->vvdec_lock);
     if (size > d->unit->payloadSize) {  // Grow payload buffer only when needed; alloc always allocates fresh.
         vvdec_accessUnit_free_payload(d->unit);
@@ -208,7 +203,7 @@ NVF_API int nvf_push(void *handle, const unsigned char *data, int size, long lon
         d->fail(std::string("vvdec-vulkan failed: ") + vvdec_get_last_error(d->dec));
     }
     take_picture(d, frame);
-    return status(d);
+    return d->status();
 }
 
 // Flushes buffered pictures at end of stream, then signals EOF to nvf_pop.
@@ -222,10 +217,7 @@ NVF_API int nvf_finish(void *handle) {
             take_picture(d, frame);
         }
     }
-    std::lock_guard<std::mutex> guard(d->mutex);
-    d->ended = true;
-    d->changed.notify_all();
-    return d->aborted ? NVF_ABORTED : d->failed ? NVF_ERROR : 0;
+    return d->finish();
 }
 
 NVF_API int nvf_pop(void *handle, int timeout_ms, int *slot, long long *pts) {
