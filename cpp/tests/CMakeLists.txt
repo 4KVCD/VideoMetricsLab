@@ -369,10 +369,7 @@ if(TARGET vml_app)
                         "(scripts/i18n_catalog.py; I18n.EveryCatalogHasTheWindowsTextsAndNoOthers skips).")
     endif()
 
-    # The window in each interface (app/appearance_test.cpp): a program of
-    # its own, as an interface applied is the whole application's, and one
-    # shard, as its tests run in order (Classic first). Beside the window's
-    # tests, whose Qt it uses.
+    # Isolate process-wide palette and style changes from the other window tests.
     add_executable(vml_appearance_tests app/appearance_test.cpp app/main.cpp)
     target_include_directories(vml_appearance_tests PRIVATE unit)
     target_link_libraries(vml_appearance_tests PRIVATE vml_app Qt6::Test vml_compile_options gtest)

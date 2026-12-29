@@ -100,8 +100,8 @@ protected:
     static void make_window(Settings settings, QSize size = {}, std::future<ToolsStatus> tools = tools_found()) {
         settings.metrics_hint_shown = true;
         // The stand-in tools report success. Do not warm up physical hardware
-        // decoders for a nonexistent FFmpeg executable in offscreen tests.
-        if (tools.valid() && QApplication::platformName() == "offscreen") settings.default_gpu_decode = false;
+        // decoders for a nonexistent FFmpeg executable on any platform.
+        if (tools.valid()) settings.default_gpu_decode = false;
         std::ifstream file(Settings::file(), std::ios::binary);
         settings_file_ = file ? std::optional(std::string(std::istreambuf_iterator<char>(file), {})) : std::nullopt;
         window_ = new MainWindow(settings, test_session(), std::move(tools));

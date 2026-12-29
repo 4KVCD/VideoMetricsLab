@@ -118,6 +118,15 @@ protected:
         QApplication::processEvents();
     }
 
+    // Restore the baseline for the next case even when Dark or Mocha ran
+    // first. Keep the shared window alive across palette changes.
+    void TearDown() override {
+        if (theme::is_dark()) {
+            theme::apply_theme("light");
+            theme::apply_appearance(accent);
+        }
+    }
+
     static void check_look(bool dark) {
         const StyleDiagnostics diagnostics;
         ASSERT_EQ(theme::is_dark(), dark);
