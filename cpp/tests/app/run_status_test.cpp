@@ -14,6 +14,7 @@
 #include <utility>
 #include <vector>
 
+#include "title_buttons.h"
 #include "video_lines.h"
 #include "window_run.h"
 
@@ -53,13 +54,13 @@ protected:
         });
     }
     void starts(const std::vector<VideoState>& states) {
-        std::vector<std::shared_ptr<RowData>> rows;
+        rows_.clear();
         for (std::size_t i = 0; i < states.size(); ++i) {
             auto row = std::make_shared<RowData>();
             row->path = "clip" + std::to_string(i) + ".mkv";
-            rows.push_back(std::move(row));
+            rows_.push_back(std::move(row));
         }
-        run_.start(std::move(rows), {}, 0, now_, {});
+        run_.start(rows_, {}, 0, now_, {});
         status_.begin();
         for (int video = 0; video < static_cast<int>(states.size()); ++video) {
             run_.job_started(video);
@@ -78,17 +79,24 @@ protected:
     }
 
     VideoLines lines_{2};
+    std::vector<std::shared_ptr<RowData>> rows_;
     WindowRun run_;
     double now_ = 0.0;
     QString queue_;
     const std::function<double()> clock_ = [this] { return now_; };
+    std::unique_ptr<TitleButtons> buttons_;
     RunStatus status_{{.book = run_,
                        .lines = lines_,
                        .clock = clock_,
                        .show_status = [this](const QString& text) { queue_ = text; },
-                       .badge = []() -> TitleButtons* { return nullptr; },
+                       .badge = [this] { return buttons_.get(); },
                        .run_active = [] { return true; },
-                       .row_index_of = [](const RowData*) { return std::nullopt; },
+                       .row_index_of = [this](const RowData* row) -> std::optional<int> {
+                           for (std::size_t i = 0; i < rows_.size(); ++i) {
+                               if (rows_[i].get() == row) return static_cast<int>(i);
+                           }
+                           return std::nullopt;
+                       },
                        .ticks = [] { return RunTicks(); }}};
 };
 
@@ -123,6 +131,55 @@ TEST_F(RunStatusTest, EveryVideoSaysCancelingAtTheClick) {
     EXPECT_EQ(shown("Canceling..."), 2);
     EXPECT_EQ(shown("remaining"), 0);
     EXPECT_EQ(queue_, "Canceling...");
+}
+
+TEST_F(RunStatusTest, CompletedPanelKeepsGroupedFailuresAndCountsOnlySuccessfulBackups) {
+    buttons_ = std::make_unique<TitleButtons>();
+    const auto playing = state_of({"psnr", "ssim", "ms_ssim", "vmaf"}, PassPhase::playing);
+    starts({playing, playing, playing});
+    for (int index : {0, 1}) {
+        auto update = playing;
+        const QString reason = QStringLiteral("decoder issue %1").arg(index);
+        update.fallbacks.push_back({"gpu_fallback", "CPU decoding", {Backup::cpu_decoding, {}, reason.toStdString()}});
+        says(index, update);
+        says(index, update);
+        EXPECT_EQ(status_.with_backups(index, "Details").count(reason), 1);
+    }
+
+    run_.job_row(0)->analysis_status = RowState::complete;
+    auto& partial = *run_.job_row(1);
+    partial.analysis_status = RowState::partly_failed;
+    partial.metric_failures = {{"psnr", "missing samples"}, {"ssim", "missing samples"}, {"vmaf", "missing model"}};
+    run_.job_partly_failed();
+    rows_.back()->analysis_status = RowState::failed;
+    rows_.back()->status_detail = "removed video error";
+    run_.job_failed();
+    now_ = 7.0;
+    for (int index : {0, 1, 2}) {
+        run_.mark_over(index);
+        status_.job_over(index);
+    }
+    rows_.pop_back();  // Removed from the table after failing, still counted in this run.
+    status_.end();
+    status_.show_badge();
+    const auto* button = buttons_->progress_button();
+    const QString summary = button->accessibleDescription();
+    SCOPED_TRACE(summary.toStdString());
+    EXPECT_TRUE(summary.contains("Finished in 0:00:07"));
+    EXPECT_TRUE(summary.contains("1 video failed, some metrics failed for 1 video, "
+                                 "1 video needed a backup method"));
+    EXPECT_FALSE(summary.contains("clip2"));
+    EXPECT_FALSE(summary.contains("removed video error"));
+    EXPECT_TRUE(summary.contains("clip1"));
+    EXPECT_FALSE(summary.contains("clip0"));
+    EXPECT_EQ(summary.count("missing samples"), 1);
+    EXPECT_TRUE(summary.contains("PSNR, SSIM failed: missing samples"));
+    EXPECT_TRUE(summary.contains("VMAF v0.6.1 failed: missing model"));
+
+    partial.metric_failures.clear();
+    now_ = 87.0;
+    status_.show_badge();
+    EXPECT_EQ(button->accessibleDescription(), summary);
 }
 
 // After a run canceled before any score, one that only counts saved videos' frames has no videos on the lines: its Cancel
