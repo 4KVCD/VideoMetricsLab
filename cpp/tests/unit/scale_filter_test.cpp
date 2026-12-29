@@ -53,10 +53,9 @@ int reference_column_sample(const int16_t* weights, int taps, Value value, bool 
     return std::clamp(result, 0, 255);
 }
 
-// scale_plane's arguments, as the scaler takes them.
-void reference_scale_plane(const uint8_t* in, size_t pitch, size_t step, bool in_wide, int in_shift, int widen, int w,
-                           int h, const Filter& fh, const Filter& fv, PlaneRounding rounding, uint8_t* out, int ow,
-                           int oh) {
+// The two vertical rounding modes use identical horizontal sums.
+std::vector<int16_t> reference_rows(const uint8_t* in, size_t pitch, size_t step, bool in_wide, int in_shift,
+                                    int widen, int w, int h, const Filter& fh, int ow) {
     const bool ten_bit = in_wide || widen != WIDEN_NONE;
     std::vector<int16_t> rows(static_cast<size_t>(ow) * h);
     for (int y = 0; y < h; y++) {
@@ -80,6 +79,11 @@ void reference_scale_plane(const uint8_t* in, size_t pitch, size_t step, bool in
             rows[static_cast<size_t>(y) * ow + x] = reference_row_sum(sum, ten_bit);
         }
     }
+    return rows;
+}
+
+void reference_columns(const std::vector<int16_t>& rows, int h, const Filter& fv, PlaneRounding rounding,
+                       bool ten_bit, uint8_t* out, int ow, int oh) {
     for (int y = 0; y < oh; y++) {
         const int16_t* weight = fv.weights.data() + static_cast<size_t>(y) * fv.taps;
         for (int x = 0; x < ow; x++) {
@@ -135,20 +139,23 @@ TEST(ScaleFilter, ScalesAsThePlainArithmetic) {
                     // The builds that round otherwise at this depth.
                     const Rounding builds[2] = {ten_bit ? ROUNDING_C : ROUNDING_X86,
                                                 ten_bit ? ROUNDING_ARM64 : ROUNDING_C};
+                    const auto rows = reference_rows(in.data(), w * step, step, wide, in_shift, widen, w, h, fh, ow);
                     std::vector<uint8_t> first;
                     for (const Rounding build : builds) {
                         const PlaneRounding rounding = plane_rounding(build, oh, false);
-                        std::vector<uint8_t> ours(out_bytes), theirs(out_bytes);
+                        std::vector<uint8_t> theirs(out_bytes);
+                        reference_columns(rows, h, fv, rounding, ten_bit, theirs.data(), ow, oh);
+                        // Leave no byte already correct if a scaler omits a write.
+                        auto ours = theirs;
+                        for (auto& byte : ours) byte ^= 0xff;
+                        auto banded = ours;
                         ScaleScratch scratch;
                         scale_plane(in.data(), w * step, step, wide, in_shift, widen, w, h, fh, fv, rounding,
                                     ours.data(), ow, oh, 0, scratch);
-                        reference_scale_plane(in.data(), w * step, step, wide, in_shift, widen, w, h, fh, fv, rounding,
-                                              theirs.data(), ow, oh);
                         ASSERT_EQ(ours, theirs) << w << "x" << h << " to " << ow << "x" << oh << ", scaler " << scaler
                                                 << ", mode " << mode << ", interleaved " << interleaved << ", build "
                                                 << build;
                         // In 3 bands, each with its own scratch, as the decoders' threads scale.
-                        std::vector<uint8_t> banded(out_bytes);
                         for (int band = 0; band < 3; ++band) {
                             ScaleScratch own;
                             scale_rows(in.data(), w * step, step, wide, in_shift, widen, w, h, fh, fv, rounding,
