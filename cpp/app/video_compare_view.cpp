@@ -2,6 +2,7 @@
 
 #include <QtConcurrent/QtConcurrentRun>
 #include <QEvent>
+#include <QGuiApplication>
 #include <QPainter>
 #include <QPaintEvent>
 #include <QPointer>
@@ -245,7 +246,8 @@ bool VideoCompareView::event(QEvent* event) {
         QTimer::singleShot(0, this, [this, show = shows_] {
             if (native_pool_ && on_screen_ && show == shows_) {
 #ifdef _WIN32
-                DwmFlush();
+                // Offscreen paints never reach the desktop compositor.
+                if (QGuiApplication::platformName() != QStringLiteral("offscreen")) DwmFlush();
 #endif
                 native_pool_->reveal();
             }

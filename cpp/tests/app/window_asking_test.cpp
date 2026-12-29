@@ -182,8 +182,13 @@ protected:
     static void run_came_and_went() { ++window_->run_number_; }
     static void start_counting(const std::shared_ptr<RowData>& row) {
         window_->fake_run_ = FakeRun::endless;
+        window_->run_book_.set_saved_rows({{row, row->completed_run}});
         window_->start_count_run({place(row)});
         ASSERT_TRUE(window_->run_active_);
+    }
+    static void counted() {
+        // Deliver on the GUI thread before draining the simulated worker's queued end.
+        window_->on_run_event(run_events::SavedCounted{0, FramesShort{2, 3, 2, 3}, 850000});
     }
     static void cancel_counting() {
         window_->cancel_button_->click();
@@ -371,6 +376,31 @@ TEST(ReadBatches, RejectedAndFinishedLaunchesRetireTheirCallbacks) {
     EXPECT_EQ(reads.pending_reference(), "new");
     late.finished();
     EXPECT_TRUE(reads.empty());
+}
+
+TEST(ReadBatches, SettlingBeforeTheLastProbeDiscardsLateDetailsButAllowsRates) {
+    ReadBatches reads;
+    ReadAnswers callbacks;
+    QStringList received;
+    int rates = 0;
+    reads.start({"first", "second"},
+                {.probed = [&](Probed&& video) { received.append(video.path); },
+                 .rate_estimated = [&](const RateEstimated&) { ++rates; }},
+                [] {}, [&](ReadAnswers actions) {
+                    callbacks = std::move(actions);
+                    return nullptr;
+                });
+    callbacks.probed({"first", {}, {}});
+    ASSERT_TRUE(reads.pending("second"));
+    callbacks.lane_probed();
+    EXPECT_FALSE(reads.reading());
+    EXPECT_EQ(reads.unread_count(), 0);
+    callbacks.probed({"second", {}, {}});
+    callbacks.rate_estimated({});
+    callbacks.finished();
+    EXPECT_TRUE(reads.empty());
+    EXPECT_EQ(received, QStringList{"first"});
+    EXPECT_EQ(rates, 1);
 }
 
 TEST(ReadBatches, SamePathReselectedDuringLaunchRetainsOnlyTheCurrentReader) {
@@ -773,6 +803,39 @@ TEST_F(WindowAskingTest, AnImportedRunIsTheKindOfRowItWasMadeFor) {
     ASSERT_NE(plain, nullptr);
     EXPECT_EQ(plain->media_path, std::nullopt);
     EXPECT_EQ(plain->cvvdp_display_of, std::nullopt);
+}
+
+TEST_F(WindowAskingTest, SavedCountsBelongToTheOriginalListedRow) {
+    const auto scored = add_row("C:/clips/scored.mkv");
+    score(scored);
+    const auto saved = scored->completed_run;
+    saved->result.frames_short = FramesShort{2, 3};
+
+    start_counting(scored);
+    cancel_counting();
+    join_run();
+    EXPECT_EQ(scored->completed_run, saved);
+    EXPECT_TRUE(saved->result.frames_short->to_count());
+
+    start_counting(scored);
+    counted();
+    join_run();
+    const auto updated = scored->completed_run;
+    ASSERT_NE(updated, saved);
+    ASSERT_TRUE(updated->result.frames_short);
+    EXPECT_EQ(updated->result.frames_short->source_frames, 2);
+    EXPECT_EQ(updated->result.frames_short->test_frames, 3);
+    EXPECT_EQ(updated->result.scored_bit_rate, 850000);
+    EXPECT_TRUE(saved->result.frames_short->to_count());
+
+    scored->completed_run = saved;
+    start_counting(scored);
+    remove(place(scored));
+    ASSERT_EQ(place(scored), -1);
+    counted();
+    join_run();
+    EXPECT_EQ(scored->completed_run, saved);
+    EXPECT_TRUE(saved->result.frames_short->to_count());
 }
 
 TEST_F(WindowAskingTest, WhatWaitsForARunIsDoneAtItsEnd) {
