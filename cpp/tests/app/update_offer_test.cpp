@@ -187,25 +187,34 @@ TEST(UpdateOffer, TheCheckOffersWhatGitHubLists) {
 // window goes while the question waits, here for what is done only after that.
 TEST(UpdateOffer, TheWindowsEndDoesNotWaitForTheCheck) {
     struct Network {
-        std::promise<void> asked;
+        std::promise<bool> asked;
         std::promise<void> answer;
         std::promise<bool> told_to_stop;
     };
+    const auto ready = [](std::future<bool>& event) {
+        return QTest::qWaitFor([&event] {
+            return event.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
+        });
+    };
     const auto network = std::make_shared<Network>();
+    auto asked = network->asked.get_future();
+    auto told_to_stop = network->told_to_stop.get_future();
+    bool started = false;
     {
         Window window([network](const platform::HttpRequest&, const std::function<bool()>& stop) {
-            network->asked.set_value();
+            network->asked.set_value(stop());
             network->answer.get_future().wait();
             network->told_to_stop.set_value(stop());
             return platform::HttpResponse{};
         });
         window.offer->check();
-        std::future<void> asked = network->asked.get_future();
-        EXPECT_TRUE(QTest::qWaitFor(
-            [&asked] { return asked.wait_for(std::chrono::seconds(0)) == std::future_status::ready; }));
+        started = ready(asked);
     }
-    network->answer.set_value();
-    EXPECT_TRUE(network->told_to_stop.get_future().get());
+    network->answer.set_value();  // Release even a late worker before any fatal assertion.
+    ASSERT_TRUE(started);
+    EXPECT_FALSE(asked.get());
+    ASSERT_TRUE(ready(told_to_stop));
+    EXPECT_TRUE(told_to_stop.get());
 }
 
 // Any other update is a badge with the version, whose panel can skip it.
