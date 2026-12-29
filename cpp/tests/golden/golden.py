@@ -88,6 +88,7 @@ import sys
 import tempfile
 import time
 from collections import Counter
+from functools import cache
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
@@ -259,6 +260,7 @@ class CaseRun(NamedTuple):
     seconds: float
     seeds_failed: int
     memory_short: bool
+    route_failed: bool
 
 
 #: What the log says when the app scores a pass's metrics in two passes, for lack of memory: what else ran on the PC
@@ -329,7 +331,15 @@ def run_case(case: dict, out: Path, app: str, seeder: str, gpu_checks: str) -> C
     before = f" + {own_start - started:.1f} s of runs before it" if case.get("seeds") else ""
     lines.append(f"{case['name']}: exit {result.returncode}, {ended - own_start:.1f} s{before}")
     memory_short = log.exists() and MEMORY_SHORT in log.read_text(encoding="utf-8", errors="replace")
-    return CaseRun(lines, ended - started, seeds_failed, memory_short)
+    problem = None
+    if case.get("require_gpu"):
+        try:
+            problem = gpu_route_error(case, _json(folder / "results.json") or {})
+        except (KeyError, TypeError, ValueError, AttributeError) as error:
+            problem = f"invalid result ({error})"
+        if problem:
+            lines.append(f"{case['name']}: {problem}")
+    return CaseRun(lines, ended - started, seeds_failed, memory_short, bool(problem))
 
 
 def has_resources(program: Path) -> bool:
@@ -393,13 +403,13 @@ def run_cases(out: Path, app: Path, names: list[str], seed_app: Path | None = No
     gpu_checks = gpu_checks_of([str(app), seeder]) if not all(case.get("cold") for case in cases) else ""
     total = time.perf_counter() - started
     print(f"the GPU checks, once for every case that is not cold: {total:.1f} s", flush=True)
-    seeds_failed = 0
+    failures = 0
 
     def report(done: CaseRun) -> None:
-        nonlocal total, seeds_failed
+        nonlocal total, failures
         print("\n".join(done.lines), flush=True)
         total += done.seconds
-        seeds_failed += done.seeds_failed
+        failures += done.seeds_failed + done.route_failed
 
     # The cases are apart from each other (each its own profile and folder,
     # and scores that do not depend on time), so `jobs` of them run at once;
@@ -421,7 +431,7 @@ def run_cases(out: Path, app: Path, names: list[str], seed_app: Path | None = No
     # (Without the runs thrown away for lack of memory: they say how full the PC was.)
     print(f"{len(cases)} cases: {total / 60:.1f} min in all, {(time.perf_counter() - started) / 60:.1f} min by the clock")
     # A case's own exit code may be meant to fail; a run before it never is.
-    return 1 if seeds_failed else 0
+    return 1 if failures else 0
 
 
 def saved_scores(profile: Path) -> dict:
@@ -743,7 +753,47 @@ def _app_relative(value):
 
 # ------------------------------------------------------------------- parity
 
+@cache
+def gpu_cases() -> dict[str, dict]:
+    # Intentional fallbacks (including CUDA-only runs on other makers) are separate.
+    return {case["name"]: case for case in load_cases() if case.get("require_gpu")}
+
+
+def gpu_route_error(case: dict, results: dict) -> str | None:
+    """Require actual GPU scores even if both builds fell back to identical CPU results."""
+    args = case["args"]
+    requested = set(args[args.index("-m") + 1].split(","))
+    command = (results.get("run") or {}).get("command_line") or []
+    if "-m" in command[:-1]:  # --without can drop metrics, notably CVVDP on Intel.
+        requested.intersection_update(command[command.index("-m") + 1].split(","))
+    cpu = {flag[2:-3] for i, flag in enumerate(args[:-1]) if flag.endswith("-on") and args[i + 1] == "cpu"}
+    expected = sorted(requested - cpu)
+    videos = results.get("videos") or []
+    if len(videos) != len(case["tests"]):
+        return f"expected {len(case['tests'])} GPU case videos, got {len(videos)}"
+    system = _os_family((results.get("machine") or {}).get("os", ""))
+    vvc_gpu = "--vvc-decoder" in args and args[args.index("--vvc-decoder") + 1] == "gpu"
+    if vvc_gpu and system == "unknown":
+        return "missing platform for GPU VVC check"
+    for video in videos:
+        metrics = video.get("metrics") or {}
+        for key in expected:
+            value = metrics.get(key) or {}
+            if value.get("computed_on") != "gpu" or value.get("score") is None:
+                return f"{_video_key(video)}: expected GPU score for {key}, got {value.get('computed_on')}"
+        if vvc_gpu and system == "windows":
+            plans = video.get("decode_plan") or []
+            for key in expected:
+                passes = [plan for plan in plans if key in plan["metrics"]]
+                if not passes or any((plan.get("decoders") or {}).get(side) != "vvdec"
+                                     for plan in passes for side in ("source", "test")):
+                    return f"{_video_key(video)}: expected two vvdec-vulkan decoders for {key}"
+    return None
+
+
 def case_facts(folder: Path, results: dict) -> dict:
+    if (spec := gpu_cases().get(folder.name)) and (problem := gpu_route_error(spec, results)):
+        return {"exit": _read(folder / "exit_code.txt").strip(), "invalid": problem}
     videos, errors = {}, {}
     for video in results.get("videos", []):
         routes = {key: {"status": value.get("status")}

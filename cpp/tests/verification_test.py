@@ -249,6 +249,31 @@ class RouteParity(unittest.TestCase):
                 self.run_folder("sample", code, *videos)
                 compare(expected)
 
+    def test_identical_cpu_fallback_is_not_a_gpu_pass(self):
+        name = "gpu-hdr-vmaf-beside-cpu-metrics"
+        video = {"path": "test.mkv", "metric_status": {"vmaf_hdr": {"status": "calculated"}},
+                 "metrics": {"vmaf_hdr": {"score": 94, "computed_on": "cpu"},
+                             "psnr": {"score": 41, "computed_on": "cpu"},
+                             "ssim": {"score": 0.98, "computed_on": "cpu"}}}
+        for backend, expected in (("cpu", 2), ("gpu", 0)):
+            video["metrics"]["vmaf_hdr"]["computed_on"] = backend
+            run = self.run_folder(name, 0, video)
+            with contextlib.redirect_stdout(io.StringIO()) as report:
+                code = golden["compare_runs"](run, run, None)
+            self.assertEqual(code, expected, report.getvalue())
+
+    def test_gpu_scoring_and_vvc_decoding_are_independent(self):
+        case = golden["gpu_cases"]()["two-vvc-on-the-gpu"]
+        metrics = ["vmaf", "vmaf_neg", "ssimulacra2"]
+        decoders = {"source": "vvdec", "test": "software"}
+        video = {"path": "test.mkv", "metrics": {key: {"computed_on": "gpu", "score": 80} for key in metrics},
+                 "decode_plan": [{"metrics": metrics, "decoders": decoders}]}
+        for system, decoder, valid in (("Windows", "software", False), ("Windows", "vvdec", True),
+                                       ("macOS", "software", True)):
+            decoders["test"] = decoder
+            error = golden["gpu_route_error"](case, {"videos": [video], "machine": {"os": system}})
+            self.assertEqual(error is None, valid, error)
+
     def test_run_folder_against_saved_facts(self):
         video = {"path": "test.mkv", "metric_status": {"vmaf": {"status": "calculated"}},
                  "decode_plan": [{"decoders": {"source": "software", "test": "videotoolbox"}}],
