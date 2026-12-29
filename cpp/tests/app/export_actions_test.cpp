@@ -1,5 +1,7 @@
 // The files and settings kept while a dialog is open, and the snapshot queued for export.
 #include <QCheckBox>
+#include <QCoreApplication>
+#include <QItemSelectionModel>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonDocument>
@@ -12,6 +14,7 @@
 #include <QTableWidget>
 #include <QTabWidget>
 #include <QTemporaryDir>
+#include <chrono>
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
 
@@ -204,6 +207,33 @@ TEST_F(QueuedWindowExports, DeferredReportRetainsOriginalRowsWithGraphOnlyResult
     EXPECT_EQ(list.at(0).at("label"), "Day");
     EXPECT_EQ(list.at(1).at("label"), "Night");
     EXPECT_EQ(list.at(2).at("label"), "Archive");
+}
+
+TEST_F(QueuedWindowExports, ExplicitResultsKeepOnlySelectedCompletedVideosInTableOrder) {
+    scored("a.mp4", "Morning");
+    scored("b.mp4", "Noon");
+    scored("c.mp4", "Evening");
+    scored("d.mp4", "Night").completed_run->partial = true;
+    // A selected partial run, an unselected complete run and a graph-only result are all excluded.
+    graph.add_run({lineFor("archive.mp4", 250000, 80), "Archive", "saved-only", {}});
+    for (int row : {3, 2, 0}) table.selectionModel()->select(model.index(row, 0), QItemSelectionModel::Select);
+    dialogs.save_file = [&](const QString&, const QString& name, const QString&) { return root.filePath(name); };
+    targets.export_rows_as(SavedResultsPanel::Export::results_json);
+    targets.export_rows_as(SavedResultsPanel::Export::results_csv);
+    ASSERT_TRUE(writes.wait_until_idle(std::chrono::seconds(10)));
+    QCoreApplication::sendPostedEvents(&writes);
+    QFile json(root.filePath("source - results.json"));
+    ASSERT_TRUE(json.open(QIODevice::ReadOnly));
+    const auto videos = nlohmann::json::parse(json.readAll().toStdString()).at("videos");
+    ASSERT_EQ(videos.size(), 2u);
+    EXPECT_EQ(videos.at(0).at("label"), "Morning");
+    EXPECT_EQ(videos.at(1).at("label"), "Evening");
+    QFile csv(root.filePath("source - results.csv"));
+    ASSERT_TRUE(csv.open(QIODevice::ReadOnly));
+    ASSERT_TRUE(csv.readLine().contains("label"));
+    EXPECT_TRUE(csv.readLine().contains("Morning"));
+    EXPECT_TRUE(csv.readLine().contains("Evening"));
+    EXPECT_TRUE(csv.atEnd());
 }
 
 TEST_F(QueuedWindowExports, GraphOnlyResultsCanBeSavedWithoutAnyVideoRows) {
