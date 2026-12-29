@@ -60,19 +60,30 @@ TEST(CliGuide, ComparisonPlanShowsPostCropDimensionsAndTheResolutionTestRoundTri
     auto& options = job.options;
     options.gpu_decode = false;
     options.crop_mode = CropMode::manual;
-    options.manual_source_crop = {120, 120, 0, 0};
-    options.manual_test_crop = {80, 80, 0, 0};
-    const auto crops = job_crops(job, "", CancelToken{});
-    const auto show = [&] { return preview_geometry(job.source_info, job.distorted_info, options, crops, false); };
-    EXPECT_NE(show().find("reference crop=1920:840:0:120"), std::string::npos);
-    EXPECT_NE(show().find("reference 1920x840 -> 1280x560"), std::string::npos);
+    options.manual_source_crop = {60, 120, 40, 80};
+    options.manual_test_crop = {40, 80, 20, 60};
+    options.scale_algorithm = "bicubic";
+    const auto show = [&] {
+        const auto crops = job_crops(job, "", CancelToken{});
+        return preview_geometry(job.source_info, job.distorted_info, options, crops, false);
+    };
+    const std::string manual = "  Crop  manual  reference crop=1800:900:40:60  test crop=1200:600:20:40\n";
+    EXPECT_EQ(show(), manual + "  Scale  reference 1800x900 -> 1200x600 with bicubic\n");
     EXPECT_EQ(preview_decode(job, ""), "  Decode  reference CPU  test CPU\n");
     options.scale_direction = ScaleDirection::distorted_to_source;
-    EXPECT_NE(show().find("test 1280x560 -> 1920x840"), std::string::npos);
-    options.resample_test = ResampleTarget{960, "half", "lanczos"};
-    EXPECT_NE(show().find("1920x840 -> 960x420 -> 1920x840 with lanczos"), std::string::npos);
+    EXPECT_EQ(show(), manual + "  Scale  test 1200x600 -> 1800x900 with bicubic\n");
+
+    const CropPair saved{CropBox{1200, 600, 360, 240}, CropBox{1200, 600, 20, 40}};
+    EXPECT_EQ(preview_geometry(job.source_info, job.distorted_info, options, saved, true),
+              "  Crop  saved  reference crop=1200:600:360:240  test crop=1200:600:20:40\n"
+              "  Scale  none  compare at 1200x600\n");
+
+    job.distorted_info = job.source_info;
+    options.resample_test = ResampleTarget{900, "half", "lanczos"};
+    EXPECT_EQ(show(), "  Crop  manual  reference crop=1800:900:40:60  test crop=1800:900:40:60\n"
+                      "  Scale  1800x900 -> 900x450 -> 1800x900 with lanczos\n");
     EXPECT_EQ(preview_decode(job, ""), "  Decode  reference CPU\n");
-    options.resample_test->width = 1920;
+    options.resample_test->width = 1800;  // Equal to the cropped width, still below the original.
     EXPECT_EQ(test::rejection<DirectRunError>(show), resample_not_smaller);
 }
 
