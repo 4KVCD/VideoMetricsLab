@@ -889,7 +889,7 @@ void ComparisonPlanner::plan_other_display(const ComparisonEntry& entry, const s
         other.options = options_for_metrics(
             with_queued_part(entry.options, parent->second.asked, parent->second.queued), other.metrics);
         PairSetup setup = pair_setup(other.source, *other.info, other.options, other.metrics, ffmpeg);
-        setup.share_decode = false;  // CVVDP runs alone here, so there is no other metric to share decode with.
+        setup.allow_shared_decode = false;  // CVVDP runs alone here, so there is no other metric to share decode with.
         if (!queue(other, std::move(setup), entry.cvvdp)) {
             return;
         }

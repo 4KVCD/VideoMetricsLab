@@ -53,6 +53,7 @@
 #include "vml/temp_files.h"
 #include "vml/time_format.h"
 #include "vml/vship.h"
+#include "vml/vship_run.h"
 
 namespace vml::cli {
 
@@ -232,6 +233,7 @@ private:
     std::optional<int> refuse_wrong_difference_or_gpu();
     void take_saved_scores_use();
     std::optional<int> refuse_wrong_arguments();
+    bool likely_saved() const;
     std::optional<int> plan_comparison(std::size_t index, const ComparisonReads& reads);
     void report_plans(const std::vector<TestVideo>& videos);
     void say_notes();
@@ -323,7 +325,9 @@ int CompareCommand::run() {
     }
     ComparisonReads reads(session_.videos(), comparisons_, arguments_, settings_, tool_paths_);  // Starts async probing.
     defaults_.options = row_options(arguments_, settings_, defaults_.metrics);
-    const StartedGpuChecks gpu_checks = start_gpu_checks(defaults_, tool_paths_.ffmpeg);
+    const bool defer_warm_up = likely_saved();
+    StartedGpuChecks gpu_checks;
+    if (!defer_warm_up) gpu_checks = start_gpu_checks(defaults_, tool_paths_.ffmpeg);
     tools_ = checked_tools.get();
     if (!tools_.ok()) {
         stop_gpu_probes();  // Avoid waiting on background probes when exiting early.
@@ -333,7 +337,7 @@ int CompareCommand::run() {
     // Pre-spawn and warm up the isolated GPU worker while videos finish probing
     // (cancelled below if all metrics hit cache).
     std::optional<ChildrenAhead> children_ahead;
-    if (!arguments_.plan) children_ahead.emplace(cancel_, gpu_checks.warm_up);
+    if (!arguments_.plan && !defer_warm_up) children_ahead.emplace(cancel_, gpu_checks.warm_up);
     reads.wait();
     for (std::size_t index = 0; index < comparisons_.size(); ++index) {
         if (const std::optional<int> code = plan_comparison(index, reads)) {
@@ -354,6 +358,10 @@ int CompareCommand::run() {
         // All metrics answered from cache: cancel unused background GPU probes and pre-spawned worker.
         stop_gpu_probes();
         children_ahead.reset();
+    } else if (defer_warm_up) {
+        // A file was stale, incomplete or no longer usable on this machine.
+        gpu_checks = start_gpu_checks(defaults_, tool_paths_.ffmpeg);
+        children_ahead.emplace(cancel_, gpu_checks.warm_up);
     }
     if (!request.jobs.empty() || !request.saved.empty()) {
         run_jobs(gpu_checks, std::move(request));
@@ -436,6 +444,22 @@ std::optional<int> CompareCommand::refuse_wrong_difference_or_gpu() {
         }
     }
     return std::nullopt;
+}
+
+// A quick prediction for a single ordinary pair, while the videos are being
+// probed. Grain, resolution, decoder eligibility and saved score validity are
+// still resolved by the planner. A wrong prediction only affects warm-up.
+bool CompareCommand::likely_saved() const {
+    if (!scores_.read || arguments_.plan || arguments_.batch || arguments_.list ||
+        arguments_.scale_to == "both" || comparisons_.size() != 1 || comparisons_.front()->tests.size() != 1)
+        return false;
+    // Avoid starting device discovery or reading a custom model just to predict a hit.
+    if (!defaults_.options.custom_model_path.empty() || std::ranges::any_of(defaults_.metrics, is_vship_metric))
+        return false;
+    const auto& pair = *comparisons_.front();
+    if (found_nothing(pair.tests.front())) return false;
+    const auto hint = analysis_request(defaults_.options, defaults_.metrics, {}, {}, {}, {});
+    return has_score_files(scores_.folder, pair.reference, pair.tests.front(), hint);
 }
 
 void CompareCommand::take_saved_scores_use() {

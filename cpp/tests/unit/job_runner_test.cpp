@@ -1431,7 +1431,9 @@ VmafJob cpu_job(const Keys& keys, std::optional<ComparisonResult> saved = {}) {
     options.devices.set_all(MetricDevice::cpu);
     options.gpu_decode = false;
     options.crop_mode = CropMode::none;
-    return pair_job(full_hd("reference.mkv"), full_hd("encode.mkv"), {options}, keys, {}, {}, saved,
+    const auto source = full_hd("reference.mkv");
+    const auto test = full_hd("encode.mkv");
+    return pair_job(source, test, pair_setup(source, test, options, keys, "ffmpeg"), keys, {}, {}, saved,
                     saved ? saved->metric_results : MetricResultSet{}, "encode.mkv");
 }
 

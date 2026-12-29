@@ -65,17 +65,18 @@ PairSetup pair_setup(const VideoInfo& source, const VideoInfo& test, VmafOptions
     const auto [width, height] = options.resample_test ? resample_analysis_dimensions(source, std::nullopt)
                                                        : analysis_dimensions(source, test, options);
     options.model = options.switches.on("vmaf") ? resolve_model(options, width, height) : "";
-    // Probe hardware decoders only when GPU decoding is enabled (cached per FFmpeg path).
-    const DecodingCapabilities capabilities =
-        options.gpu_decode ? DecodingCapabilities::remembered(ffmpeg) : DecodingCapabilities{};
-    const auto sharing = decode_sharing(source, test, options, capabilities, Size{width, height});
-    return {std::move(options), sharing.cpu_metrics, sharing.side_scorers};
+    return {std::move(options), {width, height}, ffmpeg};
 }
 
 VmafJob pair_job(const VideoInfo& source, const VideoInfo& test, PairSetup setup,
                  const std::vector<std::string>& metric_keys, const MetricBackends& backends,
                  const CvvdpSettings& cvvdp, std::optional<ComparisonResult> saved, MetricResultSet kept,
                  const std::filesystem::path& path) {
+    // Fully cached pairs need validated options but no hardware decoder.
+    const DecodingCapabilities capabilities =
+        setup.options.gpu_decode ? DecodingCapabilities::remembered(setup.ffmpeg) : DecodingCapabilities{};
+    auto sharing = decode_sharing(source, test, setup.options, capabilities, setup.dimensions);
+    if (!setup.allow_shared_decode) sharing.cpu_metrics = false;
     const GpuAnswers gpu_answers = plan_gpu_answers(setup.options, metric_keys, backends);
     std::vector<MetricTask> tasks = plan_tasks({.source = source,
                                                 .test = test,
@@ -83,9 +84,9 @@ VmafJob pair_job(const VideoInfo& source, const VideoInfo& test, PairSetup setup
                                                 .metric_keys = metric_keys,
                                                 .metric_backends = backends,
                                                 .saved = kept,
-                                                .share_decode = setup.share_decode,
+                                                .share_decode = sharing.cpu_metrics,
                                                 .gpu = gpu_answers,
-                                                .share_side_scorers = setup.share_side_scorers});
+                                                .share_side_scorers = sharing.side_scorers});
     return VmafJob{source,
                    test,
                    std::move(setup.options),
@@ -97,9 +98,9 @@ VmafJob pair_job(const VideoInfo& source, const VideoInfo& test, PairSetup setup
                    std::move(saved),
                    std::move(kept),
                    platform::path_text(path.stem()),
-                   setup.share_decode,
+                   sharing.cpu_metrics,
                    gpu_answers,
-                   setup.share_side_scorers};
+                   sharing.side_scorers};
 }
 
 }  // namespace vml

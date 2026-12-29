@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "vml/analysis_request.h"
+#include "vml/geometry.h"
 #include "vml/job_runner.h"
 #include "vml/metric_cache.h"
 #include "vml/options.h"
@@ -31,20 +32,20 @@ MetricResultSet kept_scores(const ComparisonResult& saved, const std::vector<Met
 
 // Pre-cache setup resolved for a reference/test pair.
 struct PairSetup {
-    VmafOptions options;        // With VMAF model resolved.
-    bool share_decode = false;        // CPU metrics can use the main pass's pictures.
-    bool share_side_scorers = false;  // Both decoders can also feed Vship.
+    VmafOptions options;  // With VMAF model resolved.
+    Size dimensions;
+    std::string ffmpeg;
+    bool allow_shared_decode = true;
 };
 
-// Validates comparability between `source` and `test` (skipped for resolution
-// tests), resolves comparison dimensions and VMAF model, and determines decode
-// sharing (probing hardware decoders only if GPU decode may be used). Throws on
+// Validates comparability between source and test (skipped for resolution
+// tests) and resolves comparison dimensions and the VMAF model. Throws on
 // incompatibility or if subsampling leaves zero frames for a subsampled metric.
 PairSetup pair_setup(const VideoInfo& source, const VideoInfo& test, VmafOptions options,
                      const std::vector<std::string>& metric_keys, const std::string& ffmpeg);
 
 // Builds a VmafJob to compute the metrics in `metric_keys` not already present
-// in `kept` (taken from `saved`), using previously probed GPU status.
+// in `kept` (taken from `saved`), resolving decode sharing only for queued work.
 VmafJob pair_job(const VideoInfo& source, const VideoInfo& test, PairSetup setup,
                  const std::vector<std::string>& metric_keys, const MetricBackends& backends,
                  const CvvdpSettings& cvvdp, std::optional<ComparisonResult> saved, MetricResultSet kept,

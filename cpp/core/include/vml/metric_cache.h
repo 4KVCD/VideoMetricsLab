@@ -79,6 +79,11 @@ bool streams_wanted(const std::filesystem::path& base, const std::filesystem::pa
 std::string recipe_hash(const std::filesystem::path& source, const std::filesystem::path& distorted,
                         const ComparisonRecipe& recipe);
 
+// Scheduling hint only. Does not validate file contents, search for remuxes,
+// or accept a score in place of the normal cache lookup.
+bool has_score_files(const std::filesystem::path& base, const std::filesystem::path& source,
+                     const std::filesystem::path& test, const AnalysisRequest& request);
+
 // Computes the per-metric `.npz` filename hash for `spec`.
 std::string metric_identity_hash(const MetricRequestSpec& spec);
 

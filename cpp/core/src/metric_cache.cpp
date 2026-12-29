@@ -445,6 +445,15 @@ std::string recipe_hash(const std::filesystem::path& source, const std::filesyst
     return hash_of(file_identity(source), file_identity(distorted), recipe.identity());
 }
 
+bool has_score_files(const std::filesystem::path& base, const std::filesystem::path& source,
+                     const std::filesystem::path& test, const AnalysisRequest& request) {
+    const auto directory = base / format_folder / recipe_hash(source, test, request.recipe);
+    return !request.metrics.empty() && std::ranges::all_of(request.metrics, [&](const MetricRequestSpec& metric) {
+        std::error_code error;
+        return std::filesystem::is_regular_file(metric_path(directory, metric), error);
+    });
+}
+
 bool run_takes(const std::filesystem::path& folder, const MetricRequestSpec& spec, const std::filesystem::path& file,
                const MetricProvenance& made, std::optional<Device> choice,
                const std::function<bool(const std::string&)>& gpu_can_score, const std::vector<ColourTags>& infos,
