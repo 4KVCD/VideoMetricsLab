@@ -654,7 +654,7 @@ TEST(FfmpegRun, VvdecVulkanTurnedOffInAChildIsOffForTheRun) {
     const auto report = [&](const RunStatus& status) {
         take_child_report({{"status", status_json(status)}}, {}, keep, used);
     };
-    report({"opened", StatusKind::vvdec_used});
+    report(vvdec_opening_status());  // Attribute a crash even before a successful open.
     EXPECT_TRUE(used);
     EXPECT_TRUE(child_options(options).vvc_on_gpu);
     report({"device lost", StatusKind::vvdec_off});

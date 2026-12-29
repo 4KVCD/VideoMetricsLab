@@ -30,7 +30,6 @@
 #include "vml/frame_pairing.h"
 #include "vml/geometry.h"
 #include "vml/gpu_cpu_metrics.h"
-#include "vml/gpu_decoders.h"
 #include "vml/hardware_decoding.h"
 #include "vml/metric_places.h"
 #include "vml/metrics.h"
@@ -603,14 +602,21 @@ void JobRun::report_status(std::size_t task, const RunStatus& status) {
     if (!status.progress) {
         logger.info(name() + ": " + status.text);  // Skip logging frequent per-tick progress updates.
     }
-    if (status.kind == StatusKind::gpu_decoder_failed || status.kind == StatusKind::vvdec_used ||
-        status.kind == StatusKind::vvdec_off || status.kind == StatusKind::vulkan_prores_off) {
-        // Internal decoder state change (already logged above); update shown decoding without altering step text.
+    if (status.kind == StatusKind::vvdec_used || status.kind == StatusKind::vvdec_off) {
+        // A failed open can disable future attempts while the other input is already running on VVdeC Vulkan.
+        return;
+    }
+    if (status.kind == StatusKind::gpu_decoder_failed || status.kind == StatusKind::vvdec_feed_opened ||
+        status.kind == StatusKind::vulkan_prores_off) {
         const std::lock_guard lock(mutex_);
-        if (status.kind != StatusKind::vulkan_prores_off) {
-            tasks_[task].on_vvdec_vulkan = status.kind == StatusKind::vvdec_used;
+        TaskState& state = tasks_[task];
+        if (status.kind == StatusKind::vvdec_feed_opened && status.decoding) {
+            // Feed workers open independently. Preserve the other side, including a prior successful open.
+            if (!state.decode) state.decode.emplace();
+            if (status.decoding->source) state.decode->source = status.decoding->source;
+            if (status.decoding->distorted) state.decode->distorted = status.decoding->distorted;
         }
-        tell_state([&](StateWriter& video) { video.decodes(task, shown_decoding(tasks_[task])); });
+        tell_state([&](StateWriter& video) { video.decodes(task, shown_decoding(state)); });
         send_state();
         return;
     }
@@ -1038,22 +1044,8 @@ void JobRun::close_pass(std::size_t task, const std::string& end, std::optional<
     state.timings.push_back(std::move(*pass));
 }
 
-// Returns the task's decode plan for display, annotating VVC streams decoded by vvdec-vulkan.
 std::optional<HardwareDecoding> JobRun::shown_decoding(const TaskState& state) const {
-    std::optional<HardwareDecoding> shown = state.decode;
-    if (shown) {
-        shown = decoding_now(*shown);
-    }
-    if (!shown || !state.on_vvdec_vulkan || vvdec_turned_off()) {
-        return shown;
-    }
-    if (ascii_lower(job_.source_info.codec_name) == "vvc") {
-        shown->source = std::string(vvdec_decoder);
-    }
-    if (ascii_lower(job_.distorted_info.codec_name) == "vvc") {
-        shown->distorted = std::string(vvdec_decoder);
-    }
-    return shown;
+    return state.decode ? std::optional(decoding_now(*state.decode)) : std::nullopt;
 }
 
 // Explains why each stream stayed on CPU, preferring the task's own planned reasons over inferred ones.

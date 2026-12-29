@@ -295,15 +295,14 @@ StreamChoice plain_streams(const std::vector<DecodePlan>& plans, bool want_vvdec
 
 namespace {
 
-// Applies range seeking to `plans` (invoking on_vvdec_opening first if vvdec-vulkan
-// will be used) before PairStreams opens either decoder.
+// Report the attempt before either open, so a crash can still be attributed.
 std::vector<DecodePlan> sought_plans(const PairRequest& request, std::vector<DecodePlan> plans,
                                      const StreamChoice& choice) {
-    if (choice.vvdec.any() && request.on_vvdec_opening) {
-        request.on_vvdec_opening();
-    }
     plan_pair_seek(plans, request.distorted, request.source, request.range, request.ffmpeg, request.ffprobe,
                    request.cancel);
+    if (choice.vvdec.any() && request.on_status) {
+        request.on_status(vvdec_opening_status());
+    }
     return plans;
 }
 
@@ -316,7 +315,12 @@ PairStreams::PairStreams(const PairRequest& request, std::vector<DecodePlan> pla
                              choice.vvdec_device, request.ffmpeg, request.ffprobe, choice.test_hands_over)),
       reference_(open_pass_stream(request.source, plans_[1], choice.pool, request.decoders.first,
                                   choice.vvdec.reference, choice.vvdec_device, request.ffmpeg, request.ffprobe,
-                                  choice.reference_hands_over)) {}
+                                  choice.reference_hands_over)) {
+    if (choice.vvdec.any() && request.on_status) {
+        request.on_status(decoding_status("Opened in-app decoders",
+                                          {opened_decoder(reference_.backend()), opened_decoder(test_.backend())}));
+    }
+}
 
 void PairStreams::run(const std::function<void(int, int)>& score, const SlotReleases& releases) {
     test_.start();

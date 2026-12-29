@@ -88,7 +88,7 @@ enum class StatusKind {
     // Video is scored with CPU decoding because GPU decoding was disabled for this run
     // (gpu_decoding_off_status). Recorded as a fallback note.
     gpu_decoding_off,
-    // vvdec-vulkan opened to decode a VVC video on the GPU (take_child_status). Logged only.
+    // vvdec-vulkan is about to open. Attribute a crash to this attempt, not a successful decode.
     vvdec_used,
     // vvdec-vulkan failed or crashed and is disabled for the rest of the run (turn_off_vvdec).
     // Logged only.
@@ -120,6 +120,8 @@ enum class StatusKind {
     // FFmpeg's Vulkan ProRes decoder failed or crashed and is disabled for the rest of the run
     // (turn_off_vulkan_prores). Logged only.
     vulkan_prores_off,
+    // An asynchronous picture feed has opened vvdec-vulkan. Only the named side changes.
+    vvdec_feed_opened,
 };
 
 // Serializes/deserializes StatusKind::metrics_on_gpu payloads
@@ -190,6 +192,10 @@ struct RunStatus {
     std::optional<BackupUsed> backup{};
 };
 using StatusCallback = std::function<void(const RunStatus&)>;
+
+// Translate a successfully opened in-app decoder to the names used by decode plans and reports.
+std::optional<std::string> opened_decoder(std::string_view backend);
+RunStatus vvdec_opening_status();
 
 // Fallback note attached to a video's results: machine-readable `code` and
 // English `text` for CLI JSON, plus structured `backup` for localized UI text.

@@ -37,6 +37,7 @@
 #include "vml/platform/this_process.h"
 #include "vml/run_errors.h"
 #include "vml/run_record.h"
+#include "vml/run_status.h"
 
 namespace vml {
 
@@ -200,6 +201,41 @@ TEST(JobRunner, SharedAndSeparateDecodesKeepFullRateXpsnr) {
     }
 }
 
+TEST(JobRunner, TwoVvcInputsReportTheirOwnSuccessfulOpens) {
+    auto job = job_of({{TaskKind::ffmpeg, {"psnr"}}});
+    job.source_info.codec_name = job.distorted_info.codec_name = "vvc";
+    const HardwareDecoding source_only{"vvdec", std::nullopt};
+    const HardwareDecoding test_only{std::nullopt, "vvdec"};
+    const HardwareDecoding both{"vvdec", "vvdec"};
+    for (const auto& expected : {source_only, test_only, both, HardwareDecoding{}}) {
+        Reported reported;
+        reported.run({job}, [&](const auto&, const VmafOptions&, const auto& progress,
+                                const StatusCallback& on_status, const auto&) {
+            const auto send = [&](const RunStatus& status) { on_status(status_from_json(status_json(status))); };
+            send(decoding_status("First pass", {opened_decoder(vvdec_decoder), opened_decoder(vvdec_decoder)}));
+            EXPECT_EQ(test::pass_with(reported.latest(), "psnr").decoding, both);
+            send(decoding_status("Retry", {}, Restart::other_decoder));
+            send(vvdec_opening_status());
+            EXPECT_EQ(test::pass_with(reported.latest(), "psnr").decoding, HardwareDecoding{});
+            if (expected.distorted) {
+                send({.text = "Test opened", .kind = StatusKind::vvdec_feed_opened, .decoding = test_only});
+            }
+            if (expected.source) {
+                send({.text = "Source opened", .kind = StatusKind::vvdec_feed_opened, .decoding = source_only});
+            } else {
+                send({"Source refused", StatusKind::vvdec_off});
+            }
+            EXPECT_EQ(test::pass_with(reported.latest(), "psnr").decoding, expected);
+            progress(2, 2);
+            return two_frames({"psnr"});
+        });
+        ASSERT_TRUE(reported.finished.contains(0));
+        const auto& passes = reported.facts.at(0).passes;
+        ASSERT_FALSE(passes.empty());
+        EXPECT_EQ(passes.back().decode, expected);
+    }
+}
+
 TEST(JobRunner, PassStateTracksDecoderChangesAndProgressPastTheEstimate) {
     auto job = job_of({{TaskKind::ffmpeg, {"psnr"}}});
     job.source_info.codec_name = "vvc";
@@ -212,8 +248,8 @@ TEST(JobRunner, PassStateTracksDecoderChangesAndProgressPastTheEstimate) {
             planned.decoding = HardwareDecoding{};
             on_status(planned);
             EXPECT_EQ(pass().decoding, HardwareDecoding{});
-            on_status({"VVC decoded on the GPU by vvdec-vulkan", StatusKind::vvdec_used});
-            EXPECT_EQ(pass().decoding, (HardwareDecoding{std::string(vvdec_decoder), std::nullopt}));
+            on_status(vvdec_opening_status());
+            EXPECT_EQ(pass().decoding, HardwareDecoding{});  // An attempt is not evidence of an open.
             on_status({"it refused", StatusKind::vvdec_off});
             EXPECT_EQ(pass().decoding, HardwareDecoding{});
             progress(9, 10);

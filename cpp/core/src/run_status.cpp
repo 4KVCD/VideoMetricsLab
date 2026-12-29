@@ -14,6 +14,7 @@
 
 #include "vml/app_log.h"
 #include "vml/crop_detect.h"
+#include "vml/gpu_decoders.h"
 #include "vml/gpu_frames.h"
 #include "vml/isolated.h"
 #include "vml/metrics.h"
@@ -78,6 +79,16 @@ std::string fallback_note(const std::string& status_text) {
     constexpr std::string_view ellipsis = "\xE2\x80\xA6";
     return status_text.ends_with(ellipsis) ? status_text.substr(0, status_text.size() - ellipsis.size())
                                            : status_text;
+}
+
+std::optional<std::string> opened_decoder(std::string_view backend) {
+    if (backend == software_decoder) return std::nullopt;
+    if (backend == vvdec_decoder) return std::string(vvdec_decoder);
+    return std::string(gpu_decoder(backend).hwaccel);
+}
+
+RunStatus vvdec_opening_status() {
+    return {"Opening vvdec-vulkan for GPU VVC decoding", StatusKind::vvdec_used};
 }
 
 RunStatus decoding_status(const std::string& doing, const HardwareDecoding& decoding, Restart restart,

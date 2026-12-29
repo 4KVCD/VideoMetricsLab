@@ -14,6 +14,7 @@
 #include "vml/frame_range.h"
 #include "vml/gpu_frames.h"
 #include "vml/pair_transport.h"
+#include "vml/run_status.h"
 #include "vml/video.h"
 
 namespace vml {
@@ -41,7 +42,7 @@ struct PairRequest {
     const std::string& ffmpeg;
     const std::string& ffprobe;
     bool want_vvdec = false;                 // vvdec_wanted()
-    std::function<void()> on_vvdec_opening;  // invoked before vvdec-vulkan opens
+    const StatusCallback& on_status;
     std::function<void(long long, long long)> on_progress;
     const CancelToken& cancel;
     VshipWork* vship = nullptr;            // optional VshipBeside state sharing this pass
@@ -92,7 +93,7 @@ PassRequirements pass_requirements(const PairRequest& request, const GpuPlan& pl
 StreamChoice plain_streams(const std::vector<DecodePlan>& plans, bool want_vvdec, bool hand_over);
 
 // Owns both GpuFrameStreams for a pass (opening test before source, planning
-// range seeks, and notifying on_vvdec_opening). Declare before scorers so
+// range seeks, and reporting successful opens). Declare before scorers so
 // scorers release imported decoder memory first (exception: CUDA scorer).
 class PairStreams {
 public:

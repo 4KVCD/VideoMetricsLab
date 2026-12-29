@@ -184,7 +184,7 @@ private:
                     vship_build_on_vulkan(plan_.build) &&  // vvdec-vulkan copies into Vulkan memory.
                     vvdec_chosen(decode, vvdec_wanted(options.gpu_decode, options.vvc_on_gpu))) {
                     if (on_status_) {
-                        on_status_({"VVC decoded on the GPU by vvdec-vulkan", StatusKind::vvdec_used});
+                        on_status_(vvdec_opening_status());
                     }
                     try {
                         return open_decoder(video, decode, std::string(vvdec_decoder));
@@ -251,6 +251,9 @@ private:
                                                         to_device ? device_decoder_pool : decoder_pool, backend,
                                                         request_.environment.ffmpeg, request_.environment.ffprobe,
                                                         handover);
+        // Every successful native open comes through here, including one-sided 4:2:2 fallback.
+        // Both streams are opened before starting workers and publishing the pair's status.
+        decoder_for(decode_, video.side) = opened_decoder(decoder->backend());
         logger.info("Vship: the " + video.label + " is decoded by the " + backend + " decoder in the scoring process" +
                     (backend == software_decoder ? " (" + software_reason(video.info) + ")" : std::string()));
         return decoder;
@@ -337,7 +340,8 @@ private:
                 attempts.insert(attempts.begin(), hwaccel);
             }
         }
-        (video.side == VideoSide::source ? ffmpeg_gpu_.source : ffmpeg_gpu_.distorted) = attempts.front();
+        decoder_for(ffmpeg_gpu_, video.side) = attempts.front();
+        decoder_for(decode_, video.side) = attempts.front();
         std::vector<std::vector<std::string>> commands;
         for (const std::optional<std::string>& accel : attempts) {
             std::string chain =
@@ -371,8 +375,8 @@ private:
     void decoded_in_software(VideoSide side) {
         const bool source = side == VideoSide::source;
         const std::lock_guard lock(decode_mutex_);
-        (source ? decode_.source : decode_.distorted).reset();
-        (source ? ffmpeg_gpu_.source : ffmpeg_gpu_.distorted).reset();
+        decoder_for(decode_, side).reset();
+        decoder_for(ffmpeg_gpu_, side).reset();
         if (on_status_) {
             on_status_(decoding_status("GPU decode failed for the " + std::string(source ? "source" : "test video") +
                                            ", decoding it in software",
@@ -590,7 +594,7 @@ DirectTaskOutput score_vship_pass(const DirectMetricRequest& request, const Pass
         });
 }
 
-// Runs one Vship pass in an isolated child process, setting `vvdec_used` if vvdec-vulkan opened.
+// Runs one Vship pass in an isolated child process, setting `vvdec_used` if the child attempted to open vvdec-vulkan.
 DirectTaskOutput run_vship_child(const DirectMetricRequest& request, const PassPlan& plan,
                                      const ProgressCallback& on_progress, const StatusCallback& on_status,
                                      const CancelToken& cancel, bool& vvdec_used) {

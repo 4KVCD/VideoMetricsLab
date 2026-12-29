@@ -1288,6 +1288,9 @@ DirectTaskOutput score_cpu_task(const DirectMetricRequest& request, const std::v
                 feeds.finish();  // fail if a fed stream ended prematurely
             } catch (const VvdecFeedFailed& error) {
                 report_vvdec_feed_failed(error, on_status);
+                if (on_status) {
+                    on_status(decoding_status(progress_text, gpu_feed));
+                }
                 again = true;
             } catch (const GpuFeedFailed& error) {
                 report_gpu_feed_failed(error, source, distorted, gpu_feed, on_status);

@@ -20,6 +20,10 @@ namespace vml::vship_parts {
 
 enum class VideoSide { source, distorted };
 
+inline std::optional<std::string>& decoder_for(HardwareDecoding& pair, VideoSide side) {
+    return side == VideoSide::source ? pair.source : pair.distorted;
+}
+
 // Decode, format, and color-space plan for one video in a Vship pass.
 struct VideoPlan {
     VideoInfo info;

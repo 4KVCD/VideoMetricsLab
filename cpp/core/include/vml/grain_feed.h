@@ -181,8 +181,9 @@ public:
     const PictureFeed* source() const { return source_ ? &*source_ : nullptr; }
     const PictureFeed* distorted() const { return distorted_ ? &*distorted_ : nullptr; }
 
-    // Clears hwaccel on sides fed via rawvideo pipes so FFmpeg reads them directly.
-    HardwareDecoding decoding(HardwareDecoding decoding) const;
+    // Compute the FFmpeg plan before launching feeds. An early worker report must
+    // not be overwritten by a later announcement of the initial plan.
+    static HardwareDecoding decoding(HardwareDecoding decoding, const VideoInfo* source, const VideoInfo* distorted);
 
     // Calls finish() on each active feed after FFmpeg exits.
     void finish();

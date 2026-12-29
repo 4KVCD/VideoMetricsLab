@@ -93,7 +93,6 @@ private:
         MetricBackends placement;  // Explicitly reported by the scorer. Missing means unknown.
         std::optional<HardwareDecoding> decode;  // Last reported hardware-decoding plan.
         SoftwareDecodingWhy plan_why;            // Reasons streams stayed on CPU (decoding_why).
-        bool on_vvdec_vulkan = false;            // True while VVC streams use vvdec-vulkan.
         bool ffmpeg_gpu_decoding = false;        // True if FFmpeg used unchecked GPU decoding for these scores.
         // True when scores are known to come from valid CPU-decoded frames after GPU decode was distrusted.
         bool right_pictures = false;

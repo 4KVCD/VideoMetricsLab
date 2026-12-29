@@ -297,7 +297,7 @@ struct PictureFeed::State {
     nlohmann::json result;
     std::exception_ptr failure;
     StatusCallback on_status;
-    bool vvdec_used = false;  // Child opened vvdec-vulkan.
+    bool vvdec_used = false;  // Child attempted vvdec-vulkan.
     std::string gpu_decoder;  // GPU decoder name, or empty for the software decoder.
     bool gpu_wrong = false;   // Child reported gpu_decoder_failed.
     DecodeFailure failure_kind = DecodeFailure::other;
@@ -509,25 +509,39 @@ PairFeeds::PairFeeds(const VideoInfo* source, const VideoInfo* distorted, const 
     }
     // Start an app feed when required, or a GPU feed when `gpu` specifies one.
     const auto feed = [&](const VideoInfo* info, const std::optional<std::string>& hwaccel,
-                          std::optional<PictureFeed>& into) {
+                          std::optional<PictureFeed>& into, bool reference) {
         if (info == nullptr) {
             return;
         }
         if (fed_to_ffmpeg(*info)) {
-            into.emplace(*info, ffmpeg, ffprobe, cancel, std::vector<FeedWindow>(), vvdec, on_status);
+            // Each worker knows its decoder, but only the parent knows which side it feeds.
+            StatusCallback report = on_status;
+            if (vvdec && on_status) {
+                report = [on_status, reference](const RunStatus& status) {
+                    if (status.kind != StatusKind::vvdec_feed_opened) {
+                        on_status(status);
+                        return;
+                    }
+                    RunStatus opened = status;
+                    auto& pair = opened.decoding.emplace();
+                    (reference ? pair.source : pair.distorted) = std::string(vvdec_decoder);
+                    on_status(opened);
+                };
+            }
+            into.emplace(*info, ffmpeg, ffprobe, cancel, std::vector<FeedWindow>(), vvdec, report);
         } else if (const std::optional<std::string> decoder = gpu_feed_decoder(*info, hwaccel)) {
             into.emplace(*info, ffmpeg, ffprobe, cancel, std::vector<FeedWindow>(), false, on_status, *decoder);
         }
     };
-    feed(distorted, gpu.distorted, distorted_);
-    feed(source, gpu.source, source_);
+    feed(distorted, gpu.distorted, distorted_, false);
+    feed(source, gpu.source, source_, true);
 }
 
-HardwareDecoding PairFeeds::decoding(HardwareDecoding decoding) const {
-    if (source_) {
+HardwareDecoding PairFeeds::decoding(HardwareDecoding decoding, const VideoInfo* source, const VideoInfo* distorted) {
+    if (decoding.source && source && fed_to_ffmpeg(*source)) {
         decoding.source.reset();
     }
-    if (distorted_) {
+    if (decoding.distorted && distorted && fed_to_ffmpeg(*distorted)) {
         decoding.distorted.reset();
     }
     return decoding;
@@ -577,7 +591,7 @@ public:
         ended_ = false;
         if (vvdec_) {
             if (!said_vvdec_) {  // Report before opening so an open-time crash is attributed to vvdec-vulkan.
-                say({"VVC decoded on the GPU by vvdec-vulkan", StatusKind::vvdec_used});
+                say(vvdec_opening_status());
                 said_vvdec_ = true;
             }
             try {
@@ -597,6 +611,9 @@ public:
             picture_ = own_picture_.data();
         }
         stream_->start();
+        if (vvdec_) {
+            say({"VVC feed opened on vvdec-vulkan", StatusKind::vvdec_feed_opened});
+        }
     }
 
     // Advances to the next window at `start`: returns the PTS tick offset if continuing the current stream,

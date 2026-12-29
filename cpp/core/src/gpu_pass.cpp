@@ -127,16 +127,16 @@ ParsedScores execute_gpu_run(const PassRoster& roster, const RunFrames& run, con
     bool refusal_retried = false;
     bool same_again = false;  // True when retrying the current ladder entry.
     while (attempt_number < ladder.size()) {
-        // Declared before the FFmpeg processes so feeds outlive them.
-        PairFeeds feeds(&source, &distorted, environment.ffmpeg, environment.ffprobe, cancel,
-                        vvdec_wanted(options.gpu_decode, options.vvc_on_gpu), on_status);
-        const HardwareDecoding decode = feeds.decoding(ladder[attempt_number]);
-        if (on_status && !same_again) {
-            on_status(attempt_number == 0
+        const HardwareDecoding decode = PairFeeds::decoding(ladder[attempt_number], &source, &distorted);
+        if (on_status) {
+            on_status(attempt_number == 0 || same_again
                           ? decoding_status("Running FFmpeg, " + doing(plan), decode)
                           : decoding_status("GPU decode failed, retrying", decode, Restart::other_decoder));
         }
         same_again = false;
+        // Declared before the FFmpeg processes so feeds outlive them.
+        PairFeeds feeds(&source, &distorted, environment.ffmpeg, environment.ffprobe, cancel,
+                        vvdec_wanted(options.gpu_decode, options.vvc_on_gpu), on_status);
         // Each attempt needs a fresh scorer and pipes.
         GpuAttempt attempt(plan, roster, options.n_subsample);
         const auto abandon = [&attempt] {
@@ -212,15 +212,6 @@ ParsedScores execute_gpu_run(const PassRoster& roster, const RunFrames& run, con
 
 namespace {
 
-// Emits a vvdec_used status before vvdec-vulkan opens so an open-time crash is attributed to it.
-std::function<void()> on_vvdec_opening(const StatusCallback& on_status) {
-    return [on_status] {
-        if (on_status) {
-            on_status({"VVC decoded on the GPU by vvdec-vulkan", StatusKind::vvdec_used});
-        }
-    };
-}
-
 // Scores `plan` by decoding both videos in-process via the pass matching pass_kind(plan).
 ParsedScores score_decoded_here(const PassRoster& roster, const RunFrames& run, const VmafOptions& options, const GpuPlan& plan,
                                 const std::pair<std::string, std::string>& decoders,
@@ -249,7 +240,7 @@ ParsedScores score_decoded_here(const PassRoster& roster, const RunFrames& run, 
                         .ffmpeg = ffmpeg,
                         .ffprobe = ffprobe,
                         .want_vvdec = want_vvdec,
-                        .on_vvdec_opening = on_vvdec_opening(on_status),
+                        .on_status = on_status,
                         .on_progress = on_progress,
                         .cancel = run.cancel};
     std::optional<VshipWork> vship;
@@ -615,7 +606,7 @@ ParsedScores read_scores(const nlohmann::json& result, const std::filesystem::pa
     return scores;
 }
 
-// Executes a single isolated child pass; sets `vvdec_used` if the child opened vvdec-vulkan.
+// Executes a single isolated child pass; sets `vvdec_used` if the child attempted to open vvdec-vulkan.
 ParsedScores run_plan_child(std::string_view task, const RunFrames& run, const VmafOptions& options,
                             const GpuPlan& plan, const ProgressCallback& on_progress, const StatusCallback& on_status,
                             bool& vvdec_used) {

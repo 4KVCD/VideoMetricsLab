@@ -2,6 +2,9 @@
 // are laid out, which frames are decoded and scored, and the results its lanes' scores become.
 #include "vship_pass_parts.h"
 
+#include "vml/gpu_decoders.h"
+#include "vml/run_status.h"
+
 #include <gtest/gtest.h>
 
 #include <array>
@@ -77,6 +80,21 @@ TEST(VshipPass, OnlyAnUnscaledEightBitVideoStaysNv12) {
 
     plan.decoding = {"cuda", std::nullopt};  // decoded in software: planes
     EXPECT_EQ(layout(plan_videos(request, plan)[1]), "");
+}
+
+TEST(VshipPass, SoftwareRecoveryReplacesOnlyTheRefusedDecoder) {
+    DirectMetricRequest request = request_of();
+    request.source = request.distorted = video(1920, 1080, "yuv422p10le");
+    auto plan = pass_of({"ssimulacra2"});
+    plan.decoding = {"cuda", "cuda"};
+    const auto videos = plan_videos(request, plan);
+    const auto retry = [&](const VideoPlan& refused) {
+        auto actual = plan.decoding;
+        decoder_for(actual, refused.side) = opened_decoder(software_decoder);
+        return status_from_json(status_json(decoding_status("Vship GPU", actual))).decoding;
+    };
+    EXPECT_EQ(retry(videos[0]), (HardwareDecoding{std::nullopt, "cuda"}));
+    EXPECT_EQ(retry(videos[1]), (HardwareDecoding{"cuda", std::nullopt}));
 }
 
 // A video that does not say where its chroma samples lie is given to Vship with the other's place.

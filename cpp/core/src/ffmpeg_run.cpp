@@ -250,15 +250,14 @@ ParsedScores execute_run(const CommandBuilder& build_command, const VmafOptions&
     bool same_again = false;  // this attempt is the last one's plan again
     std::size_t attempt = 0;  // the plan of the ladder tried
     while (attempt < ladder.size()) {
-        // Before the FFmpeg, which it outlives.
-        PairFeeds feeds(source, distorted, environment.ffmpeg, environment.ffprobe, cancel,
-                        vvdec_wanted(options.gpu_decode, options.vvc_on_gpu), on_status);
-        const HardwareDecoding plan = feeds.decoding(ladder[attempt]);
-        if (on_status && !same_again) {
-            on_status(attempt == 0 ? decoding_status("Running FFmpeg", plan)
-                                   : decoding_status("GPU decode failed, retrying", plan, Restart::other_decoder));
+        const HardwareDecoding plan = PairFeeds::decoding(ladder[attempt], source, distorted);
+        if (on_status) {
+            on_status(attempt == 0 || same_again ? decoding_status("Running FFmpeg", plan)
+                                                : decoding_status("GPU decode failed, retrying", plan, Restart::other_decoder));
         }
         same_again = false;
+        PairFeeds feeds(source, distorted, environment.ffmpeg, environment.ffprobe, cancel,
+                        vvdec_wanted(options.gpu_decode, options.vvc_on_gpu), on_status);
         const std::vector<std::string> command = build_command(plan, run_model, xpsnr_log_name, feeds);
         logger.info("FFmpeg: " + python_list2cmdline(command));
         try {
