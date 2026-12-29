@@ -83,6 +83,13 @@ v3.4 adds four new quality metrics (3-SSIM, HDR PSNR, HDR SSIM, and HDR MS-SSIM)
 - **Declarative CLI help, cleaner boundaries, and broader CI:** Generated CLI help directly from declared flags, aliases, and defaults; decoupled scoring ABI headers from application/planning layers; cleaned up misleading names and code comments across the app and `libvmaf-fast`; and added CI checks for portable/subgroup shaders, cache invalidation, and cross-platform builds.
 
 ### Bug fixes
+- Fixed missing XPSNR frames when combining subsampled GPU VMAF with CPU XPSNR and a reference start offset. Incomplete saved scores could incorrectly pass a CLI quality requirement.
+- Fixed incorrect VMAF scores near the start of a subsampled comparison with a reference start offset. The app recalculates affected VMAF and XPSNR scores when it cannot verify them.
+- Fixed XPSNR rejecting short frame ranges with subsampling enabled and compared-frame counts extending past the end of a range.
+- Fixed reusing scores after a different reference video replaced the original at the same path. Reselecting an unchanged reference now keeps its resolution tests.
+- Fixed an earlier reference selection taking over after you re-entered the current reference path.
+- Fixed Video Compare loops extending past the last frame or repeatedly restarting a single-frame video.
+- Clarified in `--subsample` help that XPSNR scores every frame and that explicitly requesting CVVDP with a sampling interval above 1 results in an error.
 - Fixed 10-bit HEVC videos of certain widths (such as 1922×1082 or 2562×1442) hanging indefinitely on Intel GPUs, and added a 10-second stuck-decoder timeout with automatic CPU fallback.
 - Fixed mouse-wheel/trackpad scrolling over a closed dropdown or number box—or pressing keys after clicking elsewhere—accidentally changing its value.
 - Fixed harmless container messages (such as a missing chapter track in an FFmpeg-cut MP4 or MOV) forcing a fallback to a slower decoder.
@@ -94,7 +101,10 @@ v3.4 adds four new quality metrics (3-SSIM, HDR PSNR, HDR SSIM, and HDR MS-SSIM)
 - Fixed `vml-cli devices` listing PSNR, SSIM, and XPSNR twice, and fixed progress display mislabeling SSIMULACRA2/Butteraugli alongside a non-VMAF GPU pass.
 - Fixed HDR VMAF being shown as a CPU metric while the GPU calculated it.
 - Fixed the unreadable error for HDR VMAF of a video with an odd width or height: it now says that HDR VMAF needs an even width and height.
-- Fixed "Reading…" sometimes staying in the status line after a video had been read.
+- Fixed “Reading…” disappearing too early or lingering after a read. The status line now counts videos still waiting to be read.
+- Fixed stale run summaries after **Start over** or a selection change, and background remux checks hiding progress or leaving outdated messages.
+- Fixed inconsistent elapsed times across the status line, progress tooltip, log, and notification.
+- Fixed long export messages hiding run progress and the **Open folder** link, and status text clipping after a font change.
 - Fixed clipped CVVDP text and misaligned boxes/separators in the Options panel.
 - Fixed high-DPI message dialog clipping, popups extending off-screen, export color swatches and legends not updating on theme switch, long paths overflowing, RTL spinner alignment, and **Stills at times** allowing folder/file edits mid-save.
 
