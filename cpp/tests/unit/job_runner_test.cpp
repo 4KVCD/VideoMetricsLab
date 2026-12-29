@@ -361,6 +361,52 @@ TEST(JobRunner, CancellationKeepsOnlyValidCompletedPasses) {
     check(TaskKind::vship_gpu, true);
 }
 
+// The cases below share the provisional VMAF and its withdrawal. Each test
+// controls its own worker ordering and the reason to try another decoder.
+struct VmafRetry {
+    const test::DecodingTrusted trusted;
+    Reported reported;
+    std::atomic<int> runs = 0;
+    std::atomic<bool> withdrawn = false;
+
+    VmafRetry() {
+        reported.events.scores_withdrawn = [this, record = reported.events.scores_withdrawn](
+                                               std::size_t video, const MetricResultSet& scores) {
+            record(video, scores);
+            EXPECT_EQ(video, 0u);
+            EXPECT_EQ(runs.load(), 1);
+            EXPECT_FALSE(withdrawn.exchange(true));
+            const auto* vmaf = scores.frame("vmaf");
+            ASSERT_NE(vmaf, nullptr);
+            EXPECT_EQ(vmaf->frame, (std::vector<int>{0, 1}));
+            EXPECT_EQ(vmaf->values, (std::vector<float>{60, 70}));
+        };
+    }
+
+    ComparisonResult score(const StatusCallback& status, bool unchecked = true) {
+        const int attempt = ++runs;
+        if (attempt == 1 && unchecked) note_ffmpeg_gpu_decoding({"cuda", std::nullopt}, status);
+        if (attempt > 1) {
+            EXPECT_EQ(attempt, 2);
+            EXPECT_TRUE(withdrawn.load());
+        }
+        ComparisonResult result;
+        const auto values = attempt == 1 ? std::vector<float>{60, 70} : std::vector<float>{80, 90};
+        result.metric_results.add(FrameMetricResult{"vmaf", {0, 1}, {0, 1 / 24.0}, values, {}});
+        return result;
+    }
+};
+
+VmafJob vmaf_and_cpu_ssimulacra2() {
+    return with_direct(job_of({{TaskKind::gpu_vmaf, {"vmaf"}}}), TaskKind::direct_builtin, {"ssimulacra2"});
+}
+
+DirectTaskOutput ssimulacra2_scores(float first, float second) {
+    auto output = output_with({}, 2);
+    output.metrics.add(FrameMetricResult{"ssimulacra2", {0, 1}, {0, 1 / 24.0}, {first, second}, {}});
+    return output;
+}
+
 // Withdraw unchecked GPU pictures and outdated crops. Checked pictures remain valid.
 TEST(JobRunner, AFinishedTaskOfPicturesFoundWrongIsMadeAgain) {
     enum class Case { by_ffmpeg, saved_before, other_bars, checked, cancelled, cancel_saved };
@@ -368,27 +414,20 @@ TEST(JobRunner, AFinishedTaskOfPicturesFoundWrongIsMadeAgain) {
                              Case::cancelled, Case::cancel_saved}) {
         SCOPED_TRACE(static_cast<int>(which));
         const bool cancelled = which == Case::cancelled || which == Case::cancel_saved;
-        const test::DecodingTrusted trusted;
-        VmafJob job = with_direct(job_of({{TaskKind::gpu_vmaf, {"vmaf"}}}), TaskKind::direct_builtin, {"ssimulacra2"});
+        VmafRetry vmaf;
+        auto& reported = vmaf.reported;
+        auto job = vmaf_and_cpu_ssimulacra2();
         job.options.crop_mode = CropMode::automatic;
         if (which == Case::saved_before || which == Case::cancel_saved) {
             cache(job, result_with({{"vmaf", {5, 6}}}));
             job.cached_result->source_crop = output_with({}).source_crop;
         }
         CancelToken cancel;
-        Reported reported;
-        Keys withdrawn;
-        reported.events.scores_withdrawn = [&withdrawn](std::size_t, const MetricResultSet& scores) {
-            append(withdrawn, scores.keys());
-            const auto* vmaf = scores.frame("vmaf");
-            ASSERT_NE(vmaf, nullptr);
-            EXPECT_EQ(vmaf->frame, (std::vector<int>{0, 1}));
-        };
         std::atomic<bool> restored = false;
         Signal vmaf_shown;
         reported.events.result_updated = [&](std::size_t, const ComparisonResult& result) {
             if (cancelled) {
-                EXPECT_TRUE(withdrawn.empty());
+                EXPECT_FALSE(vmaf.withdrawn.load());
             }
             const auto* score = result.metric_results.frame("vmaf");
             if (score && score->frame == std::vector<int>{5, 6}) restored = true;
@@ -396,45 +435,44 @@ TEST(JobRunner, AFinishedTaskOfPicturesFoundWrongIsMadeAgain) {
         };
         const std::optional<CropBox> bars_found_since =
             which == Case::other_bars ? CropBox{3840, 1600, 0, 280} : output_with({}).source_crop;
-        std::atomic<int> vmaf_runs = 0;
+        std::atomic<int> direct_runs = 0;
         reported.run({job},
             [&](const auto&, const VmafOptions&, const auto&, const StatusCallback& on_status, const auto&) {
-                if (++vmaf_runs == 1 && which != Case::other_bars && which != Case::checked) {
-                    note_ffmpeg_gpu_decoding({"cuda", std::nullopt}, on_status);
-                }
-                auto result = two_frames({"vmaf"});
+                auto result = vmaf.score(on_status, which != Case::other_bars && which != Case::checked);
                 result.source_crop = output_with({}).source_crop;
-                if (vmaf_runs == 2) {
+                if (vmaf.runs == 2) {
                     const auto retry = test::pass_with(reported.latest(), "vmaf");
                     EXPECT_EQ(retry.phase, PassPhase::starting);
                     EXPECT_EQ(retry.restart, Restart::other_decoder);
                     EXPECT_EQ(retry.attempt, 2);
-                    result.metric_results.add(FrameMetricResult{"vmaf", {0, 1}, {0, 1 / 24.0}, {80, 90}, {}});
                     result.source_crop = bars_found_since;
                 }
                 return result;
             },
             [&](const auto&...) -> DirectTaskOutput {
+                EXPECT_EQ(++direct_runs, 1);
                 EXPECT_TRUE(vmaf_shown.wait());
                 distrust_gpu_decoding("a wrong picture");
                 if (cancelled) {
                     cancel.cancel();
                     throw Cancelled();
                 }
-                DirectTaskOutput output = output_with({{"ssimulacra2", {0, 1}}}, 2);
+                auto output = ssimulacra2_scores(71, 72);
                 output.source_crop = bars_found_since;
                 return output;
             }, false, cancel);
         const bool again = which != Case::checked && !cancelled;
-        EXPECT_EQ(vmaf_runs, again ? 2 : 1);
+        EXPECT_EQ(vmaf.runs.load(), again ? 2 : 1);
+        EXPECT_EQ(direct_runs.load(), 1);
         EXPECT_EQ(restored.load(), which == Case::saved_before);
-        EXPECT_EQ(withdrawn, which == Case::checked ? Keys{} : Keys{"vmaf"});
+        EXPECT_EQ(reported.withdrawn, which == Case::checked ? Keys{} : Keys{"vmaf"});
         EXPECT_EQ(reported.cancelled, cancelled ? 1 : 0);
         EXPECT_EQ(reported.finished.size(), cancelled ? 0u : 1u);
         if (cancelled) continue;
         const auto& result = reported.finished.at(0);
         EXPECT_EQ(result.metric_results.keys(), (Keys{"vmaf", "ssimulacra2"}));
-        expect_values(result, "vmaf", again ? std::vector<float>{80, 90} : std::vector<float>{0, 1});
+        expect_values(result, "vmaf", again ? std::vector<float>{80, 90} : std::vector<float>{60, 70});
+        expect_values(result, "ssimulacra2", {71, 72});
     }
 }
 
@@ -507,39 +545,49 @@ TEST(JobRunner, AVideoCutShortIsFoundOnce) {
 
 // A task made again starts while the later videos' tasks of the other queue run, though its own queue had run out.
 TEST(JobRunner, ATaskMadeAgainDoesNotWaitForTheVideosAfter) {
-    const test::DecodingTrusted trusted;
-    const auto first = with_direct(job_of({{TaskKind::gpu_vmaf, {"vmaf"}}}), TaskKind::direct_builtin, {"ssimulacra2"});
-    const auto after = with_direct(job_of({}), TaskKind::direct_builtin, {"ssimulacra2"});
+    VmafRetry vmaf;
+    auto& reported = vmaf.reported;
+    std::vector<VmafJob> jobs{vmaf_and_cpu_ssimulacra2(),
+                              with_direct(job_of({}), TaskKind::direct_builtin, {"ssimulacra2"})};
+    jobs[0].distorted_info.path = "first.mkv";
+    jobs[1].distorted_info.path = "second.mkv";
     Signal shown, restarted;
-    std::atomic<int> vmaf_runs = 0;
-    std::atomic<int> ssimulacra2_runs = 0;
-    Reported reported;
-    reported.events.result_updated = [&](std::size_t, const ComparisonResult& result) {
-        if (result.has_metric("vmaf") && vmaf_runs == 1) {
-            shown.send();
-        }
+    std::atomic<int> direct_runs = 0;
+    reported.events.result_updated = [&](std::size_t video, const ComparisonResult& result) {
+        if (video == 0 && result.has_metric("vmaf") && vmaf.runs == 1) shown.send();
     };
-    reported.run({first, after},
-        [&](const auto&, const VmafOptions&, const auto&, const StatusCallback& on_status, const auto&) {
-            if (++vmaf_runs == 1) {
-                note_ffmpeg_gpu_decoding({"cuda", std::nullopt}, on_status);
-            } else {
-                restarted.send();
-            }
-            return two_frames({"vmaf"});
+    reported.run(jobs,
+        [&](const auto& job, const VmafOptions&, const auto&, const StatusCallback& on_status, const auto&) {
+            EXPECT_EQ(job.distorted_info.path, "first.mkv");
+            auto result = vmaf.score(on_status);
+            if (vmaf.runs == 2) restarted.send();
+            return result;
         },
-        [&](const auto&...) {
-            if (++ssimulacra2_runs == 1) {
+        [&](const auto& job, const Keys& keys, const auto&...) {
+            EXPECT_EQ(keys, Keys{"ssimulacra2"});
+            const int pass = ++direct_runs;
+            if (pass == 1) {
+                EXPECT_EQ(job.distorted_info.path, "first.mkv");
                 EXPECT_TRUE(shown.wait());
                 distrust_gpu_decoding("a wrong picture");
-            } else {
-                EXPECT_TRUE(restarted.wait());  // while this video's task runs
+                return ssimulacra2_scores(71, 72);
             }
-            return output_with({{"ssimulacra2", {0, 1}}}, 2);
+            EXPECT_EQ(pass, 2);
+            EXPECT_EQ(job.distorted_info.path, "second.mkv");
+            EXPECT_TRUE(restarted.wait());  // The retry cannot depend on this video's completion.
+            return ssimulacra2_scores(41, 42);
         });
-    EXPECT_EQ(vmaf_runs, 2u);
-    EXPECT_EQ(ssimulacra2_runs, 2);
-    EXPECT_EQ(reported.finished.size(), 2u);
+    EXPECT_EQ(vmaf.runs.load(), 2);
+    EXPECT_EQ(direct_runs.load(), 2);
+    EXPECT_EQ(reported.withdrawn, Keys{"vmaf"});
+    ASSERT_EQ(reported.finished.size(), 2u);
+    const auto& first = reported.finished.at(0);
+    const auto& second = reported.finished.at(1);
+    EXPECT_EQ(first.metric_results.keys(), (Keys{"vmaf", "ssimulacra2"}));
+    EXPECT_EQ(second.metric_results.keys(), Keys{"ssimulacra2"});
+    expect_values(first, "vmaf", {80, 90});
+    expect_values(first, "ssimulacra2", {71, 72});
+    expect_values(second, "ssimulacra2", {41, 42});
 }
 
 TEST(JobRunner, AVideosFactsSayHowItsMetricsCameOutAndHowLongItsPassesTook) {
@@ -1013,31 +1061,36 @@ TEST(JobRunner, TheMetricThatTakesTheMostMemoryLeavesVmafsPassFirst) {
 
 TEST(JobRunner, AWithdrawalAfterTheHandOverLeavesVshipsScores) {
     const IsolatedScorers apart;
-    const test::DecodingTrusted trusted;
-    Reported reported;
-    int vmaf_runs = 0;
-    int vship_runs = 0;
+    VmafRetry vmaf;
+    auto& reported = vmaf.reported;
+    std::atomic<int> vship_runs = 0;
     reported.run({job_with_vship_beside()},
-        [&vmaf_runs](const auto&, const VmafOptions& options, const auto&, const StatusCallback& on_status, const auto&) {
-            auto result = two_frames({"vmaf"});
-            if (++vmaf_runs == 1) {
-                note_ffmpeg_gpu_decoding({"cuda", std::nullopt}, on_status);
+        [&](const auto&, const VmafOptions& options, const auto&, const StatusCallback& on_status, const auto&) {
+            auto result = vmaf.score(on_status);
+            if (vmaf.runs == 1) {
+                EXPECT_EQ(options.vship_beside, Keys{"ssimulacra2"});
                 result.metric_failures["ssimulacra2"] = "FFmpeg decodes the videos";
             } else {
+                EXPECT_EQ(vship_runs.load(), 1);
                 EXPECT_TRUE(options.vship_beside.empty());
             }
             return result;
         },
-        [&vship_runs](const auto&...) {
-            ++vship_runs;
+        [&](const auto&, const Keys& keys, const auto&...) {
+            EXPECT_EQ(vmaf.runs.load(), 1);
+            EXPECT_EQ(++vship_runs, 1);
+            EXPECT_EQ(keys, Keys{"ssimulacra2"});
             distrust_gpu_decoding("a wrong picture");
-            return output_with({{"ssimulacra2", {0, 1}}}, 2);
+            return ssimulacra2_scores(71, 72);
         });
-    EXPECT_EQ(vmaf_runs, 2);
-    EXPECT_EQ(vship_runs, 1);
+    EXPECT_EQ(vmaf.runs.load(), 2);
+    EXPECT_EQ(vship_runs.load(), 1);
     EXPECT_EQ(reported.withdrawn, Keys{"vmaf"});
     ASSERT_EQ(reported.finished.size(), 1u);  // not partly failed
-    EXPECT_EQ(reported.finished.at(0).metric_results.keys(), (Keys{"vmaf", "ssimulacra2"}));
+    const auto& result = reported.finished.at(0);
+    EXPECT_EQ(result.metric_results.keys(), (Keys{"vmaf", "ssimulacra2"}));
+    expect_values(result, "vmaf", {80, 90});
+    expect_values(result, "ssimulacra2", {71, 72});
 }
 
 // Two 10-second videos at 24 fps. Count actual frames only when the scored span looks short.
