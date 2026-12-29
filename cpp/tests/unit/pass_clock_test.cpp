@@ -15,9 +15,9 @@ TEST(PassClock, AReportedPassIsTimedFromItsFirstReport) {
     clock.open({"psnr", "xpsnr"}, 10.0, 1.0, 0);
     EXPECT_TRUE(clock.is_open());
     EXPECT_TRUE(clock.awaits_first_report());
-    clock.first_report(12.0, 1.0, 24);
+    clock.report(12.0, 1.0, 24);
     EXPECT_FALSE(clock.awaits_first_report());
-    clock.first_report(13.0, 1.0, 36);  // only the first counts
+    clock.report(13.0, 1.0, 36);  // the second measures delivery before the drain
     const std::optional<PassTiming> pass = clock.close(16.0, 2.0, 48);
     ASSERT_TRUE(pass);
     EXPECT_FALSE(clock.is_open());
@@ -27,6 +27,7 @@ TEST(PassClock, AReportedPassIsTimedFromItsFirstReport) {
     EXPECT_EQ(pass->setup_seconds, 2.0);
     EXPECT_EQ(pass->frames, 48);
     EXPECT_FALSE(pass->whole_pass_fps);
+    EXPECT_EQ(pass->delivery_fps, 12.0);
     EXPECT_DOUBLE_EQ(pass->fps, 24.0 / 3.0);  // 24 frames after the report, over 4 s less 1 s paused
     EXPECT_FALSE(clock.close(17.0, 2.0, 48));  // closed: nothing more
 }
@@ -52,12 +53,12 @@ TEST(PassClock, UnreportedAndShortPassesAreTimedWhole) {
     EXPECT_DOUBLE_EQ(pass->fps, 0.0);
 
     clock.open({"vmaf"}, 5.0, 0.0, 100);
-    clock.first_report(8.0, 0.0, 120);
+    clock.report(8.0, 0.0, 120);
     pass = clock.close(8.05, 0.0, 130);  // 0.05 s after its first report
     EXPECT_EQ(pass->frames, 30);
     EXPECT_TRUE(pass->whole_pass_fps);
     EXPECT_DOUBLE_EQ(pass->fps, 30.0 / (8.05 - 5.0));
-    clock.first_report(9.0, 0.0, 140);  // no pass open: nothing
+    clock.report(9.0, 0.0, 140);  // no pass open: nothing
     EXPECT_FALSE(clock.close(10.0, 0.0, 140));
 }
 

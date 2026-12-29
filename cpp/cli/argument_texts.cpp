@@ -53,6 +53,8 @@ const char* const compare_usage = R"(usage: VideoMetricsLab-cli compare [@use:-h
                                    [@--stills-from@]
                                    [@use:--stills-count@ N] [@use:--run-dir@ FOLDER]
                                    [@use:--log-file@ FILE] [@use:--name@ TEMPLATE]
+                                   [@use:--interactive@] [@use:--plan@] [@use:--controls@]
+                                   [@use:--benchmark@] [@use:--rank@] [@use:--detailed@]
                                    [@use:--notify@] [@use:-q@] [@use:-v@] [@--progress@]
                                    [@use:--timeout@ SECONDS] [@use:--video-timeout@ SECONDS]
                                    [@use:--cancel-on-stdin-eof@]
@@ -61,7 +63,7 @@ const char* const compare_usage = R"(usage: VideoMetricsLab-cli compare [@use:-h
                                    [REFERENCE] [TEST ...]
 )";
 
-const char* const devices_usage = R"(usage: VideoMetricsLab-cli devices [@use:-h@] [@use:--json@ FILE]
+const char* const devices_usage = R"(usage: VideoMetricsLab-cli devices [@use:-h@] [@use:--diagnose@] [@use:--json@ FILE]
                                    [@use:--settings@ FILE | @use:--no-settings@]
 )";
 
@@ -349,6 +351,8 @@ positional arguments:
     inspect   show media properties and keyframe info used by the app
     describe  output the full CLI specification and schemas as JSON
     settings  export or import app settings and weak-segment profiles
+    metrics   list metrics or explain one key
+    completion  generate PowerShell, Bash or Zsh completions
 
 options:
   -h, --help  show this help message and exit
@@ -382,6 +386,14 @@ options:
   @names:-m@ LIST    comma-separated keys: )" VML_METRIC_KEYS("                        ") R"(; individual planes
                         via _y, _u, _v (e.g., psnr_yuv_u); or "all" (excludes
                         vmaf_hdr and individual planes) (default: app setting)
+                        Presets: fast, perceptual, hdr, comprehensive. Use
+                        "select" for the picker or --help metrics for details.
+  @names:--interactive@         choose metrics with arrows, Space and Enter (Esc cancels)
+  @names:--plan@                preview inputs, cache and expected passes without scoring
+  @names:--controls@            pause or resume with P or Space in a terminal
+  @names:--benchmark@           show timing and resource measurements for the run
+  @names:--rank@                rank successful videos by metric
+  @names:--detailed@            include detailed scores and distributions
   @names:--model@ MODEL         VMAF v0.6.1 model: auto (4K model for 4K), standard, 4k,
                         or custom .json path (default: @model@)
   @names:--model-v1@ MODEL      VMAF v1 model: auto, vmaf_v1_3d0h, vmaf_v1_5d0h (1080p),
@@ -635,6 +647,7 @@ Shows the detected FFmpeg version and where each metric will run (GPU or CPU)
 on this machine.
 
 options:
+  @names:--diagnose@       explain probes and fallbacks
   @names:-h@       show this help message and exit
   @names:--json@ FILE      also write JSON to FILE (- prints JSON to stdout)
   @names:--settings@ FILE  read settings (FFmpeg folder, GPU choice) from FILE instead

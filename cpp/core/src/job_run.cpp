@@ -1,5 +1,6 @@
 #include "vml/pass_sampling.h"
 #include "job_run.h"
+#include "vml/job_runner.h"
 
 #include <algorithm>
 #include <chrono>
@@ -552,9 +553,7 @@ void JobRun::report_progress(std::size_t task, long long current, long long tota
                        std::to_string(state.counted) + ", and no status said why");
     }
     state.counted = current;
-    if (state.pass_clock.awaits_first_report()) {
-        state.pass_clock.first_report(scheduler_.cancel.now(), scheduler_.cancel.paused_seconds(), current);
-    }
+    state.pass_clock.report(scheduler_.cancel.now(), scheduler_.cancel.paused_seconds(), current);
     send_state();
 }
 
@@ -1131,3 +1130,17 @@ void JobRun::send_result_so_far(std::optional<ComparisonResult> result) const {
 }
 
 }  // namespace vml::job_parts
+
+namespace vml {
+
+std::vector<PassPlacement> preview_passes(const VmafJob& job, bool together, int capacity) {
+    const bool combine = together && capacity != gpu_pass_alone;
+    const auto tasks = job_parts::arranged_tasks(job, combine, capacity);
+    std::vector<PassPlacement> result;
+    for (auto& task : job_parts::passes_of(tasks, job, combine)) {
+        for (auto& pass : task) result.push_back(std::move(pass.metrics));
+    }
+    return result;
+}
+
+}  // namespace vml

@@ -36,6 +36,7 @@
 #include "vml/model_select.h"
 #include "vml/number_format.h"
 #include "vml/results_summary.h"
+#include "vml/platform/console.h"
 #include "vml/platform/system.h"
 #include "vml/settings.h"
 #include "vml/time_format.h"
@@ -239,6 +240,9 @@ bool write_results(const CompareArguments& arguments, const Settings& settings, 
     }
     ResultReport report{arguments, settings, stills_ffmpeg, reporter, segment_rules(arguments),
                         arguments.batch.has_value()};
+    Rankings rankings;
+    if (arguments.detailed) report.style = TableStyle::detailed;
+    else if (platform::is_terminal(platform::Stream::output)) report.style = TableStyle::compact;
     if (report.batch && arguments.json_path) report.document["batch"] = nlohmann::ordered_json::array();
     const bool gates = !arguments.require.empty() || arguments.fail_on_segments;
     for (const auto& comparison : comparisons) {
@@ -272,6 +276,7 @@ bool write_results(const CompareArguments& arguments, const Settings& settings, 
             name_files(videos, comparison->reference, *arguments.name, fields);
         }
         report.write_files(videos, comparison->reference, arguments.difference);
+        if (arguments.rank) rankings.add(comparison->source, videos, summaries);
         if (gates) check_gates(arguments, videos, summaries, report.rules, reporter, outcome);
         if (auto* entry = report.add(comparison->source, videos, summaries, outcome.cancelled, difference, &record)) {
             if (arguments.log_file) (*entry)["log_file"] = platform::path_text(python_path(*arguments.log_file));
@@ -284,6 +289,10 @@ bool write_results(const CompareArguments& arguments, const Settings& settings, 
     }
     if (arguments.scores_csv) {
         report.written = write_scores_csv(python_path(*arguments.scores_csv), comparisons, progress) && report.written;
+    }
+    if (arguments.rank) {
+        rankings.append_to(arguments.json_path == "-" ? nullptr : &report.tables,
+                           arguments.json_path ? &report.document : nullptr);
     }
     return report.finish();
 }

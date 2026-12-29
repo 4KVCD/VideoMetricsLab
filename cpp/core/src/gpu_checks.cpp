@@ -32,6 +32,7 @@ constexpr std::size_t kept_answers = 16;
 
 // Serializes read-modify-write access to gpu_checks.json across probe threads.
 std::mutex file_mutex;
+std::atomic<bool> read_only{false};
 
 // Returns [path, size, modified_ns] for `file`, or null if unreadable.
 nlohmann::json stamp(const std::filesystem::path& file) {
@@ -124,6 +125,8 @@ const std::optional<nlohmann::json>& this_pc() {
 }
 
 }  // namespace
+
+void read_only_gpu_checks() { read_only = true; }
 
 std::filesystem::path gpu_checks_file() { return Settings::file().parent_path() / "gpu_checks.json"; }
 
@@ -226,7 +229,7 @@ nlohmann::json run_gpu_check(std::string_view task, std::string_view what, const
         }
     }
     nlohmann::json answer = run_isolated(task, what, request, on_message, cancel);
-    if (key && gpu_check_lasts(task, answer)) {
+    if (!read_only && key && gpu_check_lasts(task, answer)) {
         save_gpu_check(gpu_checks_file(), *key, answer);
     }
     return answer;
@@ -243,6 +246,7 @@ void note_vulkan_proven() { vulkan_proven_here.store(true, std::memory_order_rel
 bool vulkan_proven() { return vulkan_proven_here.load(std::memory_order_relaxed); }
 
 void forget_gpu_checks() {
+    if (read_only) return;
     const std::lock_guard lock(file_mutex);
     std::error_code error;
     if (std::filesystem::remove(gpu_checks_file(), error)) {

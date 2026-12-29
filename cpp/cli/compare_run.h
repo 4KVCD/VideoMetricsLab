@@ -83,11 +83,15 @@ public:
         if (!timeout_) {
             return std::nullopt;
         }
-        return began_ + std::chrono::seconds(*timeout_) + std::chrono::seconds(2);
+        const auto paused = std::chrono::duration<double>(cancel_.paused_seconds());
+        return began_ + std::chrono::seconds(*timeout_) + std::chrono::seconds(2) +
+               std::chrono::duration_cast<Clock::duration>(paused);
     }
 
 private:
-    double seconds() const { return std::chrono::duration<double>(Clock::now() - began_).count(); }
+    double seconds() const {
+        return std::chrono::duration<double>(Clock::now() - began_).count() - cancel_.paused_seconds();
+    }
 
     void watch() {
         std::unique_lock lock(mutex_);
@@ -97,6 +101,7 @@ private:
             if (action == TimeoutAction::end_command) {
                 // Outside scoring (pre-run or writing results): exit immediately with exit_timeout.
                 progress_->problem("Timed out after --timeout's " + std::to_string(*timeout_) + " s");
+                platform::restore_terminal();
                 platform::end_process_now(exit_timeout);
             }
             if (action == TimeoutAction::cancel_run) {
@@ -133,7 +138,7 @@ private:
 // reporting progress; returns per-job flags indicating `--video-timeout` hits.
 std::vector<bool> run(Session& session, RunRequest request, const std::vector<TestVideo*>& targets,
                       const std::vector<TestVideo*>& saved, Progress& progress, const CancelToken& cancel,
-                      std::optional<long long> video_timeout);
+                      std::optional<long long> video_timeout, bool controls = false);
 // Marks videos stopped by `--video-timeout` with timeout errors in their results.
 void say_timed_out_videos(const std::vector<TestVideo*>& targets, const std::vector<bool>& timed_out,
                           long long video_timeout);

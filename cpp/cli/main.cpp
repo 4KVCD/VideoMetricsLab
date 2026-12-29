@@ -20,6 +20,7 @@
 #include "bdrate.h"
 #include "bitrate.h"
 #include "codes.h"
+#include "cli_guide.h"
 #include "common.h"
 #include "compare.h"
 #include "describe.h"
@@ -62,7 +63,7 @@ std::optional<cli::ChosenSettings> read_chosen_settings(const cli::Arguments& ar
         return chosen;
     } catch (const cli::SettingsUnreadable& error) {
         say(error.what());
-        if (arguments.command == cli::Command::compare) {
+        if (arguments.command == cli::Command::compare && !arguments.compare.plan) {
             cli::write_error_json(arguments.compare, error.what(), cli::codes::settings_unreadable);
         }
         return std::nullopt;
@@ -98,6 +99,10 @@ int run_command(const cli::Arguments& arguments, const cli::ChosenSettings& chos
         return cli::devices(arguments.devices, chosen.settings);
     case cli::Command::settings:
         return cli::settings_command(arguments.settings, chosen);
+    case cli::Command::metrics:
+    case cli::Command::completion:
+        // Handled before settings and device selection.
+        break;
     case cli::Command::none:
         platform::write_text(platform::Stream::output, cli::top_help());
         return cli::exit_usage;
@@ -120,11 +125,22 @@ int main(int argc, char** argv) {
         return *code;
     }
     try {
-        const cli::Arguments arguments = cli::parse_arguments(words);
+        cli::Arguments arguments = cli::parse_arguments(words);
         if (arguments.print_and_exit) {
             platform::write_text(platform::Stream::output, *arguments.print_and_exit);
             return cli::exit_ok;
         }
+        if (arguments.command == cli::Command::metrics || arguments.command == cli::Command::completion) {
+            const auto text = arguments.command == cli::Command::metrics ? cli::metric_directory(arguments.metric)
+                                                                         : cli::shell_completion(arguments.shell);
+            return platform::write_text(platform::Stream::output, text) ? cli::exit_ok : cli::exit_failed;
+        }
+        if (arguments.compare.controls &&
+            (!platform::terminal_input() || !platform::is_terminal(platform::Stream::output) ||
+             !platform::is_terminal(platform::Stream::error))) {
+            throw cli::UsageError("--controls requires a terminal for stdin, stdout and stderr.");
+        }
+        if (arguments.compare.interactive && !cli::pick_metrics(arguments.compare)) return cli::exit_cancelled;
         const std::optional<cli::ChosenSettings> chosen = read_chosen_settings(arguments);
         if (!chosen) {
             return cli::exit_input;
@@ -146,7 +162,7 @@ int main(int argc, char** argv) {
         if (error.progress_jsonl) {
             cli::Progress(false, true).problem(error.error());  // Emit only the error message as a JSONL event, omitting usage text.
         } else {
-            platform::write_text(platform::Stream::error, std::string(error.what()) + "\n");
+            platform::write_text(platform::Stream::error, cli::concise_error(error.error(), words) + "\n");
         }
         return cli::exit_usage;
     } catch (const std::exception& error) {

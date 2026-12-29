@@ -3,6 +3,8 @@
 #include "compare_parts.h"
 #include "compare_reads.h"
 #include "compare_run.h"
+#include "comparison_preview.h"
+#include "benchmark.h"
 
 #include <algorithm>
 #include <atomic>
@@ -38,6 +40,7 @@
 #include "vml/ffmpeg_tools.h"
 #include "vml/ffprobe.h"
 #include "vml/frame_pairing.h"
+#include "vml/gpu_checks.h"
 #include "vml/gpu_choice.h"
 #include "vml/gpu_share.h"
 #include "vml/hardware_decoding.h"
@@ -276,6 +279,7 @@ private:
 };
 
 int CompareCommand::run() {
+    if (given_.plan) read_only_gpu_checks();
     // In `--progress jsonl` mode, route app logs and errors to JSONL events until return.
     const struct LinesAsEvents {
         bool on;
@@ -328,13 +332,19 @@ int CompareCommand::run() {
     // Pre-spawn and warm up the isolated GPU worker while videos finish probing
     // (cancelled below if all metrics hit cache).
     std::optional<ChildrenAhead> children_ahead;
-    children_ahead.emplace(cancel_, gpu_checks.warm_up);
+    if (!arguments_.plan) children_ahead.emplace(cancel_, gpu_checks.warm_up);
     reads.wait();
     for (std::size_t index = 0; index < comparisons_.size(); ++index) {
         if (const std::optional<int> code = plan_comparison(index, reads)) {
             stop_gpu_probes();
             return *code;
         }
+    }
+    if (arguments_.plan) {
+        if (gpu_checks.capabilities.valid()) gpu_checks.capabilities.wait();
+        if (gpu_checks.decoders.valid()) gpu_checks.decoders.wait();
+        say_notes();
+        return print_preview(comparisons_);
     }
     outcome_.written = !arguments_.save_list || save_list(python_path(*arguments_.save_list), *comparisons_.front());
     say_notes();
@@ -351,6 +361,7 @@ int CompareCommand::run() {
     // Ctrl+C/--timeout still emits already-computed results.
     *stage_ = RunStage::running;
     tally();
+    if (arguments_.benchmark) print_benchmark(comparisons_, *progress_);
     write_outputs(watch);
     let_gpu_processes_end(watch);
     const int code = outcome_.exit_code();
@@ -428,6 +439,7 @@ std::optional<int> CompareCommand::refuse_wrong_difference_or_gpu() {
 
 void CompareCommand::take_saved_scores_use() {
     saved_ = saved_scores_use(arguments_.profile, settings_);
+    if (arguments_.plan) saved_.save = false;
     // `--recalculate` and `use_cache == false` disable cached score reads while
     // still allowing cached black-bar crops to be reused.
     const bool read_scores = saved_.read && !arguments_.recalculate && settings_.use_cache;
@@ -700,14 +712,15 @@ void CompareCommand::run_jobs(const StartedGpuChecks& gpu_checks, RunRequest req
     request.environment = run_environment(tools_, request.jobs);
     // Qualify cli::run() to avoid shadowing by CompareCommand::run().
     const std::vector<bool> timed_out = cli::run(session_, std::move(request), targets_, saved_targets_, *progress_,
-                                                 cancel_, arguments_.video_timeout);
+                                                 cancel_, arguments_.video_timeout, arguments_.controls);
     outcome_.video_timed_out = std::ranges::count(timed_out, true) > 0;
     outcome_.cancelled = cancel_.cancelled();
     if (!targets_.empty()) {
         if (arguments_.video_timeout) {
             say_timed_out_videos(targets_, timed_out, *arguments_.video_timeout);
         }
-        const double seconds = std::chrono::duration<double>(Clock::now() - started).count();
+        const double seconds = std::max(0.0, std::chrono::duration<double>(Clock::now() - started).count() -
+                                                cancel_.paused_seconds());
         progress_->message(std::string(outcome_.cancelled ? "Canceled after " : "Finished in ") + format_hms(seconds));
     }
 }
@@ -752,7 +765,7 @@ void CompareCommand::write_outputs(RunWatch& watch) {
                            started_utc_,
                            utc_text(std::chrono::system_clock::now()),
                            std::chrono::duration<double>(Clock::now() - began_).count(),
-                           0.0,  // The CLI cannot pause.
+                           cancel_.paused_seconds(),
                            1,
                            this_machine(tools_.ffmpeg.path, format_version(tools_.ffmpeg.version), tools_.ffmpeg.build)};
     } else if (arguments_.notify) {
@@ -774,7 +787,7 @@ void CompareCommand::write_outputs(RunWatch& watch) {
     *stage_ = RunStage::results_given;
     if (arguments_.notify) {
         notify_of_run(settings_, comparisons_, outcome_.cancelled, outcome_.every_ok,
-                      record.wall_seconds.value_or(0.0), *progress_);
+                      std::max(0.0, record.wall_seconds.value_or(0.0) - cancel_.paused_seconds()), *progress_);
     }
     if (session_.recognises_test_remuxes() && scores_.save && !outcome_.cancelled) {
         record_test_streams(comparisons_, saved_.folder, *progress_, cancel_);  // Runs after results are emitted.

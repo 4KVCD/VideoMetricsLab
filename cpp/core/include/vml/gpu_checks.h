@@ -17,6 +17,10 @@
 
 namespace vml {
 
+// Read saved hardware answers without modifying them for the rest of this
+// process. Called before the CLI preview launches any probe threads.
+void read_only_gpu_checks();
+
 // Path to gpu_checks.json stored alongside the settings file.
 std::filesystem::path gpu_checks_file();
 

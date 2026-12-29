@@ -682,6 +682,11 @@ void ComparisonPlanner::plan_resolution_test(const ComparisonEntry& entry, const
     }
 }
 
+std::vector<PassPlacement> ComparisonPlanner::passes(const VmafJob& job) const {
+    const bool more = arguments_.more_gpu_at_once.value_or(settings_.more_gpu_metrics_at_once);
+    return preview_passes(job, arguments_.vship_one_pass, gpu_run_capacity(more, known_small_integrated_gpu()));
+}
+
 TestVideo& ComparisonPlanner::job_target(std::size_t job) {
     const auto& [index, display] = job_videos_.at(job);
     TestVideo& video = videos[index];

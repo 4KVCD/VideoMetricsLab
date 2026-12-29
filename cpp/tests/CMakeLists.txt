@@ -21,6 +21,8 @@ add_executable(vml_tests
     unit/chroma_split_test.cpp
     unit/cli_notify_test.cpp
     unit/cli_test.cpp
+    unit/cli_guide_test.cpp
+    unit/dashboard_test.cpp
     unit/comparison_list_test.cpp
     unit/comparison_run_test.cpp
     unit/content_alignment_test.cpp

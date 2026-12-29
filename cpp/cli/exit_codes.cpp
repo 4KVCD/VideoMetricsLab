@@ -92,6 +92,11 @@ constexpr ExitCodeFact describe[] = {
     {1, "JSON output could not be written"},
     {2, "invalid CLI arguments"},
 };
+constexpr ExitCodeFact guide[] = {
+    {0, "text printed"},
+    {1, "output could not be written"},
+    {2, "invalid CLI arguments"},
+};
 constexpr ExitCodeFact settings[] = {
     {0, "completed successfully"},
     {1, "output write error; import: settings could not be saved"},
@@ -122,6 +127,8 @@ constexpr CommandExitCodes all[] = {
     {"inspect", inspect, "4, then 1"},
     {"describe", describe, ""},
     {"settings", settings, "4, then 1"},
+    {"metrics", guide, ""},
+    {"completion", guide, ""},
 };
 
 // Word-wraps `text` after `start` to at most `width` columns, indenting continuation lines with `indent`.

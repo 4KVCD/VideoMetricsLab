@@ -38,6 +38,9 @@ struct PassTiming {
     std::optional<HardwareDecoding> decode;
     SoftwareDecodingWhy decode_why;       // reasons any side remained on CPU decode
     std::vector<std::string> gpu_keys{};  // internal: metrics offloaded to GPU (omitted from JSON)
+    // Input pairs delivered through the scoring pipeline between progress
+    // reports, before final drain. Never a standalone decoder benchmark.
+    std::optional<double> delivery_fps{};
     bool whole_pass_fps = false;  // Too little progress after setup to isolate steady throughput.
     bool operator==(const PassTiming&) const = default;
 };

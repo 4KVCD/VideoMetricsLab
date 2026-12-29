@@ -58,7 +58,7 @@ const SequenceMetricResult* display_score(const TestVideo& video) {
 
 // Appends table rows for CVVDP on additional displays, writing notes and failure lines to `lines`.
 void add_other_display_rows(const TestVideo& video, std::vector<std::vector<std::string>>& rows,
-                            std::vector<std::string>& lines) {
+                            std::vector<std::string>& lines, TableStyle style) {
     const MetricDefinition& definition = metric_definition("cvvdp");
     for (const TestVideo& other : video.other_displays) {
         for (const std::string& note : other.notes_said) {
@@ -73,9 +73,17 @@ void add_other_display_rows(const TestVideo& video, std::vector<std::vector<std:
             lines.push_back("  CVVDP on " + python_string_repr(other.display) + " failed: " + reason);
             continue;
         }
-        rows.push_back({std::string(definition.label) + " (" + other.display + ")",
-                        definition.format_value(score->score), "", "", "", "",
-                        ascii_upper(score->provenance.compute_backend)});
+        const auto label = std::string(definition.label) + " (" + other.display + ")";
+        const auto value = definition.format_value(score->score);
+        const auto on = ascii_upper(score->provenance.compute_backend);
+        if (style == TableStyle::compact) {
+            rows.push_back({label, value, other.from_cache ? "cached" : ""});
+        } else if (style == TableStyle::detailed) {
+            rows.push_back({label, value, with_thousands(other.result->compared_frame_count), "", "", "", "",
+                            on + (other.from_cache ? " (cached)" : "")});
+        } else {
+            rows.push_back({label, value, "", "", "", "", on});
+        }
     }
 }
 
@@ -321,15 +329,94 @@ std::string video_status(const TestVideo& video, bool cancelled) {
                           !video.failures.empty() || !video.error.empty(), cancelled);
 }
 
+// Partial cache hits are recorded per metric in the run facts.
+static bool saved_score(const TestVideo& video, const std::string& key) {
+    return video.from_cache || (video.facts && std::ranges::any_of(video.facts->metrics, [&](const auto& fact) {
+        return fact.first == key && fact.second.status == metric_saved;
+    }));
+}
+
+void Rankings::add(const VideoInfo& source, const std::vector<TestVideo>& videos,
+                   const std::vector<Summaries>& summaries) {
+    const auto reference = platform::path_text(source.path);
+    const auto collect = [&](const TestVideo& video, const std::string& key, std::optional<double> score) {
+        if (!video.result || !video.error.empty() || !score || std::isnan(*score)) return;
+        if (std::ranges::any_of(video.failures, [&](const auto& failure) { return failure.first == key; })) return;
+        auto& group = groups[{key, key == "cvvdp" ? video.display : ""}];
+        group.push_back({reference, platform::path_text(video.path), video.name(), *score, saved_score(video, key)});
+    };
+    for (std::size_t i = 0; i < videos.size(); ++i) {
+        for (const auto& [key, summary] : summaries[i]) {
+            collect(videos[i], key, summary_number(summary.at("score")));
+        }
+        for (const auto& other : videos[i].other_displays) {
+            if (const auto* score = display_score(other)) collect(other, "cvvdp", score->score);
+        }
+    }
+}
+
+void Rankings::append_to(std::string* text, Json* document) {
+    if (document) (*document)["rankings"] = Json::array();
+    if (text && groups.empty()) *text += "\nNo successful scores to rank.";
+    for (auto& [identity, scores] : groups) {
+        const auto& [key, display] = identity;
+        const auto& metric = metric_definition(key);
+        const bool higher = metric.direction == MetricDirection::higher_is_better;
+        std::stable_sort(scores.begin(), scores.end(), [higher](const Score& a, const Score& b) {
+            return higher ? a.value > b.value : a.value < b.value;
+        });
+        // Match the GUI's displayed precision. Equal scores share a place (1, 1, 3).
+        const auto first = metric.format_value(scores.front().value);
+        const auto last = metric.format_value(scores.back().value);
+        std::vector<std::vector<std::string>> rows{{"Rank", "Score", "Result", "Video / reference"}};
+        Json* entries = nullptr;
+        if (document) {
+            auto& group = document->at("rankings").emplace_back(Json{
+                {"metric", key}, {"display", display}, {"higher_is_better", higher}, {"entries", Json::array()}});
+            entries = &group.at("entries");
+        }
+        std::size_t place = 0;
+        std::string previous;
+        for (std::size_t i = 0; i < scores.size(); ++i) {
+            const auto& item = scores[i];
+            const auto shown = metric.format_value(item.value);
+            if (i == 0 || shown != previous) place = i + 1;
+            previous = shown;
+            const bool best = shown == first;
+            const bool worst = shown == last;
+            if (entries) {
+                entries->push_back({{"rank", place}, {"score", json_number(item.value)}, {"best", best},
+                                    {"worst", worst}, {"cached", item.cached}, {"reference", item.reference},
+                                    {"test", item.test}, {"label", item.label}});
+            }
+            if (text) {
+                const auto mark = best && worst ? (scores.size() == 1 ? "only" : "all tied")
+                                  : best ? "best" : worst ? "worst" : "";
+                rows.push_back({std::to_string(place), shown, mark,
+                                item.label + " / " + name_of(platform::path_from_text(item.reference)) +
+                                    (item.cached ? " (cached)" : "")});
+            }
+        }
+        if (text) {
+            std::vector<std::string> lines{"Ranking: " + std::string(metric.label) +
+                (display.empty() ? "" : " (" + display + ")") + (higher ? " (higher wins)" : " (lower wins)")};
+            add_table(lines, rows, true);
+            *text += "\n\n" + join(lines, "\n");
+        }
+    }
+}
+
 std::string results_table(const VideoInfo& source, const std::vector<TestVideo>& videos,
                           const std::vector<Summaries>& summaries, bool cancelled,
-                          const std::optional<Json>& difference) {
-    std::vector<std::string> lines{"Reference: " + name_of(source.path) + " (" + media_text(source) + ")"};
+                          const std::optional<Json>& difference, TableStyle style) {
+    const bool compact = style == TableStyle::compact;
+    const bool detailed = style == TableStyle::detailed;
+    std::vector<std::string> lines{"Reference: " + name_of(source.path) + (compact ? "" : " (" + media_text(source) + ")")};
     for (std::size_t v = 0; v < videos.size(); ++v) {
         const TestVideo& video = videos[v];
         lines.emplace_back("");
         const std::string status = video_status(video, cancelled);
-        std::string head = video.name() + (video.info ? " (" + media_text(*video.info) + ")" : "");
+        std::string head = video.name() + (!compact && video.info ? " (" + media_text(*video.info) + ")" : "");
         if (status != "ok") {
             head += " -- " + ascii_upper(status == "cancelled" ? std::string("canceled") : status);
         } else if (video.from_cache) {
@@ -361,7 +448,25 @@ std::string results_table(const VideoInfo& source, const std::vector<TestVideo>&
             const auto show = [&definition, &summary](const char* field) {
                 return definition.format_value(summary_number(summary.at(field)));
             };
-            const std::string on = ascii_upper(summary.at("computed_on").get<std::string>());
+            const std::string on = ascii_upper(summary.at("computed_on").get<std::string>()) +
+                                   (detailed && saved_score(video, key) ? " (cached)" : "");
+            if (compact || detailed) {
+                const bool sequence = definition.kind == MetricKind::sequence;
+                const auto label = std::string(definition.label) +
+                                   (sequence && !video.display.empty() ? " (" + video.display + ")" : "");
+                if (compact) {
+                    rows.push_back({label, show("score"), saved_score(video, key) ? "cached" : ""});
+                } else {
+                    const auto count = with_thousands(summary.at("frames").get<long long>());
+                    if (sequence) {
+                        rows.push_back({label, show("score"), count, "", "", "", "", on});
+                    } else {
+                        rows.push_back({label, show("score"), count, show("median"), show("min"), show("max"),
+                                        show("worst_1_percent"), on});
+                    }
+                }
+                continue;
+            }
             if (definition.kind != MetricKind::frame) {  // Sequence-level metric (one score for the whole video).
                 // Label each CVVDP row with its display preset when multiple displays were scored.
                 const std::string label = video.other_displays.empty()
@@ -373,15 +478,18 @@ std::string results_table(const VideoInfo& source, const std::vector<TestVideo>&
             rows.push_back({std::string(definition.label), show("score"), show("median"), show("min"), show("max"),
                             show("worst_1_percent") + " (" + summary.at("worst_is").get<std::string>() + ")", on});
         }
-        add_other_display_rows(video, rows, lines);
+        add_other_display_rows(video, rows, lines, style);
         if (!rows.empty()) {
-            rows.insert(rows.begin(), {"Metric", "Mean", "Median", "Min", "Max", "1% worst", "On"});
+            if (compact) rows.insert(rows.begin(), {"Metric", "Score", ""});
+            else if (detailed) rows.insert(rows.begin(), {"Metric", "Score", "Frames", "Median", "Min", "Max", "1% worst", "On"});
+            else rows.insert(rows.begin(), {"Metric", "Mean", "Median", "Min", "Max", "1% worst", "On"});
             add_table(lines, rows, true);
+            if (compact) continue;
             const long long compared = scored_frame_count(*video.result);
             lines.push_back("  " + with_thousands(compared) + (compared == 1 ? " frame compared" : " frames compared"));
         }
     }
-    add_summary(lines, videos, summaries);
+    if (!compact) add_summary(lines, videos, summaries);
     if (difference) {
         add_difference(lines, videos, summaries, *difference, cancelled);
     }
@@ -615,7 +723,7 @@ Json* ResultReport::add(const VideoInfo& source, std::vector<TestVideo>& videos,
     const bool terminal = output.json_path != "-";
     if (terminal) {
         if (!tables.empty()) tables += "\n";
-        tables += results_table(source, videos, summaries, cancelled, difference);
+        tables += results_table(source, videos, summaries, cancelled, difference, style);
         if (output.worst) {
             tables += "\n" + worst_text(videos, static_cast<std::size_t>(*output.worst));
         }

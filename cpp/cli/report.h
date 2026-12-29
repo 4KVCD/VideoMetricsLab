@@ -7,6 +7,7 @@
 
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <optional>
 #include <set>
 #include <string>
@@ -45,10 +46,29 @@ std::string video_status(const TestVideo& video, bool cancelled);
 std::optional<nlohmann::ordered_json> difference_metrics(const std::vector<TestVideo>& videos,
                                                          const std::vector<Summaries>& summaries);
 
+enum class TableStyle { redirected, compact, detailed };
+
+// Collect only score and identity data so ranking a batch never retains frame arrays.
+struct Rankings {
+    struct Score {
+        std::string reference;
+        std::string test;
+        std::string label;
+        double value;
+        bool cached;
+    };
+    // Keep separate display presets for sequence scores.
+    std::map<std::pair<std::string, std::string>, std::vector<Score>> groups;
+
+    void add(const VideoInfo& source, const std::vector<TestVideo>& videos, const std::vector<Summaries>& summaries);
+    void append_to(std::string* text, nlohmann::ordered_json* document);
+};
+
 // Formats plain-text score tables (and optional difference table) for stdout.
 std::string results_table(const VideoInfo& source, const std::vector<TestVideo>& videos,
                           const std::vector<Summaries>& summaries, bool cancelled,
-                          const std::optional<nlohmann::ordered_json>& difference = std::nullopt);
+                          const std::optional<nlohmann::ordered_json>& difference = std::nullopt,
+                          TableStyle style = TableStyle::redirected);
 
 // Builds the `--json` results document via results_document.h (shared with GUI
 // Export Results), including `record` metadata and optional `--difference` block.
@@ -95,6 +115,7 @@ struct ResultReport {
     SegmentRules rules;
     bool batch;
     std::string read_from{};  // Empty for compare, otherwise the saved scores or run file source.
+    TableStyle style = TableStyle::redirected;
     bool written = true;
     nlohmann::ordered_json document{};
     std::string tables{};

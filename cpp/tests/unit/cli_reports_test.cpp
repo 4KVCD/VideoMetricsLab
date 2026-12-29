@@ -6,6 +6,9 @@
 #include <vector>
 
 #include "compare_reads.h"
+#include "devices.h"
+#include "report.h"
+#include "vml/python_text.h"
 #include "saved.h"
 #include "saved_scores.h"
 #include "stills.h"
@@ -232,6 +235,92 @@ TEST(CommandLine, WeakReportLimitsTheTableButWritesEverySegment) {
     EXPECT_NE(csv.find("\n1,1,"), std::string::npos);
     EXPECT_NE(csv.find("\n4,4,"), std::string::npos);
     EXPECT_TRUE(videos.back().segment_files.empty());
+}
+
+TEST(CommandLine, RankAcrossReferencesUsesDisplayedTiesAndPerMetricCacheStatus) {
+    Rankings rankings;
+    const auto add = [&](const char* reference, const char* path, float vmaf, float loss, bool cached) {
+        VideoInfo source;
+        source.path = reference;
+        std::vector<TestVideo> videos(1);
+        auto& video = videos.front();
+        video.path = path;
+        video.metrics = {"vmaf", "butteraugli"};
+        video.result.emplace();
+        video.result->metric_results.add(FrameMetricResult{"vmaf", {0}, {0}, {vmaf}, {}});
+        video.result->metric_results.add(FrameMetricResult{"butteraugli", {0}, {0}, {loss}, {}});
+        if (cached) video.facts.emplace().metrics.emplace_back("vmaf", MetricOutcome{metric_saved, ""});
+        if (loss < 0) video.failures.emplace_back("butteraugli", "failed");
+        rankings.add(source, videos, summarize(videos));
+    };
+    add("first.mkv", "a.mkv", 91.001f, 3, true);
+    add("second.mkv", "b.mkv", 91, 1, false);
+    add("second.mkv", "c.mkv", 88, -1, false);
+    nlohmann::ordered_json json;
+    std::string text;
+    rankings.append_to(&text, &json);
+    const auto& groups = json.at("rankings");
+    ASSERT_EQ(groups.size(), 2U);
+    for (const auto& group : groups) {
+        const auto& entries = group.at("entries");
+        if (group.at("metric") == "vmaf") {
+            ASSERT_EQ(entries.size(), 3U);
+            EXPECT_EQ(entries.at(0).at("rank"), 1);
+            EXPECT_EQ(entries.at(0).at("cached"), true);
+            EXPECT_EQ(entries.at(1).at("rank"), 1);
+            EXPECT_EQ(entries.at(1).at("best"), true);
+            EXPECT_EQ(entries.at(2).at("rank"), 3);
+            EXPECT_EQ(entries.at(2).at("worst"), true);
+        } else {
+            ASSERT_EQ(group.at("metric"), "butteraugli");
+            ASSERT_EQ(entries.size(), 2U);
+            EXPECT_EQ(entries.at(0).at("test"), "b.mkv");
+            EXPECT_EQ(entries.at(0).at("best"), true);
+            EXPECT_EQ(entries.at(1).at("cached"), false);
+        }
+    }
+    EXPECT_NE(text.find("a.mkv / first.mkv (cached)"), std::string::npos);
+}
+
+TEST(CommandLine, CompactAndDetailedKeepSequenceScoresAndFailureReasons) {
+    VideoInfo reference;
+    reference.path = "reference.mkv";
+    std::vector<TestVideo> videos(1);
+    auto& video = videos.front();
+    video.path = "test.mkv";
+    video.metrics = {"vmaf", "cvvdp", "psnr"};
+    video.failures.emplace_back("psnr", "missing frames");
+    video.display = "office";
+    video.result.emplace().compared_frame_count = 4;
+    MetricProvenance made;
+    made.compute_backend = "gpu";
+    video.result->metric_results.add(FrameMetricResult{"vmaf", {0, 2}, {0, 1}, {90, 94}, made});
+    video.result->metric_results.add(SequenceMetricResult{"cvvdp", 8.5, made, {0}, {0}, {7}});
+    const auto summaries = summarize(videos);
+    for (const auto style : {TableStyle::compact, TableStyle::detailed}) {
+        const auto text = results_table(reference, videos, summaries, false, std::nullopt, style);
+        EXPECT_NE(text.find("CVVDP (office)"), std::string::npos);
+        EXPECT_NE(text.find("8.500"), std::string::npos);
+        EXPECT_NE(text.find("missing frames"), std::string::npos);
+        EXPECT_EQ(text.find("Median") != std::string::npos, style == TableStyle::detailed);
+        EXPECT_EQ(text.find("Frames") != std::string::npos, style == TableStyle::detailed);
+        EXPECT_EQ(text.find("GPU") != std::string::npos, style == TableStyle::detailed);
+    }
+}
+
+TEST(CommandLine, DeviceDiagnosticsDistinguishFailedChecksFromUserChoices) {
+    DeviceFindings found;
+    found.chosen_gpu = "absent";
+    found.vmaf.check_failed = true;
+    found.vmaf.text = "incorrect GPU result";
+    found.vships[VshipBuild::fast].second = "no compatible device";
+    found.devices.set("psnr", MetricDevice::cpu);
+    const auto text = join(device_diagnostics(found, {"Adapter A"}), "\n");
+    EXPECT_NE(text.find("incorrect GPU result"), std::string::npos);
+    EXPECT_NE(text.find("no compatible device"), std::string::npos);
+    EXPECT_NE(text.find("compare --gpu"), std::string::npos);
+    EXPECT_NE(text.find("CPU explicitly selected in Settings: PSNR"), std::string::npos);
+    EXPECT_NE(text.find("CVVDP needs a working GPU"), std::string::npos);
 }
 
 }  // namespace

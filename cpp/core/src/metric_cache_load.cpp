@@ -672,7 +672,8 @@ struct RecipeFolders {
     std::optional<std::vector<SavedFolder>> alternatives;
 
     RecipeFolders(const std::filesystem::path& root, const std::filesystem::path& reference,
-                  const std::filesystem::path& test, const ComparisonRecipe& requested, StreamReads* reads);
+                  const std::filesystem::path& test, const ComparisonRecipe& requested, StreamReads* reads,
+                  bool migrate = true);
 
     // Also remember an empty search across metrics and other CVVDP displays.
     const std::vector<SavedFolder>& unscaled() {
@@ -684,10 +685,11 @@ struct RecipeFolders {
 };
 
 RecipeFolders::RecipeFolders(const std::filesystem::path& root, const std::filesystem::path& reference,
-                             const std::filesystem::path& test, const ComparisonRecipe& requested, StreamReads* reads)
+                             const std::filesystem::path& test, const ComparisonRecipe& requested, StreamReads* reads,
+                             bool migrate)
     : base(root), source(reference), distorted(test), recipe(requested) {
     const auto address = [](const std::optional<SavedFolder>& folder) { return folder ? &*folder : nullptr; };
-    directory = recipe_directory(base, source, distorted, recipe, reads);
+    directory = recipe_directory(base, source, distorted, recipe, reads, migrate);
     own = folder_of_recipe(base, source, distorted, recipe, directory);
     const SavedFolder* current = address(own);
     automatic = auto_folder_for_source_only(base, source, distorted, recipe, current);
@@ -819,7 +821,7 @@ std::optional<CachedComparison> load_result(
     const ComparisonRecipe& recipe, const std::vector<MetricRequestSpec>& specs, const MetricBackends& backends,
     const std::vector<MetricRequestSpec>& supplemental, const std::set<std::string>& not_from_other_recipes,
     StreamReads* reads, bool backfill_identity) {
-    RecipeFolders folders(base, source, distorted, recipe, reads);
+    RecipeFolders folders(base, source, distorted, recipe, reads, backfill_identity);
     auto found = load_saved_result(folders, specs, backends, supplemental, not_from_other_recipes);
     // Record the requested recipe even if another folder supplied the scores.
     if (found && backfill_identity) record_files_in(folders.directory, source, distorted, recipe);

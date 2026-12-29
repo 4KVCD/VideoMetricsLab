@@ -10,6 +10,7 @@
 
 #include "argument_parser.h"
 #include "argument_texts.h"
+#include "cli_guide.h"
 #include "exit_codes.h"
 #include "file_names.h"
 #include "rules.h"
@@ -45,7 +46,9 @@ namespace {
 // fail on SDR videos).
 std::vector<std::string> metric_list(const std::string& text) {
     std::vector<std::string> keys;
-    if (ascii_lower(python_strip(text)) == "all") {
+    const auto name = ascii_lower(python_strip(text));
+    if (auto preset = metric_preset(name)) return *preset;
+    if (name == "all") {
         for (const MetricDefinition& metric : metrics()) {
             if (metric.key != "vmaf_hdr" && !metric.is_plane()) {
                 keys.emplace_back(metric.key);
@@ -252,6 +255,21 @@ std::pair<int, std::string> resolution_test(const std::string& text) {
 // Post-parse `compare` finalization: fills omitted resolution-test scalers from
 // `--scaler`, deduplicates resolution tests, and validates `--name` template.
 void finish_compare(CompareArguments& parsed) {
+    if (parsed.plan) {
+        if (parsed.csv || parsed.frames_json || parsed.score_summary || parsed.run_dir || parsed.json_path ||
+            parsed.segments_dir || parsed.segments_report || parsed.stills || parsed.save_list || parsed.scores_csv ||
+            parsed.log_file || parsed.notify || parsed.controls || parsed.rank || parsed.detailed || parsed.benchmark) {
+            throw ArgumentError{"--plan cannot write outputs, send notifications or run scoring controls and reports"};
+        }
+        parsed.profile.no_save = true;
+    }
+    if ((parsed.controls || parsed.interactive) &&
+        (parsed.cancel_on_stdin_eof || parsed.progress == "jsonl" || parsed.json_path == "-" || parsed.quiet)) {
+        throw ArgumentError{"keyboard input conflicts with --cancel-on-stdin-eof, --progress jsonl, --json - or --quiet"};
+    }
+    if ((parsed.rank || parsed.benchmark || parsed.detailed) && parsed.json_path == "-") {
+        throw ArgumentError{"text reports cannot share stdout with --json -"};
+    }
     std::vector<std::pair<int, std::string>> tests;
     for (auto [width, scaler] : parsed.resolution_tests) {
         std::pair test{width, scaler.empty() ? parsed.scaler : scaler};
@@ -687,7 +705,20 @@ Parser compare_parser(CompareArguments& parsed) {
         // Required unless `--batch` or `--list` is given (enforced in rules.cpp).
         optional(positional_text("REFERENCE", parsed.reference)),
         optional(positional_texts("TEST", parsed.tests)),
-        typed({"-m", "--metrics"}, metric_list, parsed.metrics),
+        option({"-m", "--metrics"}, [&parsed](const std::string& value) {
+            if (ascii_lower(python_strip(value)) == "select") {
+                parsed.interactive = true;
+                parsed.metrics.reset();
+            } else {
+                parsed.metrics = metric_list(value);
+            }
+        }),
+        flag({"--interactive"}, parsed.interactive),
+        flag({"--plan"}, parsed.plan),
+        flag({"--controls"}, parsed.controls),
+        flag({"--benchmark"}, parsed.benchmark),
+        flag({"--rank"}, parsed.rank),
+        flag({"--detailed"}, parsed.detailed),
         text({"--model"}, parsed.model),
         words({"--model-v1"}, model_words(v1_model_choices()), parsed.model_v1),
         words({"--model-hdr"}, model_words(hdr_model_choices()), parsed.model_hdr),
@@ -784,6 +815,7 @@ Parser compare_parser(CompareArguments& parsed) {
                flag({"--cancel-on-stdin-eof"}, parsed.cancel_on_stdin_eof),
            });
     parser.exclusive.emplace_back("--batch", "--save-list");
+    parser.exclusive.emplace_back("--list", "--interactive");
     // `--list` supplies all measurement options, so reject conflicting CLI overrides.
     for (const char* name :
          {"-m", "--model", "--model-v1", "--model-hdr", "--black-bars", "--source-crop", "--test-crop", "--scale-to",
@@ -994,7 +1026,7 @@ Parser describe_parser(DescribeArguments& parsed) {
 
 Parser devices_parser(DevicesArguments& parsed) {
     Parser parser;
-    parser.actions = {text({"--json"}, parsed.json_path)};
+    parser.actions = {text({"--json"}, parsed.json_path), flag({"--diagnose"}, parsed.diagnose)};
     add_profile_options(parser, parsed.profile, false);
     return parser;
 }
@@ -1135,6 +1167,25 @@ const std::vector<CommandRow>& command_rows() {
          [](A& a) { return describe_parser(a.describe); }, nullptr},
         {"settings", Command::settings, settings_usage, settings_sections, true,
          [](A& a) { return settings_parser(a.settings); }, [](const A& a) { return &a.settings.profile; }},
+        {"metrics", Command::metrics, "usage: vml metrics [-h] [KEY]\n",
+         "\nList metric keys or explain one metric.\n\npositional arguments:\n"
+         "  KEY          metric key, for example vmaf\n\noptions:\n  @names:-h@   show this help message and exit\n",
+         false, [](A& a) {
+             Parser parser;
+             parser.actions = {optional(positional_text("KEY", a.metric))};
+             return parser;
+         }, nullptr, [](A& a) {
+             a.metric = ascii_lower(a.metric);
+             if (!a.metric.empty() && !find_metric(a.metric)) throw ArgumentError{"unknown metric " + a.metric};
+         }},
+        {"completion", Command::completion, "usage: vml completion [-h] SHELL\n",
+         "\nPrint a completion script for the selected shell.\n\npositional arguments:\n"
+         "  {powershell,bash,zsh}  shell to configure\n\noptions:\n  @names:-h@   show this help message and exit\n",
+         false, [](A& a) {
+             Parser parser;
+             parser.actions = {positional_action({"powershell", "bash", "zsh"}, a.shell)};
+             return parser;
+         }, nullptr},
     };
     return rows;
 }
@@ -1161,6 +1212,11 @@ Parser parser_of(const CommandRow& row, Arguments& parsed) {
 // Wraps ArgumentErrors in UsageError with the subcommand's usage string.
 std::vector<std::string> read_command(const CommandRow& row, const std::vector<std::string>& strings,
                                       Arguments& parsed) {
+    if (row.command == Command::compare && !strings.empty() &&
+        (strings.front() == "--help" || strings.front() == "-h")) {
+        if (strings.size() > 2) throw ArgumentError{"expected a single help topic"};
+        throw Printed{compare_help(strings.size() == 2 ? strings[1] : "")};
+    }
     const Parser parser = parser_of(row, parsed);
     try {
         GivenArguments given;
@@ -1236,12 +1292,23 @@ std::string device_option(std::string_view metric_key) {
 
 std::string top_help() {
     return std::string(top_usage) + "\n" + version_text + ": video quality metrics from the command line.\n" +
-           top_sections + examples + "\n" + program + " compare --help lists every option.\n";
+           "  vml reference.mkv encode.mkv -m vmaf\n"
+           "  vml compare reference.mkv a.mkv b.mkv --rank\n"
+           "  vml metrics vmaf\n" + top_sections + "Use vml compare --help all for every option.\n";
 }
 
 const std::string& version_line() { return version_text; }
 
 Arguments parse_arguments(const std::vector<std::string>& arguments) {
+    // Only infer compare for file-like operands. A misspelled command must remain a usage error.
+    if (arguments.size() >= 2 && !arguments.front().starts_with('-') &&
+        arguments.front().find_first_of("./\\:") != std::string::npos && !row_named(arguments.front())) {
+        std::vector<std::string> explicit_args{"compare"};
+        append(explicit_args, arguments);
+        auto result = parse_arguments(explicit_args);
+        result.compare.command_line = arguments;
+        return result;
+    }
     Arguments parsed;
     try {
         read_arguments(arguments, parsed);

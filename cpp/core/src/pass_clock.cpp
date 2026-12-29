@@ -12,12 +12,22 @@ void PassClock::open(std::vector<std::string> keys, double now, double paused, l
     paused_before_ = paused;
     frames_before_ = frames;
     first_report_.reset();
+    delivery_fps_.reset();
+    restarted_ = false;
 }
 
-void PassClock::first_report(double now, double paused, long long count) {
-    if (!open_ || first_report_) {
+void PassClock::report(double now, double paused, long long count) {
+    if (!open_) return;
+    if (first_report_) {
+        if (count < last_count_) restarted_ = true;
+        const double elapsed = now - *first_report_ - (paused - paused_at_first_report_);
+        if (!restarted_ && count > last_count_ && elapsed >= 0.1) {
+            delivery_fps_ = static_cast<double>(count - count_at_first_report_) / elapsed;
+        }
+        last_count_ = count;
         return;
     }
+    last_count_ = count;
     first_report_ = now;
     paused_at_first_report_ = paused;
     count_at_first_report_ = count;
@@ -64,6 +74,7 @@ std::optional<PassTiming> PassClock::close(double now, double paused, long long 
     } else if (pass.frames == 0) {
         pass.setup_seconds = pass.seconds;  // no frames were scored before closing
     }
+    if (!restarted_) pass.delivery_fps = delivery_fps_;
     pass.fps = fps_of(pass.frames, now, paused, &pass.whole_pass_fps);
     return pass;
 }

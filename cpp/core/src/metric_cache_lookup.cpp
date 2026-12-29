@@ -370,7 +370,7 @@ std::optional<std::filesystem::path> folder_of_same_files(const std::filesystem:
 
 std::filesystem::path recipe_directory(const std::filesystem::path& base, const std::filesystem::path& source,
                                        const std::filesystem::path& distorted, const ComparisonRecipe& recipe,
-                                       StreamReads* reads) {
+                                       StreamReads* reads, bool migrate) {
     const std::filesystem::path root = base / format_folder;
     const std::string source_identity = file_identity(source);
     const std::string distorted_identity = file_identity(distorted);
@@ -387,6 +387,7 @@ std::filesystem::path recipe_directory(const std::filesystem::path& base, const 
         StreamReads none;
         return folder_of_same_files(base, source, distorted, recipe, reads ? *reads : none).value_or(directory);
     }
+    if (!migrate) return older;
     FolderEdit edit(std::vector{older, directory});
     std::filesystem::rename(older, directory, error);
     if (error) {

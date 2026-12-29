@@ -591,7 +591,7 @@ TEST(JobRunner, AVideosFactsSayHowItsMetricsCameOutAndHowLongItsPassesTook) {
     EXPECT_EQ(
         *cpu,
         (PassTiming{
-            TaskKind::ffmpeg, {"psnr", "xpsnr"}, Device::cpu, 4.0, 2.0, 1.0, 48, 24.0, "done", decode, {"", why}}));
+            TaskKind::ffmpeg, {"psnr", "xpsnr"}, Device::cpu, 4.0, 2.0, 1.0, 48, 24.0, "done", decode, {"", why}, {}, 16.0}));
     const auto& shown = reported.states.at(0);
     EXPECT_TRUE(std::any_of(shown.passes.begin(), shown.passes.end(), [](const PassState& pass) {
         return pass.phase == PassPhase::ended && pass.frames == 40 && pass.fps == 24.0;

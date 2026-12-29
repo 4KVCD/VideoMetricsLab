@@ -218,6 +218,7 @@ ditto "$built_app" "$app"
 contents="$app/Contents"
 # Named as the Windows package's command line is.
 cp "$build/cli/Release/vml-cli" "$contents/MacOS/VideoMetricsLab-cli"
+ln -s VideoMetricsLab-cli "$contents/MacOS/vml"
 
 # Qt's frameworks and plugins (macdeployqt), less the plugins the app does
 # not use, as on Windows: the TLS backends other than Apple's own (Secure

@@ -87,7 +87,7 @@ std::string metric_identity_hash(const MetricRequestSpec& spec);
 // stream_fingerprint to match moved, renamed, or remuxed files.
 std::filesystem::path recipe_directory(const std::filesystem::path& base, const std::filesystem::path& source,
                                        const std::filesystem::path& distorted, const ComparisonRecipe& recipe,
-                                       StreamReads* reads = nullptr);
+                                       StreamReads* reads = nullptr, bool migrate = true);
 
 // Subset of VideoInfo color metadata checked by saved-score validity rules.
 struct ColourTags {
@@ -153,7 +153,8 @@ using CachedComparison = std::pair<ComparisonResult, std::string>;
 // scores) and the saved label, or std::nullopt if none exist. Also checks
 // equivalent recipes (e.g., Auto when Source-only matches full frame, or other
 // scalers when unscaled) except for metrics in `not_from_other_recipes`.
-// On a hit, `backfill_identity` records the files in the requested directory before returning.
+// Writable lookups (backfill_identity) migrate legacy folders and record files on a hit.
+// Read-only lookups use an existing legacy folder in place.
 std::optional<CachedComparison> load_result(
     const std::filesystem::path& base, const std::filesystem::path& source, const std::filesystem::path& distorted,
     const ComparisonRecipe& recipe, const std::vector<MetricRequestSpec>& specs, const MetricBackends& backends,

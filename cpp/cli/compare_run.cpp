@@ -92,8 +92,7 @@ public:
           progress_(progress),
           cancel_(cancel),
           video_timeout_(video_timeout),
-          timed_out_(targets.size(), false),
-          shown_(targets.size()) {}
+          timed_out_(targets.size(), false) {}
 
     // Returns per-job flags indicating which jobs were stopped by `--video-timeout`.
     std::vector<bool> timed_out() const {
@@ -114,7 +113,11 @@ public:
             progress_.event(std::move(started));
             return;
         }
-        progress_.message(target.label() + ": started");
+        if (progress_.live()) {
+            progress_.started(event.job, target.label(), target.resample_test.has_value());
+        } else {
+            progress_.message(target.label() + ": started");
+        }
     }
     void operator()(const run_events::VideoChanged& event) {
         for (const FallbackNote& note : event.state.fallbacks) {
@@ -221,15 +224,10 @@ public:
 private:
     TestVideo& video(std::size_t index) const { return *targets_[index]; }
 
-    // Updates the progress line, triggering an immediate terminal redraw when non-numeric text changes.
     void show(const run_events::VideoChanged& event) {
-        VideoView view = view_of(event.state);
-        bool other_words = false;
-        {
-            const std::lock_guard lock(mutex_);
-            std::optional<VideoView>& shown = shown_[event.job];
-            other_words = !shown || !same_but_figures(view, *shown);
-            shown = std::move(view);
+        if (progress_.live()) {
+            progress_.changed(event.job, event.state);
+            return;
         }
         progress_.job(
             event.job,
@@ -237,7 +235,7 @@ private:
              source_only = video(event.job).resample_test.has_value()](double since, std::size_t width) {
                 return video_line(name, view_of(state, Hold::none, since), width, source_only);
             },
-            other_words);
+            false);
     }
     // Records a GPU-to-CPU, Vship-fast-to-stock, or decoder fallback note on the
     // video and emits it to progress (structured text for JSON, human wording for stderr).
@@ -270,16 +268,15 @@ private:
     Progress& progress_;
     const CancelToken& cancel_;
     const std::optional<long long> video_timeout_;
-    mutable std::mutex mutex_;  // Guards notes, timed_out_, and shown_.
+    mutable std::mutex mutex_;  // Guards notes and timed_out_.
     std::vector<bool> timed_out_;
-    std::vector<std::optional<VideoView>> shown_;  // Last rendered VideoView per job.
 };
 
 }  // namespace
 
 std::vector<bool> run(Session& session, RunRequest request, const std::vector<TestVideo*>& targets,
                       const std::vector<TestVideo*>& saved, Progress& progress, const CancelToken& cancel,
-                      std::optional<long long> video_timeout) {
+                      std::optional<long long> video_timeout, bool controls) {
     // Run the 1-second progress ticker for active scoring jobs (skip for cache-only
     // frame counting) and always stop/wipe it before returning.
     struct EndsTheLine {
@@ -291,6 +288,9 @@ std::vector<bool> run(Session& session, RunRequest request, const std::vector<Te
         }
     } const ends_the_line{request.jobs.empty() ? nullptr : &progress};
     if (ends_the_line.progress != nullptr) {
+        if (!progress.comparisons(request.jobs.size(), cancel, controls)) {
+            throw UsageError("--controls requires an interactive terminal");
+        }
         progress.start();
     }
     RunPrinter printer(targets, saved, progress, cancel, video_timeout);
@@ -310,6 +310,7 @@ std::function<void(const std::string&)> cancel_on_interrupt(CancelToken cancel,
     const std::function<void(const std::string&)> interrupt = [cancel, progress, stage,
                                                                asked](const std::string& saying) mutable {
         if ((*stage != RunStage::running && *stage != RunStage::reading_bitrate) || asked->exchange(true)) {
+            platform::restore_terminal();
             platform::end_process_now(exit_cancelled);
         }
         progress->message(saying);

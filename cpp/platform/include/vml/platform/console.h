@@ -19,6 +19,42 @@ bool write_text(Stream stream, std::string_view text);
 // Returns true if `stream` is attached to an interactive terminal (supports
 // in-place progress line redraws).
 bool is_terminal(Stream stream);
+bool terminal_input();
+
+struct TerminalSize {
+    int columns = 80;
+    int rows = 24;
+};
+TerminalSize terminal_size(Stream stream);
+
+// The picker and scoring dashboard use the terminal in turn, never concurrently.
+// Restore the original modes on scope exit, or explicitly before a forced exit.
+void restore_terminal();
+enum class Key { none, up, down, left, right, space, enter, escape, p, end };
+class TerminalInput {
+public:
+    TerminalInput();
+    ~TerminalInput();
+    TerminalInput(const TerminalInput&) = delete;
+    TerminalInput& operator=(const TerminalInput&) = delete;
+    bool active() const { return active_; }
+    Key poll();  // Nonblocking. Ctrl+C stays with on_interrupt().
+
+private:
+    bool active_ = false;
+};
+
+class TerminalOutput {
+public:
+    explicit TerminalOutput(Stream stream);
+    ~TerminalOutput();
+    TerminalOutput(const TerminalOutput&) = delete;
+    TerminalOutput& operator=(const TerminalOutput&) = delete;
+    bool active() const { return active_; }  // Supports cursor movement and ANSI colors.
+
+private:
+    bool active_ = false;
+};
 
 // Returns command-line arguments as UTF-8, excluding argv[0]. On Windows, reads
 // the wide command line via CommandLineToArgvW so non-ASCII characters survive.

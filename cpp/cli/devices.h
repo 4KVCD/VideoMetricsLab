@@ -36,6 +36,9 @@ struct DeviceFindings {
 // Formats human-readable device summary lines (printed after app name/version).
 std::vector<std::string> device_lines(const DeviceFindings& found);
 
+// Explanations for the fresh probes run by devices --diagnose.
+std::vector<std::string> device_diagnostics(const DeviceFindings& found, const std::vector<std::string>& gpus);
+
 // Serializes device findings as JSON (docs/schemas/devices.schema.json):
 // document_head, listed GPUs, chosen GPU, FFmpeg status, and per-metric target/detail.
 nlohmann::ordered_json devices_json(const DeviceFindings& found, const std::vector<std::string>& gpus);

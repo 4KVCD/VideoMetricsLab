@@ -135,6 +135,7 @@ $cli = Join-Path $output 'VideoMetricsLab-cli.exe'
 Copy-Item $window $exe
 # The command line has had this name since v2.0: scripts that call it keep working.
 Copy-Item $commandLine $cli
+Copy-Item $commandLine (Join-Path $output 'vml.exe')
 
 # Qt's libraries and plugins, less what windeployqt would add unasked: the
 # Direct3D shader compilers (d3dcompiler_47.dll, and dxcompiler.dll and

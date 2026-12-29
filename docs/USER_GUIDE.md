@@ -534,6 +534,12 @@ invalid CLI syntax or arguments (2: unknown option, bad value, or conflicting op
 | `settings` | 1 | output write error; import: settings could not be saved |
 | `settings` | 2 | invalid CLI arguments (incompatible option, extra FILE, import with --no-settings) or profile conflict without --on-conflict (nothing imported) |
 | `settings` | 4 | unreadable import FILE, unknown profile NAME, or the --settings file could not be read |
+| `metrics` | 0 | text printed |
+| `metrics` | 1 | output could not be written |
+| `metrics` | 2 | invalid CLI arguments |
+| `completion` | 0 | text printed |
+| `completion` | 1 | output could not be written |
+| `completion` | 2 | invalid CLI arguments |
 
 | Command | Where more than one applies |
 | --- | --- |

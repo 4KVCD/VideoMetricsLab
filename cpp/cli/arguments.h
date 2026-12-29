@@ -86,6 +86,12 @@ struct OutputArguments {
 
 // Parsed arguments for `compare`.
 struct CompareArguments : OutputArguments {
+    bool plan = false;
+    bool controls = false;
+    bool benchmark = false;
+    bool rank = false;
+    bool detailed = false;
+    bool interactive = false;
     ProfileArguments profile;
     std::vector<std::string> command_line;  // Raw argv tokens recorded in output metadata.
     std::optional<std::string> reference;   // Unset when using --batch or --list.
@@ -198,6 +204,7 @@ struct BdrateArguments {
 
 // Parsed arguments for `devices`.
 struct DevicesArguments {
+    bool diagnose = false;
     std::optional<std::string> json_path;  // "-" writes JSON to stdout instead of text lines.
     ProfileArguments profile;              // Settings flags only.
 };
@@ -276,12 +283,14 @@ struct StillsArguments {
     bool quiet = false;
 };
 
-enum class Command { none, compare, devices, bitrate, bdrate, saved, report, target, diff, align, stills, inspect, describe, settings };
+enum class Command { none, compare, devices, bitrate, bdrate, saved, report, target, diff, align, stills, inspect, describe, settings, metrics, completion };
 
 struct Arguments {
     Command command = Command::none;
     // Set when --help or --version was requested; caller prints and exits 0.
     std::optional<std::string> print_and_exit;
+    std::string metric;
+    std::string shell;
     CompareArguments compare;
     DevicesArguments devices;
     SavedArguments saved;  // Used by `saved`, `report`, and `diff` (items = {OLD, NEW}).

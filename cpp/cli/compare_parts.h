@@ -86,6 +86,7 @@ public:
     void plan_list(ComparisonList given, const std::function<CommandRead(std::size_t)>& read, const std::string& ffmpeg);
     // Resolve after planning, when the video and display vectors have stopped growing.
     TestVideo& job_target(std::size_t job);
+    std::vector<PassPlacement> passes(const VmafJob& job) const;
     // Enables content-alignment checks (`--align on`) for duration-mismatched
     // pairs using `ffprobe`, updating `stage` so Ctrl+C/--timeout cancel cleanly.
     void use_for_alignment(std::string ffprobe, Progress* progress, CancelToken cancel,

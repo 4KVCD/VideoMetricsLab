@@ -8,6 +8,42 @@
 
 Examples below use Windows PowerShell. On macOS/Linux, use `/` in paths and parse JSON with `jq`. CLI output is always English and UTF-8 when piped or redirected.
 
+## Short commands
+
+Use `vml` alongside the existing binary names. If the first argument looks like a file path,
+`vml source.mkv encode.mkv -m vmaf` runs a comparison. Use explicit `compare` for a bare
+filename without an extension or a name that matches a command.
+
+Use `vml metrics` to list metrics and `vml metrics KEY` to see input and device requirements.
+`vml compare --help` shows common options. Append `metrics`, `gpu`, `decoding`, `alignment`,
+`output` or `all` for a topic or the full reference.
+
+| Metric selection | Included metrics |
+| --- | --- |
+| `-m fast` | PSNR, SSIM, XPSNR |
+| `-m perceptual` | VMAF, SSIMULACRA2, Butteraugli |
+| `-m hdr` | HDR VMAF, HDR PSNR, HDR SSIM and HDR MS-SSIM for PQ HDR10 |
+| `-m comprehensive` | VMAF, VMAF NEG, VMAF v1, PSNR, SSIM, XPSNR, SSIMULACRA2, Butteraugli, MS-SSIM, PSNR-HVS-M, CAMBI, CIEDE2000, 3-SSIM |
+| `-m all` | All non-plane metrics except HDR VMAF |
+
+In a terminal, use `--interactive` or `-m select`. Move with the arrow keys, toggle with Space,
+accept with Enter or cancel with Escape. Add `--controls` to pause and resume scoring with P
+or Space. These modes require interactive input and text progress. For scripts, pass keys directly.
+
+Use `--plan` to preview a comparison without scoring or writing results. Omit output destinations
+and notifications. On actual runs, `--detailed` expands the table, `--rank` compares successful
+results and `--benchmark` reports measured performance. Use `vml devices --diagnose` to investigate
+unexpected device choices.
+
+To load completion for this session, put the executable on PATH and run the matching command.
+Zsh needs `compinit` enabled.
+
+| Shell | Command |
+| --- | --- |
+| PowerShell | `vml completion powershell \| Out-String \| Invoke-Expression` |
+| Bash | `source <(vml completion bash)` |
+| Zsh | `source <(vml completion zsh)` |
+
 ## Contents
 
 - [Quick Examples](#quick-examples)

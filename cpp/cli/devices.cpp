@@ -20,6 +20,7 @@
 #include "vml/metrics.h"
 #include "vml/platform/console.h"
 #include "vml/platform/system.h"
+#include "vml/python_text.h"
 #include "vml/results_summary.h"
 #include "vml/settings.h"
 #include "vml/vship_run.h"
@@ -249,6 +250,81 @@ nlohmann::ordered_json devices_json(const DeviceFindings& found, const std::vect
     return json;
 }
 
+std::vector<std::string> device_diagnostics(const DeviceFindings& found, const std::vector<std::string>& gpus) {
+    std::vector<std::string> lines{"GPU selection: " + found.chosen_gpu.value_or("automatic")};
+    if (!gpus.empty()) {
+        lines.push_back("Available adapters: " + join(gpu_choice_texts(gpus), ", "));
+        if (found.chosen_gpu && !chosen_among(gpus, *found.chosen_gpu)) {
+            lines.emplace_back("The selection does not match exactly one adapter. Choose a listed name in Settings "
+                               "or run compare --gpu with the full name.");
+        }
+    }
+    if (!found.tools.ok()) {
+        for (const auto& problem : found.tools.problems()) lines.push_back("Tool check failed: " + problem);
+        lines.emplace_back("Point Settings to a folder containing FFmpeg and ffprobe 9 or newer.");
+    } else {
+        lines.push_back("FFmpeg: " + found.tools.ffmpeg.path);
+        lines.push_back("ffprobe: " + found.tools.ffprobe.path);
+    }
+    if (!found.cpu_metrics_in_app) {
+        lines.emplace_back("The bundled libvmaf is unavailable. PSNR, SSIM and XPSNR need FFmpeg. "
+                           "Restore the complete app package for the other built-in libvmaf metrics.");
+    }
+    bool check_driver = false;
+    if (found.vmaf.backend == GpuApi::none) {
+        lines.push_back(std::string(found.vmaf.check_failed ? "VMAF GPU check failed: " : "No GPU for VMAF: ") +
+                        found.vmaf.text);
+        lines.emplace_back("VMAF, 3-SSIM and the HDR structural metrics fall back to the CPU.");
+        check_driver = true;
+    } else {
+        lines.push_back("VMAF GPU check passed: " + found.vmaf.text);
+        if (found.vmaf.backend == GpuApi::vulkan) {
+            lines.emplace_back(found.vmaf.verified_12_bit ? "12-bit Vulkan VMAF check passed."
+                : "12-bit Vulkan VMAF check failed. Only 12-bit VMAF falls back to the CPU for this reason.");
+            check_driver = !found.vmaf.verified_12_bit;
+        } else {
+            lines.emplace_back("CUDA handles ordinary VMAF. 3-SSIM and HDR structural metrics need Vulkan "
+                               "for GPU scoring and will use the CPU.");
+        }
+    }
+    if (!found.v1.available) {
+        lines.push_back(std::string(found.v1.failed ? "VMAF v1 GPU check failed: " : "No GPU for VMAF v1: ") +
+                        found.v1.text + ". CPU fallback.");
+        if (found.v1.lasting) lines.emplace_back("Check that the installed app includes its matching models and shaders.");
+        check_driver = true;
+    } else {
+        lines.push_back("VMAF v1 GPU check passed: " + found.v1.text);
+        if (!found.v1.speed) lines.emplace_back("VMAF v1 uses the CPU for SpEED.");
+    }
+    for (const auto& [build, probe] : found.vships) {
+        const auto& [device, reason] = probe;
+        if (device) {
+            lines.push_back(build_and_api(*device) + " passed: " + device->name);
+            continue;
+        }
+        lines.push_back(std::string(vship_build_label(build)) + " unavailable: " + reason);
+        check_driver = true;
+        for (const auto& metric : metrics()) {
+            if (!is_vship_metric(metric.key) || !found.devices.on_gpu(metric.key) ||
+                found.devices.vship_build(metric.key) != build) continue;
+            lines.push_back(std::string(metric.label) + (metric.scorer == MetricScorer::vship_only
+                ? " needs a working GPU. Choose an available Vship build."
+                : " can fall back to the CPU. Choose an available Vship build to use the GPU."));
+        }
+    }
+    if (check_driver) {
+        lines.emplace_back("Check the selected GPU and its driver, then rerun devices --diagnose. "
+                           "On macOS, check for system updates.");
+    }
+    std::vector<std::string> cpu;
+    for (const auto key : metrics_with_a_device()) {
+        if (!found.devices.on_gpu(key)) cpu.emplace_back(metric_definition(key).label);
+    }
+    if (!cpu.empty()) lines.push_back("CPU explicitly selected in Settings: " + join(cpu, ", "));
+    lines.emplace_back("These checks cover metric engines. Decoding also depends on the input codec and format.");
+    return lines;
+}
+
 int devices(const DevicesArguments& arguments, const Settings& settings) {
     std::vector<InputFile> inputs;
     add_settings_input(inputs, arguments.profile);
@@ -280,7 +356,9 @@ int devices(const DevicesArguments& arguments, const Settings& settings) {
     if (vship_build_bundled(VshipBuild::stock)) {
         check_vship(VshipBuild::stock);
     }
-    std::future<GpuVmafBackend> vmaf_check = std::async(std::launch::async, [] { return gpu_vmaf_backend(gpu_probes_token()); });
+    auto vmaf_check = std::async(std::launch::async, [diagnose = arguments.diagnose] {
+        return gpu_vmaf_backend(gpu_probes_token(), diagnose);
+    });
     std::future<V1Probe> v1_check = std::async(std::launch::async, [] { return v1_available(gpu_probes_token()); });
     found.chosen_gpu = chosen_gpu();
     found.tools = check_tools(settings);
@@ -293,12 +371,19 @@ int devices(const DevicesArguments& arguments, const Settings& settings) {
     found.libvmaf_fast_version = libvmaf_fast_version();
     const int code = found.tools.ok() ? exit_ok : exit_usage;
     nlohmann::ordered_json document;
+    std::vector<std::string> gpus;
+    if (arguments.json_path || arguments.diagnose) gpus = adapter_names(platform::gpu_adapters());
     if (arguments.json_path) {
-        document = devices_json(found, adapter_names(platform::gpu_adapters()));
+        document = devices_json(found, gpus);
     }
     std::string text = version_line() + "\n";
     for (const std::string& line : device_lines(found)) {
         text += line + "\n";
+    }
+    if (arguments.diagnose) {
+        const auto diagnostics = device_diagnostics(found, gpus);
+        if (arguments.json_path) document["diagnostics"] = diagnostics;
+        text += "\nDiagnostics\n" + join(diagnostics, "\n") + "\n";
     }
     return write_answer(arguments.json_path, document, text) ? code : exit_failed;
 }
