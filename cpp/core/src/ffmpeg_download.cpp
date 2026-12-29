@@ -46,8 +46,8 @@ std::string text_field(const Json& object, const char* key) {
 constexpr std::array<const char*, 2> wanted_programs{"ffmpeg.exe", "ffprobe.exe"};
 
 // Matches "<top>/bin/<program>" where `top` is a single safe directory name
-// (no "..", no backslashes), returning `<program>` or nullopt.
-std::optional<std::string> wanted_entry(std::string_view entry) {
+// (no "..", no backslashes), returning its index in wanted_programs or nullopt.
+std::optional<std::size_t> wanted_entry(std::string_view entry) {
     const std::size_t slash = entry.find('/');
     if (slash == std::string_view::npos || slash == 0) {
         return std::nullopt;
@@ -56,9 +56,9 @@ std::optional<std::string> wanted_entry(std::string_view entry) {
     if (top == "." || top == ".." || top.find('\\') != std::string_view::npos) {
         return std::nullopt;
     }
-    for (const char* program : wanted_programs) {
-        if (entry.substr(slash) == std::string("/bin/") + program) {
-            return std::string(program);
+    for (std::size_t slot = 0; slot < wanted_programs.size(); ++slot) {
+        if (entry.substr(slash) == std::string("/bin/") + wanted_programs[slot]) {
+            return slot;
         }
     }
     return std::nullopt;
@@ -168,9 +168,8 @@ void unpack_ffmpeg(const std::filesystem::path& zip_path, const std::filesystem:
         if (!mz_zip_reader_file_stat(&reader.zip, index, &stat) || stat.m_is_directory) {
             continue;
         }
-        if (const std::optional<std::string> program = wanted_entry(stat.m_filename)) {
-            const auto slot = std::find(wanted_programs.begin(), wanted_programs.end(), *program);
-            entries[static_cast<std::size_t>(slot - wanted_programs.begin())] = index;
+        if (const auto slot = wanted_entry(stat.m_filename)) {
+            entries[*slot] = index;
         }
     }
     for (std::size_t slot = 0; slot < wanted_programs.size(); ++slot) {
