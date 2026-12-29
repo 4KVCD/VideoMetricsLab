@@ -9,12 +9,12 @@
 #include <memory>
 #include <mutex>
 #include <string>
-#include <thread>
 #include <vector>
 
 #include "vml/direct_builtin.h"
 #include "vml/gpu_frames.h"
 #include "vml/gpu_plan.h"
+#include "vml/joining_thread.h"
 #include "vml/pair_pass.h"
 #include "vml/direct_metrics.h"
 #include "vml/side_scorer.h"
@@ -101,7 +101,7 @@ private:
     std::vector<CpuSlot> slots_;
     Channel<int> free_slots_;
     Channel<CpuJob> jobs_;
-    std::vector<std::jthread> workers_;
+    std::vector<JoiningThread> workers_;
     std::mutex results_mutex_;
     DirectScores scores_;
     std::exception_ptr worker_error_;

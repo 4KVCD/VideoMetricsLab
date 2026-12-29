@@ -37,6 +37,7 @@
 #include "vml/gpu_decoders.h"
 #include "vml/decoder_choice.h"
 #include "vml/isolated.h"
+#include "vml/joining_thread.h"
 #include "vml/memory_fit.h"
 #include "vml/metrics.h"
 #include "vml/cpu_pair_scorer.h"
@@ -1006,7 +1007,7 @@ static DirectScores score_cpu_planes(GpuFrameStream& a, GpuFrameStream& b,
     a.start();
     b.start();
     {
-        std::vector<std::jthread> threads;
+        std::vector<JoiningThread> threads;
         for (std::size_t i = 1; i < workers; ++i)
             threads.emplace_back(run);
         run();
