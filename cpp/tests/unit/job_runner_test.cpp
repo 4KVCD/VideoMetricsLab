@@ -361,6 +361,16 @@ TEST(JobRunner, CancellationKeepsOnlyValidCompletedPasses) {
     check(TaskKind::vship_gpu, true);
 }
 
+void expect_pair(const ComparisonResult& result, const std::string& key, const std::vector<float>& values) {
+    SCOPED_TRACE(key);
+    const auto* series = result.metric_results.frame(key);
+    ASSERT_NE(series, nullptr);
+    EXPECT_EQ(series->key, key);
+    EXPECT_EQ(series->frame, (std::vector<int>{0, 1}));
+    EXPECT_EQ(series->time, (std::vector<double>{0, 1 / 24.0}));
+    EXPECT_EQ(series->values, values);
+}
+
 // The cases below share the provisional VMAF and its withdrawal. Each test
 // controls its own worker ordering and the reason to try another decoder.
 struct VmafRetry {
@@ -379,6 +389,7 @@ struct VmafRetry {
             const auto* vmaf = scores.frame("vmaf");
             ASSERT_NE(vmaf, nullptr);
             EXPECT_EQ(vmaf->frame, (std::vector<int>{0, 1}));
+            EXPECT_EQ(vmaf->time, (std::vector<double>{0, 1 / 24.0}));
             EXPECT_EQ(vmaf->values, (std::vector<float>{60, 70}));
         };
     }
@@ -471,8 +482,8 @@ TEST(JobRunner, AFinishedTaskOfPicturesFoundWrongIsMadeAgain) {
         if (cancelled) continue;
         const auto& result = reported.finished.at(0);
         EXPECT_EQ(result.metric_results.keys(), (Keys{"vmaf", "ssimulacra2"}));
-        expect_values(result, "vmaf", again ? std::vector<float>{80, 90} : std::vector<float>{60, 70});
-        expect_values(result, "ssimulacra2", {71, 72});
+        expect_pair(result, "vmaf", again ? std::vector<float>{80, 90} : std::vector<float>{60, 70});
+        expect_pair(result, "ssimulacra2", {71, 72});
     }
 }
 
@@ -492,12 +503,22 @@ TEST(JobRunner, OnlyFailedTasksUsingDistrustedPicturesAreRetried) {
                 }
             }
         });
+        reported.events.scores_withdrawn = [&, record = reported.events.scores_withdrawn](
+                                               std::size_t video, const MetricResultSet& scores) {
+            record(video, scores);
+            EXPECT_EQ(video, 0u);
+            const auto* discarded = scores.frame("ssimulacra2");
+            ASSERT_NE(discarded, nullptr);
+            const auto expected = together ? std::vector<float>{57, 61} : std::vector<float>{57};
+            EXPECT_EQ(discarded->values, expected);
+        };
         std::atomic<int> ssimulacra2_runs = 0;
         std::atomic<int> cvvdp_runs = 0;
         reported.run({job}, [&](const auto&...) {
             EXPECT_TRUE(retry_ready.wait());
             distrust_gpu_decoding("a wrong picture");
-            auto result = two_frames({"psnr"});
+            ComparisonResult result;
+            result.metric_results.add(FrameMetricResult{"psnr", {0, 1}, {0, 1 / 24.0}, {34, 39}, {}});
             if (!together) result.source_crop = output_with({}).source_crop;
             return result;
         },
@@ -505,18 +526,23 @@ TEST(JobRunner, OnlyFailedTasksUsingDistrustedPicturesAreRetried) {
             if (!together && keys == Keys{"cvvdp"}) {
                 ++cvvdp_runs;
                 retry_ready.send();
-                return output_with({{"cvvdp", {0, 1}}}, 2);
+                auto output = output_with({}, 2);
+                output.metrics.add(SequenceMetricResult{"cvvdp", 7.25, {}, {0, 1}, {0, 1 / 24.0}, {7, 8}});
+                return output;
             }
             EXPECT_EQ(keys, together ? (Keys{"ssimulacra2", "cvvdp"}) : Keys{"ssimulacra2"});
             if (++ssimulacra2_runs == 1) {
                 note_ffmpeg_gpu_decoding({"cuda", std::nullopt}, hooks.on_status);
-                hooks.on_pass_done(together ? output_with({{"ssimulacra2", {0, 1}}}, 2)
-                                            : output_with({{"ssimulacra2", {0}}}, 1));
+                auto provisional = output_with({}, together ? 2 : 1);
+                provisional.metrics.add(together ? FrameMetricResult{"ssimulacra2", {0, 1}, {0, 1 / 24.0}, {57, 61}, {}}
+                                                 : FrameMetricResult{"ssimulacra2", {0}, {0}, {57}, {}});
+                hooks.on_pass_done(provisional);
                 throw std::runtime_error("the device was lost");
             }
-            auto output = together ? output_with({{"ssimulacra2", {0, 1}}, {"cvvdp", {0, 1}}}, 2)
-                                   : output_with({{"ssimulacra2", {0, 1}}}, 2);
-            output.metrics.add(FrameMetricResult{"ssimulacra2", {0, 1}, {0, 1 / 24.0}, {82, 89}, {}});
+            auto output = ssimulacra2_scores(82, 89);
+            if (together) {
+                output.metrics.add(SequenceMetricResult{"cvvdp", 8.75, {}, {0, 1}, {0, 1 / 24.0}, {8, 9}});
+            }
             return output;
         }, together);
         EXPECT_EQ(ssimulacra2_runs, 2);
@@ -525,8 +551,15 @@ TEST(JobRunner, OnlyFailedTasksUsingDistrustedPicturesAreRetried) {
         ASSERT_EQ(reported.finished.size(), 1u);
         const auto& result = reported.finished.at(0);
         EXPECT_EQ(result.metric_results.keys(), (Keys{"psnr", "ssimulacra2", "cvvdp"}));
-        expect_frames(result, "ssimulacra2", {0, 1});
-        expect_values(result, "ssimulacra2", {82, 89});
+        expect_pair(result, "psnr", {34, 39});
+        expect_pair(result, "ssimulacra2", {82, 89});
+        const auto* sequence = result.metric_results.sequence("cvvdp");
+        ASSERT_NE(sequence, nullptr);
+        EXPECT_EQ(sequence->score, together ? 8.75 : 7.25);
+        EXPECT_EQ(sequence->frame, (std::vector<int>{0, 1}));
+        EXPECT_EQ(sequence->time, (std::vector<double>{0, 1 / 24.0}));
+        const auto timeline = together ? std::vector<float>{8, 9} : std::vector<float>{7, 8};
+        EXPECT_EQ(sequence->values, timeline);
     }
 }
 
@@ -585,9 +618,9 @@ TEST(JobRunner, ATaskMadeAgainDoesNotWaitForTheVideosAfter) {
     const auto& second = reported.finished.at(1);
     EXPECT_EQ(first.metric_results.keys(), (Keys{"vmaf", "ssimulacra2"}));
     EXPECT_EQ(second.metric_results.keys(), Keys{"ssimulacra2"});
-    expect_values(first, "vmaf", {80, 90});
-    expect_values(first, "ssimulacra2", {71, 72});
-    expect_values(second, "ssimulacra2", {41, 42});
+    expect_pair(first, "vmaf", {80, 90});
+    expect_pair(first, "ssimulacra2", {71, 72});
+    expect_pair(second, "ssimulacra2", {41, 42});
 }
 
 TEST(JobRunner, AVideosFactsSayHowItsMetricsCameOutAndHowLongItsPassesTook) {
@@ -961,12 +994,17 @@ TEST(JobRunner, VshipRetriesOnlyScoresLeftUnfinishedByVmaf) {
             [&](const auto&, const VmafOptions& options, const auto& progress, const auto& status, const auto&) {
                 progress(10, 100);
                 EXPECT_TRUE(options.cvvdp_beside.same_as(job.cvvdp));
+                ComparisonResult result;
+                result.metric_results.add(FrameMetricResult{"vmaf", {0, 1}, {0, 1 / 24.0}, {91, 93}, {}});
                 if (trial == low_memory) {
                     EXPECT_TRUE(options.vship_beside.empty());
-                    return two_frames({"vmaf"});
+                    return result;
                 }
                 EXPECT_EQ(options.vship_beside, Keys{"ssimulacra2"});
-                if (trial == shared) return two_frames({"vmaf", "ssimulacra2"});
+                if (trial == shared) {
+                    result.metric_results.add(FrameMetricResult{"ssimulacra2", {0, 1}, {0, 1 / 24.0}, {65, 69}, {}});
+                    return result;
+                }
                 if (trial == no_model) throw VmafRunError("no model");
                 if (trial == cpu) {
                     status({.text = "VMAF on the CPU",
@@ -975,7 +1013,6 @@ TEST(JobRunner, VshipRetriesOnlyScoresLeftUnfinishedByVmaf) {
                             .restarting = {"vmaf"},
                             .to_cpu = {"vmaf"}});
                 }
-                auto result = two_frames({"vmaf"});
                 result.metric_failures["ssimulacra2"] = "FFmpeg decodes the videos";
                 return result;
             },
@@ -998,7 +1035,7 @@ TEST(JobRunner, VshipRetriesOnlyScoresLeftUnfinishedByVmaf) {
                     cancel.cancel();
                     throw Cancelled();
                 }
-                auto output = output_with({{"ssimulacra2", {0, 1}}}, 2);
+                auto output = ssimulacra2_scores(74, 78);
                 hooks.on_pass_done(output);
                 return output;
             }, false, cancel);
@@ -1020,8 +1057,17 @@ TEST(JobRunner, VshipRetriesOnlyScoresLeftUnfinishedByVmaf) {
             EXPECT_EQ(reported.partial.at(0).failures, failures);
         }
         const auto& result = failures.empty() ? reported.finished.at(0) : reported.partial.at(0).result;
-        EXPECT_EQ(result.has_metric("vmaf"), trial != no_model);
-        EXPECT_EQ(result.has_metric("ssimulacra2"), trial != no_gpu && trial != cancelled);
+        Keys kept;
+        if (trial != no_model) {
+            kept.push_back("vmaf");
+            expect_pair(result, "vmaf", {91, 93});
+        }
+        if (trial != no_gpu && trial != cancelled) {
+            kept.push_back("ssimulacra2");
+            const std::vector<float> values = trial == shared ? std::vector<float>{65, 69} : std::vector<float>{74, 78};
+            expect_pair(result, "ssimulacra2", values);
+        }
+        EXPECT_EQ(result.metric_results.keys(), kept);
     };
 
     const IsolatedScorers apart;
@@ -1089,8 +1135,8 @@ TEST(JobRunner, AWithdrawalAfterTheHandOverLeavesVshipsScores) {
     ASSERT_EQ(reported.finished.size(), 1u);  // not partly failed
     const auto& result = reported.finished.at(0);
     EXPECT_EQ(result.metric_results.keys(), (Keys{"vmaf", "ssimulacra2"}));
-    expect_values(result, "vmaf", {80, 90});
-    expect_values(result, "ssimulacra2", {71, 72});
+    expect_pair(result, "vmaf", {80, 90});
+    expect_pair(result, "ssimulacra2", {71, 72});
 }
 
 // Two 10-second videos at 24 fps. Count actual frames only when the scored span looks short.
