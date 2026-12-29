@@ -360,8 +360,8 @@ options:
 // These lists have the same keys and wrapping. Only the continuation indent differs.
 #define VML_METRIC_KEYS(indent)                                                 \
     "vmaf, vmaf_neg, vmaf_v1, vmaf_hdr,\n" indent                               \
-    "psnr, ssim, xpsnr, 3ssim, hdr_psnr, hdr_ssim, hdr_ms_ssim,\n"             \
-    "                       ssimulacra2, butteraugli, cvvdp,\n" indent         \
+    "psnr, ssim, xpsnr, 3ssim, hdr_psnr, hdr_ssim, hdr_ms_ssim,\n" indent      \
+    "ssimulacra2, butteraugli, cvvdp,\n" indent                                \
     "psnr_yuv, psnr_yuv_mse, ssim_yuv, ms_ssim, ms_ssim_yuv,\n" indent         \
     "psnr_hvs, cambi, ciede2000, vmaf_yuv"
 
@@ -798,7 +798,7 @@ options:
                    psnr_yuv, psnr_yuv_mse, ssim_yuv, xpsnr, ms_ssim,
                    ms_ssim_yuv, psnr_hvs, cambi, ciede2000, vmaf_yuv,
                    3ssim, hdr_psnr, hdr_ssim, hdr_ms_ssim,
-                       ssimulacra2, butteraugli, cvvdp
+                   ssimulacra2, butteraugli, cvvdp
   @names:--value@ N        target score value
   @names:--by@ COLUMN      column to solve for: @by@ (default) or a numeric CSV column
                    such as crf
