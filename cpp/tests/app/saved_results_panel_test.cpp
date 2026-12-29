@@ -33,8 +33,10 @@
 #include "test_data.h"
 #include "test_names.h"
 #include "test_window.h"
+#include "vml/csv_rows.h"
 #include "vml/platform/system.h"
 #include "vml/segment_presets.h"
+#include "window_helpers.h"
 
 namespace vml::app {
 namespace fs = std::filesystem;
@@ -132,7 +134,7 @@ protected:
 };
 
 // Keep the first VMAF score as a different version, dated a day earlier.
-static std::vector<SavedComparison> versions(const test::Folder& folder) {
+static std::vector<SavedComparison> versions(const test::Folder& folder, std::size_t expected = 1) {
     const auto cache = folder / "cache";
     const auto source = folder / "s.mkv", video = folder / "t.mkv";
     const auto first = test::comparison(source, video, {test::scores("vmaf", {90, 80})});
@@ -147,7 +149,10 @@ static std::vector<SavedComparison> versions(const test::Folder& folder) {
     fs::last_write_time(older, fs::last_write_time(older) - std::chrono::hours(24));
     test::save(cache, test::comparison(source, video, {test::scores("vmaf", {70, 60}), test::scores("psnr", {40, 30})}), "t");
     auto list = list_saved_comparisons(cache);
-    EXPECT_EQ(list.size(), 1U);
+    EXPECT_EQ(list.size(), expected);
+    // The audit also stages a.mkv. Keep t.mkv first regardless of timestamps.
+    std::ranges::sort(list, std::greater{}, &SavedComparison::distorted);
+    EXPECT_EQ(list.at(0).distorted, video);
     EXPECT_EQ(list.at(0).scores.at(0).file, original);
     EXPECT_EQ(list.at(0).scores.at(1).file, older);
     return list;
@@ -691,17 +696,59 @@ TEST_F(SavedResultsPanelTest, HeaderMenuAndSettingsKeepVisibilityAndWidths) {
     EXPECT_EQ(changed.size(), 2);
 }
 
+static void expect_health_exports(const ExportOutcome& saved, const fs::path& output, const fs::path& gone) {
+    const auto json_path = output / "Health Report.json";
+    const auto csv_path = output / "Health Report.csv";
+    ASSERT_TRUE(saved.error.isEmpty()) << saved.error.toStdString();
+    EXPECT_EQ(saved.files, (QStringList{text_of(json_path), text_of(csv_path)}));
+    const auto report = test::read_json(json_path);
+    EXPECT_EQ(report.at("stopped"), false);
+    EXPECT_FALSE(report.contains("card"));
+    const auto& health = report.at("health");
+    ASSERT_EQ(health.size(), 2U);
+    const auto contents = platform::read_file(csv_path);
+    ASSERT_TRUE(contents) << csv_path;
+    const auto csv = csv_rows(*contents);
+    ASSERT_EQ(csv.size(), 3U);
+    const auto& header = csv.front().fields;
+    ASSERT_GE(header.size(), 10U);
+    EXPECT_EQ(header.at(1), "Test video");
+    EXPECT_EQ(header.at(2), "Reference");
+    EXPECT_EQ(header.at(8), "Reference file");
+    EXPECT_EQ(header.at(9), "Test file");
+    const auto source = gone.parent_path() / "s.mkv";
+    for (std::size_t i = 0; i < 2; ++i) {
+        const auto& entry = health.at(i);
+        const auto& row = csv[i + 1].fields;
+        const auto name = i == 0 ? "t.mkv" : "a.mkv";
+        const auto state = i == 0 ? "here" : "gone";
+        SCOPED_TRACE(name);
+        ASSERT_EQ(row.size(), header.size());
+        EXPECT_EQ(row.at(1), name);
+        EXPECT_EQ(row.at(2), "s.mkv");
+        EXPECT_EQ(row.at(8), "here");
+        EXPECT_EQ(row.at(9), state);
+        EXPECT_EQ(entry.at("test"), platform::path_text(i == 0 ? gone.parent_path() / "t.mkv" : gone));
+        EXPECT_EQ(entry.at("reference"), platform::path_text(source));
+        EXPECT_EQ(entry.at("reference_file"), "here");
+        EXPECT_EQ(entry.at("test_file"), state);
+        EXPECT_EQ(entry.at("lost"), false);
+    }
+}
+
 TEST(SavedAuditDialogTest, ReportsShowHealthAndNewestScores) {
     const test::Folder folder;
     const Dialogs dialogs{};
     const auto output = folder / "exports";
-    QuickSaves saves{[&] { return QString::fromStdWString(output.wstring()); },
+    QuickSaves saves{[&] { return text_of(output); },
                      [] { return std::vector<std::string>{"json", "csv"}; }, {}};
     std::vector<ExportOutcome> told;
-    auto list = versions(folder);
-    const auto other = folder / "other";
-    test::save(other, test::comparison(folder / "s.mkv", folder / "a.mkv", {test::scores("vmaf", {90, 80})}), "a");
-    list.push_back(list_saved_comparisons(other).at(0));
+    const auto video = folder / "a.mkv";
+    test::save(folder / "cache", test::comparison(folder / "s.mkv", video, {test::scores("vmaf", {90, 80})}), "a");
+    auto list = versions(folder, 2);
+    ASSERT_EQ(list.size(), 2U);
+    ASSERT_EQ(list.back().distorted, video);
+    ASSERT_TRUE(fs::remove(video));  // The test disappeared between listing and audit.
     SavedAuditDialog reports(nullptr, std::move(list), Settings{}, {}, dialogs, saves,
                              [&](const ExportOutcome& outcome) { told.push_back(outcome); });
     reports.wait_for_scan();
@@ -711,9 +758,7 @@ TEST(SavedAuditDialogTest, ReportsShowHealthAndNewestScores) {
     ASSERT_TRUE(save->isEnabled());
     save->save();
     ASSERT_EQ(told.size(), 1U);
-    EXPECT_EQ(told.front().files.size(), 2);
-    EXPECT_TRUE(fs::exists(output / "Health Report.json"));
-    EXPECT_TRUE(fs::exists(output / "Health Report.csv"));
+    expect_health_exports(told.front(), output, video);
     QMenu menu;
     save->save_as(menu);
     EXPECT_EQ(labels(menu), (QStringList{"Health Report as JSON...", "Health Report as CSV...",
