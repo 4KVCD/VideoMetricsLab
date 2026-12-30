@@ -111,7 +111,9 @@ TEST(QuickSave, WritesOnTheFileWriterThenSaysHowItWent) {
 // accessible name; a click on the words saves, and a press on its arrow opens
 // Save as... instead, without saving; neither moves or resizes it.
 TEST(QuickSave, SaveButtonsWordsSaveItsArrowOpensSaveAsAndItNarrowsToItsGlyph) {
-    SaveButton button(QStringLiteral("Save graph"), SaveKind::picture);
+    // Native windows have a minimum width that can exceed the narrow button.
+    QWidget host;
+    SaveButton button(QStringLiteral("Save graph"), SaveKind::picture, &host);
     EXPECT_EQ(button.text().toStdString(), "Save graph");
     EXPECT_EQ(button.accessibleName().toStdString(), "Save graph");
     EXPECT_EQ(button.kind(), SaveKind::picture);
@@ -131,9 +133,11 @@ TEST(QuickSave, SaveButtonsWordsSaveItsArrowOpensSaveAsAndItNarrowsToItsGlyph) {
         });
     };
     button.describe = [] { return QStringLiteral("Save this graph as PNG in the export folder.\nArrow: Save as..."); };
-    button.resize(button.sizeHint());
-    button.show();
+    host.resize(button.sizeHint().expandedTo(QSize(320, 120)));
+    host.show();
     button.refresh();
+    button.resize(button.sizeHint());
+    ASSERT_EQ(button.size(), button.sizeHint());
     EXPECT_EQ(button.accessibleDescription().toStdString(), "Save this graph as PNG in the export folder.");
     const auto click_label = [&] {
         const auto before = button.geometry();
@@ -172,6 +176,7 @@ TEST(QuickSave, SaveButtonsWordsSaveItsArrowOpensSaveAsAndItNarrowsToItsGlyph) {
     EXPECT_TRUE(button.shows_words());
     EXPECT_LT(button.minimumSizeHint().width() + 40, button.sizeHint().width());
     button.resize(button.minimumSizeHint());
+    ASSERT_EQ(button.size(), button.minimumSizeHint());
     EXPECT_FALSE(button.shows_words());
     EXPECT_EQ(button.accessibleName().toStdString(), "Save graph");
     click_label();
@@ -181,6 +186,7 @@ TEST(QuickSave, SaveButtonsWordsSaveItsArrowOpensSaveAsAndItNarrowsToItsGlyph) {
     // its glyph and words, and still opens Save as...; its words still save.
     button.resize(button.sizeHint());
     button.setLayoutDirection(Qt::RightToLeft);
+    ASSERT_EQ(button.size(), button.sizeHint());
     EXPECT_EQ(button.arrow_rect().left(), 0);
     click_label();
     opens_menu(arrow);
