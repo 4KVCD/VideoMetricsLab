@@ -1,5 +1,9 @@
 // The Videos table (videos_table.h), including both views and their shared selection.
+#include <QAbstractItemDelegate>
 #include <QCoreApplication>
+#include <QImage>
+#include <QPainter>
+#include <QStyleOptionViewItem>
 #include <QItemSelectionModel>
 #include <QPersistentModelIndex>
 #include <QSignalSpy>
@@ -7,6 +11,7 @@
 #include <gtest/gtest.h>
 
 #include <memory>
+#include <optional>
 #include <set>
 #include <string_view>
 
@@ -48,38 +53,83 @@ TEST(VideosTable, EveryMetricHasAColumnOfItsOwn) {
     }
 }
 
-TEST(VideosTable, SelectedVideosKeepTheirTicksAndHighlightsAfterADrag) {
+struct TestVideos {
     RowsModel rows;
-    std::unique_ptr<FillColumnTable> table;
     bool locked = false;
-    bool highlight = true;
-    VideosTable videos({.rows = rows,
-                        .removal_locked = [&] { return locked; },
-                        .highlighted = [&] { return highlight; },
-                        .before_best_worst = [] {}});
-    videos.build({}, [] {});
-    table.reset(&videos.table());
+    bool highlight;
+    std::unique_ptr<FillColumnTable> table;  // Outlives its model, as in MainWindow.
+    VideosTable videos{{.rows = rows,
+                        .removal_locked = [this] { return locked; },
+                        .highlighted = [this] { return highlight; },
+                        .before_best_worst = [] {}}};
+
+    explicit TestVideos(bool highlighted = true) : highlight(highlighted) {
+        videos.build({}, [] {});
+        table.reset(&videos.table());
+    }
+
+    void append(const char* path, std::optional<double> psnr, QString text = {}) {
+        auto video = std::make_shared<RowData>();
+        video->path = path;
+        video->options.set_metric_enabled("ssim", false);
+        const int row = videos.append(video);
+        videos.show_metric_cells(row, [&](const MetricColumn& column) {
+            MetricCellLook look;
+            if (column.column == col_psnr) {
+                look.kind = MetricCellLook::Kind::score;
+                look.score = psnr;
+                look.text = psnr ? QString::number(*psnr) : text;
+            }
+            return look;
+        });
+    }
+};
+
+TEST(RowMarks, AreSaidAsWhatAClickDoes) {
+    TestVideos data;
+    auto& videos = data.videos;
+    auto& table = data.table;
+    data.append("first.mkv", 30.0);
+    data.append("second.mkv", 40.0);
+    const QPersistentModelIndex first = videos.index(0, col_remove);
+    ASSERT_TRUE(videos.reorder({1, 0}));
+    EXPECT_TRUE(videos.index(0, col_remove).data(Qt::AccessibleTextRole).toString().contains("second.mkv"));
+    EXPECT_EQ(first.row(), 1);
+    EXPECT_TRUE(first.data(Qt::AccessibleTextRole).toString().contains("first.mkv"));
+    EXPECT_TRUE(first.data().toString().isEmpty());  // nothing drawn under the mark
+
+    // Check the actual selected-cell paint after a reorder, before any timer can run.
+    videos.apply_best_worst();
+    const auto highlight = [&](int row) {
+        const auto cell = videos.index(row, col_psnr);
+        QImage image(160, 36, QImage::Format_ARGB32_Premultiplied);
+        image.fill(Qt::transparent);
+        QStyleOptionViewItem option;
+        option.initFrom(table.get());
+        option.widget = table.get();
+        option.rect = image.rect();
+        option.state = QStyle::State_Enabled | QStyle::State_Selected;
+        QPainter painter(&image);
+        table->itemDelegateForIndex(cell)->paint(&painter, option, cell);
+        return image.pixelColor(image.width() - 8, image.height() / 2);
+    };
+    EXPECT_EQ(highlight(0), theme::color("best"));
+    EXPECT_EQ(highlight(1), theme::color("worst"));
+}
+
+TEST(VideosTable, SelectedVideosKeepTheirTicksAndHighlightsAfterADrag) {
+    TestVideos data;
+    auto& videos = data.videos;
+    auto& table = data.table;
     auto* frozen = table->findChild<QTableView*>(QStringLiteral("frozenColumns"));
     ASSERT_NE(frozen, nullptr);
     ASSERT_EQ(frozen->model(), table->model());
     auto* selected = table->selectionModel();
     ASSERT_EQ(frozen->selectionModel(), selected);
     QSignalSpy clicks(&videos, &VideosTable::metric_ticked);
-    for (const char* path : {"same.mkv", "same.mkv", "other.mkv"}) {
-        auto video = std::make_shared<RowData>();
-        video->path = path;
-        video->options.set_metric_enabled("ssim", false);
-        const int row = videos.append(video);
-        videos.show_metric_cells(row, [row](const MetricColumn& column) {
-            MetricCellLook look;
-            if (column.column == col_psnr) {
-                look.kind = MetricCellLook::Kind::score;
-                if (row != 2) look.score = row == 0 ? 37.0 : 32.0;
-                look.text = look.score ? QString::number(*look.score) : QStringLiteral("40 (CPU)");
-            }
-            return look;
-        });
-    }
+    data.append("same.mkv", 37.0);
+    data.append("same.mkv", 32.0);
+    data.append("other.mkv", std::nullopt, QStringLiteral("40 (CPU)"));
     videos.apply_best_worst();
     const QPersistentModelIndex score = videos.index(0, col_psnr);
     selected->setCurrentIndex(score, QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
@@ -101,7 +151,7 @@ TEST(VideosTable, SelectedVideosKeepTheirTicksAndHighlightsAfterADrag) {
     EXPECT_EQ(videos.checked_rows(), (std::vector<int>{0, 2}));
     const auto remove = frozen->model()->index(0, col_remove);
     EXPECT_TRUE(remove.data(Qt::AccessibleTextRole).toString().contains("other.mkv"));
-    locked = true;
+    data.locked = true;
     EXPECT_FALSE(remove.data(Qt::AccessibleTextRole).toString().contains("other.mkv"));
     EXPECT_FALSE(videos.setData(score, Qt::Checked, Qt::CheckStateRole));
     EXPECT_EQ(clicks.size(), 0);
@@ -110,7 +160,7 @@ TEST(VideosTable, SelectedVideosKeepTheirTicksAndHighlightsAfterADrag) {
     EXPECT_EQ(clicks.front().at(0).toInt(), 1);
     EXPECT_EQ(clicks.front().at(1).toInt(), col_ssim);
     EXPECT_TRUE(clicks.front().at(2).toBool());
-    highlight = false;
+    data.highlight = false;
     videos.apply_best_worst();
     EXPECT_FALSE(score.data(Qt::BackgroundRole).isValid());
     videos.remove_rows({0});
@@ -136,14 +186,9 @@ TEST(VideosTable, SelectedVideosKeepTheirTicksAndHighlightsAfterADrag) {
 // unchanged, once the reference is read or cleared: the column makes room for
 // it, and gives that room back, as it does for a new text.
 TEST(VideosTable, MediaInfoRefitsWhenItsGlyphAloneChanges) {
-    RowsModel rows;
-    std::unique_ptr<FillColumnTable> table;  // the window's in the app: deleted after the VideosTable
-    VideosTable videos({.rows = rows,
-                        .removal_locked = [] { return false; },
-                        .highlighted = [] { return false; },
-                        .before_best_worst = [] {}});
-    videos.build({}, [] {});
-    table.reset(&videos.table());
+    TestVideos data(false);
+    auto& videos = data.videos;
+    auto& table = data.table;
     const int row = videos.append(std::make_shared<RowData>());
     const auto width_after = [&](bool warns) {
         videos.show_info(row, InfoLook{.text = QStringLiteral("1920x1080, 23.98fps, hevc  (1:30:00.0)"),

@@ -20,7 +20,6 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMargins>
-#include <QPainter>
 #include <QPalette>
 #include <QPushButton>
 #include <QRegularExpression>
@@ -55,8 +54,6 @@
 #include "main_window.h"
 #include "options_panel.h"
 #include "table_widgets.h"
-#include "videos_table.h"
-#include "row_cells.h"
 #include "test_window.h"
 #include "quick_save.h"
 #include "rate_curve_chart.h"
@@ -340,55 +337,6 @@ TEST(VideoLines, ProgressFillsFromTheReadingEdge) {
         EXPECT_EQ(lit(3 * fill.width() / 4), direction == Qt::RightToLeft);
         EXPECT_FALSE(lit(fill.width() / 2));
     }
-}
-
-TEST(RowMarks, AreSaidAsWhatAClickDoes) {
-    RowsModel rows;
-    std::unique_ptr<FillColumnTable> table;
-    VideosTable videos({.rows = rows,
-                        .removal_locked = [] { return false; },
-                        .highlighted = [] { return true; },
-                        .before_best_worst = [] {}});
-    videos.build({}, [] {});
-    table.reset(&videos.table());
-    for (const auto* path : {"first.mkv", "second.mkv"}) {
-        auto row = std::make_shared<RowData>();
-        row->path = path;
-        const int index = videos.append(row);
-        videos.show_metric_cells(index, [index](const MetricColumn& column) {
-            MetricCellLook look;
-            if (column.column == col_psnr) {
-                look.kind = MetricCellLook::Kind::score;
-                look.score = index == 0 ? 30.0 : 40.0;
-                look.text = QString::number(*look.score);
-            }
-            return look;
-        });
-    }
-    const QPersistentModelIndex first = videos.index(0, col_remove);
-    ASSERT_TRUE(videos.reorder({1, 0}));
-    EXPECT_TRUE(videos.index(0, col_remove).data(Qt::AccessibleTextRole).toString().contains("second.mkv"));
-    EXPECT_EQ(first.row(), 1);
-    EXPECT_TRUE(first.data(Qt::AccessibleTextRole).toString().contains("first.mkv"));
-    EXPECT_TRUE(first.data().toString().isEmpty());  // nothing drawn under the mark
-
-    // Check the actual selected-cell paint after a reorder, before any timer can run.
-    videos.apply_best_worst();
-    const auto highlight = [&](int row) {
-        const auto cell = videos.index(row, col_psnr);
-        QImage image(160, 36, QImage::Format_ARGB32_Premultiplied);
-        image.fill(Qt::transparent);
-        QStyleOptionViewItem option;
-        option.initFrom(table.get());
-        option.widget = table.get();
-        option.rect = image.rect();
-        option.state = QStyle::State_Enabled | QStyle::State_Selected;
-        QPainter painter(&image);
-        table->itemDelegateForIndex(cell)->paint(&painter, option, cell);
-        return image.pixelColor(image.width() - 8, image.height() / 2);
-    };
-    EXPECT_EQ(highlight(0), theme::color("best"));
-    EXPECT_EQ(highlight(1), theme::color("worst"));
 }
 
 // Watch only the ring itself for restacking or painting, or a tab and its
