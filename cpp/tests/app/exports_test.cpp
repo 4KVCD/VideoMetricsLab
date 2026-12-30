@@ -248,6 +248,45 @@ TEST(Exports, WhatAnExportLacksIsSaidWithItsOutcomeAndKeptAfterARun) {
     EXPECT_FALSE(test.indicator.isVisible());
 }
 
+struct QueueHost {
+    VideoColors colors;
+    FakeExports exports;
+    FakeBitrateHost bitrate_host;
+    BitratePanel bitrate{&colors, test_session().work(), exports, bitrate_host};
+    int notices = 0;
+
+    ExportQueue::Window window(QSize size, decltype(ExportQueue::Window::submit) submit) {
+        return {.parent = nullptr,
+                .bitrate = bitrate,
+                .style = [this, size] { return BundleStyle{&colors, exports.export_colours(), size}; },
+                .submit = std::move(submit),
+                .show_saving = [this](const QString&) { ++notices; },
+                .go_on_saving = [] {}};
+    }
+};
+
+TEST(Exports, AutomaticExportQueuedDuringPreparationDoesNotOvertakeTheManualOne) {
+    QueueHost host;
+    std::vector<std::pair<QString, bool>> written;
+    ExportQueue queue(host.window({320, 120}, [&](const QString&, std::function<QStringList()>, bool quiet,
+                                                  const QString& note, const QString&) {
+        written.emplace_back(note, quiet);
+    }));
+    PendingBundle manual;
+    manual.note = "manual";
+    manual.prepare = [&] {
+        PendingBundle next;
+        next.automatic = true;
+        next.note = "automatic";
+        queue.queue(std::move(next));
+        return MakeFiles{[] { return MadeFiles{}; }};
+    };
+    queue.queue(std::move(manual));
+    EXPECT_EQ(written, (std::vector<std::pair<QString, bool>>{{"manual", false}, {"automatic", true}}));
+    EXPECT_EQ(host.notices, 1);
+    EXPECT_FALSE(queue.saving());
+}
+
 // The after-run export end to end, from the graph export's queue to the
 // tab bar: a saved comparison whose bitrate was not saved (nothing to read)
 // is exported with its graphs quietly, as after a run, and what its graphs
@@ -261,24 +300,14 @@ TEST(Exports, TheAfterRunExportKeepsWhatItsGraphsLackUntilClicked) {
     std::atomic<bool> made_on_window = true;  // until made
     ExportsUnderTest test;
     test.indicator.show();
-    VideoColors colors;
-    FakeExports chart_exports;
-    FakeBitrateHost bitrate_host;
-    BitratePanel bitrate(&colors, test_session().work(), chart_exports, bitrate_host);
+    QueueHost host;
     int submissions = 0;
-    ExportQueue queue({
-        .parent = nullptr,
-        .bitrate = bitrate,
-        .style = [&colors] { return BundleStyle{&colors, theme::chart_colours(false), {320, 120}}; },
-        .submit = [&test, &submissions](const QString& description, std::function<QStringList()> write, bool automatic,
-                                  const QString& note, const QString& lacking) {
-            ++submissions;
-            EXPECT_TRUE(automatic);
-            test.exports.submit(description, std::move(write), automatic, note, lacking);
-        },
-        .show_saving = [](const QString&) {},
-        .go_on_saving = [] {},
-    });
+    ExportQueue queue(host.window({320, 120}, [&](const QString& description, std::function<QStringList()> write,
+                                                  bool automatic, const QString& note, const QString& lacking) {
+        ++submissions;
+        EXPECT_TRUE(automatic);
+        test.exports.submit(description, std::move(write), automatic, note, lacking);
+    }));
     const ExportItem video = item_of("a.mkv", "ref.mkv", true);
     PendingBundle bundle;
     bundle.videos = {video.video};
@@ -316,22 +345,15 @@ TEST(Exports, TheAfterRunExportKeepsWhatItsGraphsLackUntilClicked) {
 // A graph export leaves the window its turns: its pictures are drawn one at
 // each turn of the event loop, as the window closes too.
 TEST(Exports, GraphsAreDrawnOneATurnAndFinishedAsTheWindowCloses) {
-    VideoColors colors;
-    FakeExports chart_exports;
-    FakeBitrateHost bitrate_host;
-    BitratePanel bitrate(&colors, test_session().work(), chart_exports, bitrate_host);
-    int written = 0;
-    ExportQueue queue({
-        .parent = nullptr,
-        .bitrate = bitrate,
-        .style = [&colors] { return BundleStyle{&colors, theme::chart_colours(false), {200, 120}}; },
-        .submit = [&written](const QString&, std::function<QStringList()>, bool, const QString&,
-                             const QString&) { ++written; },
-        .show_saving = [](const QString&) {},
-        .go_on_saving = [] {},
-    });
-    const auto graphs_of = [](const std::vector<const char*>& videos) {
+    QueueHost host;
+    QStringList written;
+    ExportQueue queue(host.window({200, 120}, [&](const QString&, std::function<QStringList()>, bool,
+                                                  const QString& note, const QString&) {
+        written.append(note);
+    }));
+    const auto graphs_of = [](const QString& note, const std::vector<const char*>& videos) {
         PendingBundle bundle;
+        bundle.note = note;
         for (const char* path : videos) {
             bundle.videos.push_back(item_of(path, "ref.mkv", true).video);
             bundle.saved_bitrate[path] = std::nullopt;
@@ -341,25 +363,25 @@ TEST(Exports, GraphsAreDrawnOneATurnAndFinishedAsTheWindowCloses) {
         bundle.together = false;
         return bundle;
     };
-    queue.queue(graphs_of({"a.mkv", "b.mkv"}));
-    EXPECT_EQ(written, 0);
+    queue.queue(graphs_of("pair", {"a.mkv", "b.mkv"}));
+    EXPECT_TRUE(written.isEmpty());
     // One PSNR graph per video. Deliver just the queued turn, leaving any
     // follow-up posted during the draw for the next turn.
     ASSERT_TRUE(queue.drawing());
     QCoreApplication::sendPostedEvents(&queue, QEvent::MetaCall);
-    EXPECT_EQ(written, 0);
+    EXPECT_TRUE(written.isEmpty());
     ASSERT_TRUE(queue.drawing());
     QCoreApplication::sendPostedEvents(&queue, QEvent::MetaCall);
     EXPECT_FALSE(queue.drawing());
-    EXPECT_EQ(written, 1);
+    EXPECT_EQ(written, QStringList{"pair"});
 
-    queue.queue(graphs_of({"a.mkv"}));
+    queue.queue(graphs_of("closing", {"a.mkv"}));
     queue.write_ready(true);
-    EXPECT_EQ(written, 1);  // nor drawn while the window starts to close
+    EXPECT_EQ(written, QStringList{"pair"});  // nor drawn while the window starts to close
     EXPECT_TRUE(queue.drawing());
     QCoreApplication::sendPostedEvents(&queue, QEvent::MetaCall);
     EXPECT_FALSE(queue.drawing());
-    EXPECT_EQ(written, 2);
+    EXPECT_EQ(written, (QStringList{"pair", "closing"}));
 }
 
 }  // namespace
