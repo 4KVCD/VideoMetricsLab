@@ -14,6 +14,7 @@
 #include <mutex>
 #include <stdexcept>
 
+#include "native_codec.h"
 #include "native_device.h"
 #include "video_compare_view.h"
 #include "video_surround.h"
@@ -144,14 +145,15 @@ std::optional<QString> NativePool::unavailable() {
 NativePool::Parts NativePool::default_parts(const PreviewColorSettings& colors) {
     const std::shared_ptr<NativeDevice> device = NativeDevice::shared();
     Parts parts;
+    parts.player = device->hardware() ? QString::fromLatin1(native_codec(*device->hardware()).player)
+                                      : QStringLiteral("FFmpeg");
     parts.make_video = [device](const FrameComparison& comparison, FrameSide side, const PreviewColorSettings& wanted,
                                 int position_ms, QObject* owner) -> NativeVideo* {
         return new FfmpegNativeVideo(device, comparison, side, wanted, position_ms, owner);
     };
     const bool hdr_display = colors.display_hdr_enabled == true;
     parts.make_presentation = [device, hdr_display](PairedFrameWidget& surface) -> std::unique_ptr<NativeOutput> {
-        return std::make_unique<NativePresentation>(device, reinterpret_cast<NativeWindowHandle>(surface.winId()),
-                                                    hdr_display);
+        return std::make_unique<NativePresentation>(device, surface, hdr_display);
     };
     parts.make_soundtrack = [](const FrameComparison& source, int position_ms,
                                bool enabled) -> std::unique_ptr<Soundtrack> {
@@ -607,7 +609,8 @@ playback::Native NativePool::status() const {
     playback::Native status;
     // Paused with a displayed pair is not buffering, even right after a seek.
     status.locked = shown_ && !(buffering_ && playing_);
-    status.presenter = NativePresentation::name();
+    status.player = parts_.player;
+    status.presenter = output_->name();
     status.no_sound = audio_->failed();
     status.source = reference->decoding;
     status.test = test->decoding;

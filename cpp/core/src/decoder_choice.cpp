@@ -1,4 +1,5 @@
 #include "grain_decoding.h"
+#include "vml/decoder_files.h"
 #include "vml/decoder_choice.h"
 
 #include <algorithm>
@@ -45,7 +46,7 @@ bool software_decoder_bundled() {
     if (software_decode_off() || !std::filesystem::is_regular_file(library_path(software_decoder), ignored)) {
         return false;
     }
-    return std::all_of(ffmpeg_libraries.begin(), ffmpeg_libraries.end(), [&](const char* name) {
+    return std::all_of(decoder_files::decoding.begin(), decoder_files::decoding.end(), [&](const char* name) {
         return std::filesystem::is_regular_file(software_folder() / name, ignored);
     });
 }

@@ -113,12 +113,20 @@ User data lives in `~/.videometricslab/` (or `VML_HOME`). Backward compatibility
 
 ## Playback and Threading
 
-- **Video Compare:** Native playback (`app/native_pool.h`) runs one decoder per video (source + selected encode + neighbors), locks test frames to matching source frame numbers, syncs to the source audio clock, and presents natively in HDR (on HDR displays) or tone-mapped SDR. Unsupported streams fall back to `ffmpeg.exe`.
+- **Video Compare:** Native playback (`app/native_pool.h`) runs one decoder per video (source + selected encode + neighbors), locks test frames to matching source frame numbers, syncs to the source audio clock, and presents natively in HDR (on HDR displays) or tone-mapped SDR. Unsupported streams fall back to FFmpeg.
 - **UI thread responsiveness:** Probing, scoring, file writes (single serialized writer thread), and decoding run off the UI thread and deliver events via queued signals. Blocking calls are instrumented with `platform::blocking_call` (`vml/platform/blocking_calls.h`), logging `"Blocking call on the window's thread"` if accidentally invoked on the main thread (excluding intentional shutdown waits).
 
 ---
 
 The window owns widget updates. `ReadBatches` tracks work that still blocks a comparison separately from background bitrate reads. It retires the reference batch before cancellation and checks each callback against the current batch ID even when the same path is selected twice. Video Compare owns the list of videos and selects the last common frame for playback. Native playback and the FFmpeg fallback share frame selection and a monotonic clock. Native playback can also follow the audio device clock.
+
+### Native playback ownership
+
+- `vml_native_player` builds one set of platform sources with the shared timeline, decoder, presentation queue and soundtrack. The app and native tests use the same FFmpeg headers. Playback checks the ABI of all five libraries before opening a stream.
+- `NativeDevice` owns the GPU context. `NativeCodec` describes the decoder attached to that context, including format negotiation and seek behavior. The active decoder can change after opening a video. The pool gets the presenter name from the output and reports each stream's decoder separately.
+- Each decoder owns one `NativeSurfaces`. It either retains a hardware picture or uploads a software picture. A hardware surface must keep its decoder slot until the last GPU read finishes. A delayed first frame can have two timestamps sharing that ownership. Failed scaling keeps the original surface. Failed import takes the decoder retry path.
+- `NativePresentation` starts its thread after attaching to the host widget. The presenter waits for display capacity outside the device lock. Shutdown joins the thread before retiring platform state. Metal completion handlers retain submitted frames independently, and AppKit view removal runs on the main queue.
+- The soundtrack worker owns its `SoundOutput`. The device reports elapsed time heard since the last reset. The shared player adds the file position and handles preroll, mute, seeking, and resampling. A pause keeps buffered sound. A seek discards it. If the speaker layout changes, an outstanding user seek wins over restoring the old position.
 
 ## The window's interface
 

@@ -21,6 +21,7 @@
 
 #include "ffmpeg_api.h"
 #include "native_metal.h"
+#include "vml/decoder_files.h"
 #include "vml/app_log.h"
 #include "vml/model_select.h"
 #include "vml/platform/system.h"
@@ -148,16 +149,14 @@ const char* reason(NSError* error) { return error != nil ? error.localizedDescri
 
 std::optional<std::string> load_bundled_ffmpeg(const std::filesystem::path& folder) {
     // Weakly linked via @rpath (cpp/app/CMakeLists.txt); symbols are null if missing.
-    constexpr std::array<const char*, 5> names{"libavutil.61.dylib", "libswresample.7.dylib", "libavcodec.63.dylib",
-                                               "libavformat.63.dylib", "libswscale.10.dylib"};
-    for (const char* name : names) {
+    for (const char* name : decoder_files::playback) {
         std::error_code ignored;
         if (!std::filesystem::is_regular_file(folder / name, ignored)) {
             return std::string("FFmpeg's libraries are not bundled (") + name + " is missing)";
         }
     }
     if (&avutil_version == nullptr || &avcodec_version == nullptr || &avformat_version == nullptr ||
-        &swscale_version == nullptr || &swr_alloc == nullptr) {
+        &swscale_version == nullptr || &swresample_version == nullptr || &swr_alloc == nullptr) {
         return "FFmpeg's libraries did not load as the app started";
     }
     return std::nullopt;
@@ -255,14 +254,9 @@ struct NativeDevice::Pools {
     }
 };
 
-std::shared_ptr<NativeDevice> NativeDevice::shared() {
-    SharedDevice& shared = shared_device();
-    const std::lock_guard lock(shared.mutex);
-    if (!shared.device) {
-        shared.device = std::make_shared<NativeDevice>();
-    }
-    return shared.device;
-}
+std::shared_ptr<NativeDevice> NativeDevice::create() { return std::make_shared<NativeDevice>(); }
+
+bool NativeDevice::lost() const { return false; }
 
 NativeDevice::NativeDevice() : pools_(std::make_unique<Pools>()) {
     id<MTLDevice> device = MTLCreateSystemDefaultDevice();
@@ -298,8 +292,7 @@ NativeDevice::~NativeDevice() {
 }
 
 std::vector<std::string> NativeDevice::gpu_decoders() const {
-    // VideoToolbox codecs used by native playback (ProRes is omitted because
-    // VideoToolbox outputs 4:2:2/4:4:4, which falls back to software here).
+    // Common codecs queryable before opening an actual stream. ProRes is probed during warm-up.
     const std::array<std::pair<CMVideoCodecType, const char*>, 6> known{{
         {kCMVideoCodecType_H264, "H.264"},
         {kCMVideoCodecType_HEVC, "HEVC"},

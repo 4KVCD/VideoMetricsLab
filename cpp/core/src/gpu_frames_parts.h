@@ -193,12 +193,5 @@ bool close_decoder(const DecoderLibrary& library, void* handle);
 // dav1d for AV1 (build_dav1d.*), and splot for AV2 (build_splot.*).
 // Without dav1d, FFmpeg handles software AV1; without splot, AV2 cannot be decoded.
 std::filesystem::path software_folder();
-#ifdef __APPLE__
-constexpr std::array<const char*, 2> ffmpeg_libraries{"libavutil.61.dylib", "libavcodec.63.dylib"};
-constexpr const char* demuxer_library = "libavformat.63.dylib";
-#else
-constexpr std::array<const char*, 2> ffmpeg_libraries{"avutil-61.dll", "avcodec-63.dll"};
-constexpr const char* demuxer_library = "avformat-63.dll";  // Used for keyframe previews (software_keyframe_luma).
-#endif
 
 }  // namespace vml::frames_parts

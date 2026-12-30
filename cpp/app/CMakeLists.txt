@@ -168,6 +168,23 @@ else()
     target_sources(vml_app PRIVATE theme_posix.cpp)
 endif()
 
+# The player and its tests must agree on both the feature and FFmpeg ABI.
+# A backend supplies its device, presentation and audio output in addition to these shared sources.
+function(vml_native_player)
+    add_library(vml_playback_headers INTERFACE)
+    target_include_directories(vml_playback_headers SYSTEM INTERFACE
+        ${PROJECT_SOURCE_DIR}/../native/ffmpeg/include
+        ${PROJECT_SOURCE_DIR}/../native/dav1d
+        ${PROJECT_SOURCE_DIR}/../native)
+    target_link_libraries(vml_app PRIVATE vml_playback_headers)
+    target_sources(vml_app PRIVATE
+        container_keyframes.cpp decoder_mailbox.cpp native_common.cpp native_dav1d.cpp
+        native_decoder.cpp native_surfaces.cpp native_pool.cpp native_probe.cpp native_soundtrack.cpp
+        seek_skipping.cpp sound_queue.cpp yuv_upload.cpp ${ARGN})
+    # The view's members depend on this definition, including in consumers of vml_app.
+    target_compile_definitions(vml_app PUBLIC VML_NATIVE_PLAYBACK)
+endfunction()
+
 if(WIN32 AND MSVC)
     # Video Compare's native playback: FFmpeg's libraries (resources/tools/
     # ffmpeg, built by scripts/build_ffmpeg_decoders.ps1, which vendors their
@@ -189,17 +206,10 @@ if(WIN32 AND MSVC)
     endforeach()
     add_custom_target(vml_ffmpeg_imports DEPENDS ${vml_ffmpeg_imports})
     add_dependencies(vml_app vml_ffmpeg_imports)
-    target_sources(vml_app PRIVATE container_keyframes.cpp decoder_mailbox.cpp native_common.cpp native_d3d11_scaler.cpp
-                                   native_dav1d.cpp native_decoder.cpp native_device.cpp native_pool.cpp
-                                   native_presentation.cpp native_probe.cpp native_soundtrack.cpp seek_skipping.cpp sound_queue.cpp
-                                   yuv_upload.cpp)
-    # dav1d's and splot's structures as the app mirrors them (native_dav1d.h).
-    target_include_directories(vml_app SYSTEM PRIVATE ${vml_ffmpeg}/include ${PROJECT_SOURCE_DIR}/../native/dav1d ${PROJECT_SOURCE_DIR}/../native)
+    vml_native_player(native_device.cpp native_d3d11_scaler.cpp native_surfaces_windows.cpp
+                      native_presentation.cpp sound_output_windows.cpp)
     target_link_libraries(vml_app PUBLIC ${vml_ffmpeg_imports} delayimp d3d11 dxgi dxguid)
-    # VML_NATIVE_PLAYBACK public: the view's members depend on it, and the
-    # tests must see the same view. NOMINMAX: no min and max macros from
-    # Windows' headers.
-    target_compile_definitions(vml_app PUBLIC VML_NATIVE_PLAYBACK PRIVATE NOMINMAX)
+    target_compile_definitions(vml_app PRIVATE NOMINMAX)
 endif()
 
 # Video Compare's native playback on macOS: FFmpeg's libraries with
@@ -224,14 +234,8 @@ if(APPLE AND NOT vml_ffmpeg_found)
                    "(scripts/build_ffmpeg_decoders_macos.sh builds them)")
 elseif(APPLE)
     enable_language(OBJCXX)
-    set(vml_ffmpeg ${PROJECT_SOURCE_DIR}/../native/ffmpeg)
-    target_sources(vml_app PRIVATE container_keyframes.cpp decoder_mailbox.cpp native_common.cpp native_dav1d.cpp
-                                   native_decoder.cpp native_device_mac.mm native_pool.cpp native_presentation_mac.mm
-                                   native_probe.cpp native_soundtrack.cpp seek_skipping.cpp sound_queue.cpp yuv_upload.cpp)
+    vml_native_player(native_device_mac.mm native_surfaces_mac.cpp native_presentation_mac.mm sound_output_mac.cpp)
     set_source_files_properties(native_device_mac.mm native_presentation_mac.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)
-    # The headers are Windows' build's (native/ffmpeg), the same for this
-    # version: avconfig.h's endianness and alignment are the same on arm64.
-    target_include_directories(vml_app SYSTEM PRIVATE ${vml_ffmpeg}/include ${PROJECT_SOURCE_DIR}/../native/dav1d ${PROJECT_SOURCE_DIR}/../native)
     foreach(library ${vml_ffmpeg_dylibs})
         target_link_options(vml_app INTERFACE "LINKER:-weak_library,${vml_ffmpeg_built}/${library}.dylib")
     endforeach()
@@ -241,9 +245,6 @@ elseif(APPLE)
     target_link_libraries(vml_app PUBLIC "-framework AppKit" "-framework AudioToolbox" "-framework CoreAudio"
                                          "-framework CoreMedia" "-framework CoreVideo" "-framework Metal"
                                          "-framework QuartzCore" "-framework VideoToolbox")
-    target_compile_definitions(vml_app PUBLIC VML_NATIVE_PLAYBACK)
-    # For the tests (tests/CMakeLists.txt).
-    set_property(GLOBAL PROPERTY vml_native_playback_macos TRUE)
 endif()
 
 add_executable(VideoMetricsLab WIN32 MACOSX_BUNDLE main.cpp)

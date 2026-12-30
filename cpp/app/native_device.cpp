@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "ffmpeg_api.h"
+#include "vml/decoder_files.h"
 #include "vml/model_select.h"
 #include "vml/platform/library.h"
 #include "vml/platform/system.h"
@@ -19,10 +20,8 @@ namespace vml::app {
 std::optional<std::string> load_bundled_ffmpeg(const std::filesystem::path& folder) {
     static std::vector<platform::DynamicLibrary> loaded;
     // Load in dependency order so each DLL resolves its imports from already-loaded DLLs.
-    constexpr std::array<const char*, 5> names{"avutil-61.dll", "swresample-7.dll", "avcodec-63.dll",
-                                               "avformat-63.dll", "swscale-10.dll"};
     try {
-        for (const char* name : names) {
+        for (const char* name : decoder_files::playback) {
             loaded.emplace_back(folder / name);
         }
     } catch (const std::exception& error) {
@@ -32,18 +31,12 @@ std::optional<std::string> load_bundled_ffmpeg(const std::filesystem::path& fold
     return std::nullopt;
 }
 
-std::shared_ptr<NativeDevice> NativeDevice::shared() {
-    SharedDevice& shared = shared_device();
-    const std::lock_guard lock(shared.mutex);
-    std::shared_ptr<NativeDevice>& device = shared.device;
-    if (!device || device->lost()) {
-        const std::optional<unsigned> adapter = platform::first_gpu_adapter();
-        if (!adapter) {
-            throw std::runtime_error("D3D11 device unavailable");  // VML_GPU_VENDOR matched no adapter.
-        }
-        device = std::make_shared<NativeDevice>(*adapter);
+std::shared_ptr<NativeDevice> NativeDevice::create() {
+    const std::optional<unsigned> adapter = platform::first_gpu_adapter();
+    if (!adapter) {
+        throw std::runtime_error("D3D11 device unavailable");  // VML_GPU_VENDOR matched no adapter.
     }
-    return device;
+    return std::make_shared<NativeDevice>(*adapter);
 }
 
 NativeDevice::NativeDevice(unsigned adapter_index) {

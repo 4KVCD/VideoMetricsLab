@@ -3,8 +3,6 @@
 
 #include <array>
 #include <filesystem>
-#include <memory>
-#include <mutex>
 #include <optional>
 #include <string>
 
@@ -18,12 +16,5 @@ const std::array<float, 12>& rows_for(const NativeFrame& frame);
 
 // The system's part of load_ffmpeg_libraries(): makes the libraries in `folder` callable, or says why it cannot.
 std::optional<std::string> load_bundled_ffmpeg(const std::filesystem::path& folder);
-
-// Lazily created shared GPU playback device.
-struct SharedDevice {
-    std::mutex mutex;
-    std::shared_ptr<NativeDevice> device;
-};
-SharedDevice& shared_device();
 
 }  // namespace vml::app

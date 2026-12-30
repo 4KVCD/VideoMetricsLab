@@ -27,6 +27,7 @@
 #ifdef VML_NATIVE_PLAYBACK
 #include "ffmpeg_api.h"
 #include "native_dav1d.h"
+#include "native_codec.h"
 #include "native_device.h"
 #include "native_presentation.h"
 #endif
@@ -70,22 +71,16 @@ void check_native_playback(SelfTestReport& report) {
     // Fallback program name (e.g. ffmpeg.exe on Windows).
     const std::string ffmpeg_program = platform::executable_name("ffmpeg");
 #ifdef VML_NATIVE_PLAYBACK
-    // Native playback stack: bundled FFmpeg DLLs, hardware decoders, and HDR presenter.
-#ifdef _WIN32
-    const std::string decoding = "Direct3D 11";
-    const std::string drawing = "Direct3D 11";
-    const std::string presenter = "d3d11_tonemap.dll";
-#else
-    const std::string decoding = "VideoToolbox";
-    const std::string drawing = "Metal";
-    const std::string presenter = "Metal";
-#endif
+    const std::string drawing = NativePresentation::backend();
+    const std::string presenter = NativePresentation::module();
     if (const std::optional<std::string> problem = load_ffmpeg_libraries()) {
         report.warn("Native playback unavailable, videos play through " + ffmpeg_program + ": " + *problem);
     } else {
         report.ok("FFmpeg's libraries for native playback (tools/ffmpeg)");
         try {
-            const std::vector<std::string> decoders = NativeDevice::shared()->gpu_decoders();
+            const auto device = NativeDevice::shared();
+            const std::string decoding = device->hardware() ? native_codec(*device->hardware()).label : drawing;
+            const std::vector<std::string> decoders = device->gpu_decoders();
             if (decoders.empty()) {
                 report.warn("no " + decoding + " GPU decoders; video decodes in software");
             } else {

@@ -1,13 +1,4 @@
-#include "vml/pixel_layout.h"
 #include "native_decoder.h"
-
-#ifdef _WIN32
-#include <d3d11.h>
-#include <wrl/client.h>
-#include "native_d3d11_scaler.h"
-#else
-#include <CoreVideo/CoreVideo.h>
-#endif
 
 #include <QStringList>
 
@@ -17,8 +8,6 @@
 #include <cstring>
 #include <future>
 #include <limits>
-#include <map>
-#include <mutex>
 #include <span>
 #include <string_view>
 #include <thread>
@@ -29,10 +18,11 @@
 #include "ffmpeg_api.h"
 #include "grain_decoding.h"
 #include "native_dav1d.h"
+#include "native_codec.h"
 #include "native_device.h"
 #include "native_probe.h"
+#include "native_surfaces.h"
 #include "seek_skipping.h"
-#include "yuv_upload.h"
 #include "vml/annex_b.h"
 #include "vml/app_log.h"
 #include "vml/av2_stream.h"
@@ -44,150 +34,13 @@
 #include "vml/seek_timing.h"
 #include "vml/video_playback.h"
 
-#ifdef _WIN32
-using Microsoft::WRL::ComPtr;
-#endif
-
 namespace vml::app {
 
 namespace {
 
-// Maximum frames of one video held outside its decoder (decoder ready + pool
-// kept + presenter waiting + 1 currently being drawn).
-constexpr int held_frames = static_cast<int>(decoder_ready_frames + pool_kept_frames + presenter_waiting_frames + 1);
-
 // Threshold for forward-decoding a raw/counted stream instead of seeking to a
 // keyframe (decoding <=5 s forward avoids scanning ahead for headers).
 constexpr std::int64_t counted_decode_on_ns = 5'000'000'000;
-
-// Returns true if `codec` supports hardware decoding via `device` outputting `pictures`.
-bool decodes_with(const AVCodec* codec, AVHWDeviceType device, AVPixelFormat pictures) {
-    for (int index = 0;; ++index) {
-        const AVCodecHWConfig* config = avcodec_get_hw_config(codec, index);
-        if (config == nullptr) {
-            return false;
-        }
-        if (config->device_type == device && config->pix_fmt == pictures &&
-            (config->methods & AV_CODEC_HW_CONFIG_METHOD_HW_DEVICE_CTX) != 0) {
-            return true;
-        }
-    }
-}
-
-bool supported_prores(AVPixelFormat format) {
-    // Playback checks the decoded layout. Stream and device eligibility are checked separately.
-    const char* pixel = av_get_pix_fmt_name(format);
-    const auto* layout = pixel ? planar_layout(pixel) : nullptr;
-    return layout && layout->prores_surface();
-}
-
-#ifdef _WIN32
-bool ready_prores(const AVFrame*) { return false; }
-
-// Compute HEVC MaxDpbSize from level and coded picture size (H.265 Annex A.4.2),
-// defaulting to the standard maximum (16) if level is unknown or exceeded.
-int hevc_buffered_pictures(const AVCodecContext& context) {
-    // MaxLumaPs (Table A.8) keyed by general_level_idc (30 * level).
-    static const std::map<int, long long> max_luma_samples{
-        {30, 36864},     {60, 122880},    {63, 245760},    {90, 552960},    {93, 983040},
-        {120, 2228224},  {123, 2228224},  {150, 8912896},  {153, 8912896},  {156, 8912896},
-        {180, 35651584}, {183, 35651584}, {186, 35651584},
-    };
-    const auto level = max_luma_samples.find(context.level);
-    const long long picture = static_cast<long long>(context.coded_width) * context.coded_height;
-    if (level == max_luma_samples.end() || picture > level->second) {
-        return 16;
-    }
-    const long long most = level->second;
-    const int buffers = context.profile == AV_PROFILE_HEVC_SCC ? 7 : 6;  // maxDpbPicBuf
-    if (picture <= most / 4) {
-        return std::min(4 * buffers, 16);
-    }
-    if (picture <= most / 2) {
-        return std::min(2 * buffers, 16);
-    }
-    if (picture <= 3 * most / 4) {
-        return std::min(4 * buffers / 3, 16);
-    }
-    return buffers;
-}
-
-// Tight surface count (DPB + 1 active decode surface) for HEVC and AV1;
-// returns nullopt for other codecs so FFmpeg uses its own conservative pool.
-std::optional<int> decoder_surfaces(const AVCodecContext& context) {
-    switch (context.codec_id) {
-    case AV_CODEC_ID_HEVC:
-        return 1 + hevc_buffered_pictures(context);
-    case AV_CODEC_ID_AV1:
-        return 1 + 8;
-    default:
-        return std::nullopt;
-    }
-}
-
-// Pre-allocate a D3D11 surface pool of `surfaces` frames on `context`.
-void make_pool(AVCodecContext* context, int surfaces) {
-    AVBufferRef* frames = nullptr;
-    if (avcodec_get_hw_frames_parameters(context, context->hw_device_ctx, AV_PIX_FMT_D3D11, &frames) < 0) {
-        return;
-    }
-    reinterpret_cast<AVHWFramesContext*>(frames->data)->initial_pool_size = surfaces;
-    if (av_hwframe_ctx_init(frames) < 0) {
-        av_buffer_unref(&frames);
-        return;
-    }
-    av_buffer_unref(&context->hw_frames_ctx);
-    context->hw_frames_ctx = frames;
-}
-
-// FFmpeg get_format callback: select D3D11VA (sizing the surface pool tightly
-// for HEVC/AV1), or return AV_PIX_FMT_NONE to trigger software fallback.
-AVPixelFormat direct3d_format(AVCodecContext* context, const AVPixelFormat* formats) {
-    for (const AVPixelFormat* format = formats; *format != AV_PIX_FMT_NONE; ++format) {
-        if (*format == AV_PIX_FMT_D3D11) {
-            if (const std::optional<int> used = decoder_surfaces(*context)) {
-                make_pool(context, *used + held_frames);
-            }
-            return *format;
-        }
-    }
-    return AV_PIX_FMT_NONE;
-}
-
-bool decodes_on_gpu(const AVCodec* codec) { return decodes_with(codec, AV_HWDEVICE_TYPE_D3D11VA, AV_PIX_FMT_D3D11); }
-#else
-bool ready_prores(const AVFrame* frame) {
-    if (frame->format != AV_PIX_FMT_VIDEOTOOLBOX || !frame->data[3]) {
-        return false;
-    }
-    const auto picture = reinterpret_cast<CVPixelBufferRef>(frame->data[3]);
-    return NativeDevice::picture_depth(picture) > 8;
-}
-
-// FFmpeg get_format callback on macOS: select VideoToolbox for supported YUV
-// formats the Metal presenter supports, or return AV_PIX_FMT_NONE for software fallback.
-AVPixelFormat videotoolbox_format(AVCodecContext* context, const AVPixelFormat* formats) {
-    const AVPixelFormat software = context->sw_pix_fmt;
-    const bool drawn = software == AV_PIX_FMT_YUV420P || software == AV_PIX_FMT_YUVJ420P ||
-                       software == AV_PIX_FMT_YUV420P10LE || software == AV_PIX_FMT_NV12 ||
-                       software == AV_PIX_FMT_P010LE ||
-                       (context->codec_id == AV_CODEC_ID_PRORES && supported_prores(software));
-    for (const AVPixelFormat* format = formats; *format != AV_PIX_FMT_NONE; ++format) {
-        if (*format == AV_PIX_FMT_VIDEOTOOLBOX && drawn) {
-            return *format;
-        }
-    }
-    return AV_PIX_FMT_NONE;
-}
-
-bool decodes_on_gpu(const AVCodec* codec) {
-    return decodes_with(codec, AV_HWDEVICE_TYPE_VIDEOTOOLBOX, AV_PIX_FMT_VIDEOTOOLBOX);
-}
-#endif
-
-}  // namespace
-
-namespace {
 
 // Allocate and configure an unopened AVCodecContext for `stream` (hardware if `gpu != nullptr`).
 AVCodecContext* make_decoder(const AVCodec* codec, const AVStream& stream, AVBufferRef* gpu, int exported) {
@@ -200,11 +53,11 @@ AVCodecContext* make_decoder(const AVCodec* codec, const AVStream& stream, AVBuf
     made->export_side_data |= exported;
     if (gpu != nullptr) {
         made->hw_device_ctx = av_buffer_ref(gpu);
-#ifdef _WIN32
-        made->get_format = direct3d_format;
-#else
-        made->get_format = videotoolbox_format;
-#endif
+        if (!made->hw_device_ctx) {
+            avcodec_free_context(&made);
+            return nullptr;
+        }
+        made->get_format = native_codec(*gpu).choose;
         made->extra_hw_frames = held_frames;
     } else {
         made->thread_count = 0;  // Auto thread count.
@@ -225,12 +78,11 @@ struct FfmpegNativeVideo::Decoding {
     std::shared_ptr<const std::vector<av2::TemporalUnit>> av2_keyframes;
     AVPacket* packet = nullptr;
     AVFrame* frame = nullptr;
-    SwsContext* converter = nullptr;
     int stream = -1;
     AVRational time_base{};
     bool from_header = false;
     std::int64_t frame_ns = 0;  // Nominal frame duration in nanoseconds.
-    bool hardware = false;
+    const NativeCodec* hardware = nullptr;  // The active decoder, excluding a pending ProRes warm-up.
     bool start_prores_hardware = false;
     struct FreeCodec {
         void operator()(AVCodecContext* value) const { avcodec_free_context(&value); }
@@ -241,9 +93,10 @@ struct FfmpegNativeVideo::Decoding {
     // Prime a private decoder with one independent picture. Keep delivering
     // software frames until the hardware session actually produces output.
     void warm_prores(AVBufferRef* device) {
+        const auto is_ready = native_codec(*device).ready_prores;
         start_prores_hardware = false;
         Codec next(make_decoder(codec->codec, *format->streams[stream], device, 0));
-        if (!next || !next->hw_device_ctx) {
+        if (!is_ready || !next || !next->hw_device_ctx) {
             return;
         }
         const auto release = [](AVPacket* value) { av_packet_free(&value); };
@@ -253,12 +106,12 @@ struct FfmpegNativeVideo::Decoding {
         }
         try {
             warming = std::async(std::launch::async,
-                [next = std::move(next), sample = std::move(sample)]() mutable -> Codec {
+                [is_ready, next = std::move(next), sample = std::move(sample)]() mutable -> Codec {
                     AVFrame* picture = av_frame_alloc();
                     const bool ready = picture && avcodec_open2(next.get(), next->codec, nullptr) >= 0 &&
                                        avcodec_send_packet(next.get(), sample.get()) >= 0 &&
                                        avcodec_receive_frame(next.get(), picture) >= 0 &&
-                                       ready_prores(picture);
+                                       is_ready(picture);
                     av_frame_free(&picture);
                     if (!ready) {
                         return {};
@@ -273,19 +126,13 @@ struct FfmpegNativeVideo::Decoding {
     std::string codec_name;
     // Where FFmpeg decodes: which pictures before a seek's target it may leave out.
     std::optional<SeekSkipping> skipping;
-#ifdef _WIN32
-    ComPtr<ID3D11Texture2D> staging;
-    std::shared_ptr<UploadTextures> uploads;
-    std::unique_ptr<Downscaler> downscaler;
-#endif
-    bool downscale_failed = false;  // Disables further downscale attempts; show at native size.
-    bool draining = false;          // True once EOF has been sent to the decoder.
+    NativeSurfaces surfaces;
+    bool draining = false;  // True once EOF has been sent to the decoder.
 
     Decoding() = default;
     Decoding(const Decoding&) = delete;
     Decoding& operator=(const Decoding&) = delete;
     ~Decoding() {
-        sws_freeContext(converter);
         av_frame_free(&frame);
         av_packet_free(&packet);
         avcodec_free_context(&codec);
@@ -357,7 +204,7 @@ private:
     // True on VideoToolbox H.264 where flush() doesn't clear reference frames,
     // so seeking to a non-IDR open-GOP keyframe can reference pre-seek pictures.
     bool references_outlive_flush() const {
-        return NativeDevice::keeps_references && hardware && codec->codec_id == AV_CODEC_ID_H264;
+        return hardware && hardware->keeps_h264_references && codec->codec_id == AV_CODEC_ID_H264;
     }
     // Recreate the decoder if the first post-seek packet is a non-IDR H.264
     // keyframe on a backend that retains references across flush.
@@ -497,13 +344,13 @@ std::unique_ptr<FfmpegNativeVideo::Decoding> open_av2(const std::filesystem::pat
 
 // Open the video for hardware (D3D11VA/VideoToolbox) or software (FFmpeg/dav1d/splot/VVdeC)
 // decoding, matching the film-grain handling used for scoring. Sets `error` on failure.
-std::unique_ptr<FfmpegNativeVideo::Decoding> open_video(const VideoInfo& info, NativeDevice& device,
-                                                         bool hardware, const AVIOInterruptCB& interrupt,
+std::unique_ptr<FfmpegNativeVideo::Decoding> open_video(const VideoInfo& info, AVBufferRef* hardware,
+                                                         const AVIOInterruptCB& interrupt,
                                                          QString& error, const GrainDecoding& grain,
                                                          bool& vvdec_missing) {
     const auto& path = info.path;
     if (av2::container_of(path)) {
-        return open_av2(path, hardware, info, error, grain);  // FFmpeg lacks an AV2 demuxer.
+        return open_av2(path, hardware != nullptr, info, error, grain);  // FFmpeg lacks an AV2 demuxer.
     }
     auto decoding = std::make_unique<FfmpegNativeVideo::Decoding>();
     // A software retry always runs the full probe, including after a hardware failure.
@@ -536,13 +383,13 @@ std::unique_ptr<FfmpegNativeVideo::Decoding> open_video(const VideoInfo& info, N
     const AVRational rate = stream->avg_frame_rate.num > 0 ? stream->avg_frame_rate : stream->r_frame_rate;
     decoding->frame_ns = rate.num > 0 ? av_rescale(1'000'000'000, rate.den, rate.num) : 41'666'667;
     decoding->codec_name = codec->name;
-    if (hardware && !decodes_on_gpu(codec)) {
-#ifdef _WIN32
-        error = QStringLiteral("no Direct3D 11 decoder for %1").arg(QString::fromUtf8(codec->name));
-#else
-        error = QStringLiteral("no VideoToolbox decoder for %1").arg(QString::fromUtf8(codec->name));
-#endif
-        return nullptr;
+    if (hardware) {
+        const auto& backend = native_codec(*hardware);
+        if (!backend.supports(codec)) {
+            error = QStringLiteral("no %1 decoder for %2").arg(QString::fromLatin1(backend.label),
+                                                               QString::fromUtf8(codec->name));
+            return nullptr;
+        }
     }
     decoding->packet = av_packet_alloc();
     decoding->frame = av_frame_alloc();
@@ -577,13 +424,11 @@ std::unique_ptr<FfmpegNativeVideo::Decoding> open_video(const VideoInfo& info, N
     }
     // ProRes pictures are independent. Show one immediately without waiting
     // for VideoToolbox to create its first decompression session.
-    if constexpr (NativeDevice::warm_prores) {
-        if (hardware && codec->id == AV_CODEC_ID_PRORES) {
-            decoding->start_prores_hardware = true;
-            hardware = false;
-        }
+    if (hardware && codec->id == AV_CODEC_ID_PRORES && native_codec(*hardware).ready_prores) {
+        decoding->start_prores_hardware = true;
+        hardware = nullptr;
     }
-    decoding->codec = make_decoder(codec, *stream, hardware ? device.hardware() : nullptr,
+    decoding->codec = make_decoder(codec, *stream, hardware,
                                    export_grain ? AV_CODEC_EXPORT_DATA_FILM_GRAIN : 0);
     if (decoding->codec == nullptr) {
         av_dict_free(&options);
@@ -599,7 +444,7 @@ std::unique_ptr<FfmpegNativeVideo::Decoding> open_video(const VideoInfo& info, N
         error = QStringLiteral("Could not start the decoder: %1").arg(av_error_text(result));
         return nullptr;
     }
-    decoding->hardware = hardware;
+    decoding->hardware = hardware ? &native_codec(*hardware) : nullptr;
     decoding->skipping.emplace(*stream->codecpar);
     return decoding;
 }
@@ -670,9 +515,7 @@ private:
     bool take_frames(QString& failure);
     std::optional<std::int64_t> frame_time();
     bool decode_on_in_software();
-    bool give(const AVFrame* frame, std::int64_t time_ns);
-    bool upload(const AVFrame* frame, NativeFrame& made);
-    void scale_down(const AVFrame* frame, NativeFrame& made);
+    bool give(const AVFrame* frame, std::int64_t time_ns, std::optional<std::int64_t> hold_at);
     void report(const NativeFrame& made);
 
     FfmpegNativeVideo& video_;
@@ -772,7 +615,7 @@ void FfmpegNativeVideo::Session::run() {
                     if (auto next = warming.get()) {
                         avcodec_free_context(&decoding_->codec);
                         decoding_->codec = next.release();
-                        decoding_->hardware = true;
+                        decoding_->hardware = &native_codec(*video_.device_->hardware());
                         reported_ = false;
                     }
                 }
@@ -802,16 +645,13 @@ void FfmpegNativeVideo::Session::run() {
 // Open the video with hardware decoding if eligible, falling back to software.
 bool FfmpegNativeVideo::Session::open() {
     // Skip hardware decode if film-grain handling or monochrome H.264 requires software.
-#ifdef _WIN32
-    const bool grain_on_gpu = !grain_needs_software_decoding(info_, "d3d11va");
-#else
-    const bool grain_on_gpu = !grain_needs_software_decoding(info_, "videotoolbox");
-#endif
+    auto* hardware = video_.device_->hardware();
+    const bool grain_on_gpu = hardware && !grain_needs_software_decoding(info_, native_codec(*hardware).name);
     if (grain_on_gpu && !info_.monochrome_h264) {
-        decoding_ = open_video(info_, *video_.device_, true, interrupt_, why_, grain_, vvdec_missing_);
+        decoding_ = open_video(info_, hardware, interrupt_, why_, grain_, vvdec_missing_);
     }
     if (!decoding_) {
-        decoding_ = open_video(info_, *video_.device_, false, interrupt_, why_, grain_, vvdec_missing_);
+        decoding_ = open_video(info_, nullptr, interrupt_, why_, grain_, vvdec_missing_);
     }
     if (!decoding_ && !mailbox_.cancelled()) {
         mailbox_.fail(why_);
@@ -904,8 +744,8 @@ bool FfmpegNativeVideo::Session::make_seek() {
         } else if (placed && !from_start) {
             // Already positioned at the target keyframe.
         } else if (from_start) {
-            std::unique_ptr<Decoding> again = open_video(info_, *video_.device_, decoding_->hardware, interrupt_, why_,
-                                                         grain_, vvdec_missing_);
+            AVBufferRef* hardware = decoding_->hardware ? video_.device_->hardware() : nullptr;
+            auto again = open_video(info_, hardware, interrupt_, why_, grain_, vvdec_missing_);
             sought = again != nullptr;
             if (again) {
                 decoding_ = std::move(again);
@@ -1207,19 +1047,13 @@ bool FfmpegNativeVideo::Session::take_frames(QString& failure) {
                                           : *last_decoded_ns_ >= keep_from_ns_;
         if (wanted) {
             const std::int64_t own_ns = *time - *origin_ns_;
-            std::int64_t given_ns = own_ns;
             const std::int64_t frame_ns = decoding_->frame_ns;
             const auto requested = requested_ns_.value_or(0);
             const bool held = hold_first_ && video_.lead_ns_ < 0 && own_ns <= -video_.lead_ns_ + frame_ns / 2 &&
                               presentation_frame(own_ns) > presentation_frame(requested);
-            if (held) {
-                given_ns = requested;
-            }
             hold_first_ = false;
-            // When holding a delayed first frame at `given_ns`, also emit it at
-            // `own_ns` so stepping forward from the pre-seek buffer lands on it.
             if ((decoding_->software && decoding_->software->prepare_for_display(decoding_->frame) < 0) ||
-                !give(decoding_->frame, given_ns) || (held && !give(decoding_->frame, own_ns))) {
+                !give(decoding_->frame, own_ns, held ? std::optional(requested) : std::nullopt)) {
                 failure = QStringLiteral("A decoded picture could not be shown");
             } else {
                 last_given_ns_ = own_ns;
@@ -1278,7 +1112,7 @@ std::optional<std::int64_t> FfmpegNativeVideo::Session::frame_time() {
 // Reopen in software after a hardware decoder failure and resume after last_given_ns_.
 bool FfmpegNativeVideo::Session::decode_on_in_software() {
     std::unique_ptr<Decoding> software =
-        open_video(info_, *video_.device_, false, interrupt_, why_, grain_, vvdec_missing_);
+        open_video(info_, nullptr, interrupt_, why_, grain_, vvdec_missing_);
     if (!software) {
         if (!mailbox_.cancelled()) {
             mailbox_.fail(why_);
@@ -1304,184 +1138,21 @@ bool FfmpegNativeVideo::Session::decode_on_in_software() {
     return true;
 }
 
-// Wrap `frame` into a GPU-backed NativeFrame at `time_ns` and deliver it to the mailbox.
-bool FfmpegNativeVideo::Session::give(const AVFrame* frame, std::int64_t time_ns) {
+// A delayed first picture can be shown at two times, with one upload and one lease.
+bool FfmpegNativeVideo::Session::give(const AVFrame* frame, std::int64_t time_ns, std::optional<std::int64_t> hold_at) {
     auto made = std::make_shared<NativeFrame>();
     made->time_ns = time_ns;
-    made->width = frame->width;
-    made->height = frame->height;
-    const char* space = av_color_space_name(frame->colorspace);
-    made->matrix = std::string(yuv_matrix_name(space != nullptr ? space : "", frame->height));
-    made->full_range = frame->color_range == AVCOL_RANGE_JPEG;
     made->hdr10 = hdr10_;
-#ifdef _WIN32
-    constexpr AVPixelFormat gpu_format = AV_PIX_FMT_D3D11;
-#else
-    constexpr AVPixelFormat gpu_format = AV_PIX_FMT_VIDEOTOOLBOX;
-#endif
-    if (frame->format == gpu_format) {
-#ifdef _WIN32
-        // Reference the D3D11VA texture-array slice via a cloned AVFrame.
-        const auto* frames = reinterpret_cast<const AVHWFramesContext*>(frame->hw_frames_ctx->data);
-        made->ten_bit = frames->sw_format == AV_PIX_FMT_P010LE;
-        made->texture = reinterpret_cast<ID3D11Texture2D*>(frame->data[0]);
-        made->subresource = static_cast<unsigned>(reinterpret_cast<std::intptr_t>(frame->data[1]));
-#else
-        // Reference the VideoToolbox CVPixelBuffer via a cloned AVFrame.
-        made->picture = reinterpret_cast<CVPixelBufferRef>(frame->data[3]);
-        const int depth = NativeDevice::picture_depth(made->picture);
-        made->ten_bit = depth > 8;
-        if (!depth) {
-            return false;
-        }
-#endif
-        AVFrame* kept = av_frame_clone(frame);
-        if (kept == nullptr) {
-            return false;
-        }
-        made->keep = std::shared_ptr<AVFrame>(kept, [](AVFrame* held) { av_frame_free(&held); });
-    } else {
-        const AVPixFmtDescriptor* description = av_pix_fmt_desc_get(static_cast<AVPixelFormat>(frame->format));
-        if (description == nullptr) {
-            return false;
-        }
-        made->ten_bit = description->comp[0].depth > 8;
-        if (!upload(frame, *made)) {
-            return false;
-        }
-    }
-    if (video_.scale_to_ && !decoding_->downscale_failed) {
-        scale_down(frame, *made);
+    if (!decoding_->surfaces.prepare(*video_.device_, *frame, *made, video_.comparison_.source_crop, video_.scale_to_)) {
+        return false;
     }
     // MOV headers may not identify the pixel format until the first decode.
     if (decoding_->start_prores_hardware && !supported_prores(static_cast<AVPixelFormat>(frame->format))) {
         decoding_->start_prores_hardware = false;
     }
     report(*made);
-    mailbox_.deliver(std::move(made));
+    mailbox_.deliver(std::move(made), hold_at);
     return true;
-}
-
-// Upload a software-decoded AVFrame into an NV12/P010 GPU texture (converting
-// non-4:2:0 formats first).
-bool FfmpegNativeVideo::Session::upload(const AVFrame* frame, NativeFrame& made) {
-    // NV12/P010 require even dimensions; rendering still crops to frame->width x height.
-    const int width = (frame->width + 1) & ~1;
-    const int height = (frame->height + 1) & ~1;
-    OwnedFrame converted;
-    const AVFrame* picture = frame;
-    if (!is_420(static_cast<AVPixelFormat>(frame->format))) {
-        converted = converted_to_420(decoding_->converter, frame, made.ten_bit);
-        if (!converted) {
-            return false;
-        }
-        picture = converted.get();
-    }
-#ifdef _WIN32
-    const DXGI_FORMAT format = made.ten_bit ? DXGI_FORMAT_P010 : DXGI_FORMAT_NV12;
-    ID3D11Device* gpu = video_.device_->device();
-    if (!decoding_->uploads) {
-        decoding_->uploads = std::make_shared<UploadTextures>(gpu);
-    }
-    if (!ensure_texture(gpu, decoding_->staging, static_cast<UINT>(width), static_cast<UINT>(height), format,
-                        D3D11_USAGE_STAGING, 0, D3D11_CPU_ACCESS_WRITE)) {
-        return false;
-    }
-    std::shared_ptr<ID3D11Texture2D> texture = decoding_->uploads->take(width, height, format);
-    if (!texture) {
-        return false;
-    }
-    {
-        const std::lock_guard lock(video_.device_->lock());
-        ID3D11DeviceContext* context = video_.device_->context();
-        D3D11_MAPPED_SUBRESOURCE mapped{};
-        if (FAILED(context->Map(decoding_->staging.Get(), 0, D3D11_MAP_WRITE, 0, &mapped))) {
-            return false;
-        }
-        auto* luma = static_cast<std::uint8_t*>(mapped.pData);
-        // Chroma plane immediately follows luma with the same RowPitch.
-        const bool written = write_planes(
-            picture, luma, luma + static_cast<std::size_t>(mapped.RowPitch) * static_cast<std::size_t>(height),
-            mapped.RowPitch, mapped.RowPitch);
-        context->Unmap(decoding_->staging.Get(), 0);
-        if (!written) {
-            return false;
-        }
-        context->CopyResource(texture.get(), decoding_->staging.Get());
-    }
-    made.texture = texture.get();
-    made.keep = std::move(texture);
-    return true;
-#else
-    // Write into an IOSurface-backed CVPixelBuffer for zero-copy Metal sampling.
-    HeldPixelBuffer buffer = video_.device_->take_buffer(width, height, made.ten_bit);
-    if (!buffer || CVPixelBufferLockBaseAddress(buffer.get(), 0) != kCVReturnSuccess) {
-        return false;
-    }
-    const bool written =
-        write_planes(picture, static_cast<std::uint8_t*>(CVPixelBufferGetBaseAddressOfPlane(buffer.get(), 0)),
-                     static_cast<std::uint8_t*>(CVPixelBufferGetBaseAddressOfPlane(buffer.get(), 1)),
-                     CVPixelBufferGetBytesPerRowOfPlane(buffer.get(), 0),
-                     CVPixelBufferGetBytesPerRowOfPlane(buffer.get(), 1));
-    CVPixelBufferUnlockBaseAddress(buffer.get(), 0);
-    if (!written) {
-        return false;
-    }
-    made.picture = buffer.get();
-    made.keep = std::move(buffer);
-    return true;
-#endif
-}
-
-// Crop and downscale the source frame on the GPU to match the test video's size.
-void FfmpegNativeVideo::Session::scale_down(const AVFrame* frame, NativeFrame& made) {
-#ifndef _WIN32
-    // Scale via Metal (native_device_mac.mm).
-    const std::optional<CropBox>& crop = video_.comparison_.source_crop;
-    const std::array<int, 4> area = crop ? std::array<int, 4>{crop->x, crop->y, crop->w, crop->h}
-                                         : std::array<int, 4>{0, 0, frame->width, frame->height};
-    if (HeldPixelBuffer scaled = video_.device_->scale(made.picture, area, *video_.scale_to_)) {
-        made.picture = scaled.get();
-        made.width = video_.scale_to_->first;
-        made.height = video_.scale_to_->second;
-        made.prepared = true;
-        made.keep = std::move(scaled);
-    } else {
-        decoding_->downscale_failed = true;
-    }
-#else
-    const std::lock_guard lock(video_.device_->lock());
-    try {
-        D3D11_TEXTURE2D_DESC description{};
-        made.texture->GetDesc(&description);
-        const std::optional<CropBox>& crop = video_.comparison_.source_crop;
-        const RECT area = crop ? RECT{crop->x, crop->y, crop->x + crop->w, crop->y + crop->h}
-                               : RECT{0, 0, frame->width, frame->height};
-        // Round visible dimensions up to even NV12/P010 size (padded via fill_odd_edges).
-        const Size picture{std::min(static_cast<int>(description.Width), (frame->width + 1) & ~1),
-                           std::min(static_cast<int>(description.Height), (frame->height + 1) & ~1)};
-        if (decoding_->downscaler && !decoding_->downscaler->fits(picture, area, description.Format)) {
-            decoding_->downscaler.reset();  // Stream resolution or bit depth changed.
-        }
-        if (!decoding_->downscaler) {
-            decoding_->downscaler =
-                std::make_unique<Downscaler>(video_.device_->device(), video_.device_->context(), picture, area,
-                                             *video_.scale_to_, description.Format);
-        }
-        if (std::shared_ptr<ID3D11Texture2D> scaled = decoding_->downscaler->scale(made.texture, made.subresource)) {
-            made.texture = scaled.get();
-            made.subresource = 0;
-            made.width = video_.scale_to_->first;
-            made.height = video_.scale_to_->second;
-            made.prepared = true;
-            made.keep = std::move(scaled);
-        } else {
-            decoding_->downscale_failed = true;  // Keep native size instead of retrying every frame.
-        }
-    } catch (const std::exception&) {
-        decoding_->downscale_failed = true;
-    }
-#endif
 }
 
 // Report decoder/memory/grain metadata once on the first delivered frame.
@@ -1490,29 +1161,16 @@ void FfmpegNativeVideo::Session::report(const NativeFrame& made) {
         return;
     }
     reported_ = true;
-    QString pixel_format = made.ten_bit ? QStringLiteral("P010_10LE") : QStringLiteral("NV12");
-#ifdef _WIN32
-    const QString memory = QStringLiteral("D3D11Memory");
-    const QString gpu_decoder = QStringLiteral("d3d11va");
-#else
-    // Report the surface after optional scaling, which can produce P010.
-    switch (CVPixelBufferGetPixelFormatType(made.picture)) {
-        case kCVPixelFormatType_422YpCbCr10BiPlanarVideoRange:
-        case kCVPixelFormatType_422YpCbCr10BiPlanarFullRange: pixel_format = QStringLiteral("P210_10LE"); break;
-        case kCVPixelFormatType_444YpCbCr10BiPlanarVideoRange:
-        case kCVPixelFormatType_444YpCbCr10BiPlanarFullRange: pixel_format = QStringLiteral("P410_10LE"); break;
-        case kCVPixelFormatType_4444AYpCbCr16: pixel_format = QStringLiteral("AYUV64LE"); break;
-        case kCVPixelFormatType_444YpCbCr16BiPlanarVideoRange: pixel_format = QStringLiteral("P416_16LE"); break;
-        default: break;
+    const auto format = surface_format(made);
+    std::optional<QString> gpu;
+    if (decoding_->hardware) {
+        gpu = QString::fromLatin1(decoding_->hardware->name);
     }
-    const QString memory = QStringLiteral("IOSurface");
-    const QString gpu_decoder = QStringLiteral("videotoolbox");
-#endif
     mailbox_.say_decoding({.width = made.width,
                            .height = made.height,
-                           .pixel_format = pixel_format,
-                           .memory = memory,
-                           .gpu = decoding_->hardware ? std::optional(gpu_decoder) : std::nullopt,
+                           .pixel_format = format.pixel,
+                           .memory = format.memory,
+                           .gpu = gpu,
                            .decoder = QString::fromStdString(decoding_->codec_name),
                            .grain = grain_shown_,
                            .shading = video_.shaded_});

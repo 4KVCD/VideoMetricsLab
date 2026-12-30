@@ -51,7 +51,8 @@ public:
     void wait_for_seek();
 
     void set_first_frame(int file_ms);
-    void deliver(NativeFramePtr frame);
+    // A delayed first picture is also shown at hold_at, sharing its surface.
+    void deliver(NativeFramePtr frame, std::optional<std::int64_t> hold_at = std::nullopt);
     void say_decoding(playback::NativeDecoding decoding);
     void fail(const QString& error);
     // Marks EOF unless a newer seek has arrived since `seeks_made_` (avoids stale EOF after seek).

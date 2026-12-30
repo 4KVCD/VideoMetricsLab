@@ -1,5 +1,7 @@
 #include "native_presentation.h"
 
+#include <QWidget>
+
 #include <d3d11.h>
 
 #include <stdexcept>
@@ -68,13 +70,25 @@ const PresenterApi& presenter_api() {
     return api;
 }
 
-// Destroy presenter under the device lock.
-void destroy_presenter(NativeDevice& device, void* presenter) {
-    const std::lock_guard lock(device.lock());
-    presenter_api().destroy(presenter);
+}  // namespace
+
+struct PresentationState {
+    NativeDevice& device;
+    HWND window;
+    void* handle = nullptr;
+};
+
+void NativePresentation::Retire::operator()(PresentationState* state) const {
+    if (state->handle) {
+        const std::lock_guard lock(state->device.lock());
+        presenter_api().destroy(state->handle);
+    }
+    delete state;
 }
 
-}  // namespace
+const char* NativePresentation::backend() { return "Direct3D 11"; }
+const char* NativePresentation::module() { return "d3d11_tonemap.dll"; }
+QString NativePresentation::name() const { return QString::fromLatin1(backend()); }
 
 std::optional<QString> NativePresentation::unavailable() { return presenter_api().problem; }
 
@@ -85,21 +99,21 @@ void NativePresentation::prepare() {
     }
 }
 
-NativePresentation::NativePresentation(std::shared_ptr<NativeDevice> device, HWND__* window, bool hdr_display)
-    : device_(std::move(device)), window_(window) {
+void NativePresentation::attach(QWidget& host, bool hdr_display) {
+    state_.reset(new PresentationState{*device_, reinterpret_cast<HWND>(host.winId())});
     const PresenterApi& api = presenter_api();
     if (api.problem) {
         throw std::runtime_error(api.problem->toStdString());
     }
     {
         const std::lock_guard lock(device_->lock());
-        presenter_ = api.create(device_->device(), window_, hdr_display ? 1 : 0);
+        state_->handle = api.create(device_->device(), state_->window, hdr_display ? 1 : 0);
         // Clear to the dark surround immediately so stale tab pixels don't show before frame 1.
-        if (presenter_ != nullptr) {
-            api.clear(presenter_, background.data());
+        if (state_->handle != nullptr) {
+            api.clear(state_->handle, background.data());
         }
     }
-    if (presenter_ == nullptr) {
+    if (state_->handle == nullptr) {
         throw std::runtime_error("Could not set up the native video presentation");
     }
     // Raise newly spawned hybrid-GPU display driver threads to normal priority.
@@ -107,26 +121,15 @@ NativePresentation::NativePresentation(std::shared_ptr<NativeDevice> device, HWN
         app_log::write(app_log::Level::info, "vml.native_playback",
                        std::to_string(raised) + " threads of the graphics driver given normal priority");
     }
-    try {
-        thread_ = std::thread([this] { present_paced(); });
-    } catch (...) {
-        destroy_presenter(*device_, presenter_);  // Destructor won't run on throw.
-        throw;
-    }
 }
 
-NativePresentation::~NativePresentation() {
-    stop_and_join();
-    destroy_presenter(*device_, presenter_);
-}
-
-void NativePresentation::follow_window() { presenter_api().follow(presenter_, window_); }
+void NativePresentation::follow_window() { presenter_api().follow(state_->handle, state_->window); }
 
 void NativePresentation::present_paced() {
     // Drain queued frames one per swapchain refresh; exit on stop or draw error.
     const PresenterApi& api = presenter_api();
     while (wait_for_frame()) {
-        const int waited = api.wait(presenter_, 100);
+        const int waited = api.wait(state_->handle, 100);
         if (waited < 0) {
             const std::lock_guard lock(mutex_);
             error_ = QStringLiteral("Native presentation failed: the swapchain failed");
@@ -161,7 +164,7 @@ void NativePresentation::draw(const Due& due) {
         const std::lock_guard lock(device_->lock());
         // Pass visible picture dimensions (backing decoder texture may be padded).
         const std::array<int, 2> picture{frame.width, frame.height};
-        result = presenter_api().frame(presenter_, frame.texture, frame.subresource, picture.data(),
+        result = presenter_api().frame(state_->handle, frame.surface.get(), frame.subresource, picture.data(),
                                        due.placement.source.data(), due.placement.target.data(), rows.data(),
                                        due.shading ? due.shading->data() : nullptr, space, background.data());
     }

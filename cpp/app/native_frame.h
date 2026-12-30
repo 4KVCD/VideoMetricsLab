@@ -20,16 +20,20 @@ constexpr std::size_t decoder_ready_frames = 1;
 constexpr std::size_t pool_kept_frames = 5;
 constexpr std::size_t presenter_waiting_frames = 2;
 
-// GPU-resident NV12 or P010 frame (D3D11 texture slice on Windows, CVPixelBuffer
-// on macOS), kept alive by `keep`.
+// A decoder's surface may be one slice of a larger allocation. Its shared
+// pointer owns the frame reference that leases the slice, or the upload itself.
+#ifdef _WIN32
+using NativeSurface = ID3D11Texture2D;
+#else
+using NativeSurface = __CVBuffer;
+#endif
+
 struct NativeFrame {
     // Timestamp relative to the video's first frame.
     std::int64_t time_ns = 0;
+    std::shared_ptr<NativeSurface> surface;
 #ifdef _WIN32
-    ID3D11Texture2D* texture = nullptr;
     unsigned subresource = 0;
-#else
-    __CVBuffer* picture = nullptr;  // CVPixelBufferRef
 #endif
     // Visible picture dimensions (backing texture may be padded larger).
     int width = 0;
@@ -42,8 +46,6 @@ struct NativeFrame {
     bool hdr10 = false;
     // True if already cropped and downscaled to target display size.
     bool prepared = false;
-    // Owns the underlying decoder frame or uploaded texture.
-    std::shared_ptr<void> keep;
 };
 using NativeFramePtr = std::shared_ptr<const NativeFrame>;
 

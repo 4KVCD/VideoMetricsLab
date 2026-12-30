@@ -1,6 +1,7 @@
 // In-process keyframe luma extraction and packet listing via the software decoder library (with libavformat),
 // plus AV2 keyframe luma extraction via the built-in AV2 reader.
 
+#include "vml/decoder_files.h"
 #include "vml/keyframe_previews.h"
 
 #include <algorithm>
@@ -40,7 +41,7 @@ const DecoderLibrary* keyframe_library(std::string& why) {
             const DecoderLibrary& library = load_decoder(software_decoder);
             // Re-opening already-loaded FFmpeg DLLs by path returns their existing module handles.
             libraries.reserve(3);
-            for (const char* name : {ffmpeg_libraries[0], ffmpeg_libraries[1], demuxer_library}) {
+            for (const char* name : decoder_files::demuxing) {
                 libraries.emplace_back(software_folder() / name);
             }
             std::array<char, 512> said{};

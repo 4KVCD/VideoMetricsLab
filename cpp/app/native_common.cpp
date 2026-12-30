@@ -1,6 +1,8 @@
 #include "native_common.h"
 
 #include <map>
+#include <memory>
+#include <mutex>
 #include <string>
 #include <tuple>
 #include <utility>
@@ -19,7 +21,8 @@ std::optional<std::string> load_checked_ffmpeg() {
         return problem;
     }
     if (avutil_version() >> 16 != LIBAVUTIL_VERSION_MAJOR || avcodec_version() >> 16 != LIBAVCODEC_VERSION_MAJOR ||
-        avformat_version() >> 16 != LIBAVFORMAT_VERSION_MAJOR || swscale_version() >> 16 != LIBSWSCALE_VERSION_MAJOR) {
+        avformat_version() >> 16 != LIBAVFORMAT_VERSION_MAJOR || swscale_version() >> 16 != LIBSWSCALE_VERSION_MAJOR ||
+        swresample_version() >> 16 != LIBSWRESAMPLE_VERSION_MAJOR) {
         return "FFmpeg's libraries are not the version this app was built for";
     }
     // Silence FFmpeg console logs; decoder fallbacks are reported in the UI status line.
@@ -46,9 +49,33 @@ const std::array<float, 12>& rows_for(const NativeFrame& frame) {
     return found->second;
 }
 
+namespace {
+
+struct SharedDevice {
+    std::mutex mutex;
+    std::shared_ptr<NativeDevice> device;
+};
+
 SharedDevice& shared_device() {
     static SharedDevice shared;
     return shared;
+}
+
+}  // namespace
+
+std::shared_ptr<NativeDevice> NativeDevice::shared() {
+    SharedDevice& shared = shared_device();
+    const std::lock_guard lock(shared.mutex);
+    if (!shared.device || shared.device->lost()) {
+        shared.device = create();
+    }
+    return shared.device;
+}
+
+NativePresentation::NativePresentation(std::shared_ptr<NativeDevice> device, QWidget& host, bool hdr_display)
+    : device_(std::move(device)) {
+    attach(host, hdr_display);
+    thread_ = std::thread([this] { present_paced(); });
 }
 
 void NativePresentation::present(NativeFramePtr frame, const Placement& placement,
@@ -67,7 +94,7 @@ void NativePresentation::present(NativeFramePtr frame, const Placement& placemen
     due_ready_.notify_all();
 }
 
-void NativePresentation::stop_and_join() {
+NativePresentation::~NativePresentation() {
     {
         const std::lock_guard lock(mutex_);
         stopping_ = true;

@@ -8,6 +8,7 @@
 
 #include "ffprobe_parts.h"
 #include "read_ahead.h"
+#include "vml/decoder_files.h"
 #include "vml/annex_b.h"
 
 #ifdef _MSC_VER
@@ -28,9 +29,9 @@ namespace {
 // Keep the libraries alive with the reader, including if a blocked feeder
 // outlives its owner. A missing symbol leaves the stream-copy path available.
 struct RawApi {
-    platform::DynamicLibrary util{software_folder() / ffmpeg_libraries[0]};
-    platform::DynamicLibrary codec{software_folder() / ffmpeg_libraries[1]};
-    platform::DynamicLibrary format{software_folder() / demuxer_library};
+    platform::DynamicLibrary util{software_folder() / decoder_files::util};
+    platform::DynamicLibrary codec{software_folder() / decoder_files::codec};
+    platform::DynamicLibrary format{software_folder() / decoder_files::format};
     bool compatible() const {
         return (codec.function<decltype(&avcodec_version)>("avcodec_version")() >> 16) == LIBAVCODEC_VERSION_MAJOR &&
                (format.function<decltype(&avformat_version)>("avformat_version")() >> 16) == LIBAVFORMAT_VERSION_MAJOR;

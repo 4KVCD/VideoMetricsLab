@@ -3,6 +3,8 @@
 // display refresh) using shaders from native_metal.h.
 #include "native_presentation.h"
 
+#include <QWidget>
+
 #import <AppKit/AppKit.h>
 #import <CoreVideo/CoreVideo.h>
 #import <Metal/Metal.h>
@@ -57,7 +59,10 @@ struct PresenterGuard {
     bool alive = true;
 };
 
-struct Presenter {
+}  // namespace
+
+struct PresentationState {
+    id<CAMetalDrawable> drawable = nil;
     VMLNativeVideoView* view = nil;
     CAMetalLayer* layer = nil;
     id<MTLDevice> device = nil;
@@ -75,6 +80,8 @@ struct Presenter {
     std::vector<id> observers;
     std::shared_ptr<PresenterGuard> guard = std::make_shared<PresenterGuard>();
 };
+
+namespace {
 
 // Pack Draw shader constants (matching native/d3d11_tonemap.cpp minus `picture`).
 void make_constants(float* k, float width, float height, const float* source, const float* to_rgb,
@@ -106,14 +113,14 @@ void make_constants(float* k, float width, float height, const float* source, co
 }
 
 // Returns true if the presenter view is visible and unoccluded (or not yet in a window).
-bool on_screen(const Presenter& presenter) {
+bool on_screen(const PresentationState& presenter) {
     NSWindow* window = presenter.view.window;
     return window == nil || (window.visible && (window.occlusionState & NSWindowOcclusionStateVisible) != 0 &&
                              !presenter.view.hiddenOrHasHiddenAncestor);
 }
 
 // Sync layer size, backing scale, and display refresh rate to the parent NSView (main thread).
-void follow(Presenter& presenter) {
+void follow(PresentationState& presenter) {
     NSView* parent = presenter.view.superview;
     if (parent == nil) {
         return;
@@ -153,7 +160,7 @@ Space space_of(const NativeFrame& frame, const std::optional<std::array<float, 1
 }
 
 // Update CAMetalLayer colour space and EDR metadata when `space` changes.
-void set_space(Presenter& presenter, Space space) {
+void set_space(PresentationState& presenter, Space space) {
     if (presenter.asked == space) {
         return;
     }
@@ -179,8 +186,10 @@ void set_space(Presenter& presenter, Space space) {
     [CATransaction commit];
 }
 
+}  // namespace
+
 // Detach observers and dispatch NSView removal/deletion to the main queue.
-void retire(Presenter* presenter) {
+void NativePresentation::Retire::operator()(PresentationState* presenter) const {
     {
         const std::lock_guard unused(presenter->guard->mutex);
         presenter->guard->alive = false;
@@ -197,7 +206,9 @@ void retire(Presenter* presenter) {
     });
 }
 
-}  // namespace
+const char* NativePresentation::backend() { return "Metal"; }
+const char* NativePresentation::module() { return backend(); }
+QString NativePresentation::name() const { return QString::fromLatin1(backend()); }
 
 std::optional<QString> NativePresentation::unavailable() {
     static const std::optional<QString> problem = []() -> std::optional<QString> {
@@ -219,14 +230,13 @@ void NativePresentation::prepare() {
     }
 }
 
-NativePresentation::NativePresentation(std::shared_ptr<NativeDevice> device, NativeWindowHandle window,
-                                       bool hdr_display)
-    : device_(std::move(device)), window_(window) {
-    NSView* parent = (__bridge NSView*)window_;
+void NativePresentation::attach(QWidget& host, bool hdr_display) {
+    NSView* parent = (__bridge NSView*)reinterpret_cast<void*>(host.winId());
     if (parent == nil) {
         throw std::runtime_error("Could not set up the native video presentation");
     }
-    auto presenter = std::make_unique<Presenter>();
+    auto building = std::make_unique<PresentationState>();
+    auto* presenter = building.get();
     presenter->device = (__bridge id<MTLDevice>)device_->metal();
     presenter->cache = static_cast<CVMetalTextureCacheRef>(device_->texture_cache());
     NSError* error = nil;
@@ -260,11 +270,14 @@ NativePresentation::NativePresentation(std::shared_ptr<NativeDevice> device, Nat
     presenter->layer.maximumDrawableCount = 2;
     presenter->layer.displaySyncEnabled = YES;
     set_space(*presenter, Space::sdr);
+    // From attachment onward even a failed setup must retire on the main queue.
+    presenter->observers.reserve(3);
+    state_.reset(building.release());
     [parent addSubview:presenter->view];
     keep_keys(parent.window);
     follow(*presenter);
     // Wake the presenter thread when the window becomes visible again (e.g. unminimized while paused).
-    Presenter* raw = presenter.get();
+    auto* raw = presenter;
     const std::shared_ptr<PresenterGuard> guard = raw->guard;
     for (NSNotificationName name : {NSWindowDidChangeOcclusionStateNotification, NSWindowDidDeminiaturizeNotification,
                                     NSWindowDidMiniaturizeNotification}) {
@@ -283,26 +296,13 @@ NativePresentation::NativePresentation(std::shared_ptr<NativeDevice> device, Nat
                       }
                     }]);
     }
-    presenter_ = presenter.release();
-    try {
-        thread_ = std::thread([this] { present_paced(); });
-    } catch (...) {
-        // Destructor won't run on throw; detach observers immediately.
-        retire(static_cast<Presenter*>(presenter_));
-        throw;
-    }
 }
 
-NativePresentation::~NativePresentation() {
-    stop_and_join();
-    retire(static_cast<Presenter*>(presenter_));
-}
-
-void NativePresentation::follow_window() { follow(*static_cast<Presenter*>(presenter_)); }
+void NativePresentation::follow_window() { follow(*state_); }
 
 void NativePresentation::present_paced() {
     // Drain queued frames one per Metal drawable (once per refresh); exit on stop or error.
-    auto* presenter = static_cast<Presenter*>(presenter_);
+    auto* presenter = state_.get();
     while (wait_for_frame()) {
         if (!presenter->shown) {
             // Skip nextDrawable() while occluded (it blocks 1 s and would stall
@@ -349,22 +349,22 @@ void NativePresentation::present_paced() {
                 due = std::move(due_.front());
                 due_.pop_front();
             }
-            current_drawable_ = (__bridge void*)drawable;
+            presenter->drawable = drawable;
             draw(due);
-            current_drawable_ = nullptr;
+            presenter->drawable = nil;
         }
     }
 }
 
 void NativePresentation::draw(const Due& due) {
-    auto* presenter = static_cast<Presenter*>(presenter_);
-    id<CAMetalDrawable> drawable = (__bridge id<CAMetalDrawable>)current_drawable_;
+    auto* presenter = state_.get();
+    id<CAMetalDrawable> drawable = presenter->drawable;
     const NativeFrame& frame = *due.frame;
     const auto fail = [this](const QString& why) {
         const std::lock_guard lock(mutex_);
         error_ = QStringLiteral("Native presentation failed: %1").arg(why);
     };
-    CVPixelBufferRef picture = frame.picture;
+    CVPixelBufferRef picture = frame.surface.get();
     const std::optional<std::pair<MTLPixelFormat, MTLPixelFormat>> formats = plane_formats(picture);
     if (!formats) {
         fail(QStringLiteral("a picture in a layout the presenter does not draw"));

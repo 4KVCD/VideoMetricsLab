@@ -54,6 +54,7 @@ public:
                                                     QObject* owner)>;
     // Injectable dependencies (defaults to FFmpeg decoders, GPU presenter, and FfmpegSoundtrack).
     struct Parts {
+        QString player;
         VideoFactory make_video;
         std::function<std::unique_ptr<NativeOutput>(PairedFrameWidget& surface)> make_presentation;
         std::function<std::unique_ptr<Soundtrack>(const FrameComparison& source, int position_ms, bool enabled)>

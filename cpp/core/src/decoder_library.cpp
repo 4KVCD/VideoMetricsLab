@@ -3,6 +3,7 @@
 // software/Apple backend, and closes decoder handles with a timeout.
 
 #include "grain_decoding.h"
+#include "vml/decoder_files.h"
 #include "vml/decoder_choice.h"
 
 #include <algorithm>
@@ -155,8 +156,8 @@ const DecoderLibrary& load_decoder(std::string_view backend) {
         if (!software_handles) {
             software_libraries.reserve(4);  // keep addresses stable; decoder retains handles
             std::array<void*, 4> handles{};
-            const std::array<std::filesystem::path, 4> paths{software_folder() / ffmpeg_libraries[0],
-                                                             software_folder() / ffmpeg_libraries[1],
+            const std::array<std::filesystem::path, 4> paths{software_folder() / decoder_files::util,
+                                                             software_folder() / decoder_files::codec,
                                                              dav1d_library_path(), splot_library_path()};
             for (std::size_t i = 0; i < paths.size(); ++i) {
                 if (std::filesystem::is_regular_file(paths[i], ignored)) {

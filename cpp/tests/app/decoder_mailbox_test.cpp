@@ -44,6 +44,30 @@ TEST(DecoderMailbox, OnlyTheLastSeekIsMadeAndNoFrameFromBeforeItIsGiven) {
     EXPECT_FALSE(box.take_seek());
 }
 
+TEST(DecoderMailbox, ASeekDropsTheLaterTimestampButThePresenterStillOwnsThePicture) {
+    int releases = 0;
+    DecoderMailbox box;
+    box.set_first_frame(0);
+    auto picture = std::make_shared<NativeFrame>();
+    picture->time_ns = 40'000'000;
+    picture->surface = std::shared_ptr<NativeSurface>(nullptr, [&](NativeSurface*) { ++releases; });
+    box.deliver(std::move(picture), 0);
+
+    auto presenting = box.try_pull();
+    ASSERT_TRUE(presenting);
+    EXPECT_EQ(presenting->time_ns, 0);
+    auto later = box.try_pull();
+    ASSERT_TRUE(later);
+    EXPECT_EQ(later->time_ns, 40'000'000);
+    box.deliver(std::move(later));
+    box.seek(200);
+    ASSERT_TRUE(box.take_seek());
+    EXPECT_FALSE(box.try_pull());
+    EXPECT_EQ(releases, 0);
+    presenting.reset();
+    EXPECT_EQ(releases, 1);
+}
+
 // Issue #220: an end reached before a seek, polled or not, is not the end of
 // what the seek starts.
 TEST(DecoderMailbox, AnEndFromBeforeASeekIsNotSaid) {

@@ -68,6 +68,7 @@ struct Presented {
 class FakeOutput : public NativeOutput {
 public:
     explicit FakeOutput(std::vector<Presented>& presented) : presented_(presented) {}
+    QString name() const override { return QStringLiteral("Test presenter"); }
     void present(NativeFramePtr frame, const Placement& placement,
                  const std::optional<std::array<float, 16>>& shading) override {
         presented_.push_back({std::move(frame), placement, shading});
@@ -142,6 +143,7 @@ protected:
             series_.push_back(comparison);
         }
         NativePool::Parts parts;
+        parts.player = QStringLiteral("Test player");
         parts.make_video = [this](const FrameComparison&, FrameSide side, const PreviewColorSettings&, int,
                                   QObject* owner) -> NativeVideo* {
             auto* video = new FakeVideo(side == FrameSide::distorted ? distorted_shading_ : std::nullopt, owner);
@@ -501,6 +503,8 @@ TEST_F(NativePoolTest, AStalledDecoderStopsTheSoundAndWaitsBeforePlayingOn) {
     pool_->set_playing(false);
     set_buffering();
     pool_->poll();
+    EXPECT_EQ(pool_->status().player, QStringLiteral("Test player"));
+    EXPECT_EQ(pool_->status().presenter, QStringLiteral("Test presenter"));
     EXPECT_TRUE(pool_->status().locked);
     set_frame(15);  // sought to a frame not decoded yet
     pool_->poll();
