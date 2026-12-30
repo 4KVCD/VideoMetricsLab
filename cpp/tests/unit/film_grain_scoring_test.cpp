@@ -1,6 +1,7 @@
 // How a video's film grain is scored (film_grain_scoring.h): the choice and
 // the grain nothing here adds as it should, what FFmpeg's decoding is told,
 // which decoders may make the pictures, and what the saved scores record.
+#include "vml/decoder_capabilities.h"
 #include "vml/film_grain_scoring.h"
 
 #include <gtest/gtest.h>

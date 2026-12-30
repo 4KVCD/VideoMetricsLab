@@ -124,7 +124,7 @@ void FfmpegPresence::use_tools(const ToolsStatus& status) {
     // saved scores (file_fingerprint.h).
     window_.session.use_tools(status.ffmpeg.path, status.ffprobe.path);
     if (status.ok() && window_.settings.default_gpu_decode) {
-        (void)QtConcurrent::run([ffmpeg = status.ffmpeg.path] { DecodingCapabilities::remembered(ffmpeg); });
+        (void)QtConcurrent::run([ffmpeg = status.ffmpeg.path] { DecoderSnapshot::for_ffmpeg(ffmpeg); });
     }
 }
 

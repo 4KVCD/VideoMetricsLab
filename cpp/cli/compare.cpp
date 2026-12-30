@@ -101,7 +101,7 @@ StartedGpuChecks start_gpu_checks(const ComparisonEntry& defaults, const std::st
         started.warm_up.video_toolbox = platform::has_video_toolbox;
         // Probe hardware decoder capabilities (0.05-0.25 s) while videos are probed.
         started.decoders = std::async(std::launch::async, [ffmpeg] {
-            if (!gpu_probes_token().cancelled()) DecodingCapabilities::remembered(ffmpeg);
+            if (!gpu_probes_token().cancelled()) DecoderSnapshot::for_ffmpeg(ffmpeg);
         });
     }
     return started;

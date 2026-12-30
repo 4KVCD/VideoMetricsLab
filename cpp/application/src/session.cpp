@@ -27,7 +27,7 @@ void Session::use_tools(const std::string& ffmpeg, const std::string& ffprobe) {
     set_video_fingerprinter(fingerprinter_using(ffmpeg, ffprobe));
     stream_reader_ = stream_fingerprinter_using(ffmpeg, ffprobe);
     install_stream_fingerprinter();
-    DecodingCapabilities::forget_remembered();  // Re-probe decoders for the newly configured tools.
+    DecoderSnapshot::forget_all();  // Re-probe decoders for the newly configured tools.
 }
 
 void Session::recognise_test_remuxes(bool on) {

@@ -73,9 +73,9 @@ VmafJob pair_job(const VideoInfo& source, const VideoInfo& test, PairSetup setup
                  const CvvdpSettings& cvvdp, std::optional<ComparisonResult> saved, MetricResultSet kept,
                  const std::filesystem::path& path) {
     // Fully cached pairs need validated options but no hardware decoder.
-    const DecodingCapabilities capabilities =
-        setup.options.gpu_decode ? DecodingCapabilities::remembered(setup.ffmpeg) : DecodingCapabilities{};
-    auto sharing = decode_sharing(source, test, setup.options, capabilities, setup.dimensions);
+    const DecoderSnapshot capabilities =
+        setup.options.gpu_decode ? DecoderSnapshot::for_ffmpeg(setup.ffmpeg) : DecoderSnapshot{};
+    auto sharing = decode_sharing(source, test, setup.options, capabilities.get(), setup.dimensions);
     if (!setup.allow_shared_decode) sharing.cpu_metrics = false;
     const GpuAnswers gpu_answers = plan_gpu_answers(setup.options, metric_keys, backends);
     std::vector<MetricTask> tasks = plan_tasks({.source = source,

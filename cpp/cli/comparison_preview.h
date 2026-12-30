@@ -56,7 +56,7 @@ inline std::string preview_geometry(const VideoInfo& source, const VideoInfo& te
 inline std::string preview_decode(const VmafJob& job, const std::string& ffmpeg) {
     const auto& options = job.options;
     const auto decoding = options.gpu_decode
-        ? plan_hardware_decoding(DecodingCapabilities::remembered(ffmpeg), options.gpu_vendor,
+        ? plan_hardware_decoding(DecoderSnapshot::for_ffmpeg(ffmpeg).get(), options.gpu_vendor,
                                  job.source_info, job.distorted_info)
         : HardwareDecoding{};
     const auto route = [&](const VideoInfo& info, const std::optional<std::string>& decoder) -> std::string {

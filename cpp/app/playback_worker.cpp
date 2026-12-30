@@ -177,7 +177,7 @@ void StreamDecodeWorker::run() {
         frame_bytes_ = static_cast<std::size_t>(size.first) * static_cast<std::size_t>(size.second) * 4;
     }
     const HardwareDecoding plan = plan_ ? *plan_
-                                        : plan_hardware_decoding(DecodingCapabilities::remembered(ffmpeg_),
+                                        : plan_hardware_decoding(DecoderSnapshot::for_ffmpeg(ffmpeg_).get(),
                                                                  GpuVendor::automatic, comparison_.source_info,
                                                                  comparison_.distorted_info,
                                                                  MacGpuDecoding::off);  // see MacGpuDecoding

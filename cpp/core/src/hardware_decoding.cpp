@@ -6,6 +6,7 @@
 #include <regex>
 #include <utility>
 
+#include "vml/decoder_capabilities.h"
 #include "vml/decoding_trust.h"
 #include "vml/film_grain_detect.h"
 #include "vml/film_grain_scoring.h"
@@ -244,7 +245,7 @@ bool grain_needs_software_decoding(const VideoInfo& video, const std::string& hw
 
 namespace {
 
-// Normalizes 8/10-bit 4:2:2 and 4:4:4 pixel formats for DecodingCapabilities::other_chroma lookup.
+// Normalizes 8/10-bit 4:2:2 and 4:4:4 pixel formats for DecoderProfile::other_chroma lookup.
 std::optional<std::string> other_chroma_format(const VideoInfo& video) {
     std::string format = ascii_lower(video.pix_fmt);
     if (format.starts_with("yuvj")) {

@@ -17,6 +17,8 @@
 #include "test_data.h"
 #include "test_scopes.h"
 #include "../device_groups.h"
+#include "decoder_cache.h"
+#include "vml/decoder_capabilities.h"
 #include "vml/crop_detect.h"
 #include "vml/decode_fallback.h"
 #include "vml/decoder_choice.h"
@@ -174,6 +176,27 @@ TEST(Decisions, HardwareNeedsAnAvailableCodecAndCallerSupport) {
     EXPECT_EQ(plan_hardware_decoding(pc, amd, hevc, h264), (HardwareDecoding{"d3d11va", std::nullopt}));
     EXPECT_EQ(seek_safe_decoder("qsv", hevc), "d3d11va");
     EXPECT_FALSE(seek_safe_decoder("qsv", plain_video("ffv1", "yuv420p")));
+}
+
+TEST(Decisions, ChangingToolsRetiresInFlightProbesWithoutChangingRunningJobs) {
+    DecoderCache cache;
+    int calls = 0;
+    const auto probe = [&](const std::string&) {
+        DecodingCapabilities facts;
+        if (++calls == 1) cache.clear();  // Invalidate while the old tool is still answering.
+        facts.hwaccels_said = calls != 2;  // The first attempt with the new tool times out.
+        facts.hwaccels.insert(calls == 1 ? "cuda" : "qsv");
+        return facts;
+    };
+    const auto first = cache.lookup("ffmpeg", probe);
+    EXPECT_FALSE(cache.lookup("ffmpeg", probe).get().hwaccels_said);
+    const auto current = cache.lookup("ffmpeg", probe);
+    EXPECT_TRUE(cache.lookup("ffmpeg", probe).get().hwaccels.contains("qsv"));
+    EXPECT_EQ(calls, 3);
+    cache.clear();
+    EXPECT_TRUE(first.get().hwaccels.contains("cuda"));
+    EXPECT_TRUE(current.get().hwaccels.contains("qsv"));
+    EXPECT_TRUE(DecoderSnapshot{}.get().hwaccels.empty());
 }
 
 TEST(Decisions, OneAdaptersCodecListDoesNotChangeAnotherAdaptersFormats) {

@@ -94,7 +94,7 @@ int decoder_device(std::string_view backend, int device);
 bool nvidia_decodes_10bit_h264();
 
 // Probes which 4:2:2/4:4:4 formats `backend` (nvidia_decoder or intel_decoder)
-// supports, matching DecodingCapabilities::other_chroma. Throws
+// supports, matching DecoderProfile::other_chroma. Throws
 // GpuDecodeUnavailableError if the probe cannot run ("nvdec-probe" / "vpl-probe").
 std::vector<std::string> other_chroma_decoded(std::string_view backend);
 

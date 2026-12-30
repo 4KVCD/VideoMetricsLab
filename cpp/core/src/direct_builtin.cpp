@@ -1345,7 +1345,7 @@ HardwareDecoding gpu_feeds(const DirectMetricRequest& request, const StatusCallb
         source.scaled_to || distorted.scaled_to || app_decoding_refused(source.path, distorted.path)) {
         return {};
     }
-    HardwareDecoding feeds = plan_hardware_decoding(request.environment.decoding, request.options.gpu_vendor, source,
+    HardwareDecoding feeds = plan_hardware_decoding(request.environment.decoding.get(), request.options.gpu_vendor, source,
                                                     distorted);
     for (const auto& [info, accel] : {std::pair{&source, &feeds.source}, std::pair{&distorted, &feeds.distorted}}) {
         if (!gpu_feed_decoder(*info, *accel)) {

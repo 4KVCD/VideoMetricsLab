@@ -12,6 +12,7 @@
 #include <system_error>
 #include <utility>
 
+#include "decoder_cache.h"
 #include "vml/app_log.h"
 #include "vml/gpu_checks.h"
 #include "vml/gpu_choice.h"
@@ -168,9 +169,7 @@ std::optional<platform::GpuAdapter> chosen_adapter(const std::vector<platform::G
     return found ? std::optional(adapters[*found]) : std::nullopt;
 }
 
-}  // namespace
-
-DecodingCapabilities DecodingCapabilities::detect(const std::string& ffmpeg) {
+DecodingCapabilities detect(const std::string& ffmpeg) {
     DecodingCapabilities capabilities;
     capabilities.vendors = detected_gpu_vendors();
     // Run decoder probes concurrently while FFmpeg enumerates -hwaccels.
@@ -252,42 +251,53 @@ DecodingCapabilities DecodingCapabilities::detect(const std::string& ffmpeg) {
     return capabilities;
 }
 
-namespace {
-
-// Cache for DecodingCapabilities::remembered(). Uses two mutexes so forget_remembered() on the UI thread
-// never blocks on FFmpeg; `forgotten` prevents a stale in-flight detect() from repopulating the cache.
-std::mutex asking;
-std::mutex kept_mutex;
-std::map<std::string, DecodingCapabilities> kept;
-std::uint64_t forgotten = 0;
+DecoderCache& decoder_cache() {
+    static DecoderCache cache;
+    return cache;
+}
 
 }  // namespace
 
-DecodingCapabilities DecodingCapabilities::remembered(const std::string& ffmpeg) {
-    // Serialize detection so concurrent callers share one probe instead of spawning duplicate FFmpeg processes.
-    const std::lock_guard ask(asking);
-    std::uint64_t asked_after = 0;
-    {
-        const std::lock_guard lock(kept_mutex);
-        if (const auto found = kept.find(ffmpeg); found != kept.end()) {
-            return found->second;
-        }
-        asked_after = forgotten;
-    }
-    DecodingCapabilities capabilities = detect(ffmpeg);
-    if (capabilities.hwaccels_said) {  // Do not cache if FFmpeg timed out.
-        const std::lock_guard lock(kept_mutex);
-        if (forgotten == asked_after) {
-            kept.try_emplace(ffmpeg, capabilities);
-        }
-    }
-    return capabilities;
+DecoderSnapshot::DecoderSnapshot(DecodingCapabilities facts)
+    : facts_(std::make_shared<const DecodingCapabilities>(std::move(facts))) {}
+
+const DecodingCapabilities& DecoderSnapshot::get() const {
+    static const DecodingCapabilities empty;
+    return facts_ ? *facts_ : empty;
 }
 
-void DecodingCapabilities::forget_remembered() {
-    const std::lock_guard lock(kept_mutex);
-    kept.clear();
-    ++forgotten;
+DecoderSnapshot DecoderSnapshot::for_ffmpeg(const std::string& ffmpeg) {
+    return decoder_cache().lookup(ffmpeg, detect);
+}
+
+void DecoderSnapshot::forget_all() { decoder_cache().clear(); }
+
+DecoderSnapshot DecoderCache::lookup(const std::string& ffmpeg, const Probe& probe) {
+    // A cached tool stays available while a different executable is being probed.
+    {
+        const std::lock_guard lock(mutex_);
+        if (const auto found = snapshots_.find(ffmpeg); found != snapshots_.end()) return found->second;
+    }
+    // Serialize misses, then recheck in case a concurrent caller filled this entry.
+    const std::lock_guard probing(probing_);
+    std::uint64_t generation;
+    {
+        const std::lock_guard lock(mutex_);
+        if (const auto found = snapshots_.find(ffmpeg); found != snapshots_.end()) return found->second;
+        generation = generation_;
+    }
+    DecoderSnapshot answer(probe(ffmpeg));
+    if (answer.get().hwaccels_said) {
+        const std::lock_guard lock(mutex_);
+        if (generation == generation_) snapshots_.emplace(ffmpeg, answer);
+    }
+    return answer;
+}
+
+void DecoderCache::clear() {
+    const std::lock_guard lock(mutex_);
+    snapshots_.clear();
+    ++generation_;
 }
 
 std::vector<GpuVendor> detected_gpu_vendors() {

@@ -5,12 +5,9 @@
 // automatic fallback to software decoding if hardware init fails.
 #pragma once
 
-#include <functional>
-#include <map>
+#include <memory>
 #include <optional>
-#include <set>
 #include <string>
-#include <string_view>
 #include <vector>
 
 #include "vml/video.h"
@@ -41,35 +38,21 @@ struct HardwareDecoding {
     bool operator==(const HardwareDecoding&) const = default;
 };
 
-// Facts about one decoder route, independent of FFmpeg's method name.
-// An unqueried codec list is different from a device reporting no codecs.
-struct DecoderProfile {
-    std::optional<std::set<std::string>> codecs;
-    std::set<std::string> other_chroma;  // Supported 4:2:2 / 4:4:4 "<codec> <pix_fmt>" pairs.
-    std::optional<bool> h264_10bit;      // Also distinguishes RTX 50 from older H.264 decoders.
-};
+struct DecodingCapabilities;
 
-// Probed hardware decoding capabilities for this machine and FFmpeg build.
-struct DecodingCapabilities {
-    std::set<std::string> hwaccels;
-    // False if `ffmpeg -hwaccels` timed out (do not cache result).
-    bool hwaccels_said = true;
-    std::vector<GpuVendor> vendors;
-    std::map<std::string, DecoderProfile, std::less<>> profiles;
-    const DecoderProfile& profile(std::string_view route) const;
+// Copying a job retains the exact decoder facts it was planned with, even
+// after changing FFmpeg in Settings. A default snapshot allows no GPU.
+class DecoderSnapshot {
+public:
+    DecoderSnapshot() = default;
+    explicit DecoderSnapshot(DecodingCapabilities facts);
+    const DecodingCapabilities& get() const;
 
-    // ProRes profiles have separate hardware probes.
-    bool videotoolbox_prores_4444 = false;
-    bool videotoolbox_prores_xq = false;
-    // True if FFmpeg's Vulkan compute decoder supports ProRes 422 on this GPU.
-    bool vulkan_prores = false;
+    static DecoderSnapshot for_ffmpeg(const std::string& ffmpeg);
+    static void forget_all();
 
-    // Probes `ffmpeg -hwaccels` and OS/GPU decoder capabilities.
-    static DecodingCapabilities detect(const std::string& ffmpeg);
-    // Thread-safe cached detect() keyed by `ffmpeg` path (cleared by forget_remembered()).
-    static DecodingCapabilities remembered(const std::string& ffmpeg);
-    // Invalidates cached capabilities (e.g., after changing FFmpeg path in Settings).
-    static void forget_remembered();
+private:
+    std::shared_ptr<const DecodingCapabilities> facts_;
 };
 
 // Detected GPU vendors in auto-selection priority (chosen GPU's vendor first,

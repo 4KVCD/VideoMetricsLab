@@ -867,7 +867,7 @@ RunEnvironment run_environment(const ToolsStatus& tools, const std::vector<RunJo
                           format_version(tools.ffmpeg.version),
                           tools.ffmpeg.build,
                           tools.ffprobe.path,
-                          gpu_decode ? DecodingCapabilities::remembered(tools.ffmpeg.path) : DecodingCapabilities{},
+                          gpu_decode ? DecoderSnapshot::for_ffmpeg(tools.ffmpeg.path) : DecoderSnapshot{},
                           platform::logical_cores(),
                           platform::physical_cores()};
 }

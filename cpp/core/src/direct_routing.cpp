@@ -659,7 +659,7 @@ DirectTaskOutput run_direct_metric_task(const DirectMetricRequest& request, cons
     const auto from_gpu = [&scored] {
         return scored.options.gpu_decode &&
                (detects_black_bars(scored.options.crop_mode) ||
-                plan_hardware_decoding(scored.environment.decoding, scored.options.gpu_vendor, scored.source,
+                plan_hardware_decoding(scored.environment.decoding.get(), scored.options.gpu_vendor, scored.source,
                                        scored.distorted)
                     .uses_gpu());
     };

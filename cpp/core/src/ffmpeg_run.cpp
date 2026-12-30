@@ -671,7 +671,7 @@ HardwareDecoding run_decoding(const RunEnvironment& environment, const VmafOptio
         return {};
     }
     const HardwareDecoding decoding =
-        plan_hardware_decoding(environment.decoding, options.gpu_vendor, source, distorted);
+        plan_hardware_decoding(environment.decoding.get(), options.gpu_vendor, source, distorted);
     log_software_decoding(decoding, source, distorted);
     if (on_status) {
         on_status(decoding_why_status(decoding, source, distorted));
@@ -763,7 +763,7 @@ ComparisonResult run_vmaf(const RunEnvironment& environment, const VideoInfo& so
         .from_gpu =
             [&] {
                 return options.gpu_decode &&
-                       plan_hardware_decoding(environment.decoding, options.gpu_vendor, scored_source, scored_test)
+                       plan_hardware_decoding(environment.decoding.get(), options.gpu_vendor, scored_source, scored_test)
                            .uses_gpu();
             },
         .to_cpu =
@@ -928,7 +928,7 @@ ComparisonResult resample_test_run(const RunEnvironment& environment, const Vide
     // video file to plan GPU decoding for.
     HardwareDecoding decoding;
     if (options.gpu_decode) {
-        decoding.source = pick_decode(environment.decoding, options.gpu_vendor, source);
+        decoding.source = pick_decode(environment.decoding.get(), options.gpu_vendor, source);
     }
     std::optional<CropBox> source_crop;
     try {
@@ -994,7 +994,7 @@ ComparisonResult run_resample_test(const RunEnvironment& environment, const Vide
     const DistrustedDecoding resolution_test{
         .from_gpu =
             [&] {
-                return options.gpu_decode && pick_decode(environment.decoding, options.gpu_vendor, source).has_value();
+                return options.gpu_decode && pick_decode(environment.decoding.get(), options.gpu_vendor, source).has_value();
             },
         .to_cpu = [&](const std::string& reason,
                       Restart restart) { decode_on_cpu(options, reason, restart, {&source}, on_status); },

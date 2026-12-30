@@ -120,7 +120,7 @@ private:
                             source_crop_,
                             distorted_crop_,
                             request_.options.gpu_decode
-                                ? plan_hardware_decoding(request_.environment.decoding, request_.options.gpu_vendor,
+                                ? plan_hardware_decoding(request_.environment.decoding.get(), request_.options.gpu_vendor,
                                                          request_.source, request_.distorted)
                                 : HardwareDecoding{},
                             build_};

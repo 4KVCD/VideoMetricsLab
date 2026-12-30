@@ -86,7 +86,7 @@ PairAlignment check_pair_alignment(const PairAlignmentRequest& request, const Ca
     AlignmentDecoders decoders;
     if (request.gpu_decode) {
         try {
-            decoders = alignment_decoders(DecodingCapabilities::remembered(request.ffmpeg), request.gpu_vendor,
+            decoders = alignment_decoders(DecoderSnapshot::for_ffmpeg(request.ffmpeg).get(), request.gpu_vendor,
                                           request.reference, request.test);
         } catch (const std::exception& error) {
             logger.info(std::string("Alignment: GPU decoders not known (") + error.what() + "): decoded in software");

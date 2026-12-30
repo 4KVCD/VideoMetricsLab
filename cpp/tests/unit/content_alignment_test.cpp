@@ -1,4 +1,5 @@
 // Synthetic moving noise, one cut per second. No decoder or media file required.
+#include "vml/decoder_capabilities.h"
 #include "vml/content_alignment.h"
 
 #include <algorithm>
