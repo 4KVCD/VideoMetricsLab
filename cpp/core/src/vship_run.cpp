@@ -99,7 +99,7 @@ public:
             merge_failures(reasons, refused);
             throw VshipPassesFailedError(error.what(), reasons);
         } catch (const std::exception& error) {
-            if (ends_the_run(error)) {
+            if (stops_run(error)) {
                 throw;
             }
             MetricFailures reasons;
@@ -206,7 +206,7 @@ private:
             try {
                 output = run_pass(group, progress);
             } catch (const std::exception& error) {
-                if (ends_the_run(error)) {
+                if (stops_run(error)) {
                     throw;  // Fatal input error; retrying other passes or CPU would fail identically.
                 }
                 if (cancel_.cancelled()) {

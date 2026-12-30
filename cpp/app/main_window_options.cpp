@@ -607,7 +607,7 @@ void MainWindow::save_cvvdp_preset(const CvvdpDisplayDialog& dialog, const Cvvdp
                            "A CVVDP score made for the old values is cleared; one already saved for the new values "
                            "is shown instead. Choose No to keep the old values (shown as Custom).",
                            static_cast<long long>(others.size()), {{"name", QString::fromStdString(*replacing)}}))) {
-            refused = too_late_to_change();
+            refused = reject_edit_during_run();
             if (!refused) {
                 apply_cvvdp(with_saved_display, rows_.still_listed(held), name);
             }

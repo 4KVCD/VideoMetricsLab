@@ -16,7 +16,7 @@ namespace vml {
 enum class Hold { none, paused, canceling };
 
 // Headline status displayed beside the progress percentage.
-enum class Happens {
+enum class VideoStatus {
     time_left,         // ETA when known
     waits_first,       // queued before first frame
     waits_for_gpu,     // mid-run wait for GPU
@@ -32,29 +32,29 @@ enum class Happens {
 };
 
 // Reason metrics are restarting (shown until frames resume) and whether moving to CPU.
-struct StartOver {
+struct RestartInfo {
     Restart why = Restart::none;
     bool on_cpu = false;
-    bool operator==(const StartOver&) const = default;
+    bool operator==(const RestartInfo&) const = default;
 };
 
 // Metrics on one device sharing the same current activity.
 struct MetricGroup {
-    enum class Doing {
+    enum class State {
         waits_for_video,  // waiting on this video's other metrics (`waits_for`)
         waits_for_gpu,    // waiting on another video's GPU work
         waits_for_cpu,
         starts,
         checks_black_bars,
         starts_over,  // see `start_over`
-        plays,
+        running,
         failed,
     };
 
     std::vector<std::string> names;
     std::vector<int> numbers;  // 1-based indices within this device's metric list
-    Doing doing = Doing::starts;
-    std::optional<StartOver> start_over{};
+    State doing = State::starts;
+    std::optional<RestartInfo> start_over{};
     std::vector<std::string> waits_for{};
     // For concurrent passes: minimum percent, plus fps and ETA of the slowest pass.
     std::optional<double> percent{};
@@ -64,13 +64,13 @@ struct MetricGroup {
 };
 
 // Per-device (CPU or GPU) summary for a running video.
-struct PlaceView {
+struct DeviceSummary {
     Device place = Device::cpu;
     int metrics = 0;                    // total metrics assigned to this device
-    bool in_turns = false;              // true if metrics run sequentially rather than all concurrently
+    bool sequential = false;              // true if metrics run sequentially rather than all concurrently
     std::vector<MetricGroup> groups{};  // active, else waiting, else failed; empty when all done
     std::vector<std::string> failed{};  // failed metrics while others continue
-    bool operator==(const PlaceView&) const = default;
+    bool operator==(const DeviceSummary&) const = default;
 };
 
 // Active decode placement (CPU vs GPU) for a group of metrics.
@@ -88,13 +88,13 @@ std::vector<std::string> shown_names(const std::vector<std::string>& keys, const
 struct VideoView {
     std::optional<double> percent{};         // nullopt if nothing scored or length unknown
     std::optional<long long> frames_done{};  // shown instead of percent when length is unknown
-    Happens happens = Happens::time_left;
+    VideoStatus happens = VideoStatus::time_left;
     std::optional<double> seconds_left{};    // valid when happens == time_left
     std::optional<StepProgress> check{};     // valid when happens == checks_black_bars
-    std::optional<StartOver> start_over{};   // valid when happens == starts_over
+    std::optional<RestartInfo> start_over{};   // valid when happens == starts_over
     double counting_seconds = 0.0;           // elapsed seconds for happens == counts_frames
 
-    std::vector<PlaceView> places{};       // CPU/GPU summaries; empty when canceled
+    std::vector<DeviceSummary> places{};       // CPU/GPU summaries; empty when canceled
     std::vector<DecodingView> decoding{};  // active (or most recent) decode placement
     bool operator==(const VideoView&) const = default;
 };

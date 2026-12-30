@@ -152,7 +152,7 @@ enum class Backup {
     other_decoder,        // switched to another decoder (primary failed or unsupported)
     cpu_decoding,         // decoded on CPU because GPU decoding failed earlier
 };
-// Structured fallback details formatted by backup_words() (video_words.h):
+// Structured fallback details formatted by format_fallback_note() (video_words.h):
 // affected metrics (empty for decoder fallbacks) and optional English cause.
 struct BackupUsed {
     Backup what = Backup::cpu_after_gpu_error;

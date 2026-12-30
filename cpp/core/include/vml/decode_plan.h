@@ -60,7 +60,7 @@ struct DecodePlan {
     int film_grain = -1;
     unsigned film_grain_kinds = 0;
     // Forces software decoding when only the app's software decoder can synthesize
-    // the stream's H.274 film grain (only_the_app_adds); also handles scaling and raw streams.
+    // the stream's H.274 film grain (app_managed_only); also handles scaling and raw streams.
     bool software_only = false;
     // True for raw streams without packet timestamps: synthesizes monotonically
     // spaced timestamps so frames pair by index in display order.

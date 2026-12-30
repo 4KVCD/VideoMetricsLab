@@ -161,7 +161,7 @@ void Exports::report(const ExportOutcome& outcome, bool begun_before) {
 void Exports::submit(const QString& description, std::function<QStringList()> write, bool quiet,
                      const QString& note, const QString& lacking, bool begun_before) {
     if (!quiet && begun_before) {
-        indicator_.go_on_saving();
+        indicator_.resume_saving();
     } else if (!quiet) {
         indicator_.show_saving();
     }

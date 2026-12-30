@@ -87,7 +87,7 @@ private:
     void draw_videos();
     void draw_video(int index);
     // Formats a running video's localized status strings.
-    VideoWords words_of(int index, const VideoView& view) const;
+    VideoProgressText words_of(int index, const VideoView& view) const;
     // Formats the live queue status line (prefixed with "Paused" when paused).
     QString queue_line(int running) const;
     void draw_badge(const RunCounts& counts, const QString& queue);

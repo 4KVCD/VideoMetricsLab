@@ -140,7 +140,7 @@ void MainWindow::remove_replaced_row(const std::filesystem::path& path) {
 
 void MainWindow::on_load_saved_run() {
     const QString chosen = dialogs_.open_file(app::tr("Import run file"), run_file_filter());
-    if (!chosen.isEmpty() && !too_late_to_change()) {
+    if (!chosen.isEmpty() && !reject_edit_during_run()) {
         load_saved_run(path_of(chosen));
     }
 }

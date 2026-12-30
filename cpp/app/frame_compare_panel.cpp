@@ -790,7 +790,7 @@ void FrameComparePanel::set_runs(std::vector<FrameComparisonEntry> entries) {
     stills_.forget_errors();
 
     if (!retained) {
-        say_unplayable({});
+        show_unplayable_error({});
     }
     {
         const QSignalBlocker blocker(video_combo);
@@ -906,7 +906,7 @@ FrameComparePanel::OpenAt FrameComparePanel::open_at(const std::string& identity
         show_chosen_video();
     } else {
         sync_seek_widgets();
-        say_unplayable({});
+        show_unplayable_error({});
         update_labels();  // Actual load happens in showEvent.
         update_enabled_state();
     }
@@ -1412,7 +1412,7 @@ void FrameComparePanel::load_current_video(std::optional<bool> playing) {
         return;
     }
     VideoCompareView& view = ensure_video_view();
-    say_unplayable({});  // Clear any prior unplayable message (e.g. file returned).
+    show_unplayable_error({});  // Clear any prior unplayable message (e.g. file returned).
     // Apply cached black-bar crops if already detected.
     ensure_auto_crop(entry);
     entry = current_entry();
@@ -1441,7 +1441,7 @@ void FrameComparePanel::load_current_video(std::optional<bool> playing) {
     update_enabled_state();
 }
 
-void FrameComparePanel::say_unplayable(const QString& why) {
+void FrameComparePanel::show_unplayable_error(const QString& why) {
     if (why == unplayable_) {
         return;
     }
@@ -1458,7 +1458,7 @@ void FrameComparePanel::on_play_clicked() {
     }
     VideoCompareView& view = ensure_video_view();
     if (const auto [available, reason] = VideoCompareView::can_play(entry->comparison, found_); !available) {
-        say_unplayable(qt_text(reason));
+        show_unplayable_error(qt_text(reason));
         return;
     }
     const bool play = !view.playback_requested();
@@ -1591,7 +1591,7 @@ void FrameComparePanel::on_video_selected(int index) {
 
 void FrameComparePanel::show_chosen_video() {
     ++generation_;
-    say_unplayable({});
+    show_unplayable_error({});
     apply_last_frame();  // Include the newly selected pair in the frame range.
     update_labels();
     update_enabled_state();  // Playable and still-only pairs enable different controls.
@@ -1755,7 +1755,7 @@ void FrameComparePanel::update_labels() {
     const VideoInfo& shown = frame_video_info(comparison, showing_source_ ? FrameSide::source : FrameSide::distorted);
     const bool video = is_video_mode();
     const bool grain_not_shown =
-        !video && only_the_app_adds(effective_film_grain(shown)) && !still_from_the_app(shown);
+        !video && app_managed_only(effective_film_grain(shown)) && !still_from_the_app(shown);
     const QString note =
         grain_not_shown ? QString::fromUtf8(" \xC2\xB7 ") + app::tr("film grain not shown in stills") : QString();
     const QString dash = QString::fromUtf8(" \xE2\x80\x94 ");

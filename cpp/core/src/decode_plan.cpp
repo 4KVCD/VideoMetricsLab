@@ -310,7 +310,7 @@ DecodePlan plan_decode(const VideoInfo& info, const std::optional<CropBox>& crop
         throw GpuDecodeUnavailableError("VVC with the palette mode is decoded by FFmpeg");
     }
     const FilmGrainScoring grain = effective_film_grain(info);
-    const bool software_only = only_the_app_adds(grain);
+    const bool software_only = app_managed_only(grain);
     if (info.is_raw_stream() && !decoded_by_the_app(info)) {
         // H.264 and MPEG-2 parsers combine complementary fields into
         // picture packets. Other field-coded streams still need FFmpeg.

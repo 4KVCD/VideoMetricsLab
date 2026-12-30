@@ -161,7 +161,7 @@ std::vector<std::string> VideoInfo::decode_options() const {
     const FilmGrainScoring grain = effective_film_grain(*this);
     if (grain.scoring == GrainScoring::without) {
         options.insert(options.end(), {"-export_side_data", "film_grain"});
-    } else if (only_the_app_adds(grain)) {
+    } else if (app_managed_only(grain)) {
         throw FilmGrainRefusal(
             "it is scored with its H.274 film grain, which only VideoMetricsLab's own decoder adds as it should "
             "(FFmpeg adds it at 8 bits only, rounded down), and here FFmpeg would decode it: score it without its "

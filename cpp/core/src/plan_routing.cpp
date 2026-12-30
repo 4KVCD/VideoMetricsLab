@@ -73,7 +73,7 @@ public:
                 std::rethrow_exception(error_);
             }
         } catch (const std::exception& error) {
-            if (ends_the_run(error)) {
+            if (stops_run(error)) {
                 throw;
             }
             logger.error(std::string("A part of the run failed, the others' scores stand: ") + error.what());
@@ -159,7 +159,7 @@ std::optional<ParsedScores> run_cpu_metrics(const RunFrames& run, const VmafOpti
                             beside ? progress.statuses(0, keys, on_status) : on_status);
     } catch (const std::exception& error) {
         xpsnr.reset();  // cancel and join companion XPSNR thread
-        if (ends_the_run(error)) {
+        if (stops_run(error)) {
             throw;
         }
         logger.error(metric_names(plan) + " in the app failed; FFmpeg calculates them: " + error.what());
@@ -548,7 +548,7 @@ std::optional<RunScores> score_gpu_and_cpu(const RunFrames& run, const VmafOptio
             put_beside(plan, *cpu);
             return score_shared(run, options, plan, on_progress, on_status);
         } catch (const std::exception& error) {
-            if (ends_the_run(error)) {
+            if (stops_run(error)) {
                 throw;
             }
             const std::string failed = "VMAF on the GPU with " + metric_names(*cpu) + " beside it failed";
@@ -641,7 +641,7 @@ ParsedScores score_hdr(const RunFrames& run, const VmafOptions& options,
         log_hdr_vmaf(plan);
         return score_pass(run, options, plan, on_progress, on_status);
     } catch (const std::exception& error) {
-        if (ends_the_run(error)) {
+        if (stops_run(error)) {
             throw;
         }
         logger.error(std::string("HDR VMAF failed: ") + error.what());
@@ -693,7 +693,7 @@ std::optional<RunScores> score_hdr_beside(const RunFrames& run, const VmafOption
         log_hdr_vmaf(hdr);
         return score_shared(run, options, plan, on_progress, on_status);
     } catch (const std::exception& error) {
-        if (ends_the_run(error)) {
+        if (stops_run(error)) {
             throw;
         }
         const std::string failed = "HDR VMAF beside the run's other metrics failed";

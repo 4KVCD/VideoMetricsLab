@@ -325,7 +325,7 @@ ParsedScores score_plan_unwatched(const PassRoster& roster, const RunFrames& run
             const std::optional<HardwareDecoding> other =
                 other_chroma_on_the_cpu(run.decoding, run.source, run.distorted, false);
             if (other && error.kind() != DecodeFailure::timestamps_repeat) {
-                say_decoded_on_the_cpu(error, "the pass " + doing(plan), logger, on_status);
+                report_cpu_decoding(error, "the pass " + doing(plan), logger, on_status);
                 return score_plan_unwatched(roster, run.with_decoding(*other), options, plan, on_progress, on_status);
             }
             // Fall back to FFmpeg; if timestamps repeat, remember so later passes also use FFmpeg.
@@ -754,7 +754,7 @@ ParsedScores score_pass(const RunFrames& run, const VmafOptions& options, const 
         return score_active_pass(run, options, plan, on_progress, on_status);
     } catch (const std::exception& error) {
         const bool memory = dynamic_cast<const MemoryShort*>(&error) != nullptr;
-        if (!plan.has_sides() || run.cancel.cancelled() || (ends_the_run(error) && !memory)) throw;
+        if (!plan.has_sides() || run.cancel.cancelled() || (stops_run(error) && !memory)) throw;
 
         std::vector<std::string> sides;
         if (plan.vship) sides = plan.vship->keys;
@@ -781,7 +781,7 @@ std::optional<ParsedScores> run_on_gpu(const RunFrames& run, const VmafOptions& 
     try {
         return score_pass(run, options, plan, on_progress, on_status);
     } catch (const std::exception& error) {
-        if (ends_the_run(error)) {
+        if (stops_run(error)) {
             throw;
         }
         const auto failed = plan_keys(plan);

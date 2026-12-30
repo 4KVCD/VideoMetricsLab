@@ -70,8 +70,8 @@ public:
             submit;
         // Updates ExportIndicator when an export is queued or waiting for bitrate data.
         std::function<void(const QString&)> show_saving;
-        // Restores the "Saving..." indicator for an already-queued export (ExportIndicator::go_on_saving).
-        std::function<void()> go_on_saving;
+        // Restores the "Saving..." indicator for an already-queued export (ExportIndicator::resume_saving).
+        std::function<void()> resume_saving;
     };
 
     explicit ExportQueue(Window window);

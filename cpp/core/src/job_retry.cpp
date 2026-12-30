@@ -34,7 +34,7 @@ void JobRun::reset_attempt(std::size_t task, Restart reason) {
         begin_anew(task);
         state.on_cpu = false;
     }
-    tell_state([&](StateWriter& video) { video.starts_afresh(task, reason, replacing); });
+    emit_state([&](StateWriter& video) { video.starts_afresh(task, reason, replacing); });
     if (!replacing) {
         send_state();
     }
@@ -91,7 +91,7 @@ bool JobRun::retire_suspect_results(std::optional<std::size_t> ended) {
         } else {
             state.error = std::make_exception_ptr(Cancelled());
             failed_.push_back(task);
-            tell_state([&](StateWriter& video) {
+            emit_state([&](StateWriter& video) {
                 video.ends(task, [this, task](const std::string& key) { return metric_end(task, key); });
             });
         }

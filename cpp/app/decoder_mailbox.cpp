@@ -101,7 +101,7 @@ void DecoderMailbox::deliver(NativeFramePtr frame) {
     frames_.push_back(std::move(frame));
 }
 
-void DecoderMailbox::say_decoding(playback::NativeDecoding decoding) {
+void DecoderMailbox::report_decoder_info(playback::NativeDecoding decoding) {
     const std::lock_guard lock(mutex_);
     decoding_ = std::move(decoding);
 }
@@ -111,7 +111,7 @@ void DecoderMailbox::fail(const QString& error) {
     error_ = error;
 }
 
-void DecoderMailbox::say_ended() {
+void DecoderMailbox::report_playback_ended() {
     const std::lock_guard lock(mutex_);
     if (seeks_made_ == seeks_asked_) {
         ended_ = true;

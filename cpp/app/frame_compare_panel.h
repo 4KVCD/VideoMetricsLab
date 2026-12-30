@@ -434,7 +434,7 @@ private:
     void on_play_clicked();
     // Why the pair shown can't be played, once Play was asked for (empty: no
     // longer, another is shown).
-    void say_unplayable(const QString& why);
+    void show_unplayable_error(const QString& why);
     void on_video_position_changed(int position_ms);
     void show_video_position();
     void on_video_playing_changed(bool playing);
@@ -508,7 +508,7 @@ private:
     std::optional<PlaybackStatus> playback_status_;  // as the view said it last; nothing yet: none
     // The rows of the test videos the view plays, in its order (row_key).
     std::vector<std::string> played_rows_;
-    // What say_unplayable was given, in English. Apart from the player's
+    // What show_unplayable_error was given, in English. Apart from the player's
     // status, which goes on being the pair's it has.
     QString unplayable_;
     QPointer<TextPanel> advanced_info_panel_;

@@ -11,7 +11,7 @@
 namespace vml::app {
 
 // Returns a Wording adapter that translates video_words.h templates via app::tr.
-const Wording& window_wording();
+const Wording& app_wording();
 
 // Formats a bulleted "Backup method used:" block for a video's row tooltip.
 QString backup_lines(const std::vector<BackupUsed>& backups);

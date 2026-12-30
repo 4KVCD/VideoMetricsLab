@@ -206,7 +206,7 @@ QString frames_text(const QStringList& frames) {
 void BitratePanel::scan(const std::string& ffprobe, const std::vector<BitrateJob>& jobs,
                         const std::filesystem::path& store, BitratePanel* panel, const BackgroundTasks::Post& post,
                         const CancelToken& cancel) {
-    const auto tell_analyzed = [&post, panel](BitrateAnalyzed analyzed) {
+    const auto report_analyzed = [&post, panel](BitrateAnalyzed analyzed) {
         post([panel, analyzed = std::move(analyzed)] { panel->on_analyzed(analyzed); });
     };
     for (const auto& [path, known] : jobs) {
@@ -231,7 +231,7 @@ void BitratePanel::scan(const std::string& ffprobe, const std::vector<BitrateJob
                 logger.info("Bitrate of " + file_name + ": as saved, not read again");
                 VideoInfo info = known ? *known : saved->info;
                 info.path = path;
-                tell_analyzed({name, std::move(info), std::make_shared<const BitrateData>(std::move(saved->data)),
+                report_analyzed({name, std::move(info), std::make_shared<const BitrateData>(std::move(saved->data)),
                                std::make_shared<const std::vector<std::uint8_t>>(std::move(*saved->frame_types)),
                                std::move(read_as)});
                 continue;
@@ -271,7 +271,7 @@ void BitratePanel::scan(const std::string& ffprobe, const std::vector<BitrateJob
             if (!cancel.cancelled()) {
                 logger.info("Bitrate of " + file_name +
                             (saved ? ": its packets as saved, its frame types read" : ": read"));
-                tell_analyzed({name, info, std::move(data),
+                report_analyzed({name, info, std::move(data),
                                std::make_shared<const std::vector<std::uint8_t>>(
                                    std::move(types).value_or(std::vector<std::uint8_t>())),
                                std::move(read_as)});
@@ -961,7 +961,7 @@ void BitratePanel::ask_frame_rates(QString failed) {
             entry->info->set_frame_rate(*fps);
             answered.push_back(keys[index]);
         } else {
-            show_failed(keys[index], tr_message(QString::fromStdString(frame_rate_unknown_problem(*entry->info))));
+            show_failed(keys[index], tr_message(QString::fromStdString(unknown_frame_rate_error(*entry->info))));
             failed = keys[index];
         }
     }

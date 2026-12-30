@@ -85,7 +85,7 @@ private:
 };
 
 // What a metric's scorer does with it now. Nothing: it is not at it, as between two passes, and nothing is checked.
-enum class Doing { nothing, runs, waits };
+enum class State { nothing, runs, waits };
 
 // One run of one to three videos, all its dice thrown from `seed`.
 class DicedRun {
@@ -243,7 +243,7 @@ private:
     }
 
     struct Metric {
-        Doing doing = Doing::nothing;
+        State doing = State::nothing;
         Device place = Device::cpu;
     };
 
@@ -283,7 +283,7 @@ private:
         };
     }
 
-    static void now(Scorer& scorer, const Keys& keys, Doing doing, Device place) {
+    static void now(Scorer& scorer, const Keys& keys, State doing, Device place) {
         for (const auto& key : keys) scorer.metrics[key] = {doing, place};
     }
 
@@ -335,17 +335,17 @@ private:
                 return;
             }
             const auto& shown = *std::ranges::find(pass->metrics, key, &MetricState::key);
-            if (metric.doing == Doing::runs &&
+            if (metric.doing == State::runs &&
                 (pass->phase == PassPhase::queued || shown.phase != MetricPhase::running)) {
                 wrong(key + " runs, and is said to wait");
             }
-            if (metric.doing == Doing::waits && pass->phase != PassPhase::queued) {
+            if (metric.doing == State::waits && pass->phase != PassPhase::queued) {
                 wrong(key + " waits, and is said to run");
             }
-            if (metric.doing != Doing::nothing && shown.place != metric.place) {
+            if (metric.doing != State::nothing && shown.place != metric.place) {
                 wrong(key + " is said to be calculated on the wrong device");
             }
-            counted = counted || (metric.doing == Doing::runs && frames && pass->frames == *frames);
+            counted = counted || (metric.doing == State::runs && frames && pass->frames == *frames);
         }
         for (const auto& [key, place] : scorer.made) {
             check_made(state, key, place);
@@ -398,10 +398,10 @@ private:
     }
 
     // A part has begun again, or goes on elsewhere, as `status` says.
-    void again(Scorer& scorer, Part& part, Doing doing, Device place, const RunStatus& status,
+    void again(Scorer& scorer, Part& part, State doing, Device place, const RunStatus& status,
                const std::string& what) {
         part.done = 0;
-        part.waits = doing == Doing::waits;
+        part.waits = doing == State::waits;
         part.place = place;
         now(scorer, part.keys, doing, place);
         part.status(status);
@@ -420,11 +420,11 @@ private:
         if (retries) {
             part.alone = true;
             const bool waits = scorer.dice.chance(60);
-            again(scorer, part, waits ? Doing::waits : Doing::runs, Device::gpu,
+            again(scorer, part, waits ? State::waits : State::runs, Device::gpu,
                   gpu_retry_alone_status(part.keys, waits), waits ? "waits to run alone" : "runs again alone");
             return true;
         }
-        again(scorer, part, Doing::runs, Device::cpu,
+        again(scorer, part, State::runs, Device::cpu,
               {.text = "TEXT",
                .kind = part.in_engine ? StatusKind::step : StatusKind::gpu_vmaf_failed,
                .restart = Restart::gpu_error,
@@ -460,7 +460,7 @@ private:
     void advance(Scorer& scorer, Part& part) {
         interrupt(scorer);
         if (std::exchange(part.waits, false)) {
-            now(scorer, part.keys, Doing::runs, part.place);
+            now(scorer, part.keys, State::runs, part.place);
             part.status({.text = "TEXT"});
             told(scorer, listed(part.keys) + " has the GPU");
             return;
@@ -470,7 +470,7 @@ private:
             if (!survives(scorer, part)) throw VmafRunError("the scorer failed");
         } else if (roll < 15) {
             static const std::vector restarts{Restart::other_decoder, Restart::decoding, Restart::read_problem};
-            again(scorer, part, Doing::runs, part.place,
+            again(scorer, part, State::runs, part.place,
                   {.text = "TEXT", .restart = scorer.dice.one_of(restarts)}, "starts over");
         } else if (roll < 25) {
             part.status({.text = "TEXT", .activity = part.done == 0 ? Activity::black_bars : Activity::none});
@@ -487,7 +487,7 @@ private:
         part.ended = part.done == part.length;
         if (std::exchange(part.unplaced, false)) {
             part.place = scorer.device = Device::cpu;
-            now(scorer, part.keys, Doing::runs, part.place);
+            now(scorer, part.keys, State::runs, part.place);
         }
         const long long before = std::exchange(scorer.counted, -1);
         part.progress(part.done, part.ended ? part.done : whole_so_far(part.done, part.promised));
@@ -539,8 +539,8 @@ private:
         const Keys on_cpu = without(scorer.keys, on_gpu);
         const auto device = on_gpu.empty() ? Device::cpu : Device::gpu;
         begins_pass(scorer, scorer.keys, device);
-        now(scorer, on_gpu, Doing::runs, Device::gpu);
-        now(scorer, on_cpu, Doing::runs, Device::cpu);
+        now(scorer, on_gpu, State::runs, Device::gpu);
+        now(scorer, on_cpu, State::runs, Device::cpu);
         told(scorer, "begins");
         if (scorer.dice.chance(50)) note_ffmpeg_gpu_decoding({"cuda", std::nullopt}, status);
         SlowerProgress slower(progress, 2);
@@ -634,8 +634,8 @@ private:
     DirectTaskOutput perceptual_pass(Scorer& scorer, const Keys& keys, Device place,
                                          const ProgressCallback& progress, const StatusCallback& status) {
         begins_pass(scorer, keys, place);
-        now(scorer, scorer.keys, Doing::nothing, place);
-        now(scorer, keys, Doing::runs, place);
+        now(scorer, scorer.keys, State::nothing, place);
+        now(scorer, keys, State::runs, place);
         DirectTaskOutput output;
         try {
             told(scorer, "a pass on the " + std::string(device_text(place)) + ": " + listed(keys));
@@ -645,11 +645,11 @@ private:
             play(scorer, part);
             output.compared_frame_count = part.length;
         } catch (...) {
-            now(scorer, keys, Doing::nothing, place);
+            now(scorer, keys, State::nothing, place);
             ends_pass(scorer, false);
             throw;
         }
-        now(scorer, keys, Doing::nothing, place);
+        now(scorer, keys, State::nothing, place);
         for (const std::string& key : keys) {
             if (scorer.dice.chance(80) && (place == Device::cpu || !has(scorer.gpu_fails, key))) {
                 emit_score(scorer, key, output.metrics);
@@ -669,7 +669,7 @@ private:
             if (roll < 5) throw DirectRunError("the pass failed");
             if (roll < 7) throw VideoSizeChanged();  // Restart the whole task.
             if (roll < 15) {
-                again(scorer, part, Doing::runs, part.place, {.text = "TEXT", .restart = Restart::other_decoder},
+                again(scorer, part, State::runs, part.place, {.text = "TEXT", .restart = Restart::other_decoder},
                       "starts over");
             } else if (roll < 20) {
                 says_decoding(scorer, part);

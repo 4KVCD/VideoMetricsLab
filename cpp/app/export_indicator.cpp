@@ -173,19 +173,19 @@ ExportIndicator::ExportIndicator(QWidget* parent) : QWidget(parent) {
 void ExportIndicator::show_saving(const QString& why) {
     // A failure shown stays until clicked, or until the next export: what
     // is said is always of the latest.
-    outcomes_behind_.clear();
-    say_saving(why);
+    queued_outcomes_.clear();
+    show_saving_state(why);
 }
 
-void ExportIndicator::go_on_saving() {
+void ExportIndicator::resume_saving() {
     if (!failed_) {
-        say_saving({});
+        show_saving_state({});
     }
 }
 
-void ExportIndicator::say_saving(const QString& why) {
+void ExportIndicator::show_saving_state(const QString& why) {
     cancel_dismissal();
-    keep_behind();  // a kept note comes back once the save is said (go_idle)
+    stash_kept_note();  // a kept note comes back once the save is said (go_idle)
     state_ = State::saving;
     failed_ = false;
     saving_why_ = why;
@@ -203,11 +203,11 @@ void ExportIndicator::show_outcome(const ExportOutcome& outcome, bool begun_befo
         return;
     }
     if (begun_before && failed_) {
-        outcomes_behind_.push_back(outcome);
+        queued_outcomes_.push_back(outcome);
         return;
     }
     cancel_dismissal();
-    keep_behind();
+    stash_kept_note();
     fading_->stop();
     opacity_->setOpacity(1.0);
     outcome_ = outcome;
@@ -216,7 +216,7 @@ void ExportIndicator::show_outcome(const ExportOutcome& outcome, bool begun_befo
     failed_ = !outcome.error.isEmpty();
     state_ = failed_ ? State::failed : State::saved;
     show_text();
-    if (stays()) {  // a failure
+    if (is_sticky()) {  // a failure
         fade_timer_->stop();
     } else {
         fade_timer_->start();
@@ -225,19 +225,19 @@ void ExportIndicator::show_outcome(const ExportOutcome& outcome, bool begun_befo
 
 void ExportIndicator::show_note(const QString& note, Note kind, const QString& details, const QString& from) {
     // Even a transient update that cannot displace a save retires its own reminder.
-    if (!from.isEmpty() && behind_.from == from) behind_ = {};
+    if (!from.isEmpty() && stashed_note_.from == from) stashed_note_ = {};
     const bool fades = kind == Note::done || kind == Note::info;
     // The sender's own failure or kept note shown: this note is the latest
     // word on it.
-    if (fades && !shows_own(from) && (stays() || state_ == State::saving)) {
+    if (fades && !is_showing_from(from) && (is_sticky() || state_ == State::saving)) {
         return;  // what stays, stays until clicked; a save under way says so
     }
     cancel_dismissal();
-    if (!shows_own(from)) {  // the sender's own is replaced for good
-        keep_behind();
+    if (!is_showing_from(from)) {  // the sender's own is replaced for good
+        stash_kept_note();
     }
-    if (kind == Note::kept && behind_.text == note && behind_.from == from) {
-        behind_ = {};  // shown again: not twice
+    if (kind == Note::kept && stashed_note_.text == note && stashed_note_.from == from) {
+        stashed_note_ = {};  // shown again: not twice
     }
     fading_->stop();
     fade_timer_->stop();
@@ -256,17 +256,17 @@ void ExportIndicator::show_note(const QString& note, Note kind, const QString& d
 }
 
 void ExportIndicator::dismiss_note(const QString& note) {
-    if (behind_.text == note) {
-        behind_ = {};
+    if (stashed_note_.text == note) {
+        stashed_note_ = {};
     }
     if (state_ == State::kept_note && note_ == note) {
         go_idle();
     }
 }
 
-void ExportIndicator::keep_behind() {
+void ExportIndicator::stash_kept_note() {
     if (state_ == State::kept_note) {
-        behind_ = {note_, note_from_};
+        stashed_note_ = {note_, note_from_};
     }
 }
 
@@ -274,28 +274,28 @@ void ExportIndicator::go_idle() {
     cancel_dismissal();
     state_ = State::idle;  // a resumed save must not keep the dismissed reminder again
     failed_ = false;
-    if (!outcomes_behind_.empty()) {
-        const ExportOutcome next = outcomes_behind_.front();
-        outcomes_behind_.erase(outcomes_behind_.begin());
+    if (!queued_outcomes_.empty()) {
+        const ExportOutcome next = queued_outcomes_.front();
+        queued_outcomes_.erase(queued_outcomes_.begin());
         show_outcome(next);
         return;
     }
     if (still_saving && still_saving()) {
-        say_saving({});
+        show_saving_state({});
         return;
     }
-    if (behind_.text.isEmpty()) {
+    if (stashed_note_.text.isEmpty()) {
         hide();
         return;
     }
     // The kept note another line took the place of, back until clicked.
-    const auto reminder = std::exchange(behind_, Reminder{});
+    const auto reminder = std::exchange(stashed_note_, Reminder{});
     show_note(reminder.text, Note::kept, {}, reminder.from);
 }
 
 void ExportIndicator::dismiss_from(const QString& from) {
-    if (!from.isEmpty() && behind_.from == from) behind_ = {};
-    if (shows_own(from)) {
+    if (!from.isEmpty() && stashed_note_.from == from) stashed_note_ = {};
+    if (is_showing_from(from)) {
         dismiss_failure();
     }
 }
@@ -427,9 +427,9 @@ bool ExportIndicator::eventFilter(QObject* watched, QEvent* event) {
     if (watched == parentWidget() && event->type() == QEvent::Resize && state_ != State::idle) {
         show_text();
     }
-    // Esc, with the focus on it, dismisses what stays (stays()) as a click does.
+    // Esc, with the focus on it, dismisses what is_sticky (is_sticky()) as a click does.
     if (watched == label_ && event->type() == QEvent::KeyPress &&
-        static_cast<QKeyEvent*>(event)->key() == Qt::Key_Escape && stays()) {
+        static_cast<QKeyEvent*>(event)->key() == Qt::Key_Escape && is_sticky()) {
         dismiss_failure();
         return true;
     }
@@ -437,7 +437,7 @@ bool ExportIndicator::eventFilter(QObject* watched, QEvent* event) {
     if (watched == label_ && (event->type() == QEvent::MouseButtonPress || event->type() == QEvent::MouseButtonRelease)) {
         const auto* mouse = static_cast<QMouseEvent*>(event);
         if (mouse->button() == Qt::LeftButton) {
-            const bool inside = stays() && label_->rect().contains(mouse->position().toPoint());
+            const bool inside = is_sticky() && label_->rect().contains(mouse->position().toPoint());
             if (event->type() == QEvent::MouseButtonPress) {
                 pressed_ = inside;
             } else if (std::exchange(pressed_, false) && inside) {
@@ -453,17 +453,17 @@ void ExportIndicator::cancel_dismissal() {
     dismissal_->stop();
 }
 
-bool ExportIndicator::stays() const {
+bool ExportIndicator::is_sticky() const {
     return state_ == State::failed || state_ == State::kept_note;
 }
 
-bool ExportIndicator::shows_own(const QString& from) const {
+bool ExportIndicator::is_showing_from(const QString& from) const {
     return !from.isEmpty() && from == note_from_ &&
            ((state_ == State::failed && note_failed_) || state_ == State::kept_note);
 }
 
 void ExportIndicator::dismiss_failure() {
-    if (stays()) {
+    if (is_sticky()) {
         QToolTip::hideText();
         go_idle();
     }

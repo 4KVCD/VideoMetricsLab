@@ -126,7 +126,7 @@ bool compares_to_the_end(const VideoInfo& source, const VideoInfo& distorted, co
 bool durations_match(const VideoInfo& source, const VideoInfo& distorted);
 
 // Formats the error message for a video with an unknown frame rate.
-std::string frame_rate_unknown_problem(const VideoInfo& video);
+std::string unknown_frame_rate_error(const VideoInfo& video);
 
 // Video Compare pre-check: rejects raw streams with unknown, VFR, or mismatched
 // frame rates (since raw frames are indexed by fps), while allowing other mismatches.

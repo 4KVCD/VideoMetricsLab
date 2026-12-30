@@ -1252,8 +1252,8 @@ void VideoCompareView::pool_status() {
     status.instead_of_native = !native_problem_.isEmpty();
     // FFmpeg fallback does not synthesize H.274 film grain (native playback only).
     status.grain_not_shown =
-        !series_.empty() && (only_the_app_adds(effective_film_grain(frame_video_info(selected_pair(), FrameSide::source))) ||
-                        only_the_app_adds(effective_film_grain(frame_video_info(selected_pair(), FrameSide::distorted))));
+        !series_.empty() && (app_managed_only(effective_film_grain(frame_video_info(selected_pair(), FrameSide::source))) ||
+                        app_managed_only(effective_film_grain(frame_video_info(selected_pair(), FrameSide::distorted))));
     if (!series_.empty() && series_.front().source_info.has_audio == false) {
         status.no_sound = playback::no_audio_track();
     } else if (sound_held_back_ && wanted_playing_) {

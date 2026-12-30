@@ -274,7 +274,7 @@ TEST(ExportIndicator, ExportsUnderWayTogetherAreEachSaid) {
     const ExportOutcome failed{{}, "Could not write a.zip", {}};
     indicator.show_outcome(failed, true);
     saving = false;
-    indicator.go_on_saving();
+    indicator.resume_saving();
     EXPECT_TRUE(indicator.text().contains(failed.error));
     indicator.show_outcome({{}, "Second failure", {}}, true);
     indicator.show_outcome({{"Y:/out/b.zip"}, {}, {}}, true);

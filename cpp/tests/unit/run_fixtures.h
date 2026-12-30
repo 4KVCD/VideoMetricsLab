@@ -78,8 +78,8 @@ using StateWatcher = std::function<void(std::size_t video, const VideoState& sta
 // "Starting | CPU metrics: PSNR".
 inline std::string said_of(const VideoState& state) {
     const VideoView view = view_of(state);
-    const VideoWords words = video_words(view);
-    std::string said = view.happens == Happens::time_left ? "runs" : words.beside;
+    const VideoProgressText words = format_video_progress(view);
+    std::string said = view.happens == VideoStatus::time_left ? "runs" : words.beside;
     for (const std::string& place : words.places) {
         said += " | " + place;
     }
@@ -163,7 +163,7 @@ struct Reported {
             if (last.percent && state.percent.value_or(-1.0) < *last.percent) problem(video, "Progress fell");
             if (state.end == VideoEnd::none && state.percent.value_or(0.0) > 99.9) problem(video, "Premature 100%");
             if (auto error = broken_rule(state); !error.empty()) problem(video, error);
-            if (auto error = broken_rule_of(video_words(view_of(state))); !error.empty()) problem(video, error);
+            if (auto error = broken_rule_of(format_video_progress(view_of(state))); !error.empty()) problem(video, error);
             last = state;
             if (watch) watch(video, state);
         };

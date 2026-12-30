@@ -69,13 +69,13 @@ TEST(DecoderMailbox, ASeekReleasesQueuedPicturesWithoutInvalidatingThePresentedS
 TEST(DecoderMailbox, AnEndFromBeforeASeekIsNotSaid) {
     DecoderMailbox box;
     box.set_first_frame(0);
-    box.say_ended();
+    box.report_playback_ended();
     box.seek(100);
     EXPECT_FALSE(box.poll().ended);
-    box.say_ended();  // of what was decoded before the seek, still to be made
+    box.report_playback_ended();  // of what was decoded before the seek, still to be made
     EXPECT_FALSE(box.poll().ended);
     box.seek_made(*box.take_seek());
-    box.say_ended();
+    box.report_playback_ended();
     EXPECT_TRUE(box.poll().ended);
     EXPECT_FALSE(box.poll().ended);  // said once
 }

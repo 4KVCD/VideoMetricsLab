@@ -846,7 +846,7 @@ TEST(JobRunner, AYuvMetricsPlanesAreShownAsIt) {
     int running_groups = 0;
     bool done = false;
     Reported reported([&](std::size_t, const VideoState& state) {
-        for (const PlaceView& place : view_of(state).places) {
+        for (const DeviceSummary& place : view_of(state).places) {
             EXPECT_EQ(place.metrics, place.place == Device::gpu ? 2 : 1);
             if (place.place == Device::gpu) {
                 done = place.groups.empty();

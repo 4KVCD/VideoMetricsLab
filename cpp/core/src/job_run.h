@@ -142,7 +142,7 @@ private:
     // Pushes the full VideoState snapshot to RunEvents::video_state.
     void send_state();
     // Applies a mutation to `video_`, logging any StateWriter error once without aborting the run.
-    void tell_state(const std::function<void(StateWriter& video)>& change);
+    void emit_state(const std::function<void(StateWriter& video)>& change);
     // Marks any remaining unstarted tasks cancelled and finalizes `video_` with `end`.
     void end_state(VideoEnd end);
     // Updates the post-pass VideoStep (acquires `mutex_`).

@@ -198,7 +198,7 @@ void MainWindow::set_row_status(int row, RowState state, const QString& detail) 
 void MainWindow::on_add_distorted() {
     const QStringList paths =
         dialogs_.open_files_at(app::tr("Select test videos"), video_dialog_dir("test"));
-    if (paths.isEmpty() || too_late_to_change()) {
+    if (paths.isEmpty() || reject_edit_during_run()) {
         return;
     }
     remember_video_dir("test", path_of(paths.front()));
@@ -264,7 +264,7 @@ void MainWindow::on_add_resample_test() {
     // Default to the current scale algorithm; disable targets already in the list.
     ResampleTargetDialog dialog(reference, default_options_.scale_algorithm, this,
                                 [this](const ResampleTarget& target) { return resample_test_added(target); });
-    if (dialog.exec() == QDialog::Accepted && !too_late_to_change()) {
+    if (dialog.exec() == QDialog::Accepted && !reject_edit_during_run()) {
         add_resample_test(dialog.target());
     }
 }

@@ -16,7 +16,7 @@ namespace {
 
 using job_parts::contains;
 using job_parts::name_as_asked;
-using Doing = MetricGroup::Doing;
+using State = MetricGroup::State;
 
 bool counts(const PassState& pass) { return pass.phase == PassPhase::playing || pass.phase == PassPhase::finishing; }
 
@@ -83,13 +83,13 @@ std::vector<Metric> metrics_of(const VideoState& state) {
 }
 
 // Maps a running metric to its current display activity.
-Doing doing_of(const Metric& metric) {
+State doing_of(const Metric& metric) {
     if (metric.starts_over) {
-        return Doing::starts_over;
+        return State::starts_over;
     }
-    return metric.pass->phase == PassPhase::black_bars ? Doing::checks_black_bars
-           : counts(*metric.pass)                      ? Doing::plays
-                                                       : Doing::starts;
+    return metric.pass->phase == PassPhase::black_bars ? State::checks_black_bars
+           : counts(*metric.pass)                      ? State::running
+                                                       : State::starts;
 }
 
 // Computes aggregate percent, FPS, and remaining time for concurrent passes in a MetricGroup.
@@ -134,29 +134,29 @@ void add_figures(MetricGroup& group, const std::vector<const PassState*>& passes
 }
 
 // Finds an existing MetricGroup with compatible activity (merging `plays` and `starts`) and restart state.
-MetricGroup* group_like(std::vector<MetricGroup>& groups, Doing doing, const std::optional<StartOver>& over) {
-    const auto goes_on = [](Doing one) { return one == Doing::plays || one == Doing::starts; };
+MetricGroup* group_like(std::vector<MetricGroup>& groups, State doing, const std::optional<RestartInfo>& over) {
+    const auto goes_on = [](State one) { return one == State::running || one == State::starts; };
     const auto found = std::find_if(groups.begin(), groups.end(), [&](const MetricGroup& group) {
         return (group.doing == doing || (goes_on(group.doing) && goes_on(doing))) && group.start_over == over;
     });
     return found != groups.end() ? &*found : nullptr;
 }
 
-// Builds a PlaceView for one device (CPU or GPU) from its ordered metrics.
+// Builds a DeviceSummary for one device (CPU or GPU) from its ordered metrics.
 class PlaceLine {
 public:
     PlaceLine(const VideoState& state, std::vector<const Metric*> numbered, double since)
         : state_(state), numbered_(std::move(numbered)), since_(since) {}
 
-    PlaceView view(Device place) const {
-        PlaceView view{.place = place, .metrics = static_cast<int>(numbered_.size()), .in_turns = in_turns()};
+    DeviceSummary view(Device place) const {
+        DeviceSummary view{.place = place, .metrics = static_cast<int>(numbered_.size()), .sequential = sequential()};
         view.groups = under_way_now();
         if (view.groups.empty()) {
             view.groups = first_waiting();
         }
         const std::vector<const Metric*> failed = those(MetricPhase::failed);
         if (view.groups.empty() && !failed.empty()) {
-            view.groups = {group_of(failed, Doing::failed)};
+            view.groups = {group_of(failed, State::failed)};
         } else {
             for (const Metric* metric : failed) {
                 view.failed.push_back(metric->name);
@@ -174,7 +174,7 @@ private:
     }
 
     // Uses recorded pass ordering (`after`) so sequential/parallel display stays stable as passes finish.
-    bool in_turns() const {
+    bool sequential() const {
         return std::any_of(numbered_.begin(), numbered_.end(), [this](const Metric* metric) {
             return std::any_of(numbered_.begin(), numbered_.end(), [metric](const Metric* other) {
                 const std::vector<int>& after = metric->pass->after;
@@ -189,7 +189,7 @@ private:
             static_cast<int>(std::find(numbered_.begin(), numbered_.end(), metric) - numbered_.begin()) + 1);
     }
 
-    MetricGroup group_of(const std::vector<const Metric*>& metrics, Doing doing) const {
+    MetricGroup group_of(const std::vector<const Metric*>& metrics, State doing) const {
         MetricGroup group{.names = {}, .numbers = {}, .doing = doing};
         for (const Metric* metric : metrics) {
             add(group, metric);
@@ -200,9 +200,9 @@ private:
     std::vector<MetricGroup> under_way_now() const {
         std::vector<MetricGroup> groups;
         for (const Metric* metric : those(MetricPhase::running)) {
-            const Doing doing = doing_of(*metric);
-            const std::optional<StartOver> over =
-                doing == Doing::starts_over ? std::optional(StartOver{metric->pass->restart, metric->to_cpu})
+            const State doing = doing_of(*metric);
+            const std::optional<RestartInfo> over =
+                doing == State::starts_over ? std::optional(RestartInfo{metric->pass->restart, metric->to_cpu})
                                             : std::nullopt;
             MetricGroup* group = group_like(groups, doing, over);
             if (group == nullptr) {
@@ -210,10 +210,10 @@ private:
                 group = &groups.back();
             }
             add(*group, metric);
-            group->doing = doing == Doing::plays ? doing : group->doing;
+            group->doing = doing == State::running ? doing : group->doing;
         }
         for (MetricGroup& group : groups) {
-            if (group.doing == Doing::plays) {
+            if (group.doing == State::running) {
                 add_figures(group, passes_of(group), since_);
             }
         }
@@ -239,7 +239,7 @@ private:
                 }
             }
         }
-        group.doing = group.waits_for.empty() ? Doing::starts : Doing::waits_for_video;
+        group.doing = group.waits_for.empty() ? State::starts : State::waits_for_video;
         return group;
     }
 
@@ -254,7 +254,7 @@ private:
         });
         const PassState& pass = *(queued != waiting.end() ? *queued : waiting.front())->pass;
         std::erase_if(waiting, [&pass](const Metric* metric) { return metric->pass != &pass; });
-        MetricGroup group = group_of(waiting, Doing::starts);
+        MetricGroup group = group_of(waiting, State::starts);
         if (pass.phase == PassPhase::ended) {  // Ended without scores; pending retry after sibling passes finish.
             return {waiting_for_the_others(std::move(group))};
         }
@@ -269,13 +269,13 @@ private:
             }
         }
         if (!group.waits_for.empty()) {
-            group.doing = Doing::waits_for_video;
+            group.doing = State::waits_for_video;
         } else if (pass.wait->others) {
             const bool needs_gpu =
                 pass.queue == Device::gpu &&
                 std::any_of(pass.metrics.begin(), pass.metrics.end(),
                             [](const MetricState& metric) { return metric.place == Device::gpu; });
-            return {group_of(those(MetricPhase::to_do), needs_gpu ? Doing::waits_for_gpu : Doing::waits_for_cpu)};
+            return {group_of(those(MetricPhase::to_do), needs_gpu ? State::waits_for_gpu : State::waits_for_cpu)};
         }
         return {std::move(group)};
     }
@@ -285,9 +285,9 @@ private:
     double since_;
 };
 
-std::vector<PlaceView> places_of(const VideoState& state, double since) {
+std::vector<DeviceSummary> places_of(const VideoState& state, double since) {
     const std::vector<Metric> metrics = metrics_of(state);
-    std::vector<PlaceView> places;
+    std::vector<DeviceSummary> places;
     for (const Device place : {Device::cpu, Device::gpu}) {
         std::vector<const Metric*> there;
         for (const Metric& metric : metrics) {
@@ -357,41 +357,41 @@ std::optional<StepProgress> furthest_check(const VideoState& state) {
 }
 
 // Returns the restart reason of the first restarting active pass, if any.
-std::optional<StartOver> start_over_of(const VideoState& state) {
+std::optional<RestartInfo> start_over_of(const VideoState& state) {
     const auto pass = std::find_if(state.passes.begin(), state.passes.end(), [](const PassState& one) {
         return one.under_way() && one.restart != Restart::none;
     });
-    return pass != state.passes.end() ? std::optional(StartOver{pass->restart, !pass->to_cpu.empty()}) : std::nullopt;
+    return pass != state.passes.end() ? std::optional(RestartInfo{pass->restart, !pass->to_cpu.empty()}) : std::nullopt;
 }
 
 // Between passes, keep showing the overall ETA rather than flashing "Starting".
-Happens starting_of(const VideoState& state) {
-    return state.percent && state.seconds_left ? Happens::time_left : Happens::starts;
+VideoStatus starting_of(const VideoState& state) {
+    return state.percent && state.seconds_left ? VideoStatus::time_left : VideoStatus::starts;
 }
 
 // Determines headline status when no pass of this video is currently running.
-Happens waiting_of(const VideoState& state) {
+VideoStatus waiting_of(const VideoState& state) {
     const auto first = std::find_if(state.passes.begin(), state.passes.end(),
                                     [](const PassState& pass) { return pass.phase == PassPhase::queued; });
     if (first == state.passes.end()) {
-        return Happens::finishes;
+        return VideoStatus::finishes;
     }
     if (!first->wait || !first->wait->others) {
         return starting_of(state);
     }
     if (!state.percent) {
-        return Happens::waits_first;
+        return VideoStatus::waits_first;
     }
-    return first->queue == Device::gpu ? Happens::waits_for_gpu : Happens::waits_for_cpu;
+    return first->queue == Device::gpu ? VideoStatus::waits_for_gpu : VideoStatus::waits_for_cpu;
 }
 
 // Determines the overall headline status for the video.
-Happens happening_of(const VideoState& state) {
+VideoStatus happening_of(const VideoState& state) {
     if (state.step == VideoStep::counting_frames) {
-        return Happens::counts_frames;
+        return VideoStatus::counts_frames;
     }
     if (state.end != VideoEnd::none || state.step != VideoStep::none) {
-        return Happens::finishes;
+        return VideoStatus::finishes;
     }
     std::vector<const PassState*> now;
     bool more_to_come = false;
@@ -408,26 +408,26 @@ Happens happening_of(const VideoState& state) {
         return waiting_of(state);
     }
     if (!more_to_come && !any([](const PassState& pass) { return pass.phase != PassPhase::finishing; })) {
-        return Happens::finishes;
+        return VideoStatus::finishes;
     }
     if (any([](const PassState& pass) { return pass.past_length; })) {
-        return Happens::goes_on_longer;
+        return VideoStatus::goes_on_longer;
     }
     if (any(counts)) {
-        return Happens::time_left;
+        return VideoStatus::time_left;
     }
     if (any([](const PassState& pass) { return pass.restart != Restart::none; })) {
-        return Happens::starts_over;
+        return VideoStatus::starts_over;
     }
     if (any([](const PassState& pass) { return pass.phase == PassPhase::black_bars; })) {
-        return Happens::checks_black_bars;
+        return VideoStatus::checks_black_bars;
     }
     return starting_of(state);
 }
 
 // Clears live FPS and ETA while paused so stale numbers aren't shown as active.
-void take_out_speeds(std::vector<PlaceView>& places) {
-    for (PlaceView& place : places) {
+void take_out_speeds(std::vector<DeviceSummary>& places) {
+    for (DeviceSummary& place : places) {
         for (MetricGroup& group : place.groups) {
             group.fps = 0.0;
             group.seconds_left.reset();
@@ -462,24 +462,24 @@ VideoView view_of(const VideoState& state, Hold hold, double since) {
         view.frames_done = frames_done(state);
     }
     if (hold == Hold::canceling) {
-        view.happens = Happens::is_canceled;
+        view.happens = VideoStatus::is_canceled;
         return view;
     }
     view.places = places_of(state, since);
     view.decoding = decoding_of(state);
     if (hold == Hold::paused) {
-        view.happens = Happens::is_paused;
+        view.happens = VideoStatus::is_paused;
         take_out_speeds(view.places);
         return view;
     }
     view.happens = happening_of(state);
-    if (view.happens == Happens::time_left && state.seconds_left) {
+    if (view.happens == VideoStatus::time_left && state.seconds_left) {
         view.seconds_left = std::max(0.0, *state.seconds_left - since);
-    } else if (view.happens == Happens::starts_over) {
+    } else if (view.happens == VideoStatus::starts_over) {
         view.start_over = start_over_of(state);
-    } else if (view.happens == Happens::checks_black_bars) {
+    } else if (view.happens == VideoStatus::checks_black_bars) {
         view.check = furthest_check(state);
-    } else if (view.happens == Happens::counts_frames) {
+    } else if (view.happens == VideoStatus::counts_frames) {
         view.counting_seconds = since;
     }
     return view;
@@ -497,7 +497,7 @@ bool same_but_figures(const VideoView& a, const VideoView& b) {
         without(view.seconds_left);
         without(view.check);
         view.counting_seconds = 0.0;
-        for (PlaceView& place : view.places) {
+        for (DeviceSummary& place : view.places) {
             for (MetricGroup& group : place.groups) {
                 without(group.percent);
                 without(group.seconds_left);

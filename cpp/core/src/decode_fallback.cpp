@@ -30,7 +30,7 @@ void fall_back_to_the_cpu(const GpuDecodeFailedError& error, std::string_view wh
     turn_off_vulkan_decoder(error.backend(), error.what(), on_status);
 }
 
-void say_decoded_on_the_cpu(const GpuDecodeFailedError& error, std::string_view where, const app_log::Logger& log,
+void report_cpu_decoding(const GpuDecodeFailedError& error, std::string_view where, const app_log::Logger& log,
                             const StatusCallback& on_status) {
     const std::string instead = "on the CPU";
     log.warning("The GPU's decoder failed in " + std::string(where) + "; decoding " + instead +

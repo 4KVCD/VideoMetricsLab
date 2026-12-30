@@ -93,14 +93,14 @@ void MainWindow::show_metrics_panel(const QPoint& top_left, std::optional<QPoint
     show_choices();
     // Revert toggles if a deferred run starts while the popup is open.
     connect(list, &MetricList::ticks_changed, this, [this, list, show_choices] {
-        if (too_late_to_change()) {
+        if (reject_edit_during_run()) {
             show_choices();
         } else {
             on_metrics_shown_changed(list->ticked());
         }
     });
     connect(list, &MetricList::planes_toggled, this, [this, show_choices](bool shown_planes) {
-        if (too_late_to_change()) {
+        if (reject_edit_during_run()) {
             show_choices();
         } else {
             on_yuv_planes_toggled(shown_planes);

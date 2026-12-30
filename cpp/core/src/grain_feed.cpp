@@ -345,7 +345,7 @@ struct PictureFeed::State {
                 // Convert child decode/refusal error into GpuFeedFailed with its recorded trust and failure kind.
                 throw GpuFeedFailed(error.what(), gpu_decoder, gpu_wrong, failure_kind);
             } catch (const std::exception& error) {
-                if (ends_the_run(error)) {
+                if (stops_run(error)) {
                     throw;  // Fatal run error; do not fall back.
                 }
                 // Startup or transport failure.

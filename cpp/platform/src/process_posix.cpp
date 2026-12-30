@@ -149,7 +149,7 @@ void start_reaper() {
 // Notifies the reaper that process group `id` started ('+') or ended ('-').
 // Must be called with running_mutex() held to preserve ordering. If a write
 // fails or is partial, kills the reaper so it cannot later kill a recycled PGID.
-void tell_reaper(char what, pid_t id) {
+void notify_reaper(char what, pid_t id) {
     Reaper& known = reaper();
     if (known.input < 0) {
         return;
@@ -274,7 +274,7 @@ struct ChildProcess::State {
         if (seen && own_group) {
             kill(-id, SIGKILL);
             const std::lock_guard running_lock(running_mutex());
-            tell_reaper('-', id);
+            notify_reaper('-', id);
         }
         int status = 0;
         const int options = seen || block ? 0 : WNOHANG;
@@ -289,7 +289,7 @@ struct ChildProcess::State {
             const std::lock_guard running_lock(running_mutex());
             running_programs().erase(id);
             if (!seen && own_group) {
-                tell_reaper('-', id);  // Unregister now that we know the child exited.
+                notify_reaper('-', id);  // Unregister now that we know the child exited.
             }
         }
     }
@@ -423,7 +423,7 @@ ChildProcess ChildProcess::start(const std::vector<std::string>& arguments, cons
         const std::lock_guard running_lock(running_mutex());
         running_programs()[id] = own_group;
         if (own_group) {
-            tell_reaper('+', id);
+            notify_reaper('+', id);
         }
     }
     // Close the child-side pipe ends in the parent so readers observe EOF when the child exits.

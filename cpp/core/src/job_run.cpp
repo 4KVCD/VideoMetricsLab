@@ -345,7 +345,7 @@ void JobRun::take_waits(const TaskWaits& waits) {
     }
     waits_number_ = waits.number;
     bool others = false;
-    tell_state([&](StateWriter& video) { others = video.waits(waits.tasks); });
+    emit_state([&](StateWriter& video) { others = video.waits(waits.tasks); });
     if (others && claimed_ && !finalized_) {
         send_state();
     }
@@ -452,7 +452,7 @@ void JobRun::report_pass(std::size_t task, const ComparisonResult& output) {
     // The frames counted, not output.compared_frame_count, which leaves out those scored around a part of the video.
     const double fps =
         state.pass_clock.fps_so_far(scheduler_.cancel.now(), scheduler_.cancel.paused_seconds(), state.counted);
-    tell_state([&](StateWriter& video) {
+    emit_state([&](StateWriter& video) {
         video.timed(task, fps);  // First: a pass with all its scores ends in made(), before close_pass().
         video.made(task, output.metric_results.keys());
     });
@@ -500,7 +500,7 @@ void JobRun::leave_to(std::size_t task, std::size_t own, const std::vector<std::
                       Restart restart) {
     transfer_keys_to_standby(plan_, task, own, keys);
     tasks_[task].pass_clock.rename(plan_[task].metric_keys);
-    tell_state([&](StateWriter& video) { video.leaves_to(task, own, keys, restart); });
+    emit_state([&](StateWriter& video) { video.leaves_to(task, own, keys, restart); });
     logger.info(name() + ": " + metric_labels(keys, " and ") + " gets a pass of its own, after VMAF's: " +
                 std::string(without_full_stop(why)));
 }
@@ -524,7 +524,7 @@ std::vector<std::size_t> JobRun::take_again() {
 void JobRun::report_pass_start(std::size_t task, int number, int count, const std::vector<std::string>& keys) {
     const std::lock_guard lock(mutex_);
     name_pass(task, keys, number == 1);  // Reset count on pass 1 (e.g. stock Vship fallback after Vship-fast).
-    tell_state([&](StateWriter& video) { video.begins_pass(task, keys, count - number + 1, number == 1); });
+    emit_state([&](StateWriter& video) { video.begins_pass(task, keys, count - number + 1, number == 1); });
     tasks_[task].named = true;
     send_state();
 }
@@ -534,7 +534,7 @@ void JobRun::report_cpu(std::size_t task, const std::vector<std::string>& keys) 
     name_pass(task, keys, true);  // Open CPU pass before marking task as on_cpu.
     tasks_[task].on_cpu = true;
     tasks_[task].named = false;
-    tell_state([&](StateWriter& video) { video.goes_on_on_cpu(task, keys); });
+    emit_state([&](StateWriter& video) { video.goes_on_on_cpu(task, keys); });
     send_state();
 }
 
@@ -547,10 +547,10 @@ void JobRun::report_progress(std::size_t task, long long current, long long tota
         std::vector<std::string> unplaced;
         std::copy_if(plan_[task].gpu_planned.begin(), plan_[task].gpu_planned.end(), std::back_inserter(unplaced),
                      [&state](const std::string& key) { return !state.placement.contains(key); });
-        tell_state([&](StateWriter& video) { video.places(task, unplaced, {}); });
+        emit_state([&](StateWriter& video) { video.places(task, unplaced, {}); });
     }
     bool fell = false;
-    tell_state([&](StateWriter& video) { fell = video.counts(task, {current, total}); });
+    emit_state([&](StateWriter& video) { fell = video.counts(task, {current, total}); });
     if (fell) {
         logger.warning(name() + ": " + task_name(task) + " count from " + std::to_string(current) + " again after " +
                        std::to_string(state.counted) + ", and no status said why");
@@ -580,7 +580,7 @@ void JobRun::report_status(std::size_t task, const RunStatus& status) {
         for (const auto& key : metrics) {
             tasks_[task].placement[key] = contains(on_gpu, key) ? Device::gpu : Device::cpu;
         }
-        tell_state([&](StateWriter& video) { video.places(task, metrics, on_gpu); });
+        emit_state([&](StateWriter& video) { video.places(task, metrics, on_gpu); });
         send_state();
         return;
     }
@@ -588,7 +588,7 @@ void JobRun::report_status(std::size_t task, const RunStatus& status) {
         const std::lock_guard lock(mutex_);
         const TaskCount counted{status.progress->done, status.progress->total};
         bool of_a_pass = false;
-        tell_state([&](StateWriter& video) { of_a_pass = video.counts_part(task, status.counting, counted); });
+        emit_state([&](StateWriter& video) { of_a_pass = video.counts_part(task, status.counting, counted); });
         if (of_a_pass) {
             send_state();
         }
@@ -616,7 +616,7 @@ void JobRun::report_status(std::size_t task, const RunStatus& status) {
             if (status.decoding->source) state.decode->source = status.decoding->source;
             if (status.decoding->distorted) state.decode->distorted = status.decoding->distorted;
         }
-        tell_state([&](StateWriter& video) { video.decodes(task, shown_decoding(state)); });
+        emit_state([&](StateWriter& video) { video.decodes(task, shown_decoding(state)); });
         send_state();
         return;
     }
@@ -630,13 +630,13 @@ void JobRun::report_status(std::size_t task, const RunStatus& status) {
         (!plan_[task].is_direct() && status.restart == Restart::gpu_error && !status.to_cpu.empty())) {
         begin_anew(task);
     }
-    tell_state([&](StateWriter& video) { video.says(task, status); });
+    emit_state([&](StateWriter& video) { video.says(task, status); });
     for (const auto& key : status.to_cpu) {
         state.placement[key] = Device::cpu;
     }
     if (status.decoding) {
         state.decode = status.decoding;
-        tell_state([&](StateWriter& video) { video.decodes(task, shown_decoding(state)); });
+        emit_state([&](StateWriter& video) { video.decodes(task, shown_decoding(state)); });
     }
     if (status.kind == StatusKind::gpu_decoding_off) {
         state.right_pictures = true;
@@ -664,7 +664,7 @@ bool JobRun::run_task(std::size_t task, std::optional<int> gpu_room_mb) {
             leave_what_does_not_fit(task, *gpu_room_mb);
         }
         open_pass(task, plan_[task].metric_keys);
-        tell_state([&](StateWriter& video) { video.takes(task); });
+        emit_state([&](StateWriter& video) { video.takes(task); });
         send_state();
     }
     const std::string half = task_name(task);
@@ -728,7 +728,7 @@ bool JobRun::run_task(std::size_t task, std::optional<int> gpu_room_mb) {
         state.result = std::move(*output);
         state.complete = true;
     }
-    tell_state([&](StateWriter& video) {
+    emit_state([&](StateWriter& video) {
         video.ends(task, [this, task](const std::string& key) { return metric_end(task, key); });
     });
     send_state();
@@ -849,16 +849,16 @@ void JobRun::end_state(VideoEnd end) {
             const auto came_out = [this, task](const std::string& key) {
                 return scored(task, key) ? MetricEnd{} : MetricEnd{MetricPhase::canceled, {}};
             };
-            tell_state([&](StateWriter& video) { video.ends(task, came_out); });
+            emit_state([&](StateWriter& video) { video.ends(task, came_out); });
         }
     }
-    tell_state([&](StateWriter& video) { video.ends_video(end); });
+    emit_state([&](StateWriter& video) { video.ends_video(end); });
     send_state();
 }
 
 void JobRun::does(VideoStep step) {
     const std::lock_guard lock(mutex_);
-    tell_state([&](StateWriter& video) { video.does(step); });
+    emit_state([&](StateWriter& video) { video.does(step); });
     send_state();
 }
 
@@ -1010,7 +1010,7 @@ void JobRun::close_pass(std::size_t task, const std::string& end, std::optional<
     if (!pass) {
         return;
     }
-    tell_state([&](StateWriter& video) { video.timed(task, pass->fps); });
+    emit_state([&](StateWriter& video) { video.timed(task, pass->fps); });
     pass->task = plan_[task].kind;
     // Attribute the pass to GPU unless it fell back to CPU, or if every metric in a CPU-route task ran on GPU.
     const std::vector<std::string>& keys = pass->metric_keys;
@@ -1114,7 +1114,7 @@ void JobRun::report_stopped(VideoEnd end) {
     send_facts(std::nullopt, {});
 }
 
-void JobRun::tell_state(const std::function<void(StateWriter& video)>& change) {
+void JobRun::emit_state(const std::function<void(StateWriter& video)>& change) {
     try {
         change(video_);
     } catch (const std::exception& error) {

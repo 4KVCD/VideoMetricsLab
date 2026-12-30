@@ -30,10 +30,10 @@ bool RunBadge::ticks_now(const RunTicks& ticks) {
     return true;
 }
 
-BadgeLook badge_look(RunBadge::Phase phase, bool paused, const RunCounts& counts, bool cancelling,
+BadgeDisplay format_badge(RunBadge::Phase phase, bool paused, const RunCounts& counts, bool cancelling,
                      bool counting_saved) {
     QStringList parts;
-    BadgeLook look;
+    BadgeDisplay look;
     switch (phase) {
     case RunBadge::Phase::ready:
         parts = {app::tr("Ready")};
@@ -43,7 +43,7 @@ BadgeLook badge_look(RunBadge::Phase phase, bool paused, const RunCounts& counts
             // Show "Canceling…" even if paused, holding the progress bar where Cancel was clicked.
             look.fraction = std::clamp(counts.fraction, 0.0, 1.0);
             parts = {app::tr("Canceling\xE2\x80\xA6")};
-            look.tone = BadgeLook::Tone::muted;
+            look.tone = BadgeDisplay::Tone::muted;
             break;
         }
         if (counting_saved) {
@@ -73,7 +73,7 @@ BadgeLook badge_look(RunBadge::Phase phase, bool paused, const RunCounts& counts
         // Use "Finished" to match the status line and run-end notification wording.
         if (counts.failed > 0) {
             parts = {app::tr("Finished"), app::tr("{count} failed", {{"count", counts.failed}})};
-            look.tone = BadgeLook::Tone::error;
+            look.tone = BadgeDisplay::Tone::error;
         } else {
             parts = {app::tr("Finished"),
                      app::tr("{done} of {total}", {{"done", counts.finished}, {"total", counts.total}})};
@@ -83,7 +83,7 @@ BadgeLook badge_look(RunBadge::Phase phase, bool paused, const RunCounts& counts
         look.fraction = std::clamp(counts.fraction, 0.0, 1.0);  // Hold bar where the run stopped
         parts = {app::tr("Canceled"),
                  app::tr("{done} of {total} finished", {{"done", counts.finished}, {"total", counts.total}})};
-        look.tone = BadgeLook::Tone::muted;
+        look.tone = BadgeDisplay::Tone::muted;
         break;
     }
     look.text = parts.join(QStringLiteral(" · "));

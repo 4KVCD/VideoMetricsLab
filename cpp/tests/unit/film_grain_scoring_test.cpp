@@ -80,7 +80,7 @@ TEST(FilmGrainScoring, EachVideoIsScoredWithOrWithoutItsGrainAsItCanBe) {
         const FilmGrainScoring grain = effective_film_grain(expected.info);
         EXPECT_EQ(grain.scoring, expected.scoring);
         EXPECT_EQ(!grain.why_without.empty(), expected.why);
-        EXPECT_EQ(only_the_app_adds(grain), expected.only_the_app);
+        EXPECT_EQ(app_managed_only(grain), expected.only_the_app);
         EXPECT_EQ(film_grain_identity(expected.info), expected.identity);
         // What the window compares: the same, but outside Windows AV1's grain
         // added is not grain not known.

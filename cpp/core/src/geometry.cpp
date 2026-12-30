@@ -313,7 +313,7 @@ std::optional<std::string> untimed_pair_problem(const VideoInfo& source, const V
     // is shown until the shorter ends, as any other pair is.
     for (const VideoInfo* video : {&source, &distorted}) {
         if (video->frame_rate_unknown()) {
-            return frame_rate_unknown_problem(*video);
+            return unknown_frame_rate_error(*video);
         }
     }
     return frame_rate_problem(source, distorted);
@@ -336,7 +336,7 @@ std::optional<PairProblem> pair_problem(const VideoInfo& source, const VideoInfo
     }
     for (const VideoInfo* video : {&source, &distorted}) {
         if (video->frame_rate_unknown()) {
-            return PairProblem{frame_rate_unknown_problem(*video), false};
+            return PairProblem{unknown_frame_rate_error(*video), false};
         }
     }
     if (std::optional<std::string> problem = timeline_problem(source, distorted, range, leads)) {
@@ -352,7 +352,7 @@ std::optional<PairProblem> pair_problem(const VideoInfo& source, const VideoInfo
     return std::nullopt;
 }
 
-std::string frame_rate_unknown_problem(const VideoInfo& video) {
+std::string unknown_frame_rate_error(const VideoInfo& video) {
     return "The frame rate of " + platform::path_text(video.path.filename()) + " is not known.";
 }
 

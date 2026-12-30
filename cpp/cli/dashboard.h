@@ -137,7 +137,7 @@ struct Dashboard {
             }
             const double since = std::max(0.0, now - job.updated);
             const auto view = view_of(job.state, paused ? Hold::paused : Hold::none, since);
-            const auto words = video_words(view, job.source_only);
+            const auto words = format_video_progress(view, job.source_only);
             std::string title = std::to_string(index + 1) + ". ";
             // A single pass already shows progress in frames. The job estimate
             // includes setup and can otherwise disagree with the bar below it.

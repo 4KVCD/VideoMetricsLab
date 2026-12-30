@@ -235,7 +235,7 @@ TEST_F(RunStatusTest, CompletedPanelKeepsGroupedFailuresAndCountsOnlySuccessfulB
     run_.job_failed();
     now_ = 7.0;
     for (int index : {0, 1, 2}) {
-        run_.mark_over(index);
+        run_.mark_finished(index);
         status_.job_over(index);
     }
     rows_.pop_back();  // Removed from the table after failing, still counted in this run.
@@ -264,7 +264,7 @@ TEST_F(RunStatusTest, CompletedPanelKeepsGroupedFailuresAndCountsOnlySuccessfulB
 TEST_F(RunStatusTest, CountingSavedFramesReachesTheProgressPanelBeforeTheNextTick) {
     buttons_ = std::make_unique<TitleButtons>();
     starts({state_of({"psnr"}, PassPhase::playing)});
-    run_.mark_over(0);
+    run_.mark_finished(0);
     status_.job_over(0);
 
     const auto* button = buttons_->progress_button();

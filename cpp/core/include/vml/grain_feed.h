@@ -47,7 +47,7 @@ public:
 };
 
 // Returns true if `info` must be fed to FFmpeg via PictureFeed (grain requiring
-// only_the_app_adds(), or all supported software-decoded videos when VML_FEED=all).
+// app_managed_only(), or all supported software-decoded videos when VML_FEED=all).
 bool fed_to_ffmpeg(const VideoInfo& info);
 
 // Returns a reason if `info` cannot be fed via the software decoder, or std::nullopt.

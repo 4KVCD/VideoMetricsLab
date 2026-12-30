@@ -62,18 +62,18 @@ std::optional<bool> film_grain_choice_on_read(std::optional<bool> held, std::opt
     return twin_other ? twin_other : film_grain_default_choice(setting);
 }
 
-bool only_the_app_adds(const FilmGrainScoring& grain) {
+bool app_managed_only(const FilmGrainScoring& grain) {
     return grain.scoring == GrainScoring::with && (grain.kinds & (film_grain_h274 | film_grain_h274_model_1)) != 0;
 }
 
 bool decoded_by_the_app(const VideoInfo& info) {
     return (app_decoded_codec(ascii_lower(info.codec_name)) != nullptr && !info.vvc_palette) ||
-           only_the_app_adds(effective_film_grain(info));
+           app_managed_only(effective_film_grain(info));
 }
 
 bool only_the_app_decodes(const VideoInfo& info) {
     const AppDecodedCodec* codec = app_decoded_codec(ascii_lower(info.codec_name));
-    return (codec != nullptr && !codec->ffmpeg_decodes) || only_the_app_adds(effective_film_grain(info));
+    return (codec != nullptr && !codec->ffmpeg_decodes) || app_managed_only(effective_film_grain(info));
 }
 
 int decoder_film_grain(const FilmGrainScoring& grain) {
@@ -84,13 +84,13 @@ GrainDecoding video_grain_decoding(const VideoInfo& info) {
     const FilmGrainScoring grain = effective_film_grain(info);
     GrainDecoding decoding = grain_decoding(ascii_lower(info.codec_name) == "vvc" && !info.vvc_palette,
                                               decoder_film_grain(grain));
-    decoding.only_decoder_adds = only_the_app_adds(grain);
+    decoding.only_decoder_adds = app_managed_only(grain);
     return decoding;
 }
 
 std::vector<std::string> picture_grain_options(const VideoInfo& info) {
     const FilmGrainScoring grain = effective_film_grain(info);
-    if (grain.scoring == GrainScoring::without || only_the_app_adds(grain)) {
+    if (grain.scoring == GrainScoring::without || app_managed_only(grain)) {
         return {"-export_side_data", "film_grain"};
     }
     return {};
@@ -108,7 +108,7 @@ std::optional<std::string> film_grain_identity(const VideoInfo& info) {
         const bool added = h274_8_bit || afgs1_added || (grain.kinds & (film_grain_av1 | film_grain_av2)) != 0;
         return added ? std::optional(std::string(score_identity::film_grain_left_out)) : std::nullopt;
     }
-    if (only_the_app_adds(grain)) {
+    if (app_managed_only(grain)) {
         return std::string(score_identity::film_grain_h274);
     }
     if ((grain.kinds & film_grain_av2) != 0) {
@@ -128,7 +128,7 @@ std::optional<std::string> film_grain_route_identity(const VideoInfo& info) {
     // so tag AV1-with-grain explicitly on non-Windows to keep them distinct.
     const FilmGrainScoring grain = effective_film_grain(info);
     if (grain.scoring == GrainScoring::with && (grain.kinds & film_grain_av1) != 0 &&
-        (grain.kinds & film_grain_av2) == 0 && !only_the_app_adds(grain)) {
+        (grain.kinds & film_grain_av2) == 0 && !app_managed_only(grain)) {
         return std::string(score_identity::film_grain_av1);
     }
 #endif

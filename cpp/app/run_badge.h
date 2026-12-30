@@ -1,6 +1,6 @@
 // State machine and presentation helpers for the title-bar progress button.
 // RunBadge tracks Ready / Running / Done / Cancelled phases, returning to Ready once
-// the selected videos or metrics change after a run ends. badge_look() formats the
+// the selected videos or metrics change after a run ends. format_badge() formats the
 // button's label, accessible state, progress fraction, and tone.
 #pragma once
 
@@ -50,7 +50,7 @@ private:
 
 // Presentation model for the progress button: display text, screen-reader state,
 // progress bar fraction (0..1), and visual tone.
-struct BadgeLook {
+struct BadgeDisplay {
     enum class Tone { normal, error, muted };
     QString text;
     QString state;
@@ -59,7 +59,7 @@ struct BadgeLook {
 };
 
 // Computes the button's display model for `phase`, `paused`, `counts`, `cancelling`, and `counting_saved`.
-BadgeLook badge_look(RunBadge::Phase phase, bool paused, const RunCounts& counts, bool cancelling = false,
+BadgeDisplay format_badge(RunBadge::Phase phase, bool paused, const RunCounts& counts, bool cancelling = false,
                      bool counting_saved = false);
 
 // Builds the Ready-state tooltip summarizing how many videos and metrics are ticked.

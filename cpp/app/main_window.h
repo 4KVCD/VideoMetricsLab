@@ -250,7 +250,7 @@ private:
     void notify_info(const QString& text, const QString& from = {});
     // Guards against state changes (runs starting, rows removed) while a modal
     // menu/dialog ran a nested event loop.
-    bool too_late_to_change();
+    bool reject_edit_during_run();
     std::vector<int> rows_to_change(const RowsModel::Held& held);
     bool ask_to_change(const QString& title, const QString& text);
     // Offers a restart for settings that require it (or shows a title-bar note during a run).
@@ -273,7 +273,7 @@ private:
     void save_settings(const std::set<std::string>& imported = {});
     void when_settings_saved(std::function<void(const SettingsWriter::Failure&)> then);
     bool save_settings_now(const std::set<std::string>& imported);
-    void say_unsaved_settings();
+    void report_unsaved_settings();
 
     // ------------------------------------------------------------------ Settings & defaults
     VmafOptions options_from_settings() const;
@@ -320,7 +320,7 @@ private:
     QString status_to_restore() const;
     void restore_status(const QString& before);
     std::vector<QString> remove_rows_owned_by_the_previous_source();
-    void say_what_the_previous_source_took(const std::vector<QString>& dropped);
+    void notify_dropped_source_rows(const std::vector<QString>& dropped);
 
     // ------------------------------------------------------------------ Test videos & alignment
     std::shared_ptr<RowData> default_row(const std::filesystem::path& path) const;
@@ -586,8 +586,8 @@ private:
     void notify_run_end(const std::set<const RowData*>& not_started);
     void on_run_ended();
     std::set<const RowData*> settle_rows();
-    void tell_run_ended(const std::set<const RowData*>& not_started);
-    void tell_count_ended();
+    void report_run_ended(const std::set<const RowData*>& not_started);
+    void report_count_ended();
 
     Settings settings_;
     Settings given_settings_;  // Last snapshot sent to settings_writer_.
@@ -656,7 +656,7 @@ private:
     std::shared_ptr<StreamRecords> stream_records_;
 
     std::unique_ptr<ComparisonRun> run_;
-    WindowRun run_book_;
+    WindowRun active_run_;
     std::vector<std::shared_ptr<RowData>> auto_export_waiting_;
     std::function<double()> clock_;  // Steady clock in seconds (overridden in tests).
 
@@ -711,7 +711,7 @@ private:
     ExportQueue* export_queue_ = nullptr;
     ElidedLabel* status_label_ = nullptr;
     VideoLines* video_lines_ = nullptr;
-    // Declared after run_book_ and video_lines_ so they are destroyed first.
+    // Declared after active_run_ and video_lines_ so they are destroyed first.
     std::unique_ptr<RunStatus> status_;
     std::unique_ptr<RunNotifications> notifications_;
     std::unique_ptr<RunWaits> waits_;

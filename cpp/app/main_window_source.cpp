@@ -34,7 +34,7 @@ namespace vml::app {
 void MainWindow::on_browse_source() {
     const QString path =
         dialogs_.open_file_at(app::tr("Select reference video"), video_dialog_dir("reference"), QString());
-    if (path.isEmpty() || too_late_to_change()) {
+    if (path.isEmpty() || reject_edit_during_run()) {
         return;
     }
     remember_video_dir("reference", path_of(path));
@@ -311,10 +311,10 @@ void MainWindow::check_rows_against_new_source(const std::filesystem::path& path
     }
     invalidate_completed_results(stale);  // Also refreshes each invalidated row.
     start_cache_lookup(paths);
-    say_what_the_previous_source_took(dropped);
+    notify_dropped_source_rows(dropped);
 }
 
-void MainWindow::say_what_the_previous_source_took(const std::vector<QString>& dropped) {
+void MainWindow::notify_dropped_source_rows(const std::vector<QString>& dropped) {
     // Summarizes resolution tests and ranges/leads removed by a reference switch in the footer note.
     QStringList notes;
     QStringList tips;

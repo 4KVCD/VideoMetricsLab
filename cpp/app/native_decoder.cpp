@@ -738,7 +738,7 @@ bool FfmpegNativeVideo::Session::make_seek() {
     }
     mailbox_.seek_made(*seek);
     if (at_end_) {
-        mailbox_.say_ended();  // Sought past the end of an already-exhausted counted stream.
+        mailbox_.report_playback_ended();  // Sought past the end of an already-exhausted counted stream.
     }
     return resume;
 }
@@ -985,7 +985,7 @@ bool FfmpegNativeVideo::Session::take_frames(QString& failure) {
                 return true;  // Hit EOF without reaching target; retry further back.
             }
             at_end_ = true;
-            mailbox_.say_ended();
+            mailbox_.report_playback_ended();
             return true;
         }
         if (result < 0) {
@@ -1131,7 +1131,7 @@ void FfmpegNativeVideo::Session::report(const NativeFrame& made) {
     if (decoding_->hardware) {
         gpu = QString::fromLatin1(decoding_->hardware->name);
     }
-    mailbox_.say_decoding({.width = made.width,
+    mailbox_.report_decoder_info({.width = made.width,
                            .height = made.height,
                            .pixel_format = format.pixel,
                            .memory = format.memory,

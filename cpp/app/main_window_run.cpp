@@ -160,7 +160,7 @@ void MainWindow::on_run_clicked(bool asked) {
     for (const std::shared_ptr<RowData>& row_data : to_count) {
         saved.push_back({row_data, row_data->completed_run});
     }
-    run_book_.set_saved_rows(std::move(saved));
+    active_run_.set_saved_rows(std::move(saved));
     if (!jobs) {
         start_count_run(rows_.still_listed(ticked));
         return;
@@ -450,10 +450,10 @@ std::vector<std::shared_ptr<RowData>> MainWindow::rows_at(const std::vector<int>
 // Initialize run-book state and lock the UI for a new run.
 void MainWindow::begin_run(const std::vector<int>& checked, std::vector<std::shared_ptr<RowData>> job_rows,
                            long long already_scored) {
-    run_book_.start(std::move(job_rows), rows_at(checked), static_cast<int>(already_scored), clock_(),
+    active_run_.start(std::move(job_rows), rows_at(checked), static_cast<int>(already_scored), clock_(),
                     utc_text(std::chrono::system_clock::now()));
     auto_export_waiting_.clear();
-    for (const WindowRun::Job& job : run_book_.jobs()) {
+    for (const WindowRun::Job& job : active_run_.jobs()) {
         set_row_status(*rows_.index_of(job.row.get()), RowState::queued);
     }
     run_summary_.clear();
@@ -471,10 +471,10 @@ void MainWindow::start_run(std::vector<VmafJob> jobs) {
     dev_fake_run_active_ = fake != FakeRun::none;
     RunRequest request;
     for (std::size_t job = 0; job < jobs.size(); ++job) {
-        run_book_.set_save(job, save_target_of(*run_book_.jobs()[job].row));
-        request.jobs.push_back({std::move(jobs[job]), run_book_.jobs()[job].save});
+        active_run_.set_save(job, save_target_of(*active_run_.jobs()[job].row));
+        request.jobs.push_back({std::move(jobs[job]), active_run_.jobs()[job].save});
     }
-    for (const WindowRun::SavedRow& saved : run_book_.saved_rows()) {
+    for (const WindowRun::SavedRow& saved : active_run_.saved_rows()) {
         // Copy the result because the UI thread may update row metadata in place.
         request.saved.push_back({std::make_shared<const ComparisonResult>(saved.counted->result),
                                  resave_target_of(*saved.row, *saved.counted)});
@@ -523,7 +523,7 @@ std::optional<SaveTarget> MainWindow::resave_target_of(const RowData& row_data, 
 // Launch a lightweight count-only run when all checked rows are already scored
 // (locks Saved Results and allows Cancel, but leaves Pause disabled and skips notifications).
 void MainWindow::start_count_run(const std::vector<int>& checked) {
-    run_book_.start_count(rows_at(checked));
+    active_run_.start_count(rows_at(checked));
     status_->begin_count(status_to_restore());
     set_run_ui_active(true);
     pause_button_->setEnabled(false);
@@ -546,17 +546,17 @@ void MainWindow::on_run_event(const RunEvent& event) {
                 on_job_failed(static_cast<int>(told.job), QString::fromStdString(told.message),
                               QString::fromStdString(told.stderr_tail));
             } else if constexpr (std::is_same_v<Event, JobFacts>) {
-                run_book_.set_facts(told.job, told.facts);  // Delivered right before JobScores.
+                active_run_.set_facts(told.job, told.facts);  // Delivered right before JobScores.
             } else if constexpr (std::is_same_v<Event, ScoresSaved>) {
                 on_scores_saved(told.job, told.folder);
             } else if constexpr (std::is_same_v<Event, SaveFailed>) {
                 const QString what = QString(told.deleting ? "delete the wrong scores of %1" : "cache %1")
-                                         .arg(QString::fromStdString(run_book_.jobs()[told.job].save->label));
+                                         .arg(QString::fromStdString(active_run_.jobs()[told.job].save->label));
                 notify_failed(app::tr("Could not {description}: {error}",
                                       {{"description", what}, {"error", QString::fromStdString(told.error)}}),
                               {}, note_from::run);
             } else if constexpr (std::is_same_v<Event, RunCancelled>) {
-                run_book_.note_cancelled();
+                active_run_.note_cancelled();
             } else if constexpr (std::is_same_v<Event, CountingSaved>) {
                 status_->counting_saved(told.count);
             } else if constexpr (std::is_same_v<Event, SavedCounted>) {
@@ -570,7 +570,7 @@ void MainWindow::on_run_event(const RunEvent& event) {
 
 void MainWindow::on_job_scores(const run_events::JobScores& scores) {
     const auto index = static_cast<int>(scores.job);
-    if (run_book_.over(index)) return;
+    if (active_run_.over(index)) return;
     switch (scores.kind) {
     case run_events::JobScores::Kind::so_far:
         on_result_updated(index, *scores.result);
@@ -587,7 +587,7 @@ void MainWindow::on_job_scores(const run_events::JobScores& scores) {
 
 // Drop partial scores that were invalidated during a run (if the row still shows them).
 void MainWindow::on_scores_withdrawn(const run_events::ScoresWithdrawn& withdrawn) {
-    const RowData& row_data = *run_book_.jobs()[withdrawn.job].row;
+    const RowData& row_data = *active_run_.jobs()[withdrawn.job].row;
     const std::optional<int> row = rows_.index_of(&row_data);
     if (row && row_data.completed_run && row_data.completed_run->partial) {
         ScoreChanges changes;
@@ -599,7 +599,7 @@ void MainWindow::on_scores_withdrawn(const run_events::ScoresWithdrawn& withdraw
 
 // Apply background frame-count and scored-bitrate results to a saved row if unchanged.
 void MainWindow::on_saved_counted(const run_events::SavedCounted& counted) {
-    const WindowRun::SavedRow& saved = run_book_.saved_rows()[counted.saved];
+    const WindowRun::SavedRow& saved = active_run_.saved_rows()[counted.saved];
     const std::optional<int> row = rows_.index_of(saved.row.get());
     if (!row || saved.row->completed_run != saved.counted) {
         return;
@@ -623,7 +623,7 @@ void MainWindow::on_scores_saved(std::size_t job, const std::filesystem::path& f
     saved_results_panel_->add_run_folders({folder}, false);
     // Record the test stream signature asynchronously so remuxes can reuse scores.
     if (settings_.recognise_test_remuxes) {
-        const SaveTarget& save = *run_book_.jobs()[job].save;
+        const SaveTarget& save = *active_run_.jobs()[job].save;
         stream_records_->add(save.folder, save.test);
     }
 }
@@ -741,10 +741,10 @@ void MainWindow::set_run_ui_active(bool active) {
     }
     // Lock deletion in Saved Results for all video pairs read or written by this run.
     std::vector<const RowData*> saving;
-    for (const WindowRun::Job& job : run_book_.jobs()) {
+    for (const WindowRun::Job& job : active_run_.jobs()) {
         saving.push_back(job.row.get());
     }
-    for (const WindowRun::SavedRow& saved : run_book_.saved_rows()) {
+    for (const WindowRun::SavedRow& saved : active_run_.saved_rows()) {
         saving.push_back(saved.row.get());
     }
     std::vector<std::pair<std::filesystem::path, std::filesystem::path>> run_pairs;
@@ -826,7 +826,7 @@ void MainWindow::on_cancel_clicked() {
     if (run_ == nullptr) {
         return;
     }
-    run_book_.request_cancel();  // Freeze progress display before cancelling.
+    active_run_.request_cancel();  // Freeze progress display before cancelling.
     run_->cancel();
     pause_button_->setEnabled(false);  // Disable Pause while cancelling.
     if (!closing_) {
@@ -842,11 +842,11 @@ void MainWindow::on_pause_toggled(bool paused) {
     if (paused) {
         run_->pause();
         pause_button_->setText(app::tr("Resume"));
-        run_book_.pause(clock_());
+        active_run_.pause(clock_());
     } else {
         run_->resume();
         pause_button_->setText(app::tr("Pause"));
-        run_book_.resume(clock_());
+        active_run_.resume(clock_());
     }
     status_->paused(paused);
 }
@@ -859,9 +859,9 @@ void MainWindow::reset_pause_button() {
 }
 
 void MainWindow::on_job_started(int index) {
-    if (!run_book_.job_started(index)) return;
+    if (!active_run_.job_started(index)) return;
     // Mark the row as calculating and allocate its live progress line.
-    if (const std::optional<int> row = rows_.index_of(run_book_.job_row(index).get())) {
+    if (const std::optional<int> row = rows_.index_of(active_run_.job_row(index).get())) {
         set_row_status(*row, RowState::calculating);
     }
     status_->job_started(index);
@@ -869,7 +869,7 @@ void MainWindow::on_job_started(int index) {
 
 void MainWindow::mark_job_over(int index, bool cut) {
     // Remove the finished job from live progress tracking and release its line.
-    run_book_.mark_over(index, cut);
+    active_run_.mark_finished(index, cut);
     status_->job_over(index);
 }
 
@@ -890,7 +890,7 @@ RunTicks MainWindow::run_ticks() const {
 }
 
 void MainWindow::on_video_changed(int index, VideoState state) {
-    if (run_book_.set_state(index, std::move(state), clock_())) status_->video_changed(index);
+    if (active_run_.set_state(index, std::move(state), clock_())) status_->video_changed(index);
 }
 
 void MainWindow::on_result_updated(int index, const ComparisonResult& result) {
@@ -905,12 +905,12 @@ std::optional<int> MainWindow::on_job_finished(int index, const ComparisonResult
     // and graph. Returns the row index, or nullopt if the row was removed or its
     // reference/settings changed since the job started.
     const auto job = static_cast<std::size_t>(index);
-    const WindowRun::Job& started = run_book_.jobs()[job];
+    const WindowRun::Job& started = active_run_.jobs()[job];
     RowData& row_data = *started.row;
     if (final) {
         // Partial results from a cancelled job count as cancelled; partial
         // failures count as partly failed, matching CLI reporting.
-        mark_job_over(index, failures.empty() && run_book_.cut_by_cancel(index));
+        mark_job_over(index, failures.empty() && active_run_.was_cancelled(index));
         row_data.metric_failures.clear();
     }
     const std::optional<int> row = rows_.index_of(&row_data);
@@ -950,7 +950,7 @@ std::optional<int> MainWindow::on_job_finished(int index, const ComparisonResult
     }
     if (final) {
         run->facts = started.facts;  // Received just before JobScores.
-        run->record = run_book_.record();
+        run->record = active_run_.record();
     }
     row_data.completed_run = run;
     if (final) {
@@ -1031,7 +1031,7 @@ QString MainWindow::scores_detail(const ComparisonResult& result) const {
 void MainWindow::on_job_partially_failed(int index, const ComparisonResult& result, const QString& message,
                                          const QString& stderr_tail, const MetricFailures& failures) {
     // Display completed metrics as usual and mark failed metrics in their cells.
-    run_book_.job_partly_failed();
+    active_run_.job_partly_failed();
     const std::optional<int> row = on_job_finished(index, result, true, failures);
     if (!row) {
         return;
@@ -1048,14 +1048,14 @@ void MainWindow::settle_result(const RowData& row_data) {
 }
 
 void MainWindow::on_job_failed(int index, const QString& message, const QString& stderr_tail) {
-    if (run_book_.over(index)) return;
-    run_book_.job_failed();  // Update failure count before mark_job_over refreshes status.
-    settle_result(*run_book_.job_row(index));
+    if (active_run_.over(index)) return;
+    active_run_.job_failed();  // Update failure count before mark_job_over refreshes status.
+    settle_result(*active_run_.job_row(index));
     mark_job_over(index);
-    if (run_book_.job_row(index)->cvvdp_display_of) {
-        export_when_whole(*run_book_.job_row(index));  // Unblock parent auto-export if a display companion failed.
+    if (active_run_.job_row(index)->cvvdp_display_of) {
+        export_when_whole(*active_run_.job_row(index));  // Unblock parent auto-export if a display companion failed.
     }
-    const std::optional<int> row = rows_.index_of(run_book_.job_row(index).get());
+    const std::optional<int> row = rows_.index_of(active_run_.job_row(index).get());
     if (!row) {
         return;  // Row was removed during the run.
     }
@@ -1079,17 +1079,17 @@ void MainWindow::export_when_whole(const RowData& row_data) {
         }
     }
     // Only export once the owner itself finished in this run.
-    const std::optional<std::size_t> owner_job = run_book_.job_of(owner.get());
-    if (!owner || !owner_job || !run_book_.over(static_cast<int>(*owner_job)) || !owner->completed_run ||
-        owner->completed_run->partial || owner->completed_run->record != run_book_.record()) {
+    const std::optional<std::size_t> owner_job = active_run_.job_of(owner.get());
+    if (!owner || !owner_job || !active_run_.over(static_cast<int>(*owner_job)) || !owner->completed_run ||
+        owner->completed_run->partial || owner->completed_run->record != active_run_.record()) {
         return;
     }
     // Wait until all CVVDP display companion jobs for this owner have finished or failed.
     bool whole = true;
-    for (std::size_t job = 0; job < run_book_.jobs().size(); ++job) {
-        const RowData& job_row = *run_book_.jobs()[job].row;
+    for (std::size_t job = 0; job < active_run_.jobs().size(); ++job) {
+        const RowData& job_row = *active_run_.jobs()[job].row;
         if (job_row.cvvdp_display_of && *job_row.cvvdp_display_of == owner->path && rows_.index_of(&job_row) &&
-            !run_book_.over(static_cast<int>(job))) {
+            !active_run_.over(static_cast<int>(job))) {
             whole = false;
         }
     }
@@ -1103,7 +1103,7 @@ void MainWindow::export_when_whole(const RowData& row_data) {
 
 std::set<const RowData*> MainWindow::settle_rows() {
     std::set<const RowData*> not_started;  // Queued jobs never reached before cancellation.
-    for (const WindowRun::Job& job : run_book_.jobs()) {
+    for (const WindowRun::Job& job : active_run_.jobs()) {
         const std::shared_ptr<RowData>& row_data = job.row;
         settle_result(*row_data);
         const std::optional<int> row = rows_.index_of(row_data.get());
@@ -1112,10 +1112,10 @@ std::set<const RowData*> MainWindow::settle_rows() {
             continue;
         }
         // Mark only actively calculating rows as cancelled; unstarted rows revert to idle.
-        if (run_book_.cancelled() && row_data->analysis_status == RowState::calculating) {
+        if (active_run_.cancelled() && row_data->analysis_status == RowState::calculating) {
             row_data->analysis_status = RowState::cancelled;
         } else {
-            if (run_book_.cancelled()) {
+            if (active_run_.cancelled()) {
                 not_started.insert(row_data.get());
             }
             row_data->analysis_status.reset();
@@ -1125,7 +1125,7 @@ std::set<const RowData*> MainWindow::settle_rows() {
     return not_started;
 }
 
-void MainWindow::tell_run_ended(const std::set<const RowData*>& not_started) {
+void MainWindow::report_run_ended(const std::set<const RowData*>& not_started) {
     // Report run completion to the status line, log, Metric Graphs, deferred
     // auto-exports, and notifications.
     run_summary_ = status_->end_message();
@@ -1136,7 +1136,7 @@ void MainWindow::tell_run_ended(const std::set<const RowData*>& not_started) {
     }
     // Plot all remaining checked rows (including already-scored ones).
     std::vector<std::shared_ptr<CompletedRun>> finished;
-    for (const std::shared_ptr<RowData>& row_data : run_book_.checked()) {
+    for (const std::shared_ptr<RowData>& row_data : active_run_.checked()) {
         if (row_data->completed_run && rows_.index_of(row_data.get())) {
             finished.push_back(row_data->completed_run);
         }
@@ -1159,14 +1159,14 @@ void MainWindow::notify_run_end(const std::set<const RowData*>& not_started) {
         return;  // Suppress notifications for developer fake runs.
     }
     // Build and send the run-end notification summary.
-    const RunOutcome outcome = run_outcome(run_book_.cancelled(), run_book_.failed() + run_book_.partly_failed() > 0);
-    const double seconds = run_book_.elapsed(clock_()).value_or(0.0);
+    const RunOutcome outcome = run_outcome(active_run_.cancelled(), active_run_.failed() + active_run_.partly_failed() > 0);
+    const double seconds = active_run_.elapsed(clock_()).value_or(0.0);
     // Missing service credentials are reported by plan_notification below.
     if (notification_skipped(settings_, outcome, seconds)) {
         return;
     }
     const NotifiedRun run = notified_run(
-        run_book_, [this](const RowData* row_data) { return rows_.index_of(row_data).has_value(); },
+        active_run_, [this](const RowData* row_data) { return rows_.index_of(row_data).has_value(); },
         [this](const RowData& row_data) { return metrics_.row_state(row_data); }, not_started, outcome, seconds,
         QFileInfo(shown_source_path()).fileName().toStdString(), settings_.metric_order);
     const NotificationPlan plan =
@@ -1177,7 +1177,7 @@ void MainWindow::notify_run_end(const std::set<const RowData*>& not_started) {
 void MainWindow::complete_run_record() {
     // Finalize run duration, pause intervals, and machine/FFmpeg metadata.
     const RunEnvironment* used = run_ != nullptr ? &run_->environment() : nullptr;
-    run_book_.complete_record(clock_(), utc_text(std::chrono::system_clock::now()),
+    active_run_.complete_record(clock_(), utc_text(std::chrono::system_clock::now()),
                               used != nullptr && !used->ffmpeg.empty()
                                   ? this_machine(used->ffmpeg, used->ffmpeg_version, used->ffmpeg_build)
                                   : current_machine());
@@ -1190,14 +1190,14 @@ MachineFacts MainWindow::current_machine() const {
 }
 
 // Restore status after a count-only run and add remaining checked rows to the graph.
-void MainWindow::tell_count_ended() {
+void MainWindow::report_count_ended() {
     status_->check_ticks_soon();
     restore_status(status_->status_before_count());
-    if (run_book_.cancelled()) {
+    if (active_run_.cancelled()) {
         return;
     }
     std::vector<int> rows;  // Skip rows removed during the run.
-    for (const std::shared_ptr<RowData>& row_data : run_book_.checked()) {
+    for (const std::shared_ptr<RowData>& row_data : active_run_.checked()) {
         if (const std::optional<int> row = rows_.index_of(row_data.get())) {
             rows.push_back(*row);
         }
@@ -1208,20 +1208,20 @@ void MainWindow::tell_count_ended() {
 }
 
 void MainWindow::on_run_ended() {
-    const bool only_counted = run_book_.counting_only();
+    const bool only_counted = active_run_.counting_only();
     const std::set<const RowData*> not_started = settle_rows();
     if (only_counted) {
-        run_book_.end_count();
+        active_run_.end_count();
         status_->end_count();
     } else {
         complete_run_record();  // Record the FFmpeg version used by this run.
         status_->end();
     }
-    run_book_.clear_saved_rows();
+    active_run_.clear_saved_rows();
     run_.reset();  // Worker thread already signalled end, so join returns immediately.
     set_run_ui_active(false);
     reset_pause_button();
-    only_counted ? tell_count_ended() : tell_run_ended(not_started);
+    only_counted ? report_count_ended() : report_run_ended(not_started);
     if (defaults_changed_in_run_ && !closing_) {
         on_default_settings_changed();  // Apply Settings default changes deferred during the run.
     }

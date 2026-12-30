@@ -47,16 +47,16 @@ TEST(WindowRun, ActiveJobsStayInStartOrderAndLeaveOnce) {
     run.set_state(0, at(30), 1.0);
     EXPECT_FALSE(run.job_started(0));  // a retry must not add another line
     EXPECT_EQ(run.progress().running, (std::vector<int>{2, 0, 1}));
-    run.mark_over(0);
+    run.mark_finished(0);
     EXPECT_FALSE(run.job_started(0));
     EXPECT_FALSE(run.set_state(0, at(40), 2.0));
-    run.mark_over(0, true);  // a late cancellation cannot recount a finished video
+    run.mark_finished(0, true);  // a late cancellation cannot recount a finished video
     EXPECT_EQ(run.progress().running, (std::vector<int>{2, 1}));
     EXPECT_EQ(run.counts().in_progress, 2);
     EXPECT_DOUBLE_EQ(run.counts().fraction, 0.25);
     run.request_cancel();
     run.note_cancelled();
-    run.mark_over(1);  // the other worker still had a finished result to report
+    run.mark_finished(1);  // the other worker still had a finished result to report
     run.complete_record(3.0, "end", {});
     EXPECT_TRUE(run.progress().running.empty());
     EXPECT_EQ(run.counts().finished, 2);
@@ -70,7 +70,7 @@ TEST(WindowRun, CountsAVideoInProgressByItsPercent) {
     run.set_state(0, at(75.0), 0.0);
     run.job_started(1);
     run.job_failed();  // counted before it is marked over, as the window does
-    run.mark_over(1);
+    run.mark_finished(1);
     const RunCounts counts = run.counts();
     EXPECT_EQ(counts.total, 2);
     EXPECT_EQ(counts.finished, 1);
@@ -87,7 +87,7 @@ TEST(WindowRun, ACancelledRunSaysWhatItCancelled) {
     run.start(rows(3), {}, 0, 0.0, {});
     EXPECT_EQ(run.summary(0), "3 videos starting");
     run.job_started(0);
-    run.mark_over(0);
+    run.mark_finished(0);
     run.job_started(1);
     EXPECT_EQ(run.summary(1), "3 videos: 1 done, 1 in progress, 1 waiting");
     run.note_cancelled();
@@ -113,9 +113,9 @@ TEST(WindowRun, AVideoCutShortByCancelIsCanceledNotDone) {
     auto facts = std::make_shared<RunFacts>();
     facts->metrics = {{"psnr", {metric_cancelled, ""}}, {"vmaf", {metric_calculated, ""}}};
     run.set_facts(0, facts);
-    EXPECT_TRUE(run.cut_by_cancel(0));
-    EXPECT_FALSE(run.cut_by_cancel(1));  // no facts yet
-    run.mark_over(0, true);
+    EXPECT_TRUE(run.was_cancelled(0));
+    EXPECT_FALSE(run.was_cancelled(1));  // no facts yet
+    run.mark_finished(0, true);
     EXPECT_TRUE(run.over(0));
     const RunCounts counts = run.counts();
     EXPECT_EQ(counts.finished, 0);
@@ -135,7 +135,7 @@ TEST(WindowRun, AVideoCutShortByCancelIsCanceledNotDone) {
     auto none = std::make_shared<RunFacts>();
     none->metrics = {{"psnr", {metric_cancelled, ""}}};
     run.set_facts(0, none);
-    run.mark_over(0, true);
+    run.mark_finished(0, true);
     run.note_cancelled();
     EXPECT_EQ(run.end_message(0, 5.0), "Canceled after 0:00:05. No scores were finished.");
 }
@@ -146,10 +146,10 @@ TEST(WindowRun, SaysHowTheRunEnded) {
     EXPECT_EQ(run.end_message(0, 5.0), "Finished in 0:00:05.");
     run.job_started(0);
     run.job_failed();
-    run.mark_over(0);
+    run.mark_finished(0);
     run.job_started(1);
     run.job_partly_failed();
-    run.mark_over(1);
+    run.mark_finished(1);
     EXPECT_EQ(run.end_message(1, 5.0),
               "Finished in 0:00:05. 1 video failed, some metrics failed for 1 video, 1 video needed a backup method "
               "(hover over their names for details).");
@@ -168,7 +168,7 @@ TEST(WindowRun, AllFailuresNameOnlyTheVideosThatWereRecalculated) {
         for (int i = 0; i < count; ++i) {
             run.job_started(i);
             run.job_failed();
-            run.mark_over(i);
+            run.mark_finished(i);
         }
         const auto expected =
             count == 1 ? "No scores: video failed (hover over its name for details). 1 video "
@@ -179,7 +179,7 @@ TEST(WindowRun, AllFailuresNameOnlyTheVideosThatWereRecalculated) {
     single.start(rows(1), {}, 0, 0.0, {});
     EXPECT_EQ(single.summary(0), "1 video starting");
     single.job_started(0);
-    single.mark_over(0);
+    single.mark_finished(0);
     EXPECT_EQ(single.end_details(0, 5.0), "Finished in 0:00:05.");
 }
 
@@ -192,7 +192,7 @@ TEST(WindowRun, PauseBeforeFirstProgressKeepsTheFiguresUnknownUntilResume) {
         run.set_state(0, at(percent), 2.0);
         const auto view = run.view(0, 3.0);
         ASSERT_TRUE(view);
-        EXPECT_EQ(view->happens, Happens::is_paused);
+        EXPECT_EQ(view->happens, VideoStatus::is_paused);
         EXPECT_FALSE(view->percent);
         EXPECT_FALSE(view->frames_done);
         EXPECT_DOUBLE_EQ(run.counts().fraction, 0.0);
@@ -204,12 +204,12 @@ TEST(WindowRun, PauseBeforeFirstProgressKeepsTheFiguresUnknownUntilResume) {
 
     run.job_started(1);
     run.pause(5.0);
-    run.mark_over(0);  // scores delivered while paused still count as finished
+    run.mark_finished(0);  // scores delivered while paused still count as finished
     EXPECT_FALSE(run.view(0, 5.0));
     run.set_state(1, at(50), 6.0);
     run.request_cancel();
     ASSERT_TRUE(run.view(1, 6.0));
-    EXPECT_EQ(run.view(1, 6.0)->happens, Happens::is_canceled);
+    EXPECT_EQ(run.view(1, 6.0)->happens, VideoStatus::is_canceled);
     EXPECT_FALSE(run.view(1, 6.0)->percent);
     EXPECT_DOUBLE_EQ(run.counts().fraction, 0.5);
 }
@@ -229,7 +229,7 @@ TEST(WindowRun, APausedVideoStandsStill) {
     state.percent = 42.0;
     state.seconds_left = 50.0;
     run.set_state(0, state, 16.0);
-    EXPECT_EQ(run.view(0, 20.0)->happens, Happens::is_paused);
+    EXPECT_EQ(run.view(0, 20.0)->happens, VideoStatus::is_paused);
     EXPECT_DOUBLE_EQ(run.view(0, 20.0)->percent.value_or(0.0), 40.0);
     EXPECT_DOUBLE_EQ(run.counts().fraction, 0.4);
     run.resume(25.0);

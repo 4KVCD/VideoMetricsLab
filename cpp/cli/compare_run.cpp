@@ -249,7 +249,7 @@ private:
         if (backup.reason.empty()) {
             backup.reason = why_is_logged;
         }
-        const std::string said = backup_words(backup);
+        const std::string said = format_fallback_note(backup);
         const std::lock_guard lock(mutex_);
         if (video(index).note(fallback.code.c_str(), note, said)) {
             if (progress_.jsonl()) {

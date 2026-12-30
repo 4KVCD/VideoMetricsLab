@@ -241,7 +241,7 @@ TEST(ChildErrors, PreserveTheFailureTypeAndRetryDetails) {
     const auto failed = round_trip<DirectRunError>(DirectRunError("FFmpeg failed", "its last lines"));
     EXPECT_EQ(failed.stderr_tail(), "its last lines");
     round_trip<GpuMetricsFailed>(GpuMetricsFailed("CAMBI on the GPU failed"));
-    EXPECT_TRUE(ends_the_run(round_trip<GpuDecodingWrong>(GpuDecodingWrong("wrong frames"))));
+    EXPECT_TRUE(stops_run(round_trip<GpuDecodingWrong>(GpuDecodingWrong("wrong frames"))));
     round_trip<ComparisonCutShortError>(ComparisonCutShortError("it ends early"));
     round_trip<DirectRunError>(VshipUnavailableError("no GPU"));
     (void)round_trip<std::runtime_error>(std::logic_error("another"));

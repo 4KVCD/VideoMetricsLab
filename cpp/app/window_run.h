@@ -93,7 +93,7 @@ public:
     void request_cancel();
     bool cancel_requested() const { return cancel_requested_; }
     // True if job `index`'s RunFacts record any cancelled metric.
-    bool cut_by_cancel(int index) const;
+    bool was_cancelled(int index) const;
 
     // Pause-aware run clock (elapsed() excludes paused intervals).
     void pause(double now) {
@@ -116,7 +116,7 @@ public:
     // Builds the display VideoView for job `index` at `now` (respecting Pause/Cancel).
     std::optional<VideoView> view(int index, double now) const;
     // Marks job `index` finished (or `cut` by cancellation) and clears live state.
-    void mark_over(int index, bool cut = false);
+    void mark_finished(int index, bool cut = false);
     int videos_in_progress() const;
     RunCounts counts() const;
 

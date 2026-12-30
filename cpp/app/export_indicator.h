@@ -68,7 +68,7 @@ public:
     // Displays "Saving..." (with optional tooltip `why`), replacing any prior notice.
     void show_saving(const QString& why = {});
     // Displays "Saving..." for an already-queued export without overwriting a newer failure.
-    void go_on_saving();
+    void resume_saving();
     // Displays an export outcome; if `begun_before` and a failure is active, queues it behind.
     void show_outcome(const ExportOutcome& outcome, bool begun_before = false);
     // Displays a status note:
@@ -101,20 +101,20 @@ protected:
 private:
     void show_text();
     // Whether what is shown stays until clicked: a failure or a kept note.
-    bool stays() const;
+    bool is_sticky() const;
     // Whether a failed or kept note of `from`'s is shown (not an export's
     // failure, which is no sender's).
-    bool shows_own(const QString& from) const;
+    bool is_showing_from(const QString& from) const;
     // A failure shown, clicked away.
     void dismiss_failure();
     void cancel_dismissal();
     // A kept note shown, about to give its place to another line: kept
     // behind it, to come back when that line goes.
-    void keep_behind();
+    void stash_kept_note();
     // Nothing more to say of what is shown: what is behind it shown, an
     // outcome, "Saving..." or the kept note; else hidden.
     void go_idle();
-    void say_saving(const QString& why);
+    void show_saving_state(const QString& why);
     void fade();
 
     QLabel* label_ = nullptr;
@@ -129,8 +129,8 @@ private:
         QString text;
         QString from;
     };
-    Reminder behind_;  // a kept note another line took the place of (keep_behind)
-    std::vector<ExportOutcome> outcomes_behind_;  // to say after the failure shown (show_outcome)
+    Reminder stashed_note_;  // a kept note another line took the place of (keep_behind)
+    std::vector<ExportOutcome> queued_outcomes_;  // to say after the failure shown (show_outcome)
     bool note_failed_ = false;  // the failure shown is a note's (show_note), not an export's
     bool note_done_ = false;    // the note shown is of something done: drawn with its check
     QString note_details_;

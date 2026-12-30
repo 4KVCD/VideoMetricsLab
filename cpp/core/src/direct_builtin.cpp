@@ -1202,7 +1202,7 @@ DirectTaskOutput score_cpu_task(const DirectMetricRequest& request, const std::v
         } catch (const Cancelled&) {
             throw;
         } catch (const std::exception& error) {
-            if (cancel.cancelled() || ends_the_run(error))
+            if (cancel.cancelled() || stops_run(error))
                 throw;
             logger.warning(std::string("Structural native planes unavailable, retrying with FFmpeg: ") + error.what());
         }
@@ -1393,7 +1393,7 @@ DirectTaskOutput score_cpu_task_apart(const DirectMetricRequest& request, const 
     } catch (const DirectRunError&) {
         throw;  // preserve child's DirectRunError / ComparisonCutShortError with FFmpeg stderr
     } catch (const std::runtime_error& error) {
-        if (ends_the_run(error)) {
+        if (stops_run(error)) {
             throw;  // preserve run-ending exceptions reconstructed by run_isolated()
         }
         throw DirectRunError(error.what());  // wrap other child runtime errors
@@ -1415,7 +1415,7 @@ DirectTaskOutput score_cpu_task_fitting(const DirectMetricRequest& request, cons
     try {
         return score(keys, on_progress);
     } catch (const std::exception& error) {
-        if (keys.size() < 2 || ends_the_run(error) || memory_refused(error) != std::optional(false)) {
+        if (keys.size() < 2 || stops_run(error) || memory_refused(error) != std::optional(false)) {
             throw;
         }
         logger.warning(join(keys, " and ") + " on the CPU ran out of memory (" + error.what() +
@@ -1475,7 +1475,7 @@ DirectTaskOutput run_direct_builtin_task(const DirectMetricRequest& request, con
     try {
         result = score_cpu_task_fitting(request, gpu, found, passes.next(), on_status, cancel);
     } catch (const std::exception& error) {
-        if (cancel.cancelled() || ends_the_run(error)) {
+        if (cancel.cancelled() || stops_run(error)) {
             throw;
         }
         logger.warning(std::string("Structural Vulkan failed, retrying on CPU: ") + error.what());

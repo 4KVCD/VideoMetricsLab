@@ -265,7 +265,7 @@ struct QueueHost {
                 .style = [this, size] { return BundleStyle{&colors, exports.export_colours(), size}; },
                 .submit = std::move(submit),
                 .show_saving = [this](const QString&) { ++notices; },
-                .go_on_saving = [] {}};
+                .resume_saving = [] {}};
     }
 };
 

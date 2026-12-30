@@ -202,7 +202,7 @@ void ExportQueue::start(PendingBundle bundle) {
                                             std::move(bundle.saved_bitrate)));
     bundle.videos.clear();
     if (!bundle.automatic) {
-        window_.go_on_saving();  // no longer waiting
+        window_.resume_saving();  // no longer waiting
     }
     drawing.bundle = std::move(bundle);
     drawing_.push_back(std::move(drawing));

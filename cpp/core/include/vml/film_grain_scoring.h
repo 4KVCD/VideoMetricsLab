@@ -46,15 +46,15 @@ std::optional<bool> film_grain_choice_on_read(std::optional<bool> held, std::opt
 // Returns true if `grain` requires the app's own decoder to synthesize H.274
 // grain accurately (VVdeC supports all bit depths; FFmpeg only does 8-bit
 // rounded down, and GPU decoders do not synthesize H.274 grain).
-bool only_the_app_adds(const FilmGrainScoring& grain);
+bool app_managed_only(const FilmGrainScoring& grain);
 
 // Returns true if the app's own decoder should decode `info` whenever a route
 // accepts it (codecs in app_decoders.h except VVC palette mode, or grain
-// satisfying only_the_app_adds()).
+// satisfying app_managed_only()).
 bool decoded_by_the_app(const VideoInfo& info);
 
 // Returns true if FFmpeg cannot substitute for the app's decoder (grain
-// requiring only_the_app_adds(), or a codec FFmpeg lacks). Routes that cannot
+// requiring app_managed_only(), or a codec FFmpeg lacks). Routes that cannot
 // accept app-decoded frames throw FilmGrainRefusal.
 bool only_the_app_decodes(const VideoInfo& info);
 
@@ -65,7 +65,7 @@ int decoder_film_grain(const FilmGrainScoring& grain);
 GrainDecoding video_grain_decoding(const VideoInfo& info);
 
 // Returns FFmpeg input options for preview/playback commands (`-export_side_data
-// film_grain` when grain should be omitted or when only_the_app_adds() applies).
+// film_grain` when grain should be omitted or when app_managed_only() applies).
 std::vector<std::string> picture_grain_options(const VideoInfo& info);
 
 // Returns the film-grain identity token stored in saved scores, or std::nullopt

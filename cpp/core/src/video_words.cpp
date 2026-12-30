@@ -15,7 +15,7 @@ namespace vml {
 
 namespace {
 
-using Doing = MetricGroup::Doing;
+using State = MetricGroup::State;
 
 // Formats percent to 1 decimal, truncated down so 99.96% never displays as "100.0%" while running.
 std::string percent_text(double percent) {
@@ -53,7 +53,7 @@ std::string after_colon(const std::string& head, const std::string& text, const 
 }
 
 // A full sentence and a reason following metric names are translated separately.
-std::string restart_reason(const StartOver& over, const Wording& wording, bool sentence) {
+std::string restart_reason(const RestartInfo& over, const Wording& wording, bool sentence) {
     const auto& say = wording.text;
     switch (over.why) {
     case Restart::none:
@@ -106,29 +106,29 @@ std::string black_bar_words(const VideoView& view, const Wording& wording) {
 std::string beside_words(const VideoView& view, const Wording& wording) {
     const auto& say = wording.text;
     switch (view.happens) {
-    case Happens::time_left:
+    case VideoStatus::time_left:
         return view.seconds_left ? remaining(*view.seconds_left, wording) : std::string();
-    case Happens::waits_first:
+    case VideoStatus::waits_first:
         return say("Waiting for its turn", {});
-    case Happens::waits_for_gpu:
+    case VideoStatus::waits_for_gpu:
         return say("Waiting for the GPU", {});
-    case Happens::waits_for_cpu:
+    case VideoStatus::waits_for_cpu:
         return say("Waiting for the CPU", {});
-    case Happens::starts:
+    case VideoStatus::starts:
         return say("Starting", {});
-    case Happens::checks_black_bars:
+    case VideoStatus::checks_black_bars:
         return black_bar_words(view, wording);
-    case Happens::starts_over:
+    case VideoStatus::starts_over:
         return restart_reason(*view.start_over, wording, true);
-    case Happens::goes_on_longer:
+    case VideoStatus::goes_on_longer:
         return say("More frames than expected", {});
-    case Happens::finishes:
+    case VideoStatus::finishes:
         return say("Finishing", {});
-    case Happens::counts_frames:
+    case VideoStatus::counts_frames:
         return say("Counting the video's frames ({time} so far)", {{"time", format_hms(view.counting_seconds)}});
-    case Happens::is_paused:
+    case VideoStatus::is_paused:
         return say("Paused", {});
-    case Happens::is_canceled:
+    case VideoStatus::is_canceled:
         return say("Canceling\xE2\x80\xA6", {});
     }
     return {};
@@ -153,10 +153,10 @@ std::string place_name(Device place, const Wording& wording) {
 
 // Formats a device group heading: "CPU metrics: PSNR, SSIM" when all run together, or
 // "GPU metrics 1–2 of 4: VMAF NEG, SSIMULACRA2" when running in turns.
-std::string heading(const PlaceView& place, const MetricGroup& group, const Wording& wording) {
+std::string heading(const DeviceSummary& place, const MetricGroup& group, const Wording& wording) {
     const std::string kind = place_name(place.place, wording);
     const std::string names = listed(group.names, wording);
-    if (!place.in_turns || static_cast<int>(group.names.size()) == place.metrics) {
+    if (!place.sequential || static_cast<int>(group.names.size()) == place.metrics) {
         return after_colon(kind, names, wording);
     }
     return wording.text("{kind} {numbers} of {count}: {labels}", {{"kind", kind},
@@ -186,46 +186,46 @@ std::string playing_words(const MetricGroup& group, const Wording& wording) {
 bool said_beside(const VideoView& view) {
     const auto is_said = [&view](const MetricGroup& group) {
         switch (group.doing) {
-        case Doing::starts:
-            return view.happens == Happens::starts;
-        case Doing::checks_black_bars:
-            return view.happens == Happens::checks_black_bars;
-        case Doing::starts_over:
-            return view.happens == Happens::starts_over && group.start_over == view.start_over;
-        case Doing::waits_for_video:  // Wait details are still shown per group in group_words().
+        case State::starts:
+            return view.happens == VideoStatus::starts;
+        case State::checks_black_bars:
+            return view.happens == VideoStatus::checks_black_bars;
+        case State::starts_over:
+            return view.happens == VideoStatus::starts_over && group.start_over == view.start_over;
+        case State::waits_for_video:  // Wait details are still shown per group in group_words().
             return true;
         default:
             return false;
         }
     };
-    return std::all_of(view.places.begin(), view.places.end(), [&is_said](const PlaceView& place) {
+    return std::all_of(view.places.begin(), view.places.end(), [&is_said](const DeviceSummary& place) {
         return std::all_of(place.groups.begin(), place.groups.end(), is_said);
     });
 }
 
 // Formats one metric group's status line (exhaustive switch, no default).
-std::string group_words(const PlaceView& place, const MetricGroup& group, bool is_said, const Wording& wording) {
+std::string group_words(const DeviceSummary& place, const MetricGroup& group, bool is_said, const Wording& wording) {
     const auto& say = wording.text;
     const std::string head = heading(place, group, wording);
     switch (group.doing) {
-    case Doing::waits_for_video:
+    case State::waits_for_video:
         return say("{kind} queued (waiting for this video's {other} to finish)",
                    {{"kind", head}, {"other", listed(group.waits_for, wording)}});
-    case Doing::waits_for_gpu:
+    case State::waits_for_gpu:
         return say("{kind} queued (another video is using the GPU)", {{"kind", head}});
-    case Doing::waits_for_cpu:
+    case State::waits_for_cpu:
         return say("{kind} queued (waiting for a free CPU slot)", {{"kind", head}});
-    case Doing::starts:
+    case State::starts:
         return is_said ? head : say("{kind} starting", {{"kind", head}});
-    case Doing::checks_black_bars:
+    case State::checks_black_bars:
         return is_said ? head : in_brackets(head, say("checking for black bars", {}), wording);
-    case Doing::starts_over:
+    case State::starts_over:
         return is_said ? head : in_brackets(head, restart_reason(*group.start_over, wording, false), wording);
-    case Doing::plays: {
+    case State::running: {
         const std::string figures = playing_words(group, wording);
         return figures.empty() ? head : head + "   " + figures;
     }
-    case Doing::failed:  // Failure details appear in the row tooltip after the run finishes.
+    case State::failed:  // Failure details appear in the row tooltip after the run finishes.
         return say("{kind} failed", {{"kind", head}});
     }
     return head;
@@ -284,7 +284,7 @@ std::string joined(const std::vector<std::string>& parts, const std::string& bet
 std::vector<std::string> place_lines(const VideoView& view, const Wording& wording) {
     const bool is_said = said_beside(view);
     std::vector<std::string> lines;
-    for (const PlaceView& place : view.places) {
+    for (const DeviceSummary& place : view.places) {
         std::vector<std::string> parts;
         for (const MetricGroup& group : place.groups) {
             parts.push_back(group_words(place, group, is_said, wording));
@@ -303,9 +303,9 @@ std::vector<std::string> place_lines(const VideoView& view, const Wording& wordi
 // Compact English per-device figures for narrow CLI lines (e.g., "CPU 52.0% (212.4 fps)").
 std::string short_places(const VideoView& view) {
     std::vector<std::string> parts;
-    for (const PlaceView& place : view.places) {
+    for (const DeviceSummary& place : view.places) {
         for (MetricGroup group : place.groups) {
-            if (group.doing == Doing::plays) {
+            if (group.doing == State::running) {
                 group.seconds_left.reset();
                 parts.push_back(joined({decoded_on(place.place == Device::gpu), playing_words(group, english())}, " "));
             }
@@ -329,8 +329,8 @@ std::string shortened_in_the_middle(const std::string& text, std::size_t width) 
 
 }  // namespace
 
-VideoWords video_words(const VideoView& view, bool source_only, const Wording& wording) {
-    VideoWords words;
+VideoProgressText format_video_progress(const VideoView& view, bool source_only, const Wording& wording) {
+    VideoProgressText words;
     if (view.percent) {
         words.percent = percent_text(*view.percent);
     } else if (view.frames_done) {
@@ -342,7 +342,7 @@ VideoWords video_words(const VideoView& view, bool source_only, const Wording& w
     return words;
 }
 
-std::string backup_words(const BackupUsed& backup, const Wording& wording) {
+std::string format_fallback_note(const BackupUsed& backup, const Wording& wording) {
     const auto& say = wording.text;
     const auto text = [&backup, &say, &wording]() -> std::string {  // Exhaustive switch, no default.
         const std::string metrics = listed(shown_names(backup.metrics), wording);
@@ -365,7 +365,7 @@ std::string backup_words(const BackupUsed& backup, const Wording& wording) {
 
 std::string video_line(const std::string& name, const VideoView& view, std::size_t width, bool source_only) {
     constexpr std::size_t shortest_name = 20;
-    const VideoWords words = video_words(view, source_only);
+    const VideoProgressText words = format_video_progress(view, source_only);
     const std::string all = joined({name, words.percent, words.beside, joined(words.places, "  "), words.decoder}, "  ");
     if (python_length(all) <= width) {
         return all;

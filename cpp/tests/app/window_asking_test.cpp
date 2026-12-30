@@ -237,7 +237,7 @@ protected:
     static void run_came_and_went() { ++window_->run_number_; }
     static void start_counting(const std::shared_ptr<RowData>& row) {
         window_->fake_run_ = FakeRun::endless;
-        window_->run_book_.set_saved_rows({{row, row->completed_run}});
+        window_->active_run_.set_saved_rows({{row, row->completed_run}});
         window_->start_count_run({place(row)});
         ASSERT_TRUE(window_->run_active_);
     }
@@ -248,7 +248,7 @@ protected:
     }
     static void cancel_counting(bool late_count = false) {
         window_->cancel_button_->click();
-        ASSERT_TRUE(window_->run_book_.cancel_requested());
+        ASSERT_TRUE(window_->active_run_.cancel_requested());
         EXPECT_EQ(status(), QStringLiteral("Canceling\u2026"));
         if (late_count) {
             // The worker posted this before the click but the GUI received it afterwards.
@@ -270,7 +270,7 @@ protected:
     }
     static std::vector<std::string> run_videos() {
         std::vector<std::string> names;
-        for (const WindowRun::Job& job : window_->run_book_.jobs()) {
+        for (const WindowRun::Job& job : window_->active_run_.jobs()) {
             names.push_back(job.row->path.stem().string());
         }
         return names;

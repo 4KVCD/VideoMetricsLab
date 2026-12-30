@@ -49,7 +49,7 @@ void WindowRun::request_cancel() {
     }
 }
 
-bool WindowRun::cut_by_cancel(int index) const {
+bool WindowRun::was_cancelled(int index) const {
     const std::shared_ptr<const RunFacts>& facts = jobs_[static_cast<std::size_t>(index)].facts;
     return facts && std::any_of(facts->metrics.begin(), facts->metrics.end(),
                                 [](const auto& metric) { return metric.second.status == metric_cancelled; });
@@ -110,7 +110,7 @@ bool WindowRun::job_started(int index) {
     return true;
 }
 
-void WindowRun::mark_over(int index, bool cut) {
+void WindowRun::mark_finished(int index, bool cut) {
     if (over(index)) return;
     std::erase(progress_.running, index);
     (cut ? progress_.cut : progress_.finished).insert(index);

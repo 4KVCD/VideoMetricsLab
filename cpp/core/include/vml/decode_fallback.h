@@ -36,7 +36,7 @@ void turn_off_vulkan_decoder(std::string_view decoder, const std::string& reason
 
 // Logs and reports fallback to the app's CPU decoder for a non-Vulkan GPU
 // decoder (used with other_chroma_on_the_cpu).
-void say_decoded_on_the_cpu(const GpuDecodeFailedError& error, std::string_view where, const app_log::Logger& log,
+void report_cpu_decoding(const GpuDecodeFailedError& error, std::string_view where, const app_log::Logger& log,
                             const StatusCallback& on_status);
 
 // Handles a mid-pass in-app decoder failure that falls back to FFmpeg (VVC
@@ -71,7 +71,7 @@ auto again_without_vulkan_decoders(const Attempt& attempt, const HardwareDecodin
             const HardwareDecoding now = decoding_now(decoding);
             const bool prores = now.source == vulkan_prores_hwaccel || now.distorted == vulkan_prores_hwaccel;
             const bool vvc = vvdec_used && !vvdec_turned_off();
-            if (ends_the_run(error) || retried || !(prores || vvc)) {
+            if (stops_run(error) || retried || !(prores || vvc)) {
                 throw;
             }
             const std::string reason = std::string("its pass failed: ") + error.what();

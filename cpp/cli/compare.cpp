@@ -236,7 +236,7 @@ private:
     bool likely_saved() const;
     std::optional<int> plan_comparison(std::size_t index, const ComparisonReads& reads);
     void report_plans(const std::vector<TestVideo>& videos);
-    void say_notes();
+    void log_fallback_notes();
     RunRequest gather_jobs();
     void run_jobs(const StartedGpuChecks& gpu_checks, RunRequest request);
     void tally();
@@ -348,11 +348,11 @@ int CompareCommand::run() {
     if (arguments_.plan) {
         if (gpu_checks.capabilities.valid()) gpu_checks.capabilities.wait();
         if (gpu_checks.decoders.valid()) gpu_checks.decoders.wait();
-        say_notes();
+        log_fallback_notes();
         return print_preview(comparisons_, tools_.ffmpeg.path, cancel_);
     }
     outcome_.written = !arguments_.save_list || save_list(python_path(*arguments_.save_list), *comparisons_.front());
-    say_notes();
+    log_fallback_notes();
     RunRequest request = gather_jobs();
     if (request.jobs.empty()) {
         // All metrics answered from cache: cancel unused background GPU probes and pre-spawned worker.
@@ -651,7 +651,7 @@ std::optional<int> CompareCommand::plan_comparison(std::size_t index, const Comp
     return std::nullopt;
 }
 
-void CompareCommand::say_notes() {
+void CompareCommand::log_fallback_notes() {
     for (const std::string& note : unused_argument_notes(comparisons_)) {
         progress_->message(note);
     }

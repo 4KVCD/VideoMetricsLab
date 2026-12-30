@@ -52,10 +52,10 @@ public:
 
     void set_first_frame(int file_ms);
     void deliver(NativeFramePtr frame);
-    void say_decoding(playback::NativeDecoding decoding);
+    void report_decoder_info(playback::NativeDecoding decoding);
     void fail(const QString& error);
     // Marks EOF unless a newer seek has arrived since `seeks_made_` (avoids stale EOF after seek).
-    void say_ended();
+    void report_playback_ended();
 
 private:
     // Caller must hold `mutex_`.

@@ -274,9 +274,9 @@ protected:
     static bool looking_up() { return window_->lookups_.looking_up(); }
     static QString status_line() { return window_->status_label_->full_text(); }
     static void look_for_scores(int row) { window_->start_cache_lookup({data(row).path}); }
-    static bool cancel_requested() { return window_->run_book_.cancel_requested(); }
+    static bool cancel_requested() { return window_->active_run_.cancel_requested(); }
     static void deliver(const RunEvent& event) { window_->on_run_event(event); }
-    static std::size_t run_videos() { return window_->run_book_.jobs().size(); }
+    static std::size_t run_videos() { return window_->active_run_.jobs().size(); }
 
     // A 40 s reference at 10 fps and a 39 s test. Install the check before
     // the row is read so the window never launches an alignment worker.

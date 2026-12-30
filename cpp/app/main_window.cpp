@@ -131,7 +131,7 @@ MainWindow::MainWindow(Settings settings, Session& session, std::future<ToolsSta
     clock_ = seconds_now;
     video_lines_ = new VideoLines(static_cast<int>(max_videos_in_flight), this);  // Placed in build_ui().
     status_ = std::make_unique<RunStatus>(RunStatus::Window{
-        .book = run_book_,
+        .book = active_run_,
         .lines = *video_lines_,
         .clock = clock_,
         .show_status = [this](const QString& text) { show_status(text); },
@@ -427,7 +427,7 @@ void MainWindow::closeEvent(QCloseEvent* event) {
     if (hold_close(event)) {
         return;
     }
-    say_unsaved_settings();
+    report_unsaved_settings();
     restart_if_asked();
     QMainWindow::closeEvent(event);
 }
@@ -541,7 +541,7 @@ void MainWindow::remember_on_close() {
         if (!remembered_->still_reopening()) {
             remembered_->store();
         }
-        save_settings();  // Any write failure is reported in say_unsaved_settings().
+        save_settings();  // Any write failure is reported in report_unsaved_settings().
     }
 }
 
@@ -623,7 +623,7 @@ void MainWindow::notify_info(const QString& text, const QString& from) {
     export_indicator_->show_note(text, ExportIndicator::Note::info, {}, from);
 }
 
-bool MainWindow::too_late_to_change() {
+bool MainWindow::reject_edit_during_run() {
     // Report on the indicator because active runs overwrite the status line every second.
     if (run_active_) {
         notify_info(not_during_a_run_text());
@@ -632,11 +632,11 @@ bool MainWindow::too_late_to_change() {
 }
 
 std::vector<int> MainWindow::rows_to_change(const RowsModel::Held& held) {
-    return too_late_to_change() ? std::vector<int>() : rows_.still_listed(held);
+    return reject_edit_during_run() ? std::vector<int>() : rows_.still_listed(held);
 }
 
 bool MainWindow::ask_to_change(const QString& title, const QString& text) {
-    return dialogs_.ask(title, text) && !too_late_to_change();
+    return dialogs_.ask(title, text) && !reject_edit_during_run();
 }
 
 void MainWindow::notify_failed(const QString& text, const QString& details, const QString& from) {
@@ -707,7 +707,7 @@ void MainWindow::when_settings_saved(std::function<void(const SettingsWriter::Fa
     });
 }
 
-void MainWindow::say_unsaved_settings() {
+void MainWindow::report_unsaved_settings() {
     if (!settings_.unopened.empty() || qApp->isSavingSession()) {
         return;  // Unopened error was already shown at startup; skip on session shutdown.
     }
@@ -1051,7 +1051,7 @@ void MainWindow::build_bitrate_tab() {
             exports_->submit(description, std::move(write), quiet, note, lacking, true);
         },
         .show_saving = [this](const QString& why) { export_indicator_->show_saving(why); },
-        .go_on_saving = [this] { export_indicator_->go_on_saving(); },
+        .resume_saving = [this] { export_indicator_->resume_saving(); },
     });
     export_indicator_->still_saving = [this] { return export_queue_->saving(); };
     // Forward per-video export requests from Metric Graphs' statistics menu.

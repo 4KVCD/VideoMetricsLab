@@ -38,7 +38,7 @@ public:
 // Returns true for control-flow/terminal exceptions that fallback handlers
 // must propagate unchanged: Cancelled, VideoSizeChanged, FilmGrainRefusal,
 // MemoryShort, GpuDecodingWrong, and ComparisonCutShortError.
-bool ends_the_run(const std::exception& error);
+bool stops_run(const std::exception& error);
 
 // Machine-readable cause of a whole-video failure (mapped to CLI error codes).
 enum class FailureCause {

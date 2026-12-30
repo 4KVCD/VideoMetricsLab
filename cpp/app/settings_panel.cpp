@@ -585,8 +585,8 @@ QGroupBox* SettingsPanel::build_saved_results_box() {
     delete_days->setValue(90);
     delete_days_label_ = new QLabel;
     delete_days_label_->setObjectName("deleteSavedDaysLabel");
-    const auto say_days = [this] { delete_days_label_->setText(ntr("day ago", "days ago", delete_days->value())); };
-    say_days();
+    const auto format_days = [this] { delete_days_label_->setText(ntr("day ago", "days ago", delete_days->value())); };
+    format_days();
     delete_from = new QDateEdit(QDate::currentDate().addDays(-90));
     delete_to = new QDateEdit(QDate::currentDate());
     delete_to_label_ = new QLabel(app::tr("to"));
@@ -609,8 +609,8 @@ QGroupBox* SettingsPanel::build_saved_results_box() {
         show_delete_scope();
         show_delete_preview();
     });
-    connect(delete_days, &QSpinBox::valueChanged, this, [this, say_days] {
-        say_days();
+    connect(delete_days, &QSpinBox::valueChanged, this, [this, format_days] {
+        format_days();
         show_delete_preview();
     });
     auto* delete_row = new QHBoxLayout;

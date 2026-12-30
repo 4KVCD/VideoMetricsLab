@@ -634,7 +634,7 @@ DirectTaskOutput run_vship_pass(const DirectMetricRequest& request, const PassPl
             },
             plan.decoding, on_status);
     } catch (const std::runtime_error& error) {
-        if (ends_the_run(error)) {
+        if (stops_run(error)) {
             throw;  // Fatal input error (e.g., truncated video); do not fall back to CPU.
         }
         if (dynamic_cast<const IsolatedCrashError*>(&error) != nullptr) {

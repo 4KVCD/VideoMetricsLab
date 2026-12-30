@@ -11,7 +11,7 @@
 
 namespace vml::app {
 
-const Wording& window_wording() {
+const Wording& app_wording() {
     static const Wording wording{
         [](std::string_view english, const WordingValues& values) {
             std::vector<NamedValue> named;
@@ -28,7 +28,7 @@ QString backup_lines(const std::vector<BackupUsed>& backups) {
     QStringList lines{app::tr("Backup method used:")};
     for (BackupUsed backup : backups) {
         backup.reason = tr_message(QString::fromStdString(backup.reason)).toStdString();
-        lines.append(QStringLiteral("• ") + qt_text(backup_words(backup, window_wording())));
+        lines.append(QStringLiteral("• ") + qt_text(format_fallback_note(backup, app_wording())));
     }
     return lines.join("\n");
 }

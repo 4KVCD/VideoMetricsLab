@@ -113,7 +113,7 @@ public:
         try {
             gpu_output = run_gpu_alone_if_shared(crops);
         } catch (const std::exception& error) {
-            if (ends_the_run(error)) {
+            if (stops_run(error)) {
                 // Do not fall back on run-ending errors (e.g. truncated video would fail
                 // on CPU too, after wasting much more time).
                 throw;
@@ -146,7 +146,7 @@ private:
             output = routes_.run_gpu(request_, gpu_, *device_, crops, together_, counted, cancel_);
         } catch (const std::exception& error) {
             const std::vector<std::string> again = taken_at_the_size(gpu_, crops);
-            if (ends_the_run(error) || cancel_.cancelled() || again.empty() ||
+            if (stops_run(error) || cancel_.cancelled() || again.empty() ||
                 !retry_alone_on_gpu(cancel_, again, hooks_.on_status)) {
                 throw;
             }
@@ -174,7 +174,7 @@ private:
         try {
             again = routes_.run_gpu(request_, failed, *device_, crops, together_, after, cancel_);
         } catch (const std::exception& error) {
-            if (ends_the_run(error) || cancel_.cancelled()) {
+            if (stops_run(error) || cancel_.cancelled()) {
                 throw;
             }
             return output;  // keep original failures for downstream fallbacks in after_gpu()
@@ -201,7 +201,7 @@ private:
                 if (cancel_.cancelled()) {
                     throw Cancelled();
                 }
-                if (ends_the_run(error)) {
+                if (stops_run(error)) {
                     throw;
                 }
                 logger.warning(std::string("Retrying CPU metrics separately: ") + error.what());
@@ -233,7 +233,7 @@ private:
                 logger.error(label_of(keys[number]) + " on the CPU failed: " + error.what());
                 first_error = first_error ? first_error : std::current_exception();
                 // Run-ending errors apply to all remaining metrics in this task.
-                const std::size_t failed = ends_the_run(error) ? keys.size() : number + 1;
+                const std::size_t failed = stops_run(error) ? keys.size() : number + 1;
                 for (std::size_t key = number; key < failed; ++key) {
                     set_failure(all.failures, keys[key], error.what());
                 }
@@ -365,7 +365,7 @@ private:
         try {
             output = routes_.run_vship51(request_, keys, *device_, crops, together_, hooks_, cancel_);
         } catch (const std::exception& again) {
-            if (ends_the_run(again)) {
+            if (stops_run(again)) {
                 throw;
             }
             if (cancel_.cancelled()) {
@@ -742,7 +742,7 @@ DirectTaskOutput remade_vship_pass(const std::function<DirectTaskOutput(bool nat
                 continue;
             }
             if (to_the_cpu && error.kind() != DecodeFailure::timestamps_repeat && to_the_cpu(error.gpu_decoder())) {
-                say_decoded_on_the_cpu(error, "the Vship pass", logger, on_status);
+                report_cpu_decoding(error, "the Vship pass", logger, on_status);
                 distrust_failed_decoder(error, on_status);
                 continue;
             }

@@ -90,7 +90,7 @@ struct Moment {
     double since = 0.0;
     VideoStep step = VideoStep::none;
 
-    VideoWords words() const {
+    VideoProgressText words() const {
         VideoState state;
         state.passes = passes;
         for (const PassState& pass : state.passes) {
@@ -101,7 +101,7 @@ struct Moment {
         state.percent = percent;
         state.seconds_left = left;
         state.step = step;
-        return video_words(view_of(state, hold, since));
+        return format_video_progress(view_of(state, hold, since));
     }
 };
 
@@ -181,7 +181,7 @@ std::string catalog() {
         "words, the failing test prints it whole): what stands after its name and bar, then the lines below. The last\n"
         "ones are the command line's. The end of a run and the progress button are said elsewhere.\n";
     for (const Moment& moment : moments()) {
-        const VideoWords words = moment.words();
+        const VideoProgressText words = moment.words();
         text += "\n" + moment.title + "\n    " + words.percent +
                 (words.percent.empty() || words.beside.empty() ? "" : "   ") + words.beside + "\n";
         for (const std::string& line : words.places) {
@@ -203,29 +203,29 @@ std::string catalog() {
     return text;
 }
 
-TEST(VideoWords, GroupsEachVideosDecodersIndependently) {
+TEST(VideoProgressText, GroupsEachVideosDecodersIndependently) {
     VideoView view;
     view.decoding = {{{"A"}, false, false}, {{"B"}, false, true}, {{"C"}, true, true}};
-    EXPECT_EQ(video_words(view).decoder, "Decoder: Source: CPU (A, B) / GPU (C), test video: CPU (A) / GPU (B, C)");
+    EXPECT_EQ(format_video_progress(view).decoder, "Decoder: Source: CPU (A, B) / GPU (C), test video: CPU (A) / GPU (B, C)");
     view.decoding.pop_back();
-    EXPECT_EQ(video_words(view).decoder, "Decoder: Source: CPU, test video: CPU (A) / GPU (B)");
+    EXPECT_EQ(format_video_progress(view).decoder, "Decoder: Source: CPU, test video: CPU (A) / GPU (B)");
 }
 
 // A resolution test scales the reference itself: no test video is decoded.
-TEST(VideoWords, AResolutionTestNamesOneDecoder) {
+TEST(VideoProgressText, AResolutionTestNamesOneDecoder) {
     VideoState state;
     state.passes = {playing(cpu, 250, 42.0)};
     EXPECT_TRUE(video_line("640x360", view_of(state), 400, true).ends_with("  Decoder: Source: GPU"));
 }
 
 // The plan may have a metric before one that runs first: they are numbered as they run.
-TEST(VideoWords, MetricsAreNumberedInTheOrderTheyRun) {
+TEST(VideoProgressText, MetricsAreNumberedInTheOrderTheyRun) {
     using job_parts::TaskWait;
     const auto task = [](const char* key) {
         return std::vector<job_parts::PlannedPass>{{Device::gpu, {{key, Device::gpu}}}};
     };
     job_parts::StateWriter writer({task("ssimulacra2"), task("cvvdp"), task("ms_ssim")});
-    const auto line = [&writer] { return video_words(view_of(writer.state())).places.front(); };
+    const auto line = [&writer] { return format_video_progress(view_of(writer.state())).places.front(); };
     writer.waits({std::nullopt, TaskWait{{0, 2}}, std::nullopt});
     writer.takes(0);
     writer.takes(2);
@@ -239,7 +239,7 @@ TEST(VideoWords, MetricsAreNumberedInTheOrderTheyRun) {
 }
 
 // Read every line of a change of the file as a user would: is it true, and clear without knowing the app?
-TEST(VideoWords, EveryMomentSaysWhatTheCatalogHas) {
+TEST(VideoProgressText, EveryMomentSaysWhatTheCatalogHas) {
     std::ifstream file(std::string(VML_REFERENCE_DIR) + "/video_words.txt", std::ios::binary);
     std::string written((std::istreambuf_iterator<char>(file)), {});
     std::erase(written, '\r');
@@ -247,19 +247,19 @@ TEST(VideoWords, EveryMomentSaysWhatTheCatalogHas) {
     EXPECT_TRUE(written == now) << "the words changed; the catalog now:\n" << now;
 }
 
-TEST(VideoWords, EveryMomentHoldsToTheRules) {
+TEST(VideoProgressText, EveryMomentHoldsToTheRules) {
     for (const Moment& moment : moments()) {
         for (const Hold hold : {Hold::none, Hold::paused, Hold::canceling}) {
             Moment held = moment;
             held.hold = hold;
-            const VideoWords words = held.words();
+            const VideoProgressText words = held.words();
             EXPECT_EQ(broken_rule_of(words), "") << moment.title << "\n" << testing::PrintToString(words.places);
         }
     }
 }
 
 // New figures wait for the next second; other words are drawn at once.
-TEST(VideoWords, OnlyFiguresChangeBetweenTwoCounts) {
+TEST(VideoProgressText, OnlyFiguresChangeBetweenTwoCounts) {
     const auto view = [](const PassState& pass, double percent) {
         VideoState state;
         state.passes = {pass};

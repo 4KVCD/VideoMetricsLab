@@ -80,7 +80,7 @@ QStringList failed_metrics(const RowData& row_data) {
 }
 
 // Collects secondary lines below a video's main progress line (backends, then decoder).
-QStringList below_of(const VideoWords& words) {
+QStringList below_of(const VideoProgressText& words) {
     QStringList lines;
     for (const std::string& place : words.places) {
         lines.append(qt_text(place));
@@ -211,7 +211,7 @@ QString RunStatus::running_tooltip(const QString& queue) const {
     for (const int index : window_.book.progress().running) {  // In start order
         QStringList lines;
         if (const auto drawn = drawn_.find(index); drawn != drawn_.end()) {
-            const VideoWords words = words_of(index, drawn->second);
+            const VideoProgressText words = words_of(index, drawn->second);
             lines = QStringList{(qt_text(words.percent) + "   " + qt_text(words.beside)).trimmed()} + below_of(words);
             lines.removeAll(QString());
         }
@@ -278,21 +278,21 @@ void RunStatus::draw_badge(const RunCounts& counts, const QString& queue) {
     const RunBadge::Phase phase = badge_.phase();
     const bool running = phase == RunBadge::Phase::running;
     const bool ended = phase == RunBadge::Phase::done || phase == RunBadge::Phase::cancelled;
-    const BadgeLook look =
-        badge_look(phase, hold_ == Hold::paused, counts, window_.book.cancel_requested(), counting_saved_);
+    const BadgeDisplay look =
+        format_badge(phase, hold_ == Hold::paused, counts, window_.book.cancel_requested(), counting_saved_);
     // Build Ready tooltip lazily on demand (when the panel opens or a run ends), not on every tick change.
     QString tooltip = running ? running_tooltip(queue)
                       : ended ? badge_.ended_tooltip()
                               : tooltip_lines({ready_tooltip(listed_ticks(window_.ticks()))});
-    const QString click = look.tone == BadgeLook::Tone::error
+    const QString click = look.tone == BadgeDisplay::Tone::error
                               ? ntr("Click to open the Videos tab: the failed video's row says more.",
                                     "Click to open the Videos tab: the failed videos' rows say more.",
                                     badge_.ended_counts().failed)
                               : app::tr("Click to open the Videos tab.");
     tooltip += tooltip_lines({click}, "color:" + theme::color("muted").name() + ";");
     using Tone = TitleButtons::Progress::Tone;
-    const Tone tone = look.tone == BadgeLook::Tone::error   ? Tone::error
-                      : look.tone == BadgeLook::Tone::muted ? Tone::muted
+    const Tone tone = look.tone == BadgeDisplay::Tone::error   ? Tone::error
+                      : look.tone == BadgeDisplay::Tone::muted ? Tone::muted
                                                             : Tone::normal;
     buttons->set_progress({look.text, look.fraction, tooltip, look.state, tone});
 }
@@ -319,9 +319,9 @@ int RunStatus::backup_count() const {
     }));
 }
 
-VideoWords RunStatus::words_of(int index, const VideoView& view) const {
+VideoProgressText RunStatus::words_of(int index, const VideoView& view) const {
     const WindowRun::Job& job = window_.book.jobs()[static_cast<std::size_t>(index)];
-    return video_words(view, job.options.resample_test.has_value(), window_wording());
+    return format_video_progress(view, job.options.resample_test.has_value(), app_wording());
 }
 
 void RunStatus::draw_video(int index) {
@@ -331,7 +331,7 @@ void RunStatus::draw_video(int index) {
         window_.lines.set(index, {.name = window_.book.job_label(index)});
         return;
     }
-    const VideoWords words = words_of(index, *view);
+    const VideoProgressText words = words_of(index, *view);
     VideoLine line{.name = window_.book.job_label(index),
                    .percent = qt_text(words.percent),
                    .beside = qt_text(words.beside),

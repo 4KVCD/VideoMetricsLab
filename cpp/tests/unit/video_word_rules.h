@@ -68,7 +68,7 @@ inline std::string broken_place_rule(const std::string& text) {
 }
 
 // The first rule that `words` break; empty: none.
-inline std::string broken_rule_of(const VideoWords& words) {
+inline std::string broken_rule_of(const VideoProgressText& words) {
     static const std::regex percent("|[0-9]+\\.[0-9]%|[0-9,]+ frames done");
     static const std::regex decoder("|Decoder: Source: .*[CG]PU.*, test video: .*[CG]PU.*");
     if (!std::regex_match(words.percent, percent)) {

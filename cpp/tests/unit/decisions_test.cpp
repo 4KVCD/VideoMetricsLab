@@ -451,7 +451,7 @@ TEST(Decisions, ComparisonRejectsIncompatibleVideoPairs) {
     VideoInfo raw;
     raw.format_name = "vvc";
     raw.nb_frames = 80;
-    EXPECT_EQ(untimed_pair_problem(reference, raw), frame_rate_unknown_problem(raw));
+    EXPECT_EQ(untimed_pair_problem(reference, raw), unknown_frame_rate_error(raw));
     raw.set_frame_rate(60.0);
     EXPECT_EQ(untimed_pair_problem(reference, raw), std::nullopt);
     raw.set_frame_rate(50.0);

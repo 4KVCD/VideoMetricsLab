@@ -170,7 +170,7 @@ std::vector<std::filesystem::path> MainWindow::videos_of_drop(const QStringList&
     } else if (!comparisons.empty()) {
         dialogs_.inform(app::tr("Comparison files not opened"),
                         app::tr("A comparison file opens when it is dropped alone.") + "\n\n" + names_of(comparisons));
-        if (too_late_to_change()) {
+        if (reject_edit_during_run()) {
             return {};
         }
     }
@@ -181,7 +181,7 @@ void MainWindow::on_open_comparison() {
     // Allow "All files" since `vml-cli --save-list` can write arbitrary filenames.
     const QString chosen =
         dialogs_.open_file(app::tr("Open comparison"), comparison_file_filter() + ";;" + app::tr("All files (*)"));
-    if (!chosen.isEmpty() && !too_late_to_change()) {
+    if (!chosen.isEmpty() && !reject_edit_during_run()) {
         open_comparison(path_of(chosen));
     }
 }
