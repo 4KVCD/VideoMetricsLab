@@ -18,6 +18,7 @@
 #include "test_scopes.h"
 #include "../device_groups.h"
 #include "decoder_cache.h"
+#include "vml/platform/process.h"
 #include "vml/decoder_capabilities.h"
 #include "vml/crop_detect.h"
 #include "vml/decode_fallback.h"
@@ -178,23 +179,54 @@ TEST(Decisions, HardwareNeedsAnAvailableCodecAndCallerSupport) {
     EXPECT_FALSE(seek_safe_decoder("qsv", plain_video("ffv1", "yuv420p")));
 }
 
-TEST(Decisions, ChangingToolsRetiresInFlightProbesWithoutChangingRunningJobs) {
+TEST(Decisions, FailedHardwareListingsAreDiscardedAndOnlyValidAnswersAreRemembered) {
     DecoderCache cache;
     int calls = 0;
     const auto probe = [&](const std::string&) {
+        platform::ProcessOutput output;
+        output.standard_output = "Hardware acceleration methods:\r\ncuda\r\n";
+        output.exit_code = ++calls == 2 ? 1 : 0;
+        output.timed_out = calls == 1;
+        if (calls == 3) output.standard_output = "Unexpected output\n";
+        if (calls == 4) output.standard_output = " Hardware acceleration methods: \r\n\r\n";
         DecodingCapabilities facts;
-        if (++calls == 1) cache.clear();  // Invalidate while the old tool is still answering.
-        facts.hwaccels_said = calls != 2;  // The first attempt with the new tool times out.
+        read_hwaccels(facts, output);
+        return facts;
+    };
+    for (int i = 0; i < 3; ++i) {
+        SCOPED_TRACE(i);
+        const auto attempt = cache.lookup("ffmpeg", probe);
+        EXPECT_FALSE(attempt.get().hwaccels_said);
+        EXPECT_TRUE(attempt.get().hwaccels.empty());
+    }
+    EXPECT_TRUE(cache.lookup("ffmpeg", probe).get().hwaccels_said);
+    EXPECT_TRUE(cache.lookup("ffmpeg", probe).get().hwaccels.empty());
+    EXPECT_EQ(calls, 4);
+}
+
+TEST(Decisions, ChangingToolsRetiresInFlightProbesWithoutChangingRunningJobs) {
+    DecoderCache cache;
+    int calls = 0;
+    const auto current_tool = [&](const std::string&) {
+        ++calls;
+        DecodingCapabilities facts;
         facts.hwaccels.insert(calls == 1 ? "cuda" : "qsv");
         return facts;
     };
-    const auto first = cache.lookup("ffmpeg", probe);
-    EXPECT_FALSE(cache.lookup("ffmpeg", probe).get().hwaccels_said);
-    const auto current = cache.lookup("ffmpeg", probe);
-    EXPECT_TRUE(cache.lookup("ffmpeg", probe).get().hwaccels.contains("qsv"));
-    EXPECT_EQ(calls, 3);
+    const auto running = cache.lookup("ffmpeg", current_tool);
     cache.clear();
-    EXPECT_TRUE(first.get().hwaccels.contains("cuda"));
+    const auto late = cache.lookup("ffmpeg", [&](const std::string&) {
+        cache.clear();  // An older attempt is still running when the new tool answers.
+        cache.lookup("ffmpeg", current_tool);
+        DecodingCapabilities failed;
+        failed.hwaccels_said = false;
+        return failed;
+    });
+    EXPECT_FALSE(late.get().hwaccels_said);
+    const auto current = cache.lookup("ffmpeg", current_tool);
+    EXPECT_EQ(calls, 2);
+    cache.clear();
+    EXPECT_TRUE(running.get().hwaccels.contains("cuda"));
     EXPECT_TRUE(current.get().hwaccels.contains("qsv"));
     EXPECT_TRUE(DecoderSnapshot{}.get().hwaccels.empty());
 }

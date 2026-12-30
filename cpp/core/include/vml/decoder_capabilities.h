@@ -25,7 +25,7 @@ struct DecoderProfile {
 // Probed hardware decoding capabilities for this machine and FFmpeg build.
 struct DecodingCapabilities {
     std::set<std::string> hwaccels;
-    // False if `ffmpeg -hwaccels` timed out (do not cache result).
+    // False when FFmpeg did not return a complete hardware listing.
     bool hwaccels_said = true;
     std::vector<GpuVendor> vendors;
     std::map<std::string, DecoderProfile, std::less<>> profiles;

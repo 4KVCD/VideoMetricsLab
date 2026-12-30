@@ -209,22 +209,9 @@ DecodingCapabilities detect(const std::string& ffmpeg) {
     try {
         const platform::ProcessOutput output =
             platform::run_program({ffmpeg, "-hide_banner", "-hwaccels"}, std::chrono::seconds(30));
-        if (output.timed_out) {
-            logger.warning("FFmpeg took too long to name its hardware decoders: this run decodes on the CPU");
-            capabilities.hwaccels_said = false;
-        }
-        // Parse method names listed one per line after "Hardware acceleration methods:".
-        bool listing = false;
-        for (const std::string_view listed : python_splitlines(output.standard_output)) {
-            const std::string line(python_strip(listed));
-            if (ascii_lower(line).starts_with("hardware acceleration methods")) {
-                listing = true;
-            } else if (listing && !line.empty()) {
-                capabilities.hwaccels.insert(line);
-            }
-        }
+        read_hwaccels(capabilities, output);
     } catch (const platform::ProcessError&) {
-        // FFmpeg could not run; assume no hardware decoding.
+        capabilities.hwaccels_said = false;  // A failed start says nothing about the installed decoders.
     }
     if (d3d11va.valid()) {
         std::optional<std::set<std::string>> codecs;
@@ -258,6 +245,29 @@ DecoderCache& decoder_cache() {
 
 }  // namespace
 
+void read_hwaccels(DecodingCapabilities& capabilities, const platform::ProcessOutput& output) {
+    capabilities.hwaccels.clear();
+    capabilities.hwaccels_said = false;
+    if (output.timed_out) {
+        logger.warning("FFmpeg took too long to name its hardware decoders: this run decodes on the CPU");
+        return;
+    }
+    if (output.stopped || output.exit_code != 0) return;
+
+    // A build without hardware support still prints the heading. Only a
+    // successful listing, including an empty one, can answer future calls.
+    for (const std::string_view listed : python_splitlines(output.standard_output)) {
+        const std::string line(python_strip(listed));
+        if (!capabilities.hwaccels_said) {
+            capabilities.hwaccels_said = ascii_lower(line) == "hardware acceleration methods:";
+        } else if (line.empty()) {
+            break;
+        } else {
+            capabilities.hwaccels.insert(line);
+        }
+    }
+}
+
 DecoderSnapshot::DecoderSnapshot(DecodingCapabilities facts)
     : facts_(std::make_shared<const DecodingCapabilities>(std::move(facts))) {}
 
@@ -273,31 +283,29 @@ DecoderSnapshot DecoderSnapshot::for_ffmpeg(const std::string& ffmpeg) {
 void DecoderSnapshot::forget_all() { decoder_cache().clear(); }
 
 DecoderSnapshot DecoderCache::lookup(const std::string& ffmpeg, const Probe& probe) {
-    // A cached tool stays available while a different executable is being probed.
+    std::shared_ptr<Entry> entry;
     {
         const std::lock_guard lock(mutex_);
-        if (const auto found = snapshots_.find(ffmpeg); found != snapshots_.end()) return found->second;
+        auto& slot = entries_[ffmpeg];
+        if (!slot) slot = std::make_shared<Entry>();
+        entry = slot;
     }
-    // Serialize misses, then recheck in case a concurrent caller filled this entry.
-    const std::lock_guard probing(probing_);
-    std::uint64_t generation;
-    {
+    // Waiters share even a failed attempt. A later request may try again.
+    std::call_once(entry->probe, [&] {
+        entry->result = DecoderSnapshot(probe(ffmpeg));
+        if (entry->result.get().hwaccels_said) return;
+
         const std::lock_guard lock(mutex_);
-        if (const auto found = snapshots_.find(ffmpeg); found != snapshots_.end()) return found->second;
-        generation = generation_;
-    }
-    DecoderSnapshot answer(probe(ffmpeg));
-    if (answer.get().hwaccels_said) {
-        const std::lock_guard lock(mutex_);
-        if (generation == generation_) snapshots_.emplace(ffmpeg, answer);
-    }
-    return answer;
+        const auto found = entries_.find(ffmpeg);
+        // A tool change may already have installed a newer entry for this path.
+        if (found != entries_.end() && found->second == entry) entries_.erase(found);
+    });
+    return entry->result;
 }
 
 void DecoderCache::clear() {
     const std::lock_guard lock(mutex_);
-    snapshots_.clear();
-    ++generation_;
+    entries_.clear();
 }
 
 std::vector<GpuVendor> detected_gpu_vendors() {
