@@ -858,6 +858,17 @@ TEST(Decisions, VmafModelSelectionAndDisplay) {
 }
 
 // PowerShell can leave an empty variable when removing it.
+TEST(Decisions, StandaloneDecodersUseTheNativeLibrariesBesideFFmpeg) {
+    const auto folder = resource_folder() / "tools" / "ffmpeg";
+#ifdef _WIN32
+    EXPECT_EQ(dav1d_library_path(), folder / "dav1d.dll");
+    EXPECT_EQ(splot_library_path(), folder / (platform::cpu_runs_x86_64_v3() ? "splot.dll" : "splot-x86-64-v2.dll"));
+#else
+    EXPECT_EQ(dav1d_library_path(), folder / platform::shared_library_name("libdav1d"));
+    EXPECT_EQ(splot_library_path(), folder / platform::shared_library_name("libsplot"));
+#endif
+}
+
 TEST(Decisions, AnEmptyResourcesVariableIsTakenAsUnset) {
     const std::optional<std::string> previous = platform::environment_variable("VML_RESOURCES");
     platform::set_environment_variable("VML_RESOURCES", "");  // removes it

@@ -4,6 +4,7 @@
 #include <system_error>
 #include <utility>
 
+#include "vml/decoder_files.h"
 #include "vml/platform/paths.h"
 #include "vml/platform/system.h"
 
@@ -64,21 +65,14 @@ std::filesystem::path resource_folder() {
 
 std::filesystem::path ffmpeg_library_folder() { return resource_folder() / "tools" / "ffmpeg"; }
 
-std::filesystem::path dav1d_library_path() {
-#ifdef __APPLE__
-    return ffmpeg_library_folder() / "libdav1d.dylib";  // scripts/build_dav1d_macos.sh
-#else
-    return ffmpeg_library_folder() / "dav1d.dll";
-#endif
-}
+std::filesystem::path dav1d_library_path() { return ffmpeg_library_folder() / decoder_files::dav1d; }
 
 std::filesystem::path splot_library_path() {
-#ifdef __APPLE__
-    return ffmpeg_library_folder() / "libsplot.dylib";  // scripts/build_splot_macos.sh
-#else
-    static const bool v3 = platform::cpu_runs_x86_64_v3();
-    return ffmpeg_library_folder() / (v3 ? "splot.dll" : "splot-x86-64-v2.dll");
-#endif
+    if constexpr (decoder_files::splot_v2[0] != '\0') {
+        static const bool v3 = platform::cpu_runs_x86_64_v3();
+        if (!v3) return ffmpeg_library_folder() / decoder_files::splot_v2;
+    }
+    return ffmpeg_library_folder() / decoder_files::splot;
 }
 
 std::filesystem::path libvmaf_folder() { return resource_folder() / "tools" / "libvmaf"; }

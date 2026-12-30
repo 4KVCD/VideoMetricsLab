@@ -1,4 +1,4 @@
-// Shared FFmpeg ABI used by playback, packet reading and the in-process decoder.
+// Bundled libraries used by playback, packet reading and the in-process decoder.
 #pragma once
 
 #include <array>
@@ -11,7 +11,11 @@ inline constexpr auto codec = "@avcodec@";
 inline constexpr auto format = "@avformat@";
 inline constexpr auto scale = "@swscale@";
 
-// Load in dependency order.
+inline constexpr auto dav1d = "@dav1d@";
+inline constexpr auto splot = "@splot@";
+inline constexpr auto splot_v2 = "@splot_v2@";  // Empty for single-build packages.
+
+// Load FFmpeg in dependency order.
 inline constexpr std::array decoding{util, codec};
 inline constexpr std::array demuxing{util, codec, format};
 inline constexpr std::array playback{util, resample, codec, format, scale};
