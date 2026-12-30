@@ -1,7 +1,10 @@
 #pragma once
 
 #include <algorithm>
+#include <map>
 #include <optional>
+
+#include "vml/frame_extract.h"
 
 namespace vml::app {
 
@@ -19,6 +22,22 @@ struct PlaybackClock {
     }
 };
 
+// Keys are reference frame numbers. Before the test starts, hold its first
+// picture at its real key instead of filling a bounded queue with duplicates.
+inline long long first_playback_frame(const FrameComparison& comparison, FrameSide side) {
+    return std::max(0LL, -side_lead(comparison, side));
+}
+
+template<class Picture>
+struct PlaybackFrames {
+    long long first = 0;
+    std::map<long long, Picture> frames;
+
+    long long key_at(long long reference) const { return std::max(first, reference); }
+    bool contains(long long reference) const { return frames.contains(key_at(reference)); }
+    const Picture& at(long long reference) const { return frames.at(key_at(reference)); }
+};
+
 // A paused rewind can leave newer frames in both histories.
 template<class Visible>
 std::optional<long long> newest_common_frame(const Visible& visible, long long target) {
@@ -28,7 +47,7 @@ std::optional<long long> newest_common_frame(const Visible& visible, long long t
     auto candidate = frames.upper_bound(target);
     while (candidate != frames.begin()) {
         --candidate;
-        if (test->frames.contains(candidate->first)) return candidate->first;
+        if (test->contains(candidate->first)) return candidate->first;
     }
     return std::nullopt;
 }
@@ -70,15 +89,15 @@ public:
     template<class Visible, class Pool, class Take>
     bool reuse(long long target, const Visible& visible, const Pool& pool, Take take) {
         for (const auto* video : visible) {
-            if (!video || video->failure || (!video->frames.contains(target) &&
-                video->decoder->latest_frame_number().value_or(-1) < target)) return false;
+            if (!video || video->failure || (!video->contains(target) &&
+                video->decoder->latest_frame_number().value_or(-1) < video->key_at(target))) return false;
         }
         take(target);
         // Neighbours that have passed a rewind target cannot catch up.
         if (target < presented_) {
-            for (const auto& entry : pool) if (!entry.second.frames.contains(target)) return false;
+            for (const auto& entry : pool) if (!entry.second.contains(target)) return false;
         }
-        for (const auto* video : visible) if (!video->frames.contains(target)) return false;
+        for (const auto* video : visible) if (!video->contains(target)) return false;
         seek(target);
         return true;
     }

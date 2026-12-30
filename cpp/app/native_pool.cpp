@@ -283,6 +283,7 @@ void NativePool::launch_missing() {
         if (closed_ || occupied >= view_.decoder_limit()) break;
         PlayedVideo& video = videos_.at(key);
         if (video.decoder) continue;
+        video.first = first_playback_frame(comparison, side);
         video.decoder = parts_.make_video(comparison, side, colors_, position_, &view_);
         video.shading = video.decoder->shading();
         video.decoder->start();
@@ -315,8 +316,8 @@ bool NativePool::choose_pair(long long target) {
     const auto frame = newest_common_frame(visible, target);
     if (!frame || *frame < frame_) return false;
 
-    const auto& reference = visible[0]->frames.at(*frame);
-    const auto& test = visible[1]->frames.at(*frame);
+    const auto& reference = visible[0]->at(*frame);
+    const auto& test = visible[1]->at(*frame);
     const bool changed = *frame != frame_ || !paired_on_selected();
     if (!changed && pair_->first == reference && pair_->second == test) return true;
     frame_ = *frame;
@@ -376,7 +377,7 @@ void NativePool::seek(int position_ms) {
         if (video.decoder == nullptr) {
             continue;
         }
-        if (video.frames.contains(target)) {
+        if (video.contains(target)) {
             video.held_back = false;
         } else if (key == desired_.front().key || key == VideoKey(selected_)) {
             seek_to_position(video);

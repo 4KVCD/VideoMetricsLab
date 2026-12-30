@@ -144,6 +144,7 @@ protected:
             }
             comparison.fps = 25;
             comparison.frame_count = 250;
+            comparison.leads.source = source_lead_;
             series_.push_back(comparison);
         }
         NativePool::Parts parts;
@@ -218,6 +219,7 @@ protected:
     std::size_t first_pending_ = 0;
     FakeSound* sound_ = nullptr;
     std::optional<std::array<float, 16>> distorted_shading_;
+    long long source_lead_ = 0;
     bool smaller_second_ = false;
     bool second_repeats_ = false;  // the second test video's packets repeat timestamps
     bool source_native_ = true;
@@ -342,6 +344,31 @@ TEST_F(NativePoolTest, SurfaceAppearsAfterPaintAndRedrawsOnReturn) {
         EXPECT_FALSE(shown->isVisible());
         ASSERT_EQ(active(), pool_);
     }
+}
+
+TEST_F(NativePoolTest, DelayedTestPictureCoversEveryReferenceFrameUntilItsOwnStart) {
+    source_lead_ = 15;
+    ASSERT_NO_FATAL_FAILURE(make_pool(1));
+    pool_->seek(0);
+    sound_->is_ready = true;  // The fake preroll after seeking has finished.
+    const auto first = frame(16, 12, 600);
+    const auto second = frame(16, 12, 640);
+    videos_[1]->queue = {first, second};
+    for (int number = 0; number <= 16; ++number) {
+        videos_[0]->queue.push_back(frame(16, 12, number * 40));
+    }
+    pool_->set_playing(true);
+    for (int number = 0; number <= 16; ++number) {
+        sound_->position = number * 40;
+        ASSERT_EQ(pool_->poll(), number * 40);
+        ASSERT_TRUE(pool_->status().locked) << number;
+        ASSERT_FALSE(presented_.empty());
+        EXPECT_EQ(presented_.back().frame, number <= 15 ? first : second);
+    }
+    pool_->set_playing(false);
+    pool_->seek(560);
+    EXPECT_TRUE(pool_->status().locked);
+    EXPECT_EQ(presented_.back().frame, first);
 }
 
 TEST_F(NativePoolTest, PausedSwitchReportsOnlyThePairReadyForThisSelection) {

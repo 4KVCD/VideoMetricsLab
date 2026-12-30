@@ -137,6 +137,47 @@ protected:
     }
 };
 
+TEST_F(PlaybackTest, DelayedTestUsesItsFirstPictureUntilTheReferenceCatchesUp) {
+    items.front().leads.source = 15;
+    ASSERT_TRUE(load(0));
+    EXPECT_EQ(source().start_frame, 0);
+    ASSERT_EQ(encode().start_frame, 15);
+    const auto first = encode().put(15);
+    const auto second = encode().put(16);
+    const auto start = source().put(0);
+    tick(0);
+    expect_pixels(start, first);
+    const auto before = source().put(14);
+    const auto aligned = source().put(15);
+    const auto after = source().put(16);
+    view.set_position(583);  // Frame 14 at 24 fps.
+    expect_pixels(before, first);
+    view.set_position(625);
+    expect_pixels(aligned, first);
+    view.set_position(667);
+    expect_pixels(after, second);
+    view.set_position(583);
+    expect_pixels(before, first);
+}
+
+TEST_F(PlaybackTest, ShortReferenceEndsWhileTheFirstTestPictureIsStillHeld) {
+    items.front().leads.source = 15;
+    items.front().frame_count = 10;
+    ASSERT_TRUE(load(0));
+    view.set_playing(true);
+    source().put(0);
+    const auto last = source().put(9);
+    const auto first = encode().put(15);
+    finish_encode();  // No second test picture. Its first still covers the entire comparison.
+    tick(0);
+    ASSERT_TRUE(view.is_playing());
+    now += 0.375;
+    tick(9);
+    expect_pixels(last, first);
+    EXPECT_FALSE(view.is_playing());
+    EXPECT_TRUE(std::holds_alternative<playback::Ended>(status()));
+}
+
 TEST_F(PlaybackTest, PausedStepsReuseExactPairsAndRetiredErrorsCannotReachANewSeek) {
     ASSERT_TRUE(load());
     const auto old = workers();

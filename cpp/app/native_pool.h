@@ -116,9 +116,8 @@ public:
 private:
     friend class NativePoolTest;
 
-    struct PlayedVideo {
+    struct PlayedVideo : PlaybackFrames<NativeFramePtr> {
         NativeVideo* decoder = nullptr;
-        std::map<long long, NativeFramePtr> frames;
         bool ended = false;
         // True for unselected neighbor videos whose seek is deferred until the
         // visible pair finishes seeking (avoids contending for GPU decode).

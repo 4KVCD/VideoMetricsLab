@@ -192,9 +192,8 @@ private:
     friend class NativePoolTest;
 
     // Per-stream state for the FFmpeg fallback decoder pool.
-    struct PlayedVideo {
+    struct PlayedVideo : PlaybackFrames<FramePixels> {
         PlaybackDecoder* decoder = nullptr;
-        std::map<long long, FramePixels> frames;
         std::optional<playback::FfmpegDecoding> decoding;  // populated on first frame
         std::optional<QString> failure;
         bool finished = false;  // worker thread exited; retained for buffered frames

@@ -958,7 +958,11 @@ void VideoCompareView::launch_missing() {
     for (const auto& [key, comparison, side] : ready_videos(desired_, timeline_.presented() >= 0)) {
         if (occupied >= decoder_limit()) break;
         if (pool_.contains(key)) continue;
-        PlaybackDecoder* worker = make_decoder(comparison, side, target_frame(), colors_, pool_maximum_, this);
+        // The worker numbers FFmpeg output consecutively from its start.
+        // Its first decoded picture must keep that number across the delay.
+        const long long first = first_playback_frame(comparison, side);
+        PlaybackDecoder* worker = make_decoder(comparison, side, std::max(first, target_frame()), colors_,
+                                               pool_maximum_, this);
         // Guard against stale signals reusing a freed worker's address.
         const QPointer<PlaybackDecoder> alive(worker);
         connect(worker, &PlaybackDecoder::ready, this, [this, key, alive](const playback::FfmpegDecoding& decoding) {
@@ -969,7 +973,9 @@ void VideoCompareView::launch_missing() {
         connect(worker, &PlaybackDecoder::failed, this,
                 [this, key, alive](const QString& error) { stream_failed(key, alive, error); });
         connect(worker, &QThread::finished, this, [this, key, alive] { stream_finished(key, alive); });
-        pool_[key].decoder = worker;
+        auto& video = pool_[key];
+        video.first = first;
+        video.decoder = worker;
         worker->start();
         ++occupied;
         launched = true;
@@ -1071,7 +1077,7 @@ void VideoCompareView::take_due_frames(VisiblePair visible, long long target, lo
     for (auto& [key, video] : pool_) {
         std::map<long long, FramePixels>& history = video.frames;
         const long long due = &video == source || &video == distorted ? paired : target;
-        for (PlaybackFrame& frame : video.decoder->drain_through(due)) {
+        for (PlaybackFrame& frame : video.decoder->drain_through(video.key_at(due))) {
             history[frame.number] = std::move(frame.pixels);
         }
         // Retain at most 3 recent frames (+ 3 queued in the worker) to bound RAM.
@@ -1111,8 +1117,8 @@ void VideoCompareView::show_pair(long long frame, long long target) {
     const auto [source, distorted] = shown_videos();
     const double fps = series_.front().fps;
     frame_ = static_cast<long long>(std::nearbyint(frame / fps * selected_pair().fps));
-    source_surface_->set_frame(source->frames.at(frame), playback_dimensions(desired_.front().comparison, pool_maximum_));
-    distorted_surface_->set_frame(distorted->frames.at(frame), playback_dimensions(selected_pair(), pool_maximum_));
+    source_surface_->set_frame(source->at(frame), playback_dimensions(desired_.front().comparison, pool_maximum_));
+    distorted_surface_->set_frame(distorted->at(frame), playback_dimensions(selected_pair(), pool_maximum_));
     (showing_source_ ? source_surface_ : distorted_surface_)->update_frame();
     const double shown_at = clock();
     timeline_.displayed(wanted_playing_, shown_at);

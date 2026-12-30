@@ -44,22 +44,18 @@ TEST(DecoderMailbox, OnlyTheLastSeekIsMadeAndNoFrameFromBeforeItIsGiven) {
     EXPECT_FALSE(box.take_seek());
 }
 
-TEST(DecoderMailbox, ASeekDropsTheLaterTimestampButThePresenterStillOwnsThePicture) {
+TEST(DecoderMailbox, ASeekReleasesQueuedPicturesWithoutInvalidatingThePresentedSurface) {
     int releases = 0;
     DecoderMailbox box;
     box.set_first_frame(0);
     auto picture = std::make_shared<NativeFrame>();
     picture->time_ns = 40'000'000;
     picture->surface = std::shared_ptr<NativeSurface>(nullptr, [&](NativeSurface*) { ++releases; });
-    box.deliver(std::move(picture), 0);
-
+    box.deliver(std::move(picture));
     auto presenting = box.try_pull();
     ASSERT_TRUE(presenting);
-    EXPECT_EQ(presenting->time_ns, 0);
-    auto later = box.try_pull();
-    ASSERT_TRUE(later);
-    EXPECT_EQ(later->time_ns, 40'000'000);
-    box.deliver(std::move(later));
+    EXPECT_EQ(presenting->time_ns, 40'000'000);
+    box.deliver(presenting);
     box.seek(200);
     ASSERT_TRUE(box.take_seek());
     EXPECT_FALSE(box.try_pull());

@@ -515,7 +515,7 @@ private:
     bool take_frames(QString& failure);
     std::optional<std::int64_t> frame_time();
     bool decode_on_in_software();
-    bool give(const AVFrame* frame, std::int64_t time_ns, std::optional<std::int64_t> hold_at);
+    bool give(const AVFrame* frame, std::int64_t time_ns);
     void report(const NativeFrame& made);
 
     FfmpegNativeVideo& video_;
@@ -536,9 +536,6 @@ private:
     std::int64_t keep_from_ns_ = std::numeric_limits<std::int64_t>::min();
     // Match NativePool's rounding until the requested frame is delivered.
     std::optional<std::int64_t> requested_ns_;
-    // For delayed test videos (lead_ns_ < 0), emit the first post-seek frame
-    // at the sought time as well so the timeline isn't blank before it starts.
-    bool hold_first_ = true;
     std::int64_t last_given_ns_ = -1;
     // Unlike last_given_ns_, this includes discarded preroll and never holds a requested position.
     std::optional<std::int64_t> last_decoded_ns_;
@@ -759,7 +756,6 @@ bool FfmpegNativeVideo::Session::make_seek() {
     requested_ns_ = target_ns;
     const std::int64_t frame_ns = counted_ ? counted_time_ns(1) : decoding_->frame_ns;
     keep_from_ns_ = target_ns - frame_ns / 2;
-    hold_first_ = true;
     // Set last_given_ns_ so a mid-seek GPU failure resumes in software from `target_ns`.
     last_given_ns_ = target_ns - frame_ns;
     if (!sought) {
@@ -1047,13 +1043,8 @@ bool FfmpegNativeVideo::Session::take_frames(QString& failure) {
                                           : *last_decoded_ns_ >= keep_from_ns_;
         if (wanted) {
             const std::int64_t own_ns = *time - *origin_ns_;
-            const std::int64_t frame_ns = decoding_->frame_ns;
-            const auto requested = requested_ns_.value_or(0);
-            const bool held = hold_first_ && video_.lead_ns_ < 0 && own_ns <= -video_.lead_ns_ + frame_ns / 2 &&
-                              presentation_frame(own_ns) > presentation_frame(requested);
-            hold_first_ = false;
             if ((decoding_->software && decoding_->software->prepare_for_display(decoding_->frame) < 0) ||
-                !give(decoding_->frame, own_ns, held ? std::optional(requested) : std::nullopt)) {
+                !give(decoding_->frame, own_ns)) {
                 failure = QStringLiteral("A decoded picture could not be shown");
             } else {
                 last_given_ns_ = own_ns;
@@ -1138,8 +1129,7 @@ bool FfmpegNativeVideo::Session::decode_on_in_software() {
     return true;
 }
 
-// A delayed first picture can be shown at two times, with one upload and one lease.
-bool FfmpegNativeVideo::Session::give(const AVFrame* frame, std::int64_t time_ns, std::optional<std::int64_t> hold_at) {
+bool FfmpegNativeVideo::Session::give(const AVFrame* frame, std::int64_t time_ns) {
     auto made = std::make_shared<NativeFrame>();
     made->time_ns = time_ns;
     made->hdr10 = hdr10_;
@@ -1151,7 +1141,7 @@ bool FfmpegNativeVideo::Session::give(const AVFrame* frame, std::int64_t time_ns
         decoding_->start_prores_hardware = false;
     }
     report(*made);
-    mailbox_.deliver(std::move(made), hold_at);
+    mailbox_.deliver(std::move(made));
     return true;
 }
 

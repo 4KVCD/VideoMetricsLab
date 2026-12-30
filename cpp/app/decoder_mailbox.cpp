@@ -96,17 +96,8 @@ void DecoderMailbox::set_first_frame(int file_ms) {
     first_frame_ms_ = file_ms;
 }
 
-void DecoderMailbox::deliver(NativeFramePtr frame, std::optional<std::int64_t> hold_at) {
-    NativeFramePtr held;
-    if (hold_at) {
-        auto earlier = std::make_shared<NativeFrame>(*frame);
-        earlier->time_ns = *hold_at;
-        held = std::move(earlier);
-    }
+void DecoderMailbox::deliver(NativeFramePtr frame) {
     const std::lock_guard lock(mutex_);
-    if (held) {
-        frames_.push_back(std::move(held));
-    }
     frames_.push_back(std::move(frame));
 }
 
