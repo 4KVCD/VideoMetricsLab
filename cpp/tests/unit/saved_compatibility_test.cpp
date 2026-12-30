@@ -617,21 +617,15 @@ TEST(MetricCache, ARunTakesAPerceptualScoreFromItsImplementationsFile) {
     EXPECT_FALSE(takes(gpu, cpu, true));  // not the file its implementation is saved in
 }
 
-TEST(MetricCache, OlderGpuRgb48HdrScoresNeedTheNewConversion) {
+// v3.4's graphics card code read RGB pictures' brightness within 0.0001 dB of today's: no reason to calculate again.
+TEST(MetricCache, HdrScoresOfV34AnswerWhateverMadeThem) {
     for (const auto* key : {"hdr_psnr", "hdr_ssim", "hdr_ms_ssim"}) {
-        SCOPED_TRACE(key);
         const auto spec = metric_spec(VmafOptions{}, metric_definition(key), {});
-        MetricProvenance saved{key, "structural-v1", "gpu", spec.implementation_compatibility_id,
-                               {{"intermediate", json("rgb48le").dump()}}};
-        EXPECT_FALSE(answers(spec, saved, {}, false));
-        saved.compute_backend = "cpu";
-        EXPECT_TRUE(answers(spec, saved, {}, false));
-        saved.compute_backend = "gpu";
-        saved.parameters["intermediate"] = json("YUV420").dump();
-        EXPECT_TRUE(answers(spec, saved, {}, false));
-        saved.parameters["intermediate"] = json("rgb48le").dump();
-        saved.implementation_version = "structural-v2";
-        EXPECT_TRUE(answers(spec, saved, {}, false));
+        for (const auto* device : {"gpu", "cpu"}) {
+            const MetricProvenance saved{key, "structural-v1", device, spec.implementation_compatibility_id,
+                                         {{"intermediate", json("rgb48le").dump()}}};
+            EXPECT_TRUE(answers(spec, saved, {}, false)) << key << " " << device;
+        }
     }
 }
 

@@ -187,12 +187,6 @@ bool unscaled_resolution_test_score(const MetricProvenance& provenance, bool res
 // Returns true if a saved score is known to be invalid under current scoring rules
 // (FFmpeg >8-bit XPSNR, stale CPU color/resolution-test scores, or Vship color/siting/RGB fixes).
 bool stale_score(const MetricProvenance& provenance, const std::vector<ColourTags>& infos, bool resolution_test) {
-    // Only the first RGB48 Vulkan PU21 conversion used the inaccurate inverse PQ.
-    // Retain native YUV and CPU scores under their shared compatibility ID.
-    if (made_on_gpu(provenance) && provenance.implementation_version == "structural-v1" &&
-        provenance.implementation != "3ssim" && parameter(provenance, "intermediate") == "rgb48le") {
-        return true;
-    }
     if (unsure_ffmpeg_xpsnr(provenance, infos) || stale_cpu_score(provenance, infos) ||
         unscaled_resolution_test_score(provenance, resolution_test)) {
         return true;
