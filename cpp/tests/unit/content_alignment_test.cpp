@@ -890,14 +890,22 @@ struct Opening {
     Video card = film(7000, 15);
     Video reference(const Video& body) const { return join({logo, body}); }
     Video test(const Video& body) const { return join({logo, card, body}); }
+
+    Alignment check_card(const Video& original, const Video& edited) const {
+        const Video source = reference(original);
+        const Video encode = test(edited);
+        const auto result = align(source, encode);
+        EXPECT_EQ(result.outcome, Alignment::Outcome::offset) << alignment_message(result);
+        EXPECT_EQ(result.offset, 15);
+        expect_matching_pictures(source, encode, result);
+        return result;
+    }
 };
 
 TEST(ContentAlignment, StudioCardIsExcludedEvenWhenTheLogoRepeatsOrTheFilmIsLong) {
     const Opening intro;
     const Video body = film(0, 3000);
-    const auto alignment = align(intro.reference(body), intro.test(body));
-    ASSERT_EQ(alignment.outcome, Alignment::Outcome::offset) << alignment_message(alignment);
-    EXPECT_EQ(alignment.offset, 15);
+    const auto alignment = intro.check_card(body, body);
     EXPECT_GE(alignment.head_frames, 115);  // past the card
     EXPECT_LE(alignment.head_frames, 310);  // within the first tenth
     const std::optional<ComparedRange> range = aligned_range(alignment, video_of(310.0), video_of(311.5));
@@ -909,16 +917,13 @@ TEST(ContentAlignment, StudioCardIsExcludedEvenWhenTheLogoRepeatsOrTheFilmIsLong
 
     const Opening repeating{loop(9000, 20)};
     const Video short_film = film(0, 1200);
-    const auto repeated = align(repeating.reference(short_film), repeating.test(short_film));
-    ASSERT_EQ(repeated.outcome, Alignment::Outcome::offset) << alignment_message(repeated);
-    EXPECT_EQ(repeated.offset, 15);
+    const auto repeated = repeating.check_card(short_film, short_film);
     EXPECT_EQ(repeated.head_frames, 35);
     EXPECT_TRUE(alignment_message(repeated).starts_with("Its opening, up to 0:00:03.5,"));
 
     // Locate the cut within two windows even in a 50-minute film.
     const Video feature = film(0, 30000);
-    const auto longer = align(intro.reference(feature), intro.test(feature));
-    ASSERT_EQ(longer.outcome, Alignment::Outcome::offset) << alignment_message(longer);
+    const auto longer = intro.check_card(feature, feature);
     EXPECT_GE(longer.head_frames, 115);
     EXPECT_LE(longer.head_frames, 115 + 2 * 40);
 }
@@ -970,6 +975,7 @@ TEST(ContentAlignment, ADropNearTheEndExcludesTheEndingWithOrWithoutACard) {
     const Video body = film(0, 3000);
     const Video missing = join({film(0, 2850), film(2851, 149)});
     const auto alignment = align(body, missing);
+    expect_matching_pictures(body, missing, alignment);
     ASSERT_EQ(alignment.outcome, Alignment::Outcome::aligned) << alignment_message(alignment);
     EXPECT_GE(alignment.tail_frames, 149);
     EXPECT_LE(alignment.tail_frames, 300);
@@ -981,10 +987,11 @@ TEST(ContentAlignment, ADropNearTheEndExcludesTheEndingWithOrWithoutACard) {
     EXPECT_TRUE(alignment_message(alignment).starts_with("Its ending, from ")) << alignment_message(alignment);
 
     const Opening intro;
-    const auto both = align(intro.reference(body), intro.test(missing));
-    EXPECT_NE(both.outcome, Alignment::Outcome::drift) << alignment_message(both);
-    EXPECT_GT(both.head_frames, 0);
-    EXPECT_GT(both.tail_frames, 0);
+    const auto both = intro.check_card(body, missing);
+    EXPECT_GE(both.head_frames, 115);
+    EXPECT_LE(both.head_frames, 310);
+    EXPECT_GE(both.tail_frames, 149);
+    EXPECT_LE(both.tail_frames, 300);
 }
 
 TEST(ContentAlignment, ABlackSceneDoesNotHideAStudioCard) {
