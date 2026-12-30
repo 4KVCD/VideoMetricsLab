@@ -170,7 +170,7 @@ void RunStatus::counting_saved(std::size_t count) {
             "Counting the frames of the {count} videos scored already\xE2\x80\xA6", static_cast<long long>(count));
     if (hold_ == Hold::none) {
         hold_ = Hold::message;
-        window_.show_status(hold_message_);
+        update();  // Refresh an open progress panel at the same time as the status line.
     }
 }
 

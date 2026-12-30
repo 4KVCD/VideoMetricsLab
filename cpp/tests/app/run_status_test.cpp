@@ -261,18 +261,51 @@ TEST_F(RunStatusTest, CompletedPanelKeepsGroupedFailuresAndCountsOnlySuccessfulB
     EXPECT_EQ(button->accessibleDescription(), summary);
 }
 
+TEST_F(RunStatusTest, CountingSavedFramesReachesTheProgressPanelBeforeTheNextTick) {
+    buttons_ = std::make_unique<TitleButtons>();
+    starts({state_of({"psnr"}, PassPhase::playing)});
+    run_.mark_over(0);
+    status_.job_over(0);
+
+    const auto* button = buttons_->progress_button();
+    status_.counting_saved(2);
+    const auto counting = queue_;
+    EXPECT_EQ(counting, QStringLiteral("Counting the frames of the 2 videos scored already\u2026"));
+    EXPECT_TRUE(button->accessibleDescription().contains(counting));
+
+    run_.pause(now_);
+    status_.paused(true);
+    EXPECT_TRUE(queue_.startsWith("Paused"));
+    EXPECT_FALSE(button->accessibleDescription().contains(counting));
+    run_.resume(now_);
+    status_.paused(false);
+    EXPECT_EQ(queue_, counting);
+    EXPECT_TRUE(button->accessibleDescription().contains(counting));
+}
+
 // After a run canceled before any score, one that only counts saved videos' frames has no videos on the lines: its Cancel
 // has none of the run before to draw, whose jobs are gone.
 TEST_F(RunStatusTest, ACountAfterACanceledRunHasNoneOfItsVideos) {
+    buttons_ = std::make_unique<TitleButtons>();
     starts({state_of({"psnr"}, PassPhase::playing)});
     cancel();
     run_.note_cancelled();
     status_.end();
+    status_.show_badge();
+    const auto* button = buttons_->progress_button();
+    const auto summary = button->accessibleDescription();
+    ASSERT_FALSE(summary.isEmpty());
 
     run_.start_count({std::make_shared<RowData>()});
     status_.begin_count({});
     EXPECT_TRUE(run_.progress().running.empty());
+    status_.counting_saved(1);
+    EXPECT_TRUE(queue_.startsWith("Counting the frames of the 1 video scored already"));
+    EXPECT_EQ(button->accessibleDescription(), summary);
     cancel();
+    EXPECT_EQ(queue_, "Canceling...");
+    EXPECT_EQ(button->accessibleDescription(), summary);
+    EXPECT_EQ(shown("clip0"), 0);
     EXPECT_EQ(shown("Canceling..."), 0);
 }
 
