@@ -124,23 +124,55 @@ TEST(WindowRun, AVideoCutShortByCancelIsCanceledNotDone) {
     run.note_cancelled();
     EXPECT_EQ(run.summary(0), "2 videos: 2 canceled");
 
-    run.start(rows(1), {}, 0, 0.0, {});  // a new run: no cancel asked
+    run.complete_record(5.0, "end", {});
+    EXPECT_EQ(run.end_message(0, 8.0), "Canceled after 0:00:05. The finished scores were kept.");
+
+    run.start(rows(1), {}, 0, 0.0, {});
     EXPECT_FALSE(run.cancel_requested());
+    run.job_started(0);
+    run.request_cancel();
+    auto none = std::make_shared<RunFacts>();
+    none->metrics = {{"psnr", {metric_cancelled, ""}}};
+    run.set_facts(0, none);
+    run.mark_over(0, true);
+    run.note_cancelled();
+    EXPECT_EQ(run.end_message(0, 5.0), "Canceled after 0:00:05. No scores were finished.");
 }
 
 TEST(WindowRun, SaysHowTheRunEnded) {
     WindowRun run;
     run.start(rows(3), {}, 0, 0.0, {});
     EXPECT_EQ(run.end_message(0, 5.0), "Finished in 0:00:05.");
+    run.job_started(0);
     run.job_failed();
+    run.mark_over(0);
+    run.job_started(1);
     run.job_partly_failed();
+    run.mark_over(1);
     EXPECT_EQ(run.end_message(1, 5.0),
               "Finished in 0:00:05. 1 video failed, some metrics failed for 1 video, 1 video needed a backup method "
               "(hover over their names for details).");
+    // The partly failed video is the only one with scores.
     run.note_cancelled();
-    EXPECT_EQ(run.end_message(0, 5.0), "Canceled after 0:00:05. No scores were finished.");
+    EXPECT_EQ(run.end_message(0, 5.0), "Canceled after 0:00:05. The finished scores were kept.");
     run.start(rows(1), {}, 0, 0.0, {});  // a new run starts its counts afresh
     EXPECT_EQ(run.end_message(0, 1.0), "Finished in 0:00:01.");
+}
+
+TEST(WindowRun, AllFailuresNameOnlyTheVideosThatWereRecalculated) {
+    for (int count : {1, 2}) {
+        SCOPED_TRACE(count);
+        WindowRun run;
+        run.start(rows(count), {}, 3, 0.0, {});
+        for (int i = 0; i < count; ++i) {
+            run.job_started(i);
+            run.job_failed();
+            run.mark_over(i);
+        }
+        const auto expected = count == 1 ? "No scores: all metrics failed (hover over the name for why). 1 video "
+                                         : "No scores: all metrics failed (hover over the names for why). 2 videos ";
+        EXPECT_EQ(run.end_details(0, 5.0), QString::fromLatin1(expected) + "(3 already scored, not recalculated).");
+    }
 }
 
 TEST(WindowRun, PauseBeforeFirstProgressKeepsTheFiguresUnknownUntilResume) {
