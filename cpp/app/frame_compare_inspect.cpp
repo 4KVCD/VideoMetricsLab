@@ -65,15 +65,14 @@ QString widest_digits(QString text, const QFontMetrics& metrics) {
 
 void FrameComparePanel::save_stills(const StillSaveJob& job, FrameComparePanel* panel,
                                     const BackgroundTasks::Post& post, const CancelToken& cancel) {
-    // As the tab shows still frames on an SDR display: HDR mapped to SDR white
-    // (100 nits), SDR as it is. The display's own HDR state is left out, as
-    // the file outlives it.
+    // Render stills for SDR viewing (HDR tone-mapped to 100-nit SDR white, SDR unchanged),
+    // independent of the current display's HDR mode since saved files outlive the session.
     const PreviewColorSettings colors{job.mode, std::nullopt, std::nullopt};
     QStringList written;
     const int total = static_cast<int>(job.pairs.size());
     for (int index = 0; index < total; ++index) {
         if (cancel.cancelled()) {
-            break;  // stopped: the pairs written are kept
+            break;  // Keep any pairs already written.
         }
         try {
             for (const std::filesystem::path& file :
@@ -84,7 +83,7 @@ void FrameComparePanel::save_stills(const StillSaveJob& job, FrameComparePanel* 
         } catch (const Cancelled&) {
             break;
         } catch (const std::exception& error) {
-            // The core's English, in the window's words.
+            // Translate core English error messages for the UI.
             const QString what = tr_message(QString::fromUtf8(error.what()));
             const QString at = total > 1 ? app::tr("Pair {number} of {count}: {error}",
                                                    {{"number", index + 1}, {"count", total}, {"error", what}})
@@ -100,7 +99,7 @@ void FrameComparePanel::save_stills(const StillSaveJob& job, FrameComparePanel* 
         }
         post([panel, done = index + 1, total] { emit panel->stills_progress(done, total); });
     }
-    // Stopped before any was written: nothing to say (stills_finished ends it).
+    // Suppress the completion notice if canceled before writing any files.
     if (!written.isEmpty() || !cancel.cancelled()) {
         post([panel, written] { emit panel->still_saved(written); });
     }

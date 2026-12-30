@@ -23,8 +23,8 @@ namespace vml::cli {
 
 namespace {
 
-// What the command line asks to calculate `metric_key`: by its own option, else by that of the metric it goes with
-// (MetricDefinition::chosen_with: PSNR YUV with PSNR, PSNR with VMAF), else by `--cpu` where it can be on the CPU.
+// Resolves the CLI-requested compute device for `metric_key`: explicit flag first, then its
+// MetricDefinition::chosen_with parent (e.g. PSNR YUV -> PSNR -> VMAF), else `--cpu` if supported.
 std::optional<MetricDevice> asked_device(const CompareArguments& arguments, std::string_view metric_key) {
     for (std::string_view key = metric_key; !key.empty(); key = metric_definition(key).chosen_with) {
         if (const auto own = arguments.metrics_on.find(key); own != arguments.metrics_on.end()) {
@@ -35,8 +35,8 @@ std::optional<MetricDevice> asked_device(const CompareArguments& arguments, std:
     return cpu ? std::optional(MetricDevice::cpu) : std::nullopt;
 }
 
-// `devices`, with what the command line asks for over them. `--vship` is for each metric that Vship scores, is not on
-// the CPU and has no option of its own.
+// Applies CLI device overrides onto `devices`. `--vship` switches GPU-enabled Vship metrics
+// that were not given an explicit per-metric override.
 DeviceChoices asked_devices(const CompareArguments& arguments, DeviceChoices devices) {
     for (const std::string_view key : metrics_with_a_device()) {
         if (const std::optional<MetricDevice> asked = asked_device(arguments, key)) {

@@ -494,15 +494,12 @@ void BitratePanel::add_chart(QBoxLayout* root) {
     root->addWidget(hover_label);
 }
 
-// The footer, as Metric Graphs' is: Go to frame and the frame range, what
-// the table's figures are of, and Export at the right end.
+// Footer toolbar matching Metric Graphs: Go-to-frame, frame/time range controls, and range summary.
 void BitratePanel::add_frame_controls(QVBoxLayout* root) {
-    // A toolbar of its own, in groups a line apart, as Metric Graphs' is.
     QBoxLayout* row = nullptr;
     QWidget* bar = theme::container("toolbar", true, &row);
     frame_controls = new FrameControls;
-    // Go to time and the range in times, as on Metric Graphs: the time of
-    // the first line's frames, as the readout's time is (on_frame_requested).
+    // Map time controls to the first series' frame timeline (matching the hover readout).
     frame_controls->set_timeline(FrameControls::Timeline{
         [this](int frame) { return time_of_frame(frame); },
         [this](double seconds, bool at_or_after) { return frame_at_time(seconds, at_or_after); }});
@@ -517,7 +514,7 @@ void BitratePanel::add_frame_controls(QVBoxLayout* root) {
     root->addWidget(bar);
 }
 
-// What the views show, and the files' reading in progress.
+// Status line and progress bar for active bitrate scans.
 // The status line of a tab with no files: as it opens, and once emptied.
 namespace {
 QString empty_status() {

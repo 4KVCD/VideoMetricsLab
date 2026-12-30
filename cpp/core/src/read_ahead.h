@@ -1,5 +1,5 @@
-// Reads items on a thread of its own, a few ahead of the one that uses them: a decoder that is busy for as long as a
-// packet takes to decode need not wait for the next one to be read as well (raw_packets.cpp).
+// Background ring-buffer reader that prefetches items ahead of the consumer thread,
+// overlapping I/O or packet reads with decoding (raw_packets.cpp).
 #pragma once
 
 #include <condition_variable>
@@ -15,17 +15,16 @@ namespace vml::frames_parts {
 template <typename T>
 class ReadAhead {
 public:
-    // Reads into `slots`, which the caller owns and frees once this is gone: as many items as there are slots are read
-    // ahead. `read` fills an item, whose old content it may reuse, and returns a negative number at the end or on an
-    // error, after which nothing more is read.
+    // Prefetches into caller-owned `slots` (which must outlive this ReadAhead).
+    // `read` populates an item (reusing its existing buffer) and returns < 0 on EOF or error to stop reading.
     ReadAhead(std::span<T> slots, std::function<int(T&)> read) : slots_(slots), read_(std::move(read)) {}
     ~ReadAhead() { join(); }
     ReadAhead(const ReadAhead&) = delete;
     ReadAhead& operator=(const ReadAhead&) = delete;
 
-    // Swaps the next item, waited for, into `item` and returns what reading it returned. The end or the error comes
-    // after every item read before it, and again on each later call; it also comes, as `cancelled`, after cancel().
-    // Called by one thread; the first call starts the reading.
+    // Blocks until the next item is ready, swaps it into `item`, and returns 0 (or the negative EOF/error
+    // code once all prior items have been consumed, or `cancelled` after cancel()). Single consumer thread;
+    // the first call launches the reader thread.
     int take(T& item) {
         if (!thread_.joinable()) {
             thread_ = std::thread([this] { run(); });
@@ -45,14 +44,14 @@ public:
         return 0;
     }
 
-    // Ends every wait here, now and later. Any thread; does not wait for a read under way.
+    // Signals cancellation from any thread and wakes any waiting calls without blocking on an in-flight read.
     void cancel() {
         const std::lock_guard lock(mutex_);
         cancelled_ = true;
         changed_.notify_all();
     }
 
-    // Cancels, and waits for the read under way. By the thread that called take(), or once it has ended.
+    // Cancels reading and waits for the background thread to exit. Call from the consumer thread or after it finishes.
     void join() {
         cancel();
         if (thread_.joinable()) {
@@ -72,7 +71,7 @@ private:
                     return;
                 }
             }
-            const int result = read_(slots_[next]);  // Unlocked: take() leaves a slot that is not ready alone.
+            const int result = read_(slots_[next]);  // Unlocked: take() only accesses ready slots.
             const std::lock_guard lock(mutex_);
             if (result < 0) {
                 last_ = result;
@@ -90,9 +89,9 @@ private:
     std::function<int(T&)> read_;
     std::mutex mutex_;
     std::condition_variable changed_;
-    std::size_t first_ = 0;  // The next item to take, and how many are ready from it on.
+    std::size_t first_ = 0;  // Ring head index and count of ready items.
     std::size_t ready_ = 0;
-    int last_ = 0;  // The end's or the error's negative number, once read.
+    int last_ = 0;  // Negative EOF or error code returned by `read_`.
     bool cancelled_ = false;
     std::thread thread_;
 };

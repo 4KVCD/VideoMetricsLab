@@ -213,7 +213,7 @@ void FfmpegPresence::apply(const ToolsStatus& status, bool prompt) {
     if (setup_ != nullptr) {
         setup_->set_text(ffmpeg_setup_text(tools_));  // looked at again: what it says is wrong now
     }
-    // A run with no screen (the tests) has nobody to answer a dialog.
+    // Skip modal dialogs in headless/offscreen test runs.
     if (!prompt || qEnvironmentVariable("QT_QPA_PLATFORM") == "offscreen") {
         return;
     }
@@ -221,8 +221,7 @@ void FfmpegPresence::apply(const ToolsStatus& status, bool prompt) {
 }
 
 void FfmpegPresence::open_setup(const QString& problem) {
-    // Not waited for: a download's progress and the file pickers come over
-    // it, and what they find is said on its line.
+    // Non-modal: download progress and file pickers open over it and report errors on its status line.
     if (setup_ == nullptr) {
         setup_ = new FfmpegSetupDialog(&window_.window, ffmpeg_setup_text(tools_));
         setup_->setAttribute(Qt::WA_DeleteOnClose);
@@ -277,15 +276,15 @@ void FfmpegPresence::downloaded(const std::filesystem::path& folder) {
     trial.ffmpeg_dir = platform::path_text(normal_folder(folder));  // as Settings keeps a folder
     check_in_background(trial, false, [this, folder, kept = trial.ffmpeg_dir](const ToolsStatus& status, bool) {
         if (!status.ok()) {
-            // Said in the setup, which stays open to try another way.
+            // Report failure in the setup dialog and keep it open so the user can retry.
             open_setup(app::tr("Still not usable") + ": " + tool_problems(status).join("\n"));
-            // Of no use, and the app's own: not left for the next start.
+            // Remove unusable app-downloaded binaries so they are not picked up on the next launch.
             std::error_code error;
             std::filesystem::remove(folder / "ffmpeg.exe", error);
             std::filesystem::remove(folder / "ffprobe.exe", error);
             return;
         }
-        ++latest_check_;  // taken: every check still running is superseded (check_in_background)
+        ++latest_check_;  // Supersede any earlier in-flight checks (check_in_background).
         window_.settings.ffmpeg_dir = kept;
         if (SettingsPanel* panel = window_.built_settings_panel()) {
             panel->show_ffmpeg_folder(QString::fromStdString(window_.settings.ffmpeg_dir));

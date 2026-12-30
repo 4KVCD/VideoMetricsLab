@@ -100,19 +100,16 @@ protected:
 
 private:
     void show_text();
-    // Whether what is shown stays until clicked: a failure or a kept note.
+    // True when the current notice stays visible until dismissed (a failure or kept note).
     bool is_sticky() const;
-    // Whether a failed or kept note of `from`'s is shown (not an export's
-    // failure, which is no sender's).
+    // True when a sticky failure or kept note from `from` is currently displayed (excluding export failures).
     bool is_showing_from(const QString& from) const;
-    // A failure shown, clicked away.
+    // Dismisses the currently displayed sticky failure or kept note.
     void dismiss_failure();
     void cancel_dismissal();
-    // A kept note shown, about to give its place to another line: kept
-    // behind it, to come back when that line goes.
+    // Saves the currently displayed kept note so it can be restored after a temporary notice finishes.
     void stash_kept_note();
-    // Nothing more to say of what is shown: what is behind it shown, an
-    // outcome, "Saving..." or the kept note; else hidden.
+    // Advances to the next queued outcome, resumes "Saving…", restores a stashed kept note, or hides.
     void go_idle();
     void show_saving_state(const QString& why);
     void fade();
@@ -124,15 +121,15 @@ private:
     enum class State { idle, saving, saved, failed, note, kept_note } state_ = State::idle;
     ExportOutcome outcome_;
     QString note_;
-    QString note_from_;  // its sender (note_from), where it has one
+    QString note_from_;  // Sender tag (note_from::*), if any
     struct Reminder {
         QString text;
         QString from;
     };
-    Reminder stashed_note_;  // a kept note another line took the place of (keep_behind)
-    std::vector<ExportOutcome> queued_outcomes_;  // to say after the failure shown (show_outcome)
-    bool note_failed_ = false;  // the failure shown is a note's (show_note), not an export's
-    bool note_done_ = false;    // the note shown is of something done: drawn with its check
+    Reminder stashed_note_;  // Kept note temporarily displaced by a newer notice (stash_kept_note)
+    std::vector<ExportOutcome> queued_outcomes_;  // Outcomes queued behind an active failure (show_outcome)
+    bool note_failed_ = false;  // True if the active failure came from show_note() rather than an export
+    bool note_done_ = false;    // True if the active note represents a completion (renders a checkmark)
     QString note_details_;
     QString saving_why_;
     QTimer* dismissal_ = nullptr;  // defer until a link has had a chance to handle the click

@@ -109,14 +109,12 @@ QString saved_folder(const QStringList& files) {
 ExportIndicator::ExportIndicator(QWidget* parent) : QWidget(parent) {
     auto* layout = new QHBoxLayout(this);
     layout->setContentsMargins(6, 0, 6, 0);
-    set_accessible_role(this, QAccessible::StatusBar);  // a status line, said as it changes (show_text)
+    set_accessible_role(this, QAccessible::StatusBar);  // Announces changes to screen readers (show_text)
     label_ = new QLabel;
     label_->setTextFormat(Qt::RichText);
     label_->setWordWrap(false);
     label_->setTextInteractionFlags(Qt::LinksAccessibleByMouse | Qt::LinksAccessibleByKeyboard);
-    // Reached with Tab only, for its links (Enter opens one) and Esc (a
-    // failure or kept note dismissed): it never takes the focus from what
-    // the user is doing as it appears or is clicked.
+    // Focusable via Tab only (for links and Esc dismissal) so appearing or clicking never steals focus.
     label_->setFocusPolicy(Qt::TabFocus);
     dismissal_ = new QTimer(this);
     dismissal_->setSingleShot(true);
@@ -128,8 +126,7 @@ ExportIndicator::ExportIndicator(QWidget* parent) : QWidget(parent) {
                 open_folder(saved_folder(outcome_.files));
             }
         } else if (link == QStringLiteral("details")) {
-            // The whole reason, beside the indicator: no window. The failure
-            // stays shown until the indicator itself is clicked.
+            // Show full failure details in a tooltip; the failure notice stays until clicked.
             if (show_details) {
                 show_details(outcome_.error, outcome_.details);
             }
@@ -137,9 +134,8 @@ ExportIndicator::ExportIndicator(QWidget* parent) : QWidget(parent) {
     });
     label_->installEventFilter(this);
     layout->addWidget(label_);
-    // Hidden, it keeps its height, so that the status line doesn't move as
-    // it comes and goes, but not its width (sizeHint): the line on the left
-    // gets all of it, not cut short beside a gap the size of the last note.
+    // Retain height when hidden to prevent vertical jitter, while releasing width (sizeHint)
+    // so the left-hand status line can use the full bar.
     QSizePolicy keep = sizePolicy();
     keep.setRetainSizeWhenHidden(true);
     setSizePolicy(keep);
@@ -161,8 +157,7 @@ ExportIndicator::ExportIndicator(QWidget* parent) : QWidget(parent) {
     connect(fade_timer_, &QTimer::timeout, this, [this] { fade(); });
     open_folder = [](const QString& folder) { QDesktopServices::openUrl(QUrl::fromLocalFile(folder)); };
     show_details = [this](const QString& error, const QString& details) {
-        // Headed as the windows that said it were; it is in the log too
-        // (MainWindow::report_export).
+        // Full details also go to the log (MainWindow::report_export).
         QToolTip::showText(mapToGlobal(QPoint(0, height())),
                            app::tr("Export failed") + QStringLiteral("\n\n") + (details.isEmpty() ? error : details),
                            this);
@@ -171,8 +166,7 @@ ExportIndicator::ExportIndicator(QWidget* parent) : QWidget(parent) {
 }
 
 void ExportIndicator::show_saving(const QString& why) {
-    // A failure shown stays until clicked, or until the next export: what
-    // is said is always of the latest.
+    // A new export supersedes any queued outcomes from earlier exports.
     queued_outcomes_.clear();
     show_saving_state(why);
 }
@@ -185,7 +179,7 @@ void ExportIndicator::resume_saving() {
 
 void ExportIndicator::show_saving_state(const QString& why) {
     cancel_dismissal();
-    stash_kept_note();  // a kept note comes back once the save is said (go_idle)
+    stash_kept_note();  // Restore any kept note once saving finishes (go_idle).
     state_ = State::saving;
     failed_ = false;
     saving_why_ = why;
@@ -227,17 +221,16 @@ void ExportIndicator::show_note(const QString& note, Note kind, const QString& d
     // Even a transient update that cannot displace a save retires its own reminder.
     if (!from.isEmpty() && stashed_note_.from == from) stashed_note_ = {};
     const bool fades = kind == Note::done || kind == Note::info;
-    // The sender's own failure or kept note shown: this note is the latest
-    // word on it.
+    // Allow a sender's newer note to replace its own sticky failure or kept note.
     if (fades && !is_showing_from(from) && (is_sticky() || state_ == State::saving)) {
-        return;  // what stays, stays until clicked; a save under way says so
+        return;  // Do not displace sticky notices or an active save.
     }
     cancel_dismissal();
-    if (!is_showing_from(from)) {  // the sender's own is replaced for good
+    if (!is_showing_from(from)) {  // Permanently replace the sender's own prior note.
         stash_kept_note();
     }
     if (kind == Note::kept && stashed_note_.text == note && stashed_note_.from == from) {
-        stashed_note_ = {};  // shown again: not twice
+        stashed_note_ = {};  // Avoid restoring a duplicate once this note is dismissed.
     }
     fading_->stop();
     fade_timer_->stop();
@@ -288,7 +281,7 @@ void ExportIndicator::go_idle() {
         hide();
         return;
     }
-    // The kept note another line took the place of, back until clicked.
+    // Restore the stashed kept note that was temporarily displaced.
     const auto reminder = std::exchange(stashed_note_, Reminder{});
     show_note(reminder.text, Note::kept, {}, reminder.from);
 }
@@ -406,11 +399,9 @@ void ExportIndicator::show_text() {
     label_->setToolTip(tooltip);
     const bool appearing = isHidden();
     show();
-    // Said to a screen reader as it appears or changes, as Windows' own
-    // notices are: the indicator takes no focus, so nothing else would
-    // read it. Not again when only restyled (changeEvent).
+    // Announce appearing or changed notices to screen readers (skipped on style-only refreshes).
     const QString said = QTextDocumentFragment::fromHtml(whole).toPlainText().simplified();
-    if (appearing || said != accessibleName()) {  // the same line again, after it went, is said again
+    if (appearing || said != accessibleName()) {
         setAccessibleName(said);
         QAccessibleAnnouncementEvent announcement(this, said);
         QAccessible::updateAccessibility(&announcement);

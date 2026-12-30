@@ -32,7 +32,7 @@ FrameControls::FrameControls(QWidget* parent) : QWidget(parent) {
         show_frame_time(frame);
         emit frame_requested(frame);
     });
-    go_label->setBuddy(frame_spin);  // its name to a screen reader, as for each box below
+    go_label->setBuddy(frame_spin);  // Associate label with input for screen readers.
     grid->addWidget(frame_spin, 0, 1);
     auto* go_button = new QPushButton(app::tr("Go"));
     connect(go_button, &QPushButton::clicked, this, [this] {
@@ -41,8 +41,7 @@ FrameControls::FrameControls(QWidget* parent) : QWidget(parent) {
     });
     grid->addWidget(go_button, 0, 2);
     grid->setColumnMinimumWidth(3, 16);
-    // The range in boxes of its own: "—", each box's lowest value, as the
-    // tables say no value, is no end.
+    // Range spinboxes use their minimum value ("—") to represent an unset bound.
     const QString range_tip = app::tr("Highlights a frame range on the graph and shows statistics for those frames in "
                                       "the table. You can also Shift+drag across the graph to select a range.");
     const auto new_range_box = [this, &range_tip] {
@@ -72,7 +71,7 @@ FrameControls::FrameControls(QWidget* parent) : QWidget(parent) {
     connect(clear_range_button, &QPushButton::clicked, this, [this] { clear(); });
     grid->addWidget(clear_range_button, 0, 8);
 
-    // The same in times, to the millisecond: typed, then Enter (or Go).
+    // Time-based equivalents (h:mm:ss.sss); committed via Enter or Go.
     const QString time_hint = QStringLiteral("h:mm:ss.sss");
     const auto new_time_box = [&time_hint] {
         auto* box = new QLineEdit;
@@ -166,7 +165,7 @@ void FrameControls::on_time_requested() {
     }
     std::optional<int> frame = timeline_->frame_at(*seconds, false);
     if (!frame) {
-        frame = timeline_->frame_at(*seconds, true);  // before the first frame: the first
+        frame = timeline_->frame_at(*seconds, true);  // Clamp times before the first frame to frame 0.
     }
     if (!frame) {
         return;
@@ -181,7 +180,7 @@ void FrameControls::on_range_time_edited(RangeEnd edited) {
     const std::optional<double> from = parse_time(range_start_time->text());
     const std::optional<double> to = parse_time(range_end_time->text());
     if (in_seconds_) {
-        // The times as typed: each line's own frames between them.
+        // Store raw seconds directly; each series maps them to its own frames.
         seconds_ = from && to ? std::optional(std::pair(*from, *to)) : std::nullopt;
         clear_range_button->setEnabled(!range_start_time->text().isEmpty() || !range_end_time->text().isEmpty());
         emit range_changed(true);
@@ -193,13 +192,13 @@ void FrameControls::on_range_time_edited(RangeEnd edited) {
     const bool start = edited == RangeEnd::start;
     const std::optional<double>& typed = start ? from : to;
     const std::optional<std::pair<int, int>> before = range_;
-    range_.reset();  // one time typed so far, or none of the frames between them
+    range_.reset();  // Unset when only one bound is entered or no frames fall inside the range.
     if (before && typed) {
-        // Read from its own end's side, also while it is past the other end:
-        // the range may be on its way to another place, its other end next.
+        // Resolve each bound from its own side even if temporarily past the other bound,
+        // so users can move a range by editing one end before the other.
         std::optional<int> frame = timeline_->frame_at(*typed, start);
         if (!frame) {
-            frame = timeline_->frame_at(*typed, !start);  // past the last frame, or before the first
+            frame = timeline_->frame_at(*typed, !start);  // Clamp out-of-range timestamps to the nearest edge.
         }
         if (frame) {
             range_ = start ? std::pair(*frame, before->second) : std::pair(before->first, *frame);

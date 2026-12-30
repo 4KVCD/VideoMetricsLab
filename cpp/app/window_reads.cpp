@@ -110,16 +110,12 @@ std::shared_ptr<VideoReads> read_videos(const QStringList& paths, VideoReader& r
     for (const QString& path : paths) {
         files.push_back(platform::path_from_text(path.toStdString()));
     }
-    // Told on the reader's threads, each call ended before the next stage
-    // starts: posted in that order, each video, then lane_probed, then the
-    // rates, then finished. The answers are called on the window's thread
-    // only; the reader's threads merely hold them.
+    // Callbacks arrive on reader threads in stage order (each video -> lane_probed -> rates -> finished)
+    // and are marshalled onto the UI thread via `post`.
     const auto told = std::make_shared<const ReadAnswers>(std::move(answers));
     VideoReads::Listener listener;
     listener.read = [post, told, paths](std::size_t index, const VideoRead& read) {
-        // Its path resolved here, off the window's thread: the window's keys
-        // for it (resolved_paths.h) are then found, not read from a share
-        // that may be slow to answer.
+        // Pre-resolve canonical paths off the UI thread so later UI lookups hit the cache instead of slow shares.
         resolved_path(read.path);
         if (told->probed) {
             post([told, probed = Probed{paths[static_cast<qsizetype>(index)], read.info,

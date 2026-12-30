@@ -361,9 +361,8 @@ constexpr std::pair<std::string_view, std::string_view> typed_keys[] = {
 
 namespace {
 
-// What calculates each metric, from settings written before every metric had its own choice (up to v3.3: some had a
-// default_<key>_on_gpu, and default_vship_build was for all that Vship scores), or before a metric was added. One
-// without a choice of its own goes with the metric it went with then (MetricDefinition::chosen_with).
+// Migrates legacy per-metric GPU settings (up to v3.3: default_<key>_on_gpu and default_vship_build)
+// into the unified `devices` map. Metrics without an explicit entry inherit from MetricDefinition::chosen_with.
 void complete_metric_devices(Json& data) {
     constexpr const char* older_vship_key = "default_vship_build";
     const auto older_key = [](std::string_view key) { return "default_" + std::string(key) + "_on_gpu"; };

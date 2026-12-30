@@ -500,9 +500,7 @@ std::vector<std::pair<int, QString>> ChartWidget::time_ticks() const {
 }
 
 std::vector<std::pair<int, QString>> ChartWidget::value_ticks(std::optional<QRect> rect) const {
-    // At most a label for every line and a half of text: on a short chart
-    // (Worst Frames' at the window's least height) eight labels crowded
-    // into each other.
+    // Limit to one label per 1.5 text lines so labels do not crowd on short charts (e.g. Worst Frames).
     const QRect lines = rect ? *rect : lines_rect();
     const double fit = lines.height() / (1.5 * fontMetrics().height());
     return ticks_for(lines, y_range_, std::clamp(fit, 2.0, target_ticks));
@@ -525,11 +523,9 @@ std::vector<std::pair<int, QString>> ChartWidget::ticks_for(const QRect& rect, s
     std::vector<std::pair<int, QString>> ticks;
     for (double value = std::ceil(y0 / step) * step; value <= y1; value += step) {
         const double fraction = height_fraction((value - y0) / std::max(1e-9, y1 - y0), invert_y_);
-        // The sum of steps lands next to 0, not on it, for a range across it
-        // (5.55e-17 for a band of +-0.0015), and ceil() gives -0.0 for a range
-        // starting just below it: both are labelled "0".
+        // Snap near-zero floating-point drift (e.g. 5.55e-17 or -0.0) to exact 0 so it labels as "0".
         const double shown = std::abs(value) < step * 1e-9 ? 0.0 : value;
-        // On the row the lines draw the value on (draw_series' to_y), rounded.
+        // Align tick Y coordinate with the series line's rounded pixel row.
         ticks.emplace_back(static_cast<int>(std::lround(row_at(rect, fraction))), qt_text(format_general(shown)));
     }
     return ticks;
@@ -548,7 +544,7 @@ void ChartWidget::set_value_margin(double share) {
 }
 
 void ChartWidget::invalidate(bool refit) {
-    // Drawn again, the value axis fitted first with `refit`.
+    // Mark cached chart stale and schedule a repaint (refitting the Y axis first if requested).
     if (refit) {
         recompute_y_range();
     }
@@ -569,10 +565,9 @@ void ChartWidget::request_paint() {
 void ChartWidget::resizeEvent(QResizeEvent* event) {
     if (cache_) {
         if (isVisible()) {
-            resize_settle_->start();  // drawn again at the size it settles on (paintEvent)
+            resize_settle_->start();  // Re-render at final size once resize settles (paintEvent).
         } else {
-            // Resized while hidden (the window resized on another tab): drawn
-            // afresh when shown, not stretched for 100 ms.
+            // Resized while hidden on another tab: force a fresh render when shown instead of stretching.
             cache_stale_ = true;
         }
     }
@@ -580,7 +575,7 @@ void ChartWidget::resizeEvent(QResizeEvent* event) {
 }
 
 void ChartWidget::changeEvent(QEvent* event) {
-    // The window's theme changed: drawn again in its colours.
+    // Invalidate cached pixmap when the theme palette or style changes.
     if (event->type() == QEvent::PaletteChange || event->type() == QEvent::ApplicationPaletteChange ||
         event->type() == QEvent::StyleChange) {
         cache_stale_ = true;

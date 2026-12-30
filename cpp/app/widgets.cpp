@@ -270,14 +270,14 @@ void no_wheel_focus(QWidget* widget) {
     }
 }
 
-// The window `pressed` is in; for a combo box's open list, a window of its own, the combo box's.
+// Returns the top-level window owning `pressed`, unwrapping a QComboBox popup list to its parent window.
 const QWidget* window_of(const QWidget* pressed) {
     const QWidget* window = pressed->window();
     const auto* combo = qobject_cast<const QComboBox*>(window->parentWidget());
     return combo != nullptr ? combo->window() : window;
 }
 
-// Takes the focus off the window's value box when the mouse is pressed on `pressed` at `at` (global), away from the box.
+// Clears focus from the active value box when the user clicks outside it at global position `at`.
 void leave_value_box(const QWidget& pressed, const QPoint& at) {
     const auto holds = [&at](const QWidget* widget) { return widget->rect().contains(widget->mapFromGlobal(at)); };
     const QWidget* window = window_of(&pressed);
@@ -286,8 +286,8 @@ void leave_value_box(const QWidget& pressed, const QPoint& at) {
     if (!is_value_box(box) || holds(box) || in_its_list) {
         return;
     }
-    // Once this press has been handled: a click that closes the box's list goes to the list alone (always on a Mac),
-    // which then gives the focus back to the box, and what was clicked may take the focus itself.
+    // Defer until after the press is handled: closing a combo popup returns focus to the box first,
+    // and the newly clicked widget may claim focus on its own.
     QTimer::singleShot(0, box, [box] {
         if (box->window()->focusWidget() == box) {
             box->clearFocus();

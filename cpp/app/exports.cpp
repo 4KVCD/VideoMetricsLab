@@ -263,8 +263,7 @@ void Exports::save_run_files(const std::vector<ExportItem>& items) {
         }
     }
     when_read(bitrate_files_of(items), [this, files = std::move(files)] {
-        // Each result copied now, while it is the window's, with its files'
-        // bitrate statistics, which the run file keeps.
+        // Snapshot each result on the UI thread along with its file bitrate statistics.
         std::vector<std::tuple<ComparisonResult, std::filesystem::path, std::string>> runs;
         for (const auto& [item, path] : files) {
             ComparisonResult result = *item.video.result;
@@ -275,8 +274,7 @@ void Exports::save_run_files(const std::vector<ExportItem>& items) {
             }
             runs.emplace_back(std::move(result), path, item.video.label.toStdString());
         }
-        // Saved off the window's thread (a long video's takes a while), the
-        // indicator saying how it went.
+        // Write off the UI thread (long videos can take a moment); the indicator reports completion.
         const QString name =
             runs.size() == 1 ? name_of(std::get<1>(runs.front())) : text_of(std::get<1>(runs.front()).parent_path());
         submit(app::tr("save {name}", {{"name", name}}), [runs = std::move(runs)] {
@@ -297,8 +295,7 @@ void Exports::save_text_file(const QString& title, const QString& suggested, con
     if (path.isEmpty()) {
         return;
     }
-    // Prepared once the files' bitrate is read; made and written on the
-    // write queue's thread.
+    // Prepare once file bitrates finish loading, then serialize and write on the background queue.
     when_read(std::move(files), [this, prepare = std::move(prepare), path, note] {
         submit(
             app::tr("export {name}", {{"name", name_of(path_of(path))}}),
@@ -312,7 +309,7 @@ void Exports::save_text_file(const QString& title, const QString& suggested, con
 
 void Exports::save_per_frame_files(
     const std::vector<std::pair<std::shared_ptr<const ComparisonResult>, QString>>& results, bool json) {
-    // A file per comparison, as the per-frame scores exports write it.
+    // One file per comparison, matching the per-frame scores export format.
     const QString folder = dialogs_.choose_folder(app::tr("Export per-frame scores to"),
                                                   dialogs_.export_folder ? dialogs_.export_folder() : QString());
     if (folder.isEmpty()) {

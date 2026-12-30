@@ -207,21 +207,21 @@ private:
     Imports reference_imports_;
 };
 
-// Where a slot's chroma planes go for metrics that read them: the source's U and V, then the test video's, from
-// `offset`, `spacing` bytes apart, rows `stride` bytes apart. With a buffer per video, its own U and V come first.
+// Shared chroma-plane layout within a frame slot: source U/V followed by test U/V starting at
+// `offset`, spaced by `spacing` bytes, with row pitch `stride`. Per-video buffers start with U/V directly.
 struct SharedChroma {
     std::uint64_t offset = 0;
     std::uint32_t spacing = 0;
     std::uint32_t stride = 0;
 };
-// nullopt where the engine shares no chroma planes (its error() says why).
+// Returns nullopt if the engine does not support shared chroma planes (check error() for details).
 std::optional<SharedChroma> shared_chroma_of(const VulkanEngine& engine, VulkanContext* context);
 
-// Has the GPU wait for `decoder`'s copies by itself, on the decoder's timeline semaphore, so that the CPU need not.
-// False where the decoder gives none or the engine does not take it. One decoder per context.
+// Wires GPU-side synchronization so the engine waits on `decoder`'s timeline semaphore directly without CPU stalls.
+// Returns false if the decoder has no semaphore or the engine does not support it (one decoder per context).
 bool wait_on_copies_of(GpuFrameStream& decoder, const VulkanEngine& engine, VulkanContext* context);
 
-// Gives the engine all planes of a pair (vv_submit_v1) and returns its answer.
+// Submits all planes of a reference/distorted frame pair to the Vulkan engine (vv_submit_v1).
 int submit_all_planes(const VulkanEngine& engine, VulkanContext* context, const FramePlanes& reference,
                       const FramePlanes& distorted, bool score);
 

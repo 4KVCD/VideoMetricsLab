@@ -1,5 +1,5 @@
-// What calculates each metric: the GPU, the CPU, or one of the original Vships. Every metric has its own choice, which
-// settings, options, run files, reports, the command line and the options panel all read from here.
+// Per-metric compute backend selection (GPU, CPU, or stock Vship builds), shared
+// across settings, run options, reports, CLI flags, and the Options panel.
 #pragma once
 
 #include <array>
@@ -24,38 +24,37 @@ std::string_view vship_build_value(VshipBuild build);
 VshipBuild vship_build_from(std::string_view value);
 std::string_view vship_build_label(VshipBuild build);
 
-// `gpu` is Vship-fast for the metrics Vship scores; the last three are the original Vships, for those metrics only.
+// `gpu` uses Vship-fast for Vship metrics; the last three select stock Vship builds (Vship metrics only).
 enum class MetricDevice { gpu, cpu, vship, vship_hip, vship_cuda };
 inline constexpr std::array<MetricDevice, 5> metric_devices{MetricDevice::gpu, MetricDevice::cpu, MetricDevice::vship,
                                                             MetricDevice::vship_hip, MetricDevice::vship_cuda};
 
-// The word for `device` in settings.json, reports and on the command line ("gpu", "cpu", "vship", "vship-hip",
-// "vship-cuda"), and the device of a word.
+// Serialized device names ("gpu", "cpu", "vship", "vship-hip", "vship-cuda") for settings, reports, and CLI.
 std::string_view metric_device_word(MetricDevice device);
 std::optional<MetricDevice> metric_device_named(std::string_view word);
 
-// The device that scores with `build`, and the build a device scores with (Vship-fast for `gpu`).
+// Maps between VshipBuild and MetricDevice (`gpu` corresponds to VshipBuild::fast).
 MetricDevice device_of_build(VshipBuild build);
 VshipBuild build_of_device(MetricDevice device);
 
-// The devices `key` can be given: no CPU for CVVDP, the original Vships only for the metrics Vship scores.
+// Returns the valid compute devices for `key` (e.g. CVVDP is GPU-only; stock Vship applies only to Vship metrics).
 std::vector<MetricDevice> devices_of_metric(std::string_view key);
 bool can_be_on(std::string_view key, MetricDevice device);
 
-// The metrics with a choice of their own, in the table's order. A plane goes by its metric's.
+// Metrics that have an independent device choice, in table order (YUV planes inherit their parent metric's device).
 const std::vector<std::string_view>& metrics_with_a_device();
 
-// The device chosen for each metric; the GPU unless chosen otherwise. Whether a chosen GPU is there is not known here.
+// Per-metric device selection (defaults to GPU; hardware availability is checked separately).
 class DeviceChoices {
 public:
     MetricDevice of(std::string_view key) const;
-    // True for every device but the CPU.
+    // True for any GPU backend (everything except CPU).
     bool on_gpu(std::string_view key) const { return of(key) != MetricDevice::cpu; }
     VshipBuild vship_build(std::string_view key) const { return build_of_device(of(key)); }
 
-    // Returns false, changing nothing, where the metric cannot be on `device`.
+    // Sets `key` to `device`; returns false without modifying state if unsupported.
     bool set(std::string_view key, MetricDevice device);
-    // Every metric on `device`; those that cannot be keep what they had.
+    // Sets every compatible metric to `device`, leaving incompatible metrics unchanged.
     void set_all(MetricDevice device);
 
     bool operator==(const DeviceChoices&) const = default;
@@ -64,7 +63,7 @@ private:
     std::array<MetricDevice, metric_count> devices_{};
 };
 
-// As JSON: a device's word for each metric. Read, a metric left out or with an unknown word keeps what `choices` has.
+// JSON serialization mapping metric keys to device names; missing or unknown entries keep their existing value.
 template <class Json>
 void to_json(Json& json, const DeviceChoices& choices) {
     json = Json::object();

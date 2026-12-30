@@ -1,5 +1,5 @@
-// Video Compare's Loop: which frames play again and again, and when playback goes back to the first of them.
-// Holds no widget: frame_compare_inspect.cpp drives it from the Loop row and playback's positions.
+// Pure state machine for Video Compare's A/B playback loop range.
+// Driven by frame_compare_inspect.cpp from the Loop controls and playback position.
 #pragma once
 
 #include <optional>
@@ -7,14 +7,14 @@
 
 namespace vml::app {
 
-// Loop range helpers around `centre` (bounded by the last valid frame).
+// Loop range helpers around `centre` (clamped to the last valid frame).
 long long loop_start(long long centre, double before, double fps);
 std::optional<long long> loop_restart(long long frame, long long centre, double before, double after, double fps,
                                       long long last);
 std::pair<long long, long long> loop_frames(long long centre, double before, double after, double fps,
                                             long long last);
 
-// What the Loop row says and the pair shown: seconds before and after the centre, frame rate (0: none), last frame.
+// Current loop configuration and video bounds: seconds before/after centre, frame rate (0 if unknown), last frame.
 struct LoopSpan {
     double before = 0;
     double after = 0;
@@ -24,16 +24,16 @@ struct LoopSpan {
 
 class FrameLoop {
 public:
-    // The frame the loop is around: the one the user last went to.
+    // Center frame of the loop (the last frame the user navigated to).
     long long centre() const { return centre_; }
-    // The user went to `frame`; a jump back under way no longer counts.
+    // Updates the loop center to `frame` and cancels any pending loop-restart seek.
     void go_to(long long frame);
-    // The pair shown ends at `last`.
+    // Clamps the loop center to `last`.
     void keep_within(long long last);
-    // The first and last frame the loop plays.
+    // Returns the inclusive [first, last] frame range of the loop.
     std::pair<long long, long long> frames(const LoopSpan& span) const;
 
-    // The frame to jump to for the loop to begin; nothing without a frame rate. The jump is under way from here on.
+    // Returns the loop start frame to seek to (nullopt if frame rate is unknown) and marks a seek pending.
     std::optional<long long> jump_to_start(const LoopSpan& span);
     // Called when playback reaches `frame`; returns the loop start frame once past the loop end,
     // ignoring stale positions arriving while a previous jump is still pending.
@@ -41,13 +41,12 @@ public:
 
     // Records whether the user explicitly paused or played, distinguishing manual pauses from end-of-stream stops.
     void set_paused_by_user(bool paused) { paused_by_user_ = paused; }
-    // Whether playback, stopped at `frame`, plays the loop again: it stopped by itself, at the last frame or where a
-    // video ended short of its stated length (`video_ended`) with the loop starting before that.
+    // True if playback stopped automatically at `frame` (end of clip or early EOF) and should restart the loop.
     bool restarts(long long frame, const LoopSpan& span, bool video_ended) const;
 
 private:
     long long centre_ = 0;
-    bool jump_pending_ = false;  // jumped, and no position from after the jump has come yet
+    bool jump_pending_ = false;  // True after requesting a seek back to loop start until post-seek frames arrive
     bool paused_by_user_ = false;
 };
 
