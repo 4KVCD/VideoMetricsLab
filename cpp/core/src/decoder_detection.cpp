@@ -33,7 +33,8 @@ namespace {
 // Registers supplemental VP9/AV1 decoders first (matching libavcodec and NativeDevice::gpu_decoders).
 void probe_video_toolbox([[maybe_unused]] DecodingCapabilities& capabilities) {
 #ifdef __APPLE__
-    auto& codecs = capabilities.videotoolbox_codecs;
+    auto& profile = capabilities.profiles["videotoolbox"];
+    auto& codecs = profile.codecs.emplace();
     VTRegisterSupplementalVideoDecoderIfAvailable(kCMVideoCodecType_VP9);
     VTRegisterSupplementalVideoDecoderIfAvailable(kCMVideoCodecType_AV1);
     const std::array<std::pair<CMVideoCodecType, const char*>, 5> known{{
@@ -53,6 +54,10 @@ void probe_video_toolbox([[maybe_unused]] DecodingCapabilities& capabilities) {
         kCMVideoCodecType_AppleProRes422HQ};
     if (std::all_of(prores.begin(), prores.end(), VTIsHardwareDecodeSupported)) {
         codecs.insert("prores");
+    }
+    if (codecs.contains("hevc")) {
+        // VideoToolbox can fall back to software on Macs without these HEVC profiles.
+        profile.other_chroma = {"hevc yuv422p", "hevc yuv422p10le", "hevc yuv444p", "hevc yuv444p10le"};
     }
     capabilities.videotoolbox_prores_4444 = VTIsHardwareDecodeSupported(kCMVideoCodecType_AppleProRes4444);
     capabilities.videotoolbox_prores_xq = VTIsHardwareDecodeSupported(kCMVideoCodecType_AppleProRes4444XQ);
@@ -230,27 +235,20 @@ DecodingCapabilities DecodingCapabilities::detect(const std::string& ffmpeg) {
             // Query failed; leave profiles unknown.
         }
         if (capabilities.hwaccels.contains("d3d11va")) {
-            capabilities.d3d11va_codecs = std::move(codecs);
+            capabilities.profiles["d3d11va"].codecs = std::move(codecs);
         }
     }
     for (auto& [route, answer] : asked) {
         DecoderAnswer says = answer.get();
-        if (says.h264_10bit) {
-            capabilities.nvidia_decodes_10bit_h264 = says.h264_10bit;
-        }
-        if (!says.other_chroma.empty()) {
-            capabilities.other_chroma[route] = std::move(says.other_chroma);
-        }
+        // OS codec availability and the decoder's exact format checks are independent.
+        auto& profile = capabilities.profiles[route];
+        profile.h264_10bit = says.h264_10bit;
+        profile.other_chroma = std::move(says.other_chroma);
     }
     if (vulkan_prores.valid()) {
         capabilities.vulkan_prores = vulkan_prores.get();
     }
     probe_video_toolbox(capabilities);
-    if (capabilities.videotoolbox_codecs.contains("hevc")) {
-        // All Apple Silicon GPUs (M1+) support 8/10-bit 4:2:2 and 4:4:4 HEVC; VideoToolbox falls back to CPU if not.
-        capabilities.other_chroma["videotoolbox"] = {"hevc yuv422p", "hevc yuv422p10le", "hevc yuv444p",
-                                                     "hevc yuv444p10le"};
-    }
     return capabilities;
 }
 

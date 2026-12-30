@@ -109,7 +109,7 @@ TEST(Decisions, PixelFormatsAndDecodeChoicesMatchTheReference) {
     // The NVIDIA adapter in decisions.json supports 10-bit H.264.
     test::check_rows(decisions(), "decode", 641, [&](const Json& item) {
         DecodingCapabilities machine;
-        machine.nvidia_decodes_10bit_h264 = true;
+        machine.profiles["cuda"].h264_10bit = true;
         machine.hwaccels = item.at("hwaccels").get<std::set<std::string>>();
         for (const auto& vendor : item.at("vendors")) machine.vendors.push_back(vendor_named(vendor));
         const auto [width, height] = item.at("size").get<Size>();
@@ -125,7 +125,7 @@ TEST(Decisions, PixelFormatsAndDecodeChoicesMatchTheReference) {
 DecodingCapabilities apple_decoders(std::set<std::string> codecs) {
     DecodingCapabilities mac;
     mac.hwaccels = {"videotoolbox"};
-    mac.videotoolbox_codecs = std::move(codecs);
+    mac.profiles["videotoolbox"].codecs = std::move(codecs);
     return mac;
 }
 
@@ -150,6 +150,9 @@ TEST(Decisions, HardwareNeedsAnAvailableCodecAndCallerSupport) {
     EXPECT_FALSE(vt(plain_video("h264", "yuv420p10le")));
     EXPECT_FALSE(vt(plain_video("hevc", "yuv444p")));
     EXPECT_FALSE(vt(plain_video("hevc", "yuv420p", 1919)));
+    mac.profiles.clear();
+    EXPECT_FALSE(vt(hevc));  // VideoToolbox needs a positive hardware answer.
+    mac = apple_decoders({"hevc"});
     mac.hwaccels.clear();
     EXPECT_FALSE(vt(hevc));
     EXPECT_EQ(hwaccel_args("videotoolbox"),
@@ -161,7 +164,7 @@ TEST(Decisions, HardwareNeedsAnAvailableCodecAndCallerSupport) {
     pc.vendors = {amd};
     const auto vc1 = plain_video("vc1", "yuv420p");
     EXPECT_EQ(pick_decode(pc, amd, vc1), "d3d11va");
-    pc.d3d11va_codecs = std::set<std::string>{"h264", "hevc"};
+    pc.profiles["d3d11va"].codecs = std::set<std::string>{"h264", "hevc"};
     EXPECT_FALSE(pick_decode(pc, amd, vc1));
     EXPECT_FALSE(pick_decode(pc, automatic, vc1));
     EXPECT_EQ(plan_hardware_decoding(pc, automatic, h264, hevc), (HardwareDecoding{"d3d11va", "d3d11va"}));
@@ -171,6 +174,20 @@ TEST(Decisions, HardwareNeedsAnAvailableCodecAndCallerSupport) {
     EXPECT_EQ(plan_hardware_decoding(pc, amd, hevc, h264), (HardwareDecoding{"d3d11va", std::nullopt}));
     EXPECT_EQ(seek_safe_decoder("qsv", hevc), "d3d11va");
     EXPECT_FALSE(seek_safe_decoder("qsv", plain_video("ffv1", "yuv420p")));
+}
+
+TEST(Decisions, OneAdaptersCodecListDoesNotChangeAnotherAdaptersFormats) {
+    using enum GpuVendor;
+    DecodingCapabilities pc;
+    pc.hwaccels = {"cuda", "qsv"};
+    pc.vendors = {nvidia, intel};
+    pc.profiles["cuda"].codecs.emplace();  // A successful query returned no supported codecs.
+    pc.profiles["qsv"].codecs = std::set<std::string>{"hevc"};
+    const auto hevc = plain_video("hevc", "yuv420p10le");
+    EXPECT_FALSE(pick_decode(pc, nvidia, hevc));
+    EXPECT_EQ(pick_decode(pc, automatic, hevc), "qsv");
+    pc.profiles["cuda"].codecs.reset();  // Unknown support leaves the catalog in effect.
+    EXPECT_EQ(pick_decode(pc, automatic, hevc), "cuda");
 }
 
 TEST(Decisions, ProResRequiresTheMatchingProfileAndKeepsTwelveBits) {
@@ -191,7 +208,7 @@ TEST(Decisions, ProResRequiresTheMatchingProfileAndKeepsTwelveBits) {
     EXPECT_EQ(ffmpeg_hwaccel("videotoolbox", hq), std::nullopt);
     EXPECT_EQ(seek_safe_decoder("videotoolbox", hq), std::nullopt);
     EXPECT_EQ(ffmpeg_hwaccel("videotoolbox", profiled_video("hevc", "yuv420p10le", "HQ")), "videotoolbox");
-    mac.videotoolbox_codecs.erase("prores");
+    mac.profiles["videotoolbox"].codecs->erase("prores");
     EXPECT_EQ(pick_decode(mac, automatic, hq), std::nullopt);
 
     DecodingCapabilities pc;
@@ -240,7 +257,7 @@ TEST(Decisions, H264ProfilesAndMonochromeHaveExplicitSoftwareFallbacks) {
     using enum GpuVendor;
     DecodingCapabilities pc;
     pc.hwaccels = {"cuda", "qsv", "d3d11va"};
-    pc.nvidia_decodes_10bit_h264 = true;
+    pc.profiles["cuda"].h264_10bit = true;
     const auto h264 = [](const char* profile) { return profiled_video("h264", "yuv420p", profile); };
     const auto lossless = h264("High 4:4:4 Predictive");
     const auto ten_bit = profiled_video("h264", "yuv420p10le", lossless.profile);
@@ -270,7 +287,7 @@ TEST(Decisions, H264ProfilesAndMonochromeHaveExplicitSoftwareFallbacks) {
     const auto why_mono = software_decoding_reason(mono, true);
     EXPECT_NE(why_mono.find("monochrome"), std::string::npos);
     for (const std::optional<bool> known : {std::optional<bool>(false), std::optional<bool>()}) {
-        pc.nvidia_decodes_10bit_h264 = known;
+        pc.profiles["cuda"].h264_10bit = known;
         SCOPED_TRACE(known.has_value() ? "8-bit decoder" : "unprobed decoder");
         EXPECT_EQ(pick_decode(pc, nvidia, ten_bit), std::nullopt);
         EXPECT_EQ(pick_decode(pc, nvidia, lossless), std::nullopt);
@@ -303,7 +320,8 @@ TEST(Decisions, OtherChromaGoesToADecoderThatTakesIt) {
     DecodingCapabilities pc;
     pc.hwaccels = {"cuda", "qsv"};
     pc.vendors = {nvidia, intel};
-    pc.other_chroma = {{"cuda", {"h264 yuv422p", "hevc yuv422p10le"}}, {"qsv", {"hevc yuv444p"}}};
+    pc.profiles["cuda"].other_chroma = {"h264 yuv422p", "hevc yuv422p10le"};
+    pc.profiles["qsv"].other_chroma = {"hevc yuv444p"};
     const auto hevc422 = profiled_video("hevc", "yuv422p10le", "Rext", {1920, 1080}, "progressive");
     const auto hevc444 = profiled_video("hevc", "yuv444p", "Rext");
     EXPECT_EQ(pick_decode(pc, automatic, profiled_video("h264", "yuvj422p", "High 4:2:2")), "cuda");
@@ -312,14 +330,14 @@ TEST(Decisions, OtherChromaGoesToADecoderThatTakesIt) {
     EXPECT_FALSE(pick_decode(pc, automatic, hevc444));
     EXPECT_EQ(pick_decode(pc, intel, hevc444), "qsv");
     EXPECT_FALSE(pick_decode(pc, nvidia, hevc422, off));
-    pc.nvidia_decodes_10bit_h264 = true;
+    pc.profiles["cuda"].h264_10bit = true;
     for (const char* profile : {"High 4:4:4 Predictive", ""}) {
         EXPECT_FALSE(pick_decode(pc, nvidia, profiled_video("h264", "yuv422p", profile))) << profile;
     }
     EXPECT_FALSE(pick_decode(pc, nvidia, profiled_video("h264", "yuv422p", "High 4:2:2", {1920, 1080}, "tt")));
 
     auto mac = apple_decoders({"hevc", "h264"});
-    mac.other_chroma = {{"videotoolbox", {"hevc yuv444p10le"}}};
+    mac.profiles["videotoolbox"].other_chroma = {"hevc yuv444p10le"};
     const auto wide = profiled_video("hevc", "yuv444p10le", "Rext", {3840, 1600});
     EXPECT_EQ(pick_decode(mac, automatic, wide), "videotoolbox");
     EXPECT_FALSE(pick_decode(mac, automatic, wide, off));

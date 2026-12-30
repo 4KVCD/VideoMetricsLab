@@ -223,7 +223,7 @@ TEST(FilmGrainScoring, GrainNoGpuDecoderAddsOrLeavesOutIsDecodedInSoftware) {
     EXPECT_TRUE(grain_needs_software_decoding(grain_video("vvc", "yuv420p10le", h274), "d3d11va"));
     DecodingCapabilities mac;
     mac.hwaccels = {"videotoolbox"};
-    mac.videotoolbox_codecs = {"av1"};
+    mac.profiles["videotoolbox"].codecs = std::set<std::string>{"av1"};
     EXPECT_EQ(pick_decode(mac, GpuVendor::automatic, grain_video("av1", "yuv420p10le", 0u), MacGpuDecoding::on),
               "videotoolbox");
     EXPECT_EQ(pick_decode(mac, GpuVendor::automatic, grain_video("av1", "yuv420p10le", av1), MacGpuDecoding::on),

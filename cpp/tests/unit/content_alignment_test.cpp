@@ -574,7 +574,7 @@ TEST(ContentAlignment, AlignmentReadsDecodeOnTheGpuByTheirSize) {
 
     DecodingCapabilities mac;
     mac.hwaccels = {"videotoolbox"};
-    mac.videotoolbox_codecs = {"h264", "hevc"};
+    mac.profiles["videotoolbox"].codecs = std::set<std::string>{"h264", "hevc"};
     const AlignmentDecoders apple = alignment_decoders(mac, GpuVendor::automatic, large, small);
     EXPECT_EQ(apple.reference, "videotoolbox");
     EXPECT_EQ(apple.test, "videotoolbox");

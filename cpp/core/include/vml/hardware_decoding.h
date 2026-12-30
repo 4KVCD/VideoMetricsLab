@@ -5,10 +5,12 @@
 // automatic fallback to software decoding if hardware init fails.
 #pragma once
 
+#include <functional>
 #include <map>
 #include <optional>
 #include <set>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "vml/video.h"
@@ -39,23 +41,26 @@ struct HardwareDecoding {
     bool operator==(const HardwareDecoding&) const = default;
 };
 
+// Facts about one decoder route, independent of FFmpeg's method name.
+// An unqueried codec list is different from a device reporting no codecs.
+struct DecoderProfile {
+    std::optional<std::set<std::string>> codecs;
+    std::set<std::string> other_chroma;  // Supported 4:2:2 / 4:4:4 "<codec> <pix_fmt>" pairs.
+    std::optional<bool> h264_10bit;      // Also distinguishes RTX 50 from older H.264 decoders.
+};
+
 // Probed hardware decoding capabilities for this machine and FFmpeg build.
 struct DecodingCapabilities {
     std::set<std::string> hwaccels;
     // False if `ffmpeg -hwaccels` timed out (do not cache result).
     bool hwaccels_said = true;
     std::vector<GpuVendor> vendors;
-    std::set<std::string> videotoolbox_codecs;
+    std::map<std::string, DecoderProfile, std::less<>> profiles;
+    const DecoderProfile& profile(std::string_view route) const;
+
+    // ProRes profiles have separate hardware probes.
     bool videotoolbox_prores_4444 = false;
     bool videotoolbox_prores_xq = false;
-    // Codecs with a hardware decoder profile on the D3D11VA adapter (Windows);
-    // std::nullopt if unknown (tries all supported codecs).
-    std::optional<std::set<std::string>> d3d11va_codecs;
-    // True on RTX 50-series GPUs that decode 10-bit and lossless 4:4:4 H.264
-    // bit-accurately (earlier GPUs corrupt lossless 4:4:4 silently); std::nullopt if unknown.
-    std::optional<bool> nvidia_decodes_10bit_h264;
-    // Supported 4:2:2 / 4:4:4 "<codec> <pix_fmt>" pairs per route (probed per GPU).
-    std::map<std::string, std::set<std::string>> other_chroma;
     // True if FFmpeg's Vulkan compute decoder supports ProRes 422 on this GPU.
     bool vulkan_prores = false;
 
