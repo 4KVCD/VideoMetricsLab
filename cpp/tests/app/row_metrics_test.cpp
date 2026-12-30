@@ -11,55 +11,70 @@
 namespace vml::app {
 namespace {
 
-bool has(const std::vector<std::string>& keys, const char* key) {
-    return std::find(keys.begin(), keys.end(), key) != keys.end();
+using Keys = std::vector<std::string>;
+
+Keys sorted(Keys keys) {
+    std::sort(keys.begin(), keys.end());
+    return keys;
 }
 
-// A metric hidden with Add/remove metrics is not calculated, and its tick
-// stays, so showing the metric again asks for it again.
-TEST(RowMetrics, AHiddenMetricIsNotRequestedAndKeepsItsTick) {
-    const RowsModel rows;
-    std::set<std::string> hidden{"psnr"};
-    const Settings settings;
-    const RowMetrics metrics(rows, hidden, settings);
-    RowData row;
-    row.options.set_metric_enabled("psnr", true);
-    row.options.set_metric_enabled("vmaf", true);
-    EXPECT_FALSE(has(metrics.requested_metrics(row), "psnr"));
-    EXPECT_TRUE(has(metrics.requested_metrics(row), "vmaf"));
-    EXPECT_TRUE(has(selected_metrics(row), "psnr"));
-    hidden.clear();  // held by reference: the window reassigns it
-    EXPECT_TRUE(has(metrics.requested_metrics(row), "psnr"));
-}
-
-// A plane's column is shown with the planes, and only while its metric is.
-TEST(RowMetrics, APlaneIsShownWithThePlanesAndItsMetric) {
-    const RowsModel rows;
+struct MetricChoices {
+    RowsModel rows;
     std::set<std::string> hidden;
     Settings settings;
-    const RowMetrics metrics(rows, hidden, settings);
-    settings.show_yuv_planes = false;
-    EXPECT_FALSE(metrics.metric_shown("psnr_yuv_y"));
-    settings.show_yuv_planes = true;
-    EXPECT_TRUE(metrics.metric_shown("psnr_yuv_y"));
-    hidden.insert("psnr_yuv");
-    EXPECT_FALSE(metrics.metric_shown("psnr_yuv_y"));
-    EXPECT_TRUE(metrics.metric_shown("ssim_yuv_y"));
+    RowData row;
+    const RowMetrics metrics{rows, hidden, settings};
+
+    void select(const Keys& keys) {
+        row.options = row.options.with_only([](const auto&) { return false; });
+        for (const auto& key : keys) row.options.set_metric_enabled(key, true);
+    }
+
+    Keys requested() const { return sorted(metrics.requested_metrics(row)); }
+};
+
+TEST(RowMetrics, AHiddenMetricIsNotRequestedAndKeepsItsTick) {
+    MetricChoices choices;
+    const Keys both{"psnr", "vmaf"};
+    choices.select(both);
+    choices.hidden.insert("psnr");
+    EXPECT_EQ(choices.requested(), Keys{"vmaf"});
+    EXPECT_EQ(sorted(selected_metrics(choices.row)), both);
+    choices.hidden.clear();
+    EXPECT_EQ(choices.requested(), both);
 }
 
-// HDR VMAF is left out of a resolution test, and the cell says why.
+TEST(RowMetrics, APlaneIsShownWithThePlanesAndItsMetric) {
+    MetricChoices choices;
+    const auto expect_planes = [&](bool psnr, bool ssim) {
+        for (const auto* plane : {"y", "u", "v"}) {
+            SCOPED_TRACE(plane);
+            EXPECT_EQ(choices.metrics.metric_shown(std::string("psnr_yuv_") + plane), psnr);
+            EXPECT_EQ(choices.metrics.metric_shown(std::string("ssim_yuv_") + plane), ssim);
+        }
+    };
+    choices.settings.show_yuv_planes = false;
+    expect_planes(false, false);
+    choices.settings.show_yuv_planes = true;
+    expect_planes(true, true);
+    choices.hidden.insert("psnr_yuv");
+    expect_planes(false, true);
+}
+
 TEST(RowMetrics, HdrVmafIsUnavailableInAResolutionTest) {
-    const RowsModel rows;
-    const std::set<std::string> hidden;
-    const Settings settings;
-    const RowMetrics metrics(rows, hidden, settings);
-    RowData row;
-    row.options.set_metric_enabled("vmaf_hdr", true);
-    EXPECT_TRUE(has(metrics.requested_metrics(row), "vmaf_hdr"));
+    MetricChoices choices;
+    const Keys both{"psnr", "vmaf_hdr"};
+    choices.select(both);
+    EXPECT_EQ(choices.requested(), both);
+    auto& row = choices.row;
     row.options.resample_test = resample_target_of_width(1280);
-    EXPECT_EQ(metrics.metric_unavailable_reason(row, "vmaf_hdr"),
+    EXPECT_EQ(choices.metrics.metric_unavailable_reason(row, "vmaf_hdr"),
               QStringLiteral("HDR VMAF is not calculated in resolution tests."));
-    EXPECT_FALSE(has(metrics.requested_metrics(row), "vmaf_hdr"));
+    EXPECT_EQ(choices.requested(), Keys{"psnr"});
+    EXPECT_EQ(sorted(selected_metrics(row)), both);
+    row.options.resample_test.reset();
+    EXPECT_FALSE(choices.metrics.metric_unavailable_reason(row, "vmaf_hdr"));
+    EXPECT_EQ(choices.requested(), both);
 }
 
 // A cell's note of frames that scored infinity names its metric: PSNR-HVS-M's
