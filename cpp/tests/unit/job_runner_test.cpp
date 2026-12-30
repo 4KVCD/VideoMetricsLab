@@ -1440,6 +1440,9 @@ TEST(JobRunner, SideScorersShareOnlyCompatiblePicturesAndSampling) {
     VmafOptions skipping;
     skipping.n_subsample = 3;
     EXPECT_TRUE(structural_can_share(keys, p.source, p.test, skipping));
+    VideoInfo disc = p.source;
+    disc.chroma_location = "topleft";  // As UHD discs are marked.
+    EXPECT_TRUE(structural_can_share(keys, disc, p.test, skipping));
     skipping.set_compared_range({60, 120, RangeUnit::frames});
     EXPECT_FALSE(structural_can_share(keys, p.source, p.test, skipping));
     VmafOptions smaller;

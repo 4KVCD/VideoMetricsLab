@@ -37,12 +37,18 @@ bool pu21_takes(const std::vector<std::string>& keys, const VideoColour& source,
 
 namespace {
 
+// Neither the kernels nor FFmpeg's conversion to RGB, whose scores they match, reads where the chroma samples lie.
+// These are the markings checked. UHD discs have "topleft".
+bool native_chroma_location(std::string_view marking) {
+    return marking.empty() || marking == "unspecified" || marking == "left" || marking == "center" ||
+           marking == "topleft";
+}
+
 // Format and colour checks for native_structural_video(), excluding frame dimensions.
 bool native_structural_format(const VideoInfo& info, const VideoColour& colour) {
     return !info.marked_interlaced() && !info.resample_via &&
            (info.pix_fmt == "yuv420p" || info.pix_fmt == "yuv420p10le") &&
-           (info.chroma_location == "left" || info.chroma_location == "center" || info.chroma_location.empty() ||
-            info.chroma_location == "unspecified") &&
+           native_chroma_location(info.chroma_location) &&
            (colour.matrix == 9 || colour.matrix == 1 || colour.matrix == 5 || colour.matrix == 6);
 }
 
