@@ -1,7 +1,7 @@
-#include <condition_variable>
+#include <atomic>
 #include <future>
+#include <latch>
 #include <mutex>
-#include <thread>
 
 #include "cache_fixture.h"
 #include "sqlite3.h"
@@ -625,20 +625,19 @@ TEST(MetricCache, ConcurrentReadersShareOneRetryAfterCancelledFingerprint) {
     StreamPair scores(Strings{});
     const auto source = scores.folder.write("s.mkv", "reference");
     CancelToken stop;
-    int decodes = 0;
-    std::mutex mutex;
+    std::atomic<int> decodes = 0;
     const test::FingerprintersOff reset;
     set_video_fingerprinter([&](const auto&, const CancelToken&) -> optional<string> {
-        const std::lock_guard lock(mutex);
-        if (++decodes == 1) {
+        const int attempt = ++decodes;
+        if (attempt == 1) {
             stop.cancel();
             return "discard even if decoding finished";
         }
-        return "retry " + std::to_string(decodes - 1);
+        return "retry " + std::to_string(attempt - 1);
     });
     fingerprint_ahead(source, scores.cache, stop);
     ASSERT_TRUE(stop.cancelled());
-    ASSERT_EQ(decodes, 1);
+    ASSERT_EQ(decodes.load(), 1);
 
     // Model the cancelled owner's handoff. Only a reader that actually joins the
     // pending result can execute this deferred completion. A late reader may hit
@@ -663,32 +662,34 @@ TEST(MetricCache, ConcurrentReadersShareOneRetryAfterCancelledFingerprint) {
         const std::lock_guard lock(known.mutex);
         ASSERT_TRUE(known.video_pending.emplace(identity, cancelled).second);
     }
-    // Both readers and the next save must share the one successful decode.
-    std::condition_variable start;
-    int ready = 0;
-    const auto retry = [&] {
-        std::unique_lock lock(mutex);
-        ++ready;
-        start.notify_all();
-        start.wait(lock, [&] { return ready == 2; });
-        lock.unlock();
-        return cache_parts::video_of(source);
-    };
-    optional<string> background;
-    std::thread worker([&] { background = retry(); });
-    const auto foreground = retry();
-    worker.join();
-    EXPECT_EQ(background, "retry 1");
-    EXPECT_EQ(foreground, background);
-    EXPECT_EQ(cancelled.wait_for(0s), std::future_status::ready);
-    EXPECT_EQ(successful.wait_for(0s), std::future_status::ready);
     {
+        // Deferred callbacks borrow local variables. Even an exception in
+        // either reader must not leave them in the next test's cache.
+        struct PendingEntry {
+            cache_parts::KnownFiles& files;
+            const string& key;
+            ~PendingEntry() {
+                const std::lock_guard lock(files.mutex);
+                files.video_pending.erase(key);
+            }
+        } const pending{known, identity};
+
+        std::latch start(2);
+        const auto retry = [&] {
+            start.arrive_and_wait();
+            return cache_parts::video_of(source);
+        };
+        auto background = std::async(std::launch::async, retry);
+        EXPECT_EQ(retry(), "retry 1");
+        EXPECT_EQ(background.get(), "retry 1");
+        EXPECT_EQ(cancelled.wait_for(0s), std::future_status::ready);
+        EXPECT_EQ(successful.wait_for(0s), std::future_status::ready);
         const std::lock_guard lock(known.mutex);
-        known.video_pending.erase(identity);  // Also clean up if the reader ignored the pending entry.
+        EXPECT_FALSE(known.video_pending.contains(identity));
     }
-    EXPECT_EQ(cache_parts::video_of(source), foreground);
+    EXPECT_EQ(cache_parts::video_of(source), "retry 1");
     EXPECT_EQ(identity_of(scores.put_pair())["source"]["video"], "retry 1");
-    EXPECT_EQ(decodes, 2);
+    EXPECT_EQ(decodes.load(), 2);
 }
 
 // External changes require a modified directory time. Our own saves invalidate the listing immediately.
