@@ -859,6 +859,52 @@ TEST_F(SettingsPanelTest, ImportRefusesUnreadableSettingsRechecksRunAndRollsBack
     EXPECT_EQ(restarted.count(), 1);
 }
 
+TEST_F(SettingsPanelTest, SearchFindsSettingsAcrossTabsAndJumpsToMatch) {
+    SettingsPanel panel = open_panel();
+    ASSERT_NE(panel.search_edit, nullptr);
+    ASSERT_NE(panel.search_results, nullptr);
+    panel.show();
+    QApplication::processEvents();
+
+    // Search for a setting in Storage while starting on General.
+    panel.sections->setCurrentIndex(0);
+    panel.search_edit->setText("align");
+    QApplication::processEvents();
+    EXPECT_FALSE(panel.sections->isVisible());
+    EXPECT_TRUE(panel.search_results->isVisible());
+    ASSERT_GT(panel.search_results->count(), 0);
+    EXPECT_TRUE(panel.search_results->item(0)->text().contains("Storage"));
+
+    // Activating the first match clears search and switches to Storage.
+    QTest::keyClick(panel.search_edit, Qt::Key_Return);
+    QApplication::processEvents();
+    EXPECT_TRUE(panel.search_edit->text().isEmpty());
+    EXPECT_TRUE(panel.sections->isVisible());
+    EXPECT_EQ(panel.sections->tabText(panel.sections->currentIndex()), "Storage");
+
+    // Searching a Notifications service jumps to Notifications and selects that service.
+    panel.search_edit->setText("discord");
+    QApplication::processEvents();
+    ASSERT_GT(panel.search_results->count(), 0);
+    QTest::keyClick(panel.search_edit, Qt::Key_Return);
+    QApplication::processEvents();
+    EXPECT_EQ(panel.sections->tabText(panel.sections->currentIndex()), "Notifications");
+    ASSERT_NE(panel.notify_services, nullptr);
+    ASSERT_NE(panel.notify_services->currentItem(), nullptr);
+    EXPECT_EQ(panel.notify_services->currentItem()->text(), "Discord");
+
+    // External section switchers clear an active search so the target tab is visible.
+    panel.search_edit->setText("ffmpeg");
+    QApplication::processEvents();
+    EXPECT_FALSE(panel.sections->isVisible());
+    panel.show_saved_results_section();
+    QApplication::processEvents();
+    EXPECT_TRUE(panel.search_edit->text().isEmpty());
+    EXPECT_TRUE(panel.sections->isVisible());
+    EXPECT_EQ(panel.sections->tabText(panel.sections->currentIndex()), "Saved Results");
+    panel.hide();
+}
+
 TEST(SegmentRulesEditor, ConditionsPreserveDirectionPrecisionAndMinimumCount) {
     // The empty editor's placeholder must never flash as a top-level window.
     struct ShownWindows : QObject {

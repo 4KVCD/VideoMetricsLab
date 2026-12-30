@@ -1929,7 +1929,12 @@
     "Restart VideoMetricsLab now? Your open videos will not be restored ({setting}).": "지금 VideoMetricsLab을 다시 시작할까요? 지금 열려 있는 영상은 다시 열리지 않습니다({setting}).",
     "Restart VideoMetricsLab now? Your open videos will be restored.": "지금 VideoMetricsLab을 다시 시작할까요? 지금 열려 있는 영상은 다시 열립니다.",
     "Sending run notification; the window will close automatically.": "실행 알림을 보내는 중입니다. 창이 자동으로 닫힙니다.",
-    "uses the reference video (resolution test)": "참조 영상을 따름 (해상도 테스트로, 자체 파일이 없음)"
+    "uses the reference video (resolution test)": "참조 영상을 따름 (해상도 테스트로, 자체 파일이 없음)",
+    "Filter metrics...": "지표 필터링...",
+    "No matching metrics.": "일치하는 지표가 없습니다.",
+    "Search settings...": "설정 검색...",
+    "No matching settings.": "일치하는 설정이 없습니다.",
+    "No matches": "일치 항목 없음"
   },
   "plurals": {
     "Your version {current} is {count} version behind. The latest is {version}.": [
@@ -2192,6 +2197,9 @@
     ],
     "{count} video not added; hover for details.": [
       "동영상 {count}개를 추가하지 않음. 이유는 여기에 포인터를 올리면 보입니다."
+    ],
+    "{count} match": [
+      "{count}개 일치"
     ]
   }
 }

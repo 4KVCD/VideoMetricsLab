@@ -1929,7 +1929,12 @@
     "Restart VideoMetricsLab now? Your open videos will not be restored ({setting}).": "รีสตาร์ท VideoMetricsLab ตอนนี้หรือไม่ วิดีโอที่เปิดอยู่ตอนนี้จะไม่ถูกเปิดอีกครั้ง ({setting})",
     "Restart VideoMetricsLab now? Your open videos will be restored.": "รีสตาร์ท VideoMetricsLab ตอนนี้หรือไม่ วิดีโอที่เปิดอยู่ตอนนี้จะถูกเปิดอีกครั้ง",
     "Sending run notification; the window will close automatically.": "กำลังส่งการแจ้งเตือนของการรัน หน้าต่างจะปิดเอง",
-    "uses the reference video (resolution test)": "ตามวิดีโออ้างอิง (เป็นการทดสอบความละเอียด ไม่มีไฟล์ของตัวเอง)"
+    "uses the reference video (resolution test)": "ตามวิดีโออ้างอิง (เป็นการทดสอบความละเอียด ไม่มีไฟล์ของตัวเอง)",
+    "Filter metrics...": "กรองเมตริก...",
+    "No matching metrics.": "ไม่พบเมตริกที่ตรงกัน",
+    "Search settings...": "ค้นหาการตั้งค่า...",
+    "No matching settings.": "ไม่พบการตั้งค่าที่ตรงกัน",
+    "No matches": "ไม่พบผลลัพธ์"
   },
   "plurals": {
     "Your version {current} is {count} version behind. The latest is {version}.": [
@@ -2192,6 +2197,9 @@
     ],
     "{count} video not added; hover for details.": [
       "ไม่ได้เพิ่มวิดีโอ {count} รายการ วางเมาส์ที่นี่เพื่อดูเหตุผล"
+    ],
+    "{count} match": [
+      "{count} ผลลัพธ์"
     ]
   }
 }

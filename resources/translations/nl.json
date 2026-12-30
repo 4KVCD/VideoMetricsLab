@@ -1929,7 +1929,12 @@
     "Restart VideoMetricsLab now? Your open videos will not be restored ({setting}).": "VideoMetricsLab nu opnieuw starten? De video's die nu open zijn, worden niet opnieuw geopend ({setting}).",
     "Restart VideoMetricsLab now? Your open videos will be restored.": "VideoMetricsLab nu opnieuw starten? De video's die nu open zijn, worden opnieuw geopend.",
     "Sending run notification; the window will close automatically.": "Bezig met het versturen van de melding van de run; het venster sluit vanzelf.",
-    "uses the reference video (resolution test)": "volgt de referentie (een resolutietest, zonder eigen bestand)"
+    "uses the reference video (resolution test)": "volgt de referentie (een resolutietest, zonder eigen bestand)",
+    "Filter metrics...": "Metrieken filteren...",
+    "No matching metrics.": "Geen overeenkomende metrieken.",
+    "Search settings...": "Instellingen zoeken...",
+    "No matching settings.": "Geen overeenkomende instellingen.",
+    "No matches": "Geen resultaten"
   },
   "plurals": {
     "Your version {current} is {count} version behind. The latest is {version}.": [
@@ -2279,6 +2284,10 @@
     "{count} video not added; hover for details.": [
       "{count} video niet toegevoegd; wijs hier aan voor de reden.",
       "{count} video's niet toegevoegd; wijs hier aan voor de redenen."
+    ],
+    "{count} match": [
+      "{count} resultaat",
+      "{count} resultaten"
     ]
   }
 }

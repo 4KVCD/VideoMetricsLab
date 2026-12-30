@@ -1929,7 +1929,12 @@
     "Restart VideoMetricsLab now? Your open videos will not be restored ({setting}).": "今すぐ VideoMetricsLab を再起動しますか？いま開いている動画は再び開かれません（{setting}）。",
     "Restart VideoMetricsLab now? Your open videos will be restored.": "今すぐ VideoMetricsLab を再起動しますか？いま開いている動画は再び開かれます。",
     "Sending run notification; the window will close automatically.": "実行の通知を送信中です。ウィンドウは自動的に閉じます。",
-    "uses the reference video (resolution test)": "参照動画に従う（解像度テストで、専用のファイルはありません）"
+    "uses the reference video (resolution test)": "参照動画に従う（解像度テストで、専用のファイルはありません）",
+    "Filter metrics...": "指標を絞り込み...",
+    "No matching metrics.": "一致する指標がありません。",
+    "Search settings...": "設定を検索...",
+    "No matching settings.": "一致する設定がありません。",
+    "No matches": "一致なし"
   },
   "plurals": {
     "Your version {current} is {count} version behind. The latest is {version}.": [
@@ -2192,6 +2197,9 @@
     ],
     "{count} video not added; hover for details.": [
       "{count} 本の動画を追加しませんでした。理由はここにポインターを置くと表示されます。"
+    ],
+    "{count} match": [
+      "{count} 件一致"
     ]
   }
 }

@@ -1929,7 +1929,12 @@
     "Restart VideoMetricsLab now? Your open videos will not be restored ({setting}).": "Újraindítja most a VideoMetricsLab-ot? A most megnyitott videók nem nyílnak meg újra ({setting}).",
     "Restart VideoMetricsLab now? Your open videos will be restored.": "Újraindítja most a VideoMetricsLab-ot? A most megnyitott videók újra megnyílnak.",
     "Sending run notification; the window will close automatically.": "A futás értesítésének küldése; az ablak magától bezárul.",
-    "uses the reference video (resolution test)": "a referenciát követi (felbontásteszt, saját fájl nélkül)"
+    "uses the reference video (resolution test)": "a referenciát követi (felbontásteszt, saját fájl nélkül)",
+    "Filter metrics...": "Metrikák szűrése...",
+    "No matching metrics.": "Nincs egyező metrika.",
+    "Search settings...": "Beállítások keresése...",
+    "No matching settings.": "Nincs egyező beállítás.",
+    "No matches": "Nincs találat"
   },
   "plurals": {
     "Your version {current} is {count} version behind. The latest is {version}.": [
@@ -2279,6 +2284,10 @@
     "{count} video not added; hover for details.": [
       "{count} videó nincs hozzáadva; az okért vigye ide a mutatót.",
       "{count} videó nincs hozzáadva; az okokért vigye ide a mutatót."
+    ],
+    "{count} match": [
+      "{count} találat",
+      "{count} találat"
     ]
   }
 }

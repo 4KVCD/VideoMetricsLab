@@ -5,7 +5,9 @@
 #include <QGridLayout>
 #include <QGuiApplication>
 #include <QHBoxLayout>
+#include <QKeyEvent>
 #include <QLabel>
+#include <QLineEdit>
 #include <QPushButton>
 #include <QScreen>
 #include <QScrollArea>
@@ -39,6 +41,16 @@ QLabel* muted_line(const QString& text) {
     label->setWordWrap(true);
     theme::style(label, "color: {muted};");
     return label;
+}
+
+// True if every whitespace-separated token in `query` appears case-insensitively in `haystack`.
+bool matches_tokens(const QString& haystack, const QStringList& tokens) {
+    for (const QString& token : tokens) {
+        if (!haystack.contains(token, Qt::CaseInsensitive)) {
+            return false;
+        }
+    }
+    return true;
 }
 
 }  // namespace
@@ -95,11 +107,20 @@ MetricList::MetricList(Place place, QWidget* parent) : QWidget(parent), place_(p
     layout->setContentsMargins(0, 0, 0, 0);
     if (place_ == Place::panel) {
         auto* head = new QHBoxLayout;
+        head->setSpacing(10);
         auto* title = new QLabel(app::tr("Metrics"));
         QFont bold = title->font();
         bold.setBold(true);
         title->setFont(bold);
         head->addWidget(title);
+        filter_edit_ = new QLineEdit;
+        filter_edit_->setObjectName(QStringLiteral("metricsFilter"));
+        filter_edit_->setPlaceholderText(app::tr("Filter metrics..."));
+        filter_edit_->setAccessibleName(filter_edit_->placeholderText());
+        filter_edit_->setClearButtonEnabled(true);
+        filter_edit_->setMaximumWidth(filter_edit_->fontMetrics().averageCharWidth() * 30);
+        connect(filter_edit_, &QLineEdit::textChanged, this, &MetricList::apply_filter);
+        head->addWidget(filter_edit_, 1);
         head->addStretch(1);
         count_ = new QLabel;
         theme::style(count_, "color: {muted};");
@@ -107,18 +128,25 @@ MetricList::MetricList(Place place, QWidget* parent) : QWidget(parent), place_(p
         layout->addLayout(head);
         layout->addWidget(muted_line(app::tr("Checked metrics appear as table columns; each video row scores the "
                                              "metrics checked in its cells. Hover any metric to see what it measures.")));
-        for (const MetricSection section : sections) {
-            layout->addWidget(build_section(section));
-        }
     } else {
         layout->addWidget(muted_line(app::tr("Metrics checked by default for newly added videos. Hover any metric to see what it measures.")));
-        auto* columns = new QHBoxLayout;
-        columns->setSpacing(24);
-        for (const MetricSection section : sections) {
-            QWidget* column = build_section(section);
-            columns->addWidget(column, 1, Qt::AlignTop);
+    }
+    auto* columns = new QHBoxLayout;
+    columns->setSpacing(place_ == Place::panel ? 18 : 24);
+    for (const MetricSection section : sections) {
+        QWidget* column = build_section(section);
+        if (section == MetricSection::general_purpose) {
+            general_section_ = column;
+        } else {
+            specialized_section_ = column;
         }
-        layout->addLayout(columns);
+        columns->addWidget(column, 1, Qt::AlignTop);
+    }
+    layout->addLayout(columns);
+    if (place_ == Place::panel) {
+        no_matches_ = muted_line(app::tr("No matching metrics."));
+        no_matches_->hide();
+        layout->addWidget(no_matches_);
     }
     // Reminder that scores are content-dependent (not comparable across sources).
     auto* rule = new QFrame;
@@ -128,20 +156,14 @@ MetricList::MetricList(Place place, QWidget* parent) : QWidget(parent), place_(p
     layout->addWidget(muted_line(app::tr("Scores depend on the content: grainy film scores lower than clean CGI or "
                                          "animation at the same visible quality. Compare encodes of the same video, "
                                          "not videos with each other.")));
-    // Match header heights so both columns align side by side in Settings.
+    // Match header heights so both columns align side by side.
     general_head_->setMinimumHeight(fold_->sizeHint().height());
-    // Align description columns across both sections in single-column panel mode.
-    if (place_ == Place::panel) {
-        int names = 0;
-        for (const auto& [key, box] : boxes_) {
-            names = std::max(names, box->sizeHint().width());
-        }
-        for (QGridLayout* grid : grids_) {
-            grid->setColumnMinimumWidth(0, names);
-        }
-    }
     // Start expanded in both places so specialized metrics are discoverable (#251).
     set_specialized_open(true);
+    // Keep Specialized column width stable in the fixed-size popup when folded.
+    if (place_ == Place::panel && specialized_section_ != nullptr) {
+        specialized_section_->setMinimumWidth(specialized_section_->sizeHint().width());
+    }
 }
 
 QWidget* MetricList::build_section(MetricSection section) {
@@ -180,6 +202,11 @@ QWidget* MetricList::build_section(MetricSection section) {
     connect(links, &QLabel::linkActivated, this,
             [this, section](const QString& link) { on_section_link(section, link == QLatin1String("all")); });
     head->addWidget(links);
+    if (specialized) {
+        specialized_links_ = links;
+    } else {
+        general_links_ = links;
+    }
     layout->addLayout(head);
 
     if (specialized) {
@@ -191,25 +218,31 @@ QWidget* MetricList::build_section(MetricSection section) {
     auto* body = new QWidget;
     auto* grid = new QGridLayout(body);
     grid->setContentsMargins(0, 0, 0, 0);
-    grid->setHorizontalSpacing(16);
+    grid->setHorizontalSpacing(place_ == Place::panel ? 12 : 16);
     grid->setVerticalSpacing(2);
     int row = 0;
     for (const std::string_view key : keys) {
         const std::string name(key);
+        const MetricDefinition& def = metric_definition(key);
         const QString tip = metric_tip(name);
-        auto* box = new QCheckBox(qt_text(metric_definition(key).label));
+        const QString label_text = qt_text(def.label);
+        auto* box = new QCheckBox(label_text);
         box->setToolTip(tip);
         // Use toggled (not clicked) so screen-reader toggle actions fire it.
         connect(box, &QCheckBox::toggled, this, [this] {
             refresh();
             emit ticks_changed();
         });
-        auto* brief = new QLabel(app::tr(std::string(metric_guide(key).brief).c_str()));
+        const QString brief_text = app::tr(std::string(metric_guide(key).brief).c_str());
+        auto* brief = new QLabel(brief_text);
         theme::style(brief, "color: {muted};");
         brief->setToolTip(tip);
         grid->addWidget(box, row, 0);
         grid->addWidget(brief, row, 1);
         boxes_.emplace(name, box);
+        const QString search_text = label_text + QLatin1Char(' ') + qt_text(def.short_label) + QLatin1Char(' ') +
+                                    QString::fromStdString(name) + QLatin1Char(' ') + brief_text;
+        rows_.push_back(MetricRow{section, box, brief, search_text});
         ++row;
     }
     grid->setColumnStretch(1, 1);
@@ -278,6 +311,62 @@ void MetricList::on_section_link(MetricSection section, bool all) {
     }
     set_ticked(after);
     emit ticks_changed();
+}
+
+void MetricList::apply_filter(const QString& text) {
+    const QStringList tokens = text.trimmed().split(QLatin1Char(' '), Qt::SkipEmptyParts);
+    const bool active = !tokens.isEmpty();
+    if (active && !filtering_) {
+        specialized_was_open_ = specialized_open();
+    }
+    filtering_ = active;
+
+    int general_shown = 0;
+    int specialized_shown = 0;
+    for (const MetricRow& row : rows_) {
+        const bool match = !active || matches_tokens(row.search_text, tokens);
+        row.box->setVisible(match);
+        row.brief->setVisible(match);
+        if (match) {
+            if (row.section == MetricSection::general_purpose) {
+                ++general_shown;
+            } else {
+                ++specialized_shown;
+            }
+        }
+    }
+
+    bool planes_visible = false;
+    if (planes_box_ != nullptr) {
+        planes_visible =
+            !active || matches_tokens(planes_box_->text() + QStringLiteral(" yuv plane"), tokens);
+        planes_box_->setVisible(planes_visible);
+    }
+
+    if (general_links_ != nullptr) {
+        general_links_->setVisible(!active);
+    }
+    if (specialized_links_ != nullptr) {
+        specialized_links_->setVisible(!active);
+    }
+    if (general_section_ != nullptr) {
+        general_section_->setVisible(!active || general_shown > 0);
+    }
+    if (specialized_section_ != nullptr) {
+        specialized_section_->setVisible(!active || specialized_shown > 0 || planes_visible);
+    }
+    if (active) {
+        if (!specialized_open()) {
+            specialized_body_->setVisible(true);
+            fold_->setArrowType(Qt::DownArrow);
+            refresh();
+        }
+    } else {
+        set_specialized_open(specialized_was_open_);
+    }
+    if (no_matches_ != nullptr) {
+        no_matches_->setVisible(active && general_shown == 0 && specialized_shown == 0 && !planes_visible);
+    }
 }
 
 void MetricList::refresh() {
@@ -368,9 +457,10 @@ MetricsPanel::MetricsPanel(QWidget* parent) : PopupPanel(parent) {
     // SetFixedSize ensures the popup resizes cleanly when Specialized expands or collapses.
     layout->setSizeConstraint(QLayout::SetFixedSize);
     list_ = new MetricList(MetricList::Place::panel);
-    // Wide enough to keep metric briefs on one line and notes to 2-3 lines.
-    list_->setMinimumWidth(list_->fontMetrics().averageCharWidth() * 72);
-    // Scroll only when taller than the screen (~610 px at 100% with Specialized open).
+    if (QLineEdit* filter = list_->filter_edit(); filter != nullptr) {
+        filter->installEventFilter(this);
+    }
+    // Scroll only when taller than the screen.
     scroll_ = new FittingScroll([this] { return room_; });
     scroll_->setFrameShape(QFrame::NoFrame);
     scroll_->setWidgetResizable(true);
@@ -410,6 +500,13 @@ bool MetricsPanel::eventFilter(QObject* watched, QEvent* event) {
         static_cast<FittingScroll*>(scroll_)->refresh_bar();
         scroll_->updateGeometry();  // Propagate list size changes to the scroll area.
     }
+    if (watched == list_->filter_edit() && event->type() == QEvent::KeyPress) {
+        const auto* key = static_cast<QKeyEvent*>(event);
+        if (key->key() == Qt::Key_Escape && !list_->filter_edit()->text().isEmpty()) {
+            list_->filter_edit()->clear();
+            return true;
+        }
+    }
     return PopupPanel::eventFilter(watched, event);
 }
 
@@ -430,6 +527,19 @@ void MetricsPanel::show_at(const QPoint& top_left, std::optional<QPoint> top_rig
     }
     move(place);
     show();
+    if (QLineEdit* filter = list_->filter_edit(); filter != nullptr) {
+        filter->setFocus(Qt::PopupFocusReason);
+    }
+}
+
+// True if every whitespace-separated token in `query` appears case-insensitively in `haystack`.
+bool matches_tokens(const QString& haystack, const QStringList& tokens) {
+    for (const QString& token : tokens) {
+        if (!haystack.contains(token, Qt::CaseInsensitive)) {
+            return false;
+        }
+    }
+    return true;
 }
 
 }  // namespace vml::app

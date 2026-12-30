@@ -1929,7 +1929,12 @@
     "Restart VideoMetricsLab now? Your open videos will not be restored ({setting}).": "Khởi động lại VideoMetricsLab ngay? Các video đang mở sẽ không được mở lại ({setting}).",
     "Restart VideoMetricsLab now? Your open videos will be restored.": "Khởi động lại VideoMetricsLab ngay? Các video đang mở sẽ được mở lại.",
     "Sending run notification; the window will close automatically.": "Đang gửi thông báo của lượt chạy; cửa sổ sẽ tự đóng.",
-    "uses the reference video (resolution test)": "theo tham chiếu (một phép thử độ phân giải, không có tệp riêng)"
+    "uses the reference video (resolution test)": "theo tham chiếu (một phép thử độ phân giải, không có tệp riêng)",
+    "Filter metrics...": "Lọc chỉ số...",
+    "No matching metrics.": "Không có chỉ số nào khớp.",
+    "Search settings...": "Tìm kiếm cài đặt...",
+    "No matching settings.": "Không có cài đặt nào khớp.",
+    "No matches": "Không có kết quả"
   },
   "plurals": {
     "Your version {current} is {count} version behind. The latest is {version}.": [
@@ -2192,6 +2197,9 @@
     ],
     "{count} video not added; hover for details.": [
       "Chưa thêm {count} video; trỏ chuột vào đây để xem lý do."
+    ],
+    "{count} match": [
+      "{count} kết quả"
     ]
   }
 }

@@ -19,6 +19,7 @@
 class QCheckBox;
 class QGridLayout;
 class QLabel;
+class QLineEdit;
 class QPushButton;
 class QToolButton;
 
@@ -43,8 +44,8 @@ class MetricList : public QWidget {
     Q_OBJECT
 
 public:
-    // Layout variant: single-column popup with YUV-plane switch and >=1 kept
-    // metric (`panel`), or two-column Settings view (`settings`).
+    // Layout variant: two-column popup with filter, YUV-plane switch, and >=1
+    // kept metric (`panel`), or two-column Settings view (`settings`).
     enum class Place { panel, settings };
 
     explicit MetricList(Place place, QWidget* parent = nullptr);
@@ -63,25 +64,44 @@ public:
 
     // Lookup a metric checkbox by key (for tests); nullptr if absent.
     QCheckBox* box(const std::string& key) const;
+    // Live filter input shown in the Add/remove metrics popup (nullptr in Settings).
+    QLineEdit* filter_edit() const { return filter_edit_; }
 
 signals:
     void ticks_changed();
     void planes_toggled(bool shown);
 
 private:
+    struct MetricRow {
+        MetricSection section;
+        QCheckBox* box = nullptr;
+        QLabel* brief = nullptr;
+        QString search_text;
+    };
+
     QWidget* build_section(MetricSection section);
     void on_section_link(MetricSection section, bool all);
+    void apply_filter(const QString& text);
     // Sync section headers, count label, and last-metric disable guard.
     void refresh();
 
     Place place_;
     std::map<std::string, QCheckBox*> boxes_;  // Keyed by metric key.
+    std::vector<MetricRow> rows_;
+    QLineEdit* filter_edit_ = nullptr;         // Panel live metric filter.
     QLabel* count_ = nullptr;                  // Panel "X of Y shown" label.
+    QLabel* no_matches_ = nullptr;             // Shown when filter matches 0 metrics.
     std::vector<QGridLayout*> grids_;
+    QWidget* general_section_ = nullptr;
+    QWidget* specialized_section_ = nullptr;
+    QLabel* general_links_ = nullptr;
+    QLabel* specialized_links_ = nullptr;
     QLabel* general_head_ = nullptr;
     QToolButton* fold_ = nullptr;              // Collapsible Specialized header.
     QWidget* specialized_body_ = nullptr;
     QCheckBox* planes_box_ = nullptr;
+    bool filtering_ = false;
+    bool specialized_was_open_ = true;
 };
 
 // Popup panel wrapping MetricList for the Add/remove metrics button. Stays open

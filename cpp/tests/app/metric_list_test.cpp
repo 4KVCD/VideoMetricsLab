@@ -6,6 +6,7 @@
 #include <QCheckBox>
 #include <QHeaderView>
 #include <QLabel>
+#include <QLineEdit>
 #include <QPointer>
 #include <QMouseEvent>
 #include <QPushButton>
@@ -482,6 +483,37 @@ TEST_F(MetricsPanelInWindow, ADraggedMetricColumnSetsTheOrderShown) {
     EXPECT_EQ(shown_metrics(), ordered_metrics({}));
     EXPECT_FALSE(panel->default_order_button()->isEnabled());
     panel->close();
+}
+
+TEST(MetricList, PanelFilterNarrowsMetricsWithoutChangingTicks) {
+    auto* panel = new MetricsPanel(nullptr);
+    const std::unique_ptr<MetricsPanel> owned(panel);
+    MetricList* list = panel->list();
+    ASSERT_NE(list->filter_edit(), nullptr);
+    list->set_ticked(Keys{"vmaf", "psnr"});
+    list->set_specialized_open(false);
+    panel->fit_height(0);
+    panel->show();
+    QApplication::processEvents();
+
+    // Two-column layout: Specialized sits to the right of General purpose.
+    EXPECT_GT(list->box("cambi")->mapTo(list, QPoint(0, 0)).x(), list->box("vmaf")->mapTo(list, QPoint(0, 0)).x());
+
+    // Filtering temporarily opens Specialized and hides non-matching rows without changing ticks.
+    list->filter_edit()->setText("hdr psnr");
+    QApplication::processEvents();
+    EXPECT_TRUE(list->box("hdr_psnr")->isVisible());
+    EXPECT_FALSE(list->box("vmaf")->isVisible());
+    EXPECT_EQ(list->ticked(), (Keys{"vmaf", "psnr"}));
+
+    // Esc clears a non-empty filter instead of closing the popup; clearing restores fold state.
+    QTest::keyClick(list->filter_edit(), Qt::Key_Escape);
+    QApplication::processEvents();
+    EXPECT_TRUE(panel->isVisible());
+    EXPECT_TRUE(list->filter_edit()->text().isEmpty());
+    EXPECT_FALSE(list->specialized_open());
+    EXPECT_TRUE(list->box("vmaf")->isVisible());
+    panel->hide();
 }
 
 }  // namespace

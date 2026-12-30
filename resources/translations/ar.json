@@ -1929,7 +1929,12 @@
     "Restart VideoMetricsLab now? Your open videos will not be restored ({setting}).": "إعادة تشغيل VideoMetricsLab الآن؟ لن يُعاد فتح الفيديوهات المفتوحة حاليًا ({setting}).",
     "Restart VideoMetricsLab now? Your open videos will be restored.": "إعادة تشغيل VideoMetricsLab الآن؟ سيُعاد فتح الفيديوهات المفتوحة حاليًا.",
     "Sending run notification; the window will close automatically.": "جارٍ إرسال إشعار التشغيل؛ ستُغلق النافذة من تلقاء نفسها.",
-    "uses the reference video (resolution test)": "يتبع المرجع (اختبار دقة، بلا ملف خاص به)"
+    "uses the reference video (resolution test)": "يتبع المرجع (اختبار دقة، بلا ملف خاص به)",
+    "Filter metrics...": "تصفية المقاييس...",
+    "No matching metrics.": "لا توجد مقاييس مطابقة.",
+    "Search settings...": "البحث في الإعدادات...",
+    "No matching settings.": "لا توجد إعدادات مطابقة.",
+    "No matches": "لا توجد نتائج"
   },
   "plurals": {
     "Your version {current} is {count} version behind. The latest is {version}.": [
@@ -2627,6 +2632,14 @@
       "لم تُضف {count} فيديوهات؛ مرّر المؤشر هنا لمعرفة الأسباب.",
       "لم يُضف {count} فيديو؛ مرّر المؤشر هنا لمعرفة السبب.",
       "لم يُضف {count} فيديو؛ مرّر المؤشر هنا لمعرفة السبب."
+    ],
+    "{count} match": [
+      "{count} نتائج",
+      "نتيجة واحدة ({count})",
+      "نتيجتان ({count})",
+      "{count} نتائج",
+      "{count} نتيجة",
+      "{count} نتيجة"
     ]
   }
 }

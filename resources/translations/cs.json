@@ -1929,7 +1929,12 @@
     "Restart VideoMetricsLab now? Your open videos will not be restored ({setting}).": "Restartovat VideoMetricsLab nyní? Právě otevřená videa se znovu neotevřou ({setting}).",
     "Restart VideoMetricsLab now? Your open videos will be restored.": "Restartovat VideoMetricsLab nyní? Právě otevřená videa se znovu otevřou.",
     "Sending run notification; the window will close automatically.": "Odesílá se oznámení o běhu; okno se zavře samo.",
-    "uses the reference video (resolution test)": "následuje referenci (test rozlišení, bez vlastního souboru)"
+    "uses the reference video (resolution test)": "následuje referenci (test rozlišení, bez vlastního souboru)",
+    "Filter metrics...": "Filtrovat metriky...",
+    "No matching metrics.": "Žádné odpovídající metriky.",
+    "Search settings...": "Hledat v nastavení...",
+    "No matching settings.": "Žádné odpovídající nastavení.",
+    "No matches": "Žádné shody"
   },
   "plurals": {
     "Your version {current} is {count} version behind. The latest is {version}.": [
@@ -2366,6 +2371,11 @@
       "{count} video nepřidáno; důvod uvidíte po najetí myší sem.",
       "{count} videa nepřidána; důvody uvidíte po najetí myší sem.",
       "{count} videí nepřidáno; důvody uvidíte po najetí myší sem."
+    ],
+    "{count} match": [
+      "{count} shoda",
+      "{count} shody",
+      "{count} shod"
     ]
   }
 }

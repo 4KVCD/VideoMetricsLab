@@ -1929,7 +1929,12 @@
     "Restart VideoMetricsLab now? Your open videos will not be restored ({setting}).": "Перезапустить VideoMetricsLab сейчас? Открытые сейчас видео не откроются снова ({setting}).",
     "Restart VideoMetricsLab now? Your open videos will be restored.": "Перезапустить VideoMetricsLab сейчас? Открытые сейчас видео откроются снова.",
     "Sending run notification; the window will close automatically.": "Отправка уведомления о запуске; окно закроется само.",
-    "uses the reference video (resolution test)": "следует за эталоном (тест разрешения без собственного файла)"
+    "uses the reference video (resolution test)": "следует за эталоном (тест разрешения без собственного файла)",
+    "Filter metrics...": "Фильтр метрик...",
+    "No matching metrics.": "Подходящих метрик нет.",
+    "Search settings...": "Поиск настроек...",
+    "No matching settings.": "Подходящих настроек нет.",
+    "No matches": "Нет совпадений"
   },
   "plurals": {
     "Your version {current} is {count} version behind. The latest is {version}.": [
@@ -2366,6 +2371,11 @@
       "{count} видео не добавлено; наведите сюда указатель, чтобы узнать почему.",
       "{count} видео не добавлены; наведите сюда указатель, чтобы узнать почему.",
       "{count} видео не добавлено; наведите сюда указатель, чтобы узнать почему."
+    ],
+    "{count} match": [
+      "{count} совпадение",
+      "{count} совпадения",
+      "{count} совпадений"
     ]
   }
 }

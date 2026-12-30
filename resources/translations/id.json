@@ -1929,7 +1929,12 @@
     "Restart VideoMetricsLab now? Your open videos will not be restored ({setting}).": "Mulai ulang VideoMetricsLab sekarang? Video yang sedang terbuka tidak dibuka lagi ({setting}).",
     "Restart VideoMetricsLab now? Your open videos will be restored.": "Mulai ulang VideoMetricsLab sekarang? Video yang sedang terbuka dibuka lagi.",
     "Sending run notification; the window will close automatically.": "Sedang mengirim notifikasi proses; jendela akan tertutup sendiri.",
-    "uses the reference video (resolution test)": "mengikuti referensi (uji resolusi, tanpa file sendiri)"
+    "uses the reference video (resolution test)": "mengikuti referensi (uji resolusi, tanpa file sendiri)",
+    "Filter metrics...": "Filter metrik...",
+    "No matching metrics.": "Tidak ada metrik yang cocok.",
+    "Search settings...": "Cari pengaturan...",
+    "No matching settings.": "Tidak ada pengaturan yang cocok.",
+    "No matches": "Tidak ada hasil"
   },
   "plurals": {
     "Your version {current} is {count} version behind. The latest is {version}.": [
@@ -2192,6 +2197,9 @@
     ],
     "{count} video not added; hover for details.": [
       "{count} video tidak ditambahkan; arahkan penunjuk ke sini untuk melihat alasannya."
+    ],
+    "{count} match": [
+      "{count} hasil"
     ]
   }
 }

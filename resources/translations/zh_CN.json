@@ -1929,7 +1929,12 @@
     "Restart VideoMetricsLab now? Your open videos will not be restored ({setting}).": "立即重启 VideoMetricsLab？当前打开的视频不会再次打开（{setting}）。",
     "Restart VideoMetricsLab now? Your open videos will be restored.": "立即重启 VideoMetricsLab？当前打开的视频会再次打开。",
     "Sending run notification; the window will close automatically.": "正在发送运行通知；窗口会自动关闭。",
-    "uses the reference video (resolution test)": "跟随参考视频（分辨率测试，没有自己的文件）"
+    "uses the reference video (resolution test)": "跟随参考视频（分辨率测试，没有自己的文件）",
+    "Filter metrics...": "筛选指标...",
+    "No matching metrics.": "没有匹配的指标。",
+    "Search settings...": "搜索设置...",
+    "No matching settings.": "没有匹配的设置。",
+    "No matches": "无匹配项"
   },
   "plurals": {
     "Your version {current} is {count} version behind. The latest is {version}.": [
@@ -2192,6 +2197,9 @@
     ],
     "{count} video not added; hover for details.": [
       "{count} 个视频未添加；将指针悬停在此处查看原因。"
+    ],
+    "{count} match": [
+      "{count} 个匹配项"
     ]
   }
 }

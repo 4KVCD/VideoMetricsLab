@@ -4,6 +4,7 @@
 #pragma once
 
 #include <QComboBox>
+#include <QPointer>
 #include <QString>
 #include <QVariant>
 #include <QWidget>
@@ -41,6 +42,7 @@ class QPlainTextEdit;
 class QPushButton;
 class QSpinBox;
 class QStackedWidget;
+class QTableWidget;
 class QTabWidget;
 class QTimer;
 class QVariantAnimation;
@@ -140,6 +142,9 @@ public:
     void on_weak_profile_delete_clicked();
 
     // Public control pointers (inspected by window/panel tests).
+    QLineEdit* search_edit = nullptr;
+    QListWidget* search_results = nullptr;
+    QLabel* search_status = nullptr;
     QTabWidget* sections = nullptr;
     QLineEdit* ffmpeg_edit = nullptr;
     // Controls disabled while a run is active, plus the banner explaining why.
@@ -380,6 +385,27 @@ private:
     void fill_weak_profiles();
     void on_copy_log();
     void on_export_log();
+
+    struct SearchEntry {
+        int tab_index = 0;
+        QString tab_name;
+        QString group_title;
+        QString label;
+        QString search_text;
+        QPointer<QWidget> target;
+        QPointer<QTableWidget> table;
+        int table_row = -1;
+        int service_row = -1;
+    };
+
+    void build_search_index();
+    void update_search_results(const QString& query);
+    void activate_search_result(int index);
+    void clear_search();
+    bool eventFilter(QObject* watched, QEvent* event) override;
+
+    std::vector<SearchEntry> search_index_;
+    QLabel* search_empty_ = nullptr;
 
     Settings& settings_;
     FileWrites& file_writes_;

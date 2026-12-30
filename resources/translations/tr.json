@@ -1929,7 +1929,12 @@
     "Restart VideoMetricsLab now? Your open videos will not be restored ({setting}).": "VideoMetricsLab şimdi yeniden başlatılsın mı? Şu anda açık olan videolar yeniden açılmaz ({setting}).",
     "Restart VideoMetricsLab now? Your open videos will be restored.": "VideoMetricsLab şimdi yeniden başlatılsın mı? Şu anda açık olan videolar yeniden açılır.",
     "Sending run notification; the window will close automatically.": "Çalıştırmanın bildirimi gönderiliyor; pencere kendiliğinden kapanacak.",
-    "uses the reference video (resolution test)": "referansı izler (kendi dosyası olmayan bir çözünürlük testi)"
+    "uses the reference video (resolution test)": "referansı izler (kendi dosyası olmayan bir çözünürlük testi)",
+    "Filter metrics...": "Metrikleri filtrele...",
+    "No matching metrics.": "Eşleşen metrik yok.",
+    "Search settings...": "Ayarlarda ara...",
+    "No matching settings.": "Eşleşen ayar yok.",
+    "No matches": "Eşleşme yok"
   },
   "plurals": {
     "Your version {current} is {count} version behind. The latest is {version}.": [
@@ -2279,6 +2284,10 @@
     "{count} video not added; hover for details.": [
       "{count} video eklenmedi; nedeni için imleci buraya getirin.",
       "{count} video eklenmedi; nedenleri için imleci buraya getirin."
+    ],
+    "{count} match": [
+      "{count} eşleşme",
+      "{count} eşleşme"
     ]
   }
 }

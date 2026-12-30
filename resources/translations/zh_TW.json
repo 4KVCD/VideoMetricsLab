@@ -1929,7 +1929,12 @@
     "Restart VideoMetricsLab now? Your open videos will not be restored ({setting}).": "立即重新啟動 VideoMetricsLab？目前開啟的影片不會再次開啟（{setting}）。",
     "Restart VideoMetricsLab now? Your open videos will be restored.": "立即重新啟動 VideoMetricsLab？目前開啟的影片會再次開啟。",
     "Sending run notification; the window will close automatically.": "正在傳送執行通知；視窗會自動關閉。",
-    "uses the reference video (resolution test)": "跟隨參考影片（解析度測試，沒有自己的檔案）"
+    "uses the reference video (resolution test)": "跟隨參考影片（解析度測試，沒有自己的檔案）",
+    "Filter metrics...": "篩選指標...",
+    "No matching metrics.": "沒有符合的指標。",
+    "Search settings...": "搜尋設定...",
+    "No matching settings.": "沒有符合的設定。",
+    "No matches": "無符合項目"
   },
   "plurals": {
     "Your version {current} is {count} version behind. The latest is {version}.": [
@@ -2192,6 +2197,9 @@
     ],
     "{count} video not added; hover for details.": [
       "{count} 部影片未加入；將指標停在此處以查看原因。"
+    ],
+    "{count} match": [
+      "{count} 個符合項目"
     ]
   }
 }
