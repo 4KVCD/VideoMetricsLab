@@ -80,8 +80,6 @@
     "this score summary": "ringkasan skor ini",
     "Click to dismiss.": "Klik untuk menutup.",
     "Restart now": "Mulai ulang sekarang",
-    "Restart VideoMetricsLab now? The videos open now are not opened again ({setting}).": "Mulai ulang VideoMetricsLab sekarang? Video yang sedang terbuka tidak dibuka lagi ({setting}).",
-    "Restart VideoMetricsLab now? The videos open now are opened again.": "Mulai ulang VideoMetricsLab sekarang? Video yang sedang terbuka dibuka lagi.",
     "Restart VideoMetricsLab once the run ends.": "Mulai ulang VideoMetricsLab setelah proses selesai.",
     "Restart to apply": "Mulai ulang untuk menerapkan",
     "The new language shows when VideoMetricsLab is next started.": "Bahasa baru muncul saat VideoMetricsLab dijalankan berikutnya.",
@@ -474,8 +472,6 @@
     "Type a name for the preset.": "Ketik nama untuk preset.",
     "There is already a preset called \"{name}\". Choose another name.": "Sudah ada preset bernama \"{name}\". Pilih nama lain.",
     "Partly failed": "Sebagian gagal",
-    "Finishing up; the window will close on its own.": "Sedang menyelesaikan; jendela akan tertutup sendiri.",
-    "Sending the run's notification; the window will close on its own.": "Sedang mengirim notifikasi proses; jendela akan tertutup sendiri.",
     "Locate ffmpeg.exe": "Cari ffmpeg.exe",
     "Videos": "Video",
     "Metric Graphs": "Grafik metrik",
@@ -1322,7 +1318,6 @@
     "JSON file (*.json);;CSV file (*.csv)": "Berkas JSON (*.json);;Berkas CSV (*.csv)",
     "{name}'s weak segments use {condition}, Worst Frames' default: the profile has no condition on the metrics scored.": "Segmen lemah {name} memakai {condition}, bawaan Bingkai terburuk: profil tidak punya syarat pada metrik yang dihitung.",
     "Creates a new profile starting from the current rules.": "Profil baru, dimulai dari aturan profil ini.",
-    "A profile needs a name of its own, without commas, and not Default or another profile's.": "Profil memerlukan nama sendiri, tanpa koma, dan bukan Bawaan atau nama profil lain.",
     "As saved in profile {profile}.": "Sesuai yang disimpan di profil {profile}.",
     "Changed here only: Save to profile keeps these in {profile}.": "Hanya diubah di sini: Simpan ke profil menyimpannya di {profile}.",
     "Default": "Bawaan",
@@ -1377,8 +1372,6 @@
     "{size:.0f} KB": "{size:.0f} KB",
     "{size:.1f} MB": "{size:.1f} MB",
     "{path}\n\nNot found there: without it, these scores could not be calculated again.": "{path}\n\nTidak ditemukan di sana: tanpanya, skor ini tidak dapat dihitung ulang.",
-    "Checking whether {name} is a remux of a video already scored: reading its stream…": "Memeriksa apakah {name} merupakan remux dari video yang sudah dinilai: membaca stream-nya…",
-    "Recording {name}'s stream, so that a remux of it keeps its scores…": "Merekam stream {name}, agar remux-nya tetap memakai skornya…",
     "HDR VMAF (1080p / 3H)": "HDR VMAF (1080p / 3H)",
     "HDR VMAF (1080p phone / 5H)": "HDR VMAF (1080p ponsel / 5H)",
     "HDR VMAF (4K / 1.5H)": "HDR VMAF (4K / 1.5H)",
@@ -1486,7 +1479,6 @@
     "Other keys": "Tombol lain",
     "Key": "Tombol",
     "Mouse": "Mouse",
-    "Keys in italics are the window's own and can't be changed.": "Tombol bercetak miring adalah milik jendela dan tidak dapat diubah.",
     "Metric Graphs, Worst Frames and the Bitrate Viewer, once a graph is clicked or reached with Tab": "Grafik metrik, Bingkai terburuk dan Penampil bitrate, setelah grafik diklik atau dicapai dengan Tab",
     "Previous, next, first or last metric, once Tab reaches the metric pills": "Metrik sebelumnya, berikutnya, pertama atau terakhir, setelah Tab mencapai tombol metrik",
     "Previous frame": "Bingkai sebelumnya",
@@ -1674,7 +1666,6 @@
     "another file": "file lain",
     "saved before its files were recorded: can't be checked": "disimpan sebelum filenya dicatat: tidak dapat diperiksa",
     "modified since it was scored: can't be checked": "diubah sejak dinilai: tidak dapat diperiksa",
-    "follows the reference (a resolution test, with no file of its own)": "mengikuti referensi (uji resolusi, tanpa file sendiri)",
     "the same file": "file yang sama",
     "{done} rewritten; {failed} could not be written (a file in use?).": "{done} ditulis ulang; {failed} tidak dapat ditulis (file sedang dipakai?).",
     "{count} left alone: a file at the new path changed since the preview.": "{count} dibiarkan apa adanya: sebuah file di jalur baru berubah sejak pratinjau.",
@@ -1775,7 +1766,6 @@
     "As compared": "Seperti dibandingkan",
     "Both frames cropped and scaled to the same size used for metric scoring, ready to flip between.": "Kedua bingkai dipangkas dan diskalakan ke satu ukuran, seperti yang dibandingkan metrik: untuk dibolak-balik.",
     "Choose a folder to save them in.": "Pilih folder untuk menyimpannya.",
-    "Each frame saved at its own video's native resolution (with black bars cropped, without scaling).": "Setiap bingkai pada ukuran videonya sendiri, bilah hitamnya dipangkas seperti saat dibandingkan, tidak diskalakan ke ukuran yang lain.",
     "Saves each frame at its native resolution (with black bars cropped as compared, without scaling one video to the other).": "Setiap bingkai pada ukuran videonya sendiri, bilah hitamnya dipangkas seperti saat dibandingkan, tidak diskalakan ke ukuran yang lain.",
     "Folder": "Folder",
     "Frame pair at native resolution...": "Pasangan bingkai pada resolusi asli...",
@@ -1929,7 +1919,17 @@
     "Reading reference video…": "Membaca video referensi…",
     "Reading {name}…": "Membaca {name}…",
     "Saving…": "Menyimpan…",
-    "Counting frames…": "Menghitung bingkai…"
+    "Counting frames…": "Menghitung bingkai…",
+    "Enter a unique profile name without commas (cannot be Default or an existing name).": "Profil memerlukan nama sendiri, tanpa koma, dan bukan Bawaan atau nama profil lain.",
+    "Checking whether {name} is a remux of a previously scored video…": "Memeriksa apakah {name} merupakan remux dari video yang sudah dinilai: membaca stream-nya…",
+    "Saves each frame at its native resolution (cropped for black bars, without scaling).": "Setiap bingkai pada ukuran videonya sendiri, bilah hitamnya dipangkas seperti saat dibandingkan, tidak diskalakan ke ukuran yang lain.",
+    "Finishing up; the window will close automatically.": "Sedang menyelesaikan; jendela akan tertutup sendiri.",
+    "Shortcuts in italics are built in and cannot be changed.": "Tombol bercetak miring adalah milik jendela dan tidak dapat diubah.",
+    "Recording stream fingerprint for {name} so remuxed copies reuse scores…": "Merekam stream {name}, agar remux-nya tetap memakai skornya…",
+    "Restart VideoMetricsLab now? Your open videos will not be restored ({setting}).": "Mulai ulang VideoMetricsLab sekarang? Video yang sedang terbuka tidak dibuka lagi ({setting}).",
+    "Restart VideoMetricsLab now? Your open videos will be restored.": "Mulai ulang VideoMetricsLab sekarang? Video yang sedang terbuka dibuka lagi.",
+    "Sending run notification; the window will close automatically.": "Sedang mengirim notifikasi proses; jendela akan tertutup sendiri.",
+    "uses the reference video (resolution test)": "mengikuti referensi (uji resolusi, tanpa file sendiri)"
   },
   "plurals": {
     "Your version {current} is {count} version behind. The latest is {version}.": [
@@ -1953,9 +1953,6 @@
     "{count} video not added: its bitrate is not known.": [
       "{count} video tidak ditambahkan: bitratenya tidak diketahui."
     ],
-    "{count} video not added: the same file is already on this side, scored another way.": [
-      "{count} video tidak ditambahkan: file yang sama sudah ada di sisi ini, dinilai dengan cara lain."
-    ],
     "{count} video taken out: its bitrate is no longer known.": [
       "{count} video dikeluarkan: bitratenya tidak diketahui lagi."
     ],
@@ -1970,12 +1967,6 @@
     ],
     "{count} video taken out: it is now a resolution test, the reference resized, with no bitrate of its own.": [
       "{count} video dikeluarkan: kini menjadi uji resolusi, referensi yang diubah ukurannya, tanpa bitrate sendiri."
-    ],
-    "{count} video not added; hover here for why.": [
-      "{count} video tidak ditambahkan; arahkan penunjuk ke sini untuk melihat alasannya."
-    ],
-    "{count} video taken out; hover here for why.": [
-      "{count} video dikeluarkan; arahkan penunjuk ke sini untuk melihat alasannya."
     ],
     "{count} video's range or lead cleared: it was for the previous reference.": [
       "Rentang atau lompatan awal {count} video dihapus: untuk referensi sebelumnya."
@@ -2133,9 +2124,6 @@
     "Detected GPU: {names}": [
       "GPU terdeteksi: {names}"
     ],
-    "Counting the frames of the {count} video scored already…": [
-      "Menghitung frame {count} video yang sudah dinilai…"
-    ],
     "Replace the {count} video with the comparison's?": [
       "Ganti {count} video dengan video dari perbandingan?"
     ],
@@ -2144,12 +2132,6 @@
     ],
     "Not reopened: {names} is no longer there.": [
       "Tidak dibuka ulang: {names} sudah tidak ada."
-    ],
-    "Starts by itself once {count} video is read": [
-      "Mulai sendiri setelah {count} video selesai dibaca"
-    ],
-    "Starts by itself once {count} video is lined up with the reference": [
-      "Mulai dengan sendirinya setelah {count} video diselaraskan dengan referensi"
     ],
     "Checking how {count} test video lines up with the reference ({percent}%).": [
       "Memeriksa keselarasan {count} video uji dengan referensi ({percent}%)."
@@ -2192,6 +2174,24 @@
     ],
     "{count} video starting": [
       "Memulai {count} video"
+    ],
+    "Counting frames for {count} already-scored video…": [
+      "Menghitung frame {count} video yang sudah dinilai…"
+    ],
+    "Will start automatically once {count} video finishes aligning": [
+      "Mulai dengan sendirinya setelah {count} video diselaraskan dengan referensi"
+    ],
+    "Will start automatically once {count} video finishes loading": [
+      "Mulai sendiri setelah {count} video selesai dibaca"
+    ],
+    "{count} video not added: the same file is already in this group with different settings.": [
+      "{count} video tidak ditambahkan: file yang sama sudah ada di sisi ini, dinilai dengan cara lain."
+    ],
+    "{count} video excluded; hover for details.": [
+      "{count} video dikeluarkan; arahkan penunjuk ke sini untuk melihat alasannya."
+    ],
+    "{count} video not added; hover for details.": [
+      "{count} video tidak ditambahkan; arahkan penunjuk ke sini untuk melihat alasannya."
     ]
   }
 }

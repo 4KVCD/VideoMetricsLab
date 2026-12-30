@@ -270,7 +270,7 @@ TEST_F(RunStatusTest, CountingSavedFramesReachesTheProgressPanelBeforeTheNextTic
     const auto* button = buttons_->progress_button();
     status_.counting_saved(2);
     const auto counting = queue_;
-    EXPECT_EQ(counting, QStringLiteral("Counting the frames of the 2 videos scored already\u2026"));
+    EXPECT_EQ(counting, QStringLiteral("Counting frames for 2 already-scored videos\u2026"));
     EXPECT_TRUE(button->accessibleDescription().contains(counting));
     EXPECT_FALSE(button->accessibleDescription().contains("elapsed"));
     EXPECT_EQ(button->property("text").toString(), QStringLiteral("Counting frames\u2026"));
@@ -304,7 +304,7 @@ TEST_F(RunStatusTest, ACountAfterACanceledRunHasNoneOfItsVideos) {
     status_.begin_count({});
     EXPECT_TRUE(run_.progress().running.empty());
     status_.counting_saved(1);
-    EXPECT_TRUE(queue_.startsWith("Counting the frames of the 1 video scored already"));
+    EXPECT_TRUE(queue_.startsWith("Counting frames for 1 already-scored video"));
     EXPECT_EQ(button->accessibleDescription(), summary);
     cancel();
     EXPECT_EQ(queue_, QStringLiteral("Canceling\u2026"));

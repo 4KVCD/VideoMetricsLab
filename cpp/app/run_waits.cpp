@@ -27,10 +27,10 @@ void RunWaits::wait_for_reads(int awaited, bool reading) {
 
 void RunWaits::show_awaited(int awaited, bool reading) {
     // Report probes before alignment because a newly probed video may still need alignment.
-    window_.note.show_text(reading ? ntr("Starts by itself once {count} video is read",
-                                         "Starts by itself once {count} videos are read", awaited)
-                                   : ntr("Starts by itself once {count} video is lined up with the reference",
-                                         "Starts by itself once {count} videos are lined up with the reference",
+    window_.note.show_text(reading ? ntr("Will start automatically once {count} video finishes loading",
+                                         "Will start automatically once {count} videos finish loading", awaited)
+                                   : ntr("Will start automatically once {count} video finishes aligning",
+                                         "Will start automatically once {count} videos finish aligning",
                                          awaited));
 }
 

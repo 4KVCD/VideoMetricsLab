@@ -208,7 +208,7 @@ TEST_F(WindowCloseUnseen, ShownAgainWhenSlowWorkOutlastsTheLimit) {
     now_ += 0.2;
     close_pass();
     EXPECT_EQ(window_->windowOpacity(), 1.0);
-    EXPECT_EQ(held(), app::tr("Finishing up; the window will close on its own."));
+    EXPECT_EQ(held(), app::tr("Finishing up; the window will close automatically."));
 
     release.set_value();
     QTRY_VERIFY_WITH_TIMEOUT(!busy(), 10000);  // the task's end, handed to this thread

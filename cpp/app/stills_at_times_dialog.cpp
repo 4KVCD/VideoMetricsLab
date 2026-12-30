@@ -92,7 +92,7 @@ StillsAtTimesDialog::StillsAtTimesDialog(FrameComparePanel& panel, FrameCompareP
         Qt::ToolTipRole);
     size_->addItem(app::tr("Native resolution"), static_cast<int>(StillSize::native));
     size_->setItemData(
-        1, app::tr("Each frame saved at its own video's native resolution (with black bars cropped, without scaling)."),
+        1, app::tr("Saves each frame at its native resolution (cropped for black bars, without scaling)."),
         Qt::ToolTipRole);
     size_->setToolTip(
         app::tr("Choose whether to save frames cropped and scaled to match metric comparison, or each video at its "

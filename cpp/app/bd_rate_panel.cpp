@@ -534,8 +534,8 @@ QString BdRatePanel::left_out_text(RateRefusal reason, long long count, bool tak
 }
 
 QString BdRatePanel::another_take_text(long long count) {
-    return ntr("{count} video not added: the same file is already on this side, scored another way.",
-               "{count} videos not added: the same files are already on this side, scored another way.", count);
+    return ntr("{count} video not added: the same file is already in this group with different settings.",
+               "{count} videos not added: the same files are already in this group with different settings.", count);
 }
 
 void BdRatePanel::show_bitrate_note(Side& side, const std::vector<LeftOut>& videos, bool taken_out) {
@@ -557,10 +557,10 @@ void BdRatePanel::show_bitrate_note(Side& side, const std::vector<LeftOut>& vide
     if (groups.size() == 1) {
         text = group_text(groups.begin()->first, count);
     } else if (groups.size() > 1) {
-        text = taken_out ? ntr("{count} video taken out; hover here for why.",
-                               "{count} videos taken out; hover here for why.", count)
-                         : ntr("{count} video not added; hover here for why.",
-                               "{count} videos not added; hover here for why.", count);
+        text = taken_out ? ntr("{count} video excluded; hover for details.",
+                               "{count} videos excluded; hover for details.", count)
+                         : ntr("{count} video not added; hover for details.",
+                               "{count} videos not added; hover for details.", count);
     }
     side.note->setText(text);
     side.note->setToolTip(tooltip.join(QStringLiteral("\n\n")));

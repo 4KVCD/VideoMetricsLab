@@ -80,8 +80,6 @@
     "this score summary": "tóm tắt điểm này",
     "Click to dismiss.": "Nhấp để ẩn.",
     "Restart now": "Khởi động lại ngay",
-    "Restart VideoMetricsLab now? The videos open now are not opened again ({setting}).": "Khởi động lại VideoMetricsLab ngay? Các video đang mở sẽ không được mở lại ({setting}).",
-    "Restart VideoMetricsLab now? The videos open now are opened again.": "Khởi động lại VideoMetricsLab ngay? Các video đang mở sẽ được mở lại.",
     "Restart VideoMetricsLab once the run ends.": "Hãy khởi động lại VideoMetricsLab khi lượt chạy kết thúc.",
     "Restart to apply": "Khởi động lại để áp dụng",
     "The new language shows when VideoMetricsLab is next started.": "Ngôn ngữ mới hiển thị khi VideoMetricsLab khởi động lần sau.",
@@ -474,8 +472,6 @@
     "Type a name for the preset.": "Nhập tên cho cài đặt sẵn.",
     "There is already a preset called \"{name}\". Choose another name.": "Đã có cài đặt sẵn tên \"{name}\". Hãy chọn tên khác.",
     "Partly failed": "Lỗi một phần",
-    "Finishing up; the window will close on its own.": "Đang hoàn tất; cửa sổ sẽ tự đóng.",
-    "Sending the run's notification; the window will close on its own.": "Đang gửi thông báo của lượt chạy; cửa sổ sẽ tự đóng.",
     "Locate ffmpeg.exe": "Tìm ffmpeg.exe",
     "Videos": "Video",
     "Metric Graphs": "Biểu đồ chỉ số",
@@ -1322,7 +1318,6 @@
     "JSON file (*.json);;CSV file (*.csv)": "Tệp JSON (*.json);;Tệp CSV (*.csv)",
     "{name}'s weak segments use {condition}, Worst Frames' default: the profile has no condition on the metrics scored.": "Các đoạn yếu của {name} dùng {condition}, mặc định của Khung tệ nhất: hồ sơ không có điều kiện nào trên các chỉ số đã tính.",
     "Creates a new profile starting from the current rules.": "Một hồ sơ mới, bắt đầu từ các quy tắc của hồ sơ này.",
-    "A profile needs a name of its own, without commas, and not Default or another profile's.": "Hồ sơ cần có tên riêng, không có dấu phẩy, và không phải Mặc định hay tên của hồ sơ khác.",
     "As saved in profile {profile}.": "Như đã lưu trong hồ sơ {profile}.",
     "Changed here only: Save to profile keeps these in {profile}.": "Chỉ thay đổi ở đây: Lưu vào hồ sơ sẽ giữ chúng trong {profile}.",
     "Default": "Mặc định",
@@ -1377,8 +1372,6 @@
     "{size:.0f} KB": "{size:.0f} KB",
     "{size:.1f} MB": "{size:.1f} MB",
     "{path}\n\nNot found there: without it, these scores could not be calculated again.": "{path}\n\nKhông tìm thấy ở đó: không có nó, không thể tính lại các điểm này.",
-    "Checking whether {name} is a remux of a video already scored: reading its stream…": "Đang kiểm tra xem {name} có phải bản remux của video đã chấm không: đang đọc luồng…",
-    "Recording {name}'s stream, so that a remux of it keeps its scores…": "Đang ghi luồng của {name}, để bản remux của nó giữ được điểm…",
     "HDR VMAF (1080p / 3H)": "HDR VMAF (1080p / 3H)",
     "HDR VMAF (1080p phone / 5H)": "HDR VMAF (1080p điện thoại / 5H)",
     "HDR VMAF (4K / 1.5H)": "HDR VMAF (4K / 1.5H)",
@@ -1486,7 +1479,6 @@
     "Other keys": "Phím khác",
     "Key": "Phím",
     "Mouse": "Chuột",
-    "Keys in italics are the window's own and can't be changed.": "Các phím in nghiêng là của chính cửa sổ và không thể thay đổi.",
     "Metric Graphs, Worst Frames and the Bitrate Viewer, once a graph is clicked or reached with Tab": "Biểu đồ chỉ số, Khung tệ nhất và Xem bitrate, sau khi nhấp vào biểu đồ hoặc chuyển đến bằng Tab",
     "Previous, next, first or last metric, once Tab reaches the metric pills": "Chỉ số trước, sau, đầu hoặc cuối, khi Tab đến các nút chỉ số",
     "Previous frame": "Khung hình trước",
@@ -1674,7 +1666,6 @@
     "another file": "tệp khác",
     "saved before its files were recorded: can't be checked": "lưu trước khi tệp được ghi nhận: không kiểm tra được",
     "modified since it was scored: can't be checked": "đã sửa đổi sau khi chấm điểm: không kiểm tra được",
-    "follows the reference (a resolution test, with no file of its own)": "theo tham chiếu (một phép thử độ phân giải, không có tệp riêng)",
     "the same file": "đúng tệp đó",
     "{done} rewritten; {failed} could not be written (a file in use?).": "Đã ghi lại {done}; không ghi được {failed} (tệp đang được dùng?).",
     "{count} left alone: a file at the new path changed since the preview.": "Giữ nguyên {count}: một tệp tại đường dẫn mới đã thay đổi kể từ khi xem trước.",
@@ -1775,7 +1766,6 @@
     "As compared": "Như khi so sánh",
     "Both frames cropped and scaled to the same size used for metric scoring, ready to flip between.": "Cả hai khung được cắt và co giãn về một kích thước, như các chỉ số so sánh chúng: để chuyển qua lại.",
     "Choose a folder to save them in.": "Chọn thư mục để lưu.",
-    "Each frame saved at its own video's native resolution (with black bars cropped, without scaling).": "Mỗi khung theo kích thước video của nó, viền đen được cắt như khi so sánh, không co giãn theo video kia.",
     "Saves each frame at its native resolution (with black bars cropped as compared, without scaling one video to the other).": "Mỗi khung theo kích thước video của nó, viền đen được cắt như khi so sánh, không co giãn theo video kia.",
     "Folder": "Thư mục",
     "Frame pair at native resolution...": "Cặp khung hình ở độ phân giải gốc...",
@@ -1929,7 +1919,17 @@
     "Reading reference video…": "Đang đọc video tham chiếu…",
     "Reading {name}…": "Đang đọc {name}…",
     "Saving…": "Đang lưu…",
-    "Counting frames…": "Đang đếm khung hình…"
+    "Counting frames…": "Đang đếm khung hình…",
+    "Enter a unique profile name without commas (cannot be Default or an existing name).": "Hồ sơ cần có tên riêng, không có dấu phẩy, và không phải Mặc định hay tên của hồ sơ khác.",
+    "Checking whether {name} is a remux of a previously scored video…": "Đang kiểm tra xem {name} có phải bản remux của video đã chấm không: đang đọc luồng…",
+    "Saves each frame at its native resolution (cropped for black bars, without scaling).": "Mỗi khung theo kích thước video của nó, viền đen được cắt như khi so sánh, không co giãn theo video kia.",
+    "Finishing up; the window will close automatically.": "Đang hoàn tất; cửa sổ sẽ tự đóng.",
+    "Shortcuts in italics are built in and cannot be changed.": "Các phím in nghiêng là của chính cửa sổ và không thể thay đổi.",
+    "Recording stream fingerprint for {name} so remuxed copies reuse scores…": "Đang ghi luồng của {name}, để bản remux của nó giữ được điểm…",
+    "Restart VideoMetricsLab now? Your open videos will not be restored ({setting}).": "Khởi động lại VideoMetricsLab ngay? Các video đang mở sẽ không được mở lại ({setting}).",
+    "Restart VideoMetricsLab now? Your open videos will be restored.": "Khởi động lại VideoMetricsLab ngay? Các video đang mở sẽ được mở lại.",
+    "Sending run notification; the window will close automatically.": "Đang gửi thông báo của lượt chạy; cửa sổ sẽ tự đóng.",
+    "uses the reference video (resolution test)": "theo tham chiếu (một phép thử độ phân giải, không có tệp riêng)"
   },
   "plurals": {
     "Your version {current} is {count} version behind. The latest is {version}.": [
@@ -1953,9 +1953,6 @@
     "{count} video not added: its bitrate is not known.": [
       "Chưa thêm {count} video: không biết tốc độ bit."
     ],
-    "{count} video not added: the same file is already on this side, scored another way.": [
-      "Chưa thêm {count} video: cùng tệp đó đã có ở bên này, được chấm điểm theo cách khác."
-    ],
     "{count} video taken out: its bitrate is no longer known.": [
       "Đã bỏ {count} video: không còn biết tốc độ bit."
     ],
@@ -1970,12 +1967,6 @@
     ],
     "{count} video taken out: it is now a resolution test, the reference resized, with no bitrate of its own.": [
       "Đã bỏ {count} video: giờ là phép thử độ phân giải, bản tham chiếu đổi kích thước, không có tốc độ bit riêng."
-    ],
-    "{count} video not added; hover here for why.": [
-      "Chưa thêm {count} video; trỏ chuột vào đây để xem lý do."
-    ],
-    "{count} video taken out; hover here for why.": [
-      "Đã bỏ {count} video; trỏ chuột vào đây để xem lý do."
     ],
     "{count} video's range or lead cleared: it was for the previous reference.": [
       "Đã xóa khoảng hoặc giá trị bỏ qua đầu của {count} video: thuộc về video gốc trước đó."
@@ -2133,9 +2124,6 @@
     "Detected GPU: {names}": [
       "GPU phát hiện được: {names}"
     ],
-    "Counting the frames of the {count} video scored already…": [
-      "Đang đếm khung hình của {count} video đã chấm…"
-    ],
     "Replace the {count} video with the comparison's?": [
       "Thay {count} video bằng các video của so sánh?"
     ],
@@ -2144,12 +2132,6 @@
     ],
     "Not reopened: {names} is no longer there.": [
       "Chưa mở lại: {names} không còn nữa."
-    ],
-    "Starts by itself once {count} video is read": [
-      "Tự bắt đầu khi đã đọc xong {count} video"
-    ],
-    "Starts by itself once {count} video is lined up with the reference": [
-      "Tự bắt đầu khi {count} video đã được căn chỉnh với video tham chiếu"
     ],
     "Checking how {count} test video lines up with the reference ({percent}%).": [
       "Đang kiểm tra cách {count} video thử khớp với video tham chiếu ({percent}%)."
@@ -2192,6 +2174,24 @@
     ],
     "{count} video starting": [
       "Đang bắt đầu {count} video"
+    ],
+    "Counting frames for {count} already-scored video…": [
+      "Đang đếm khung hình của {count} video đã chấm…"
+    ],
+    "Will start automatically once {count} video finishes aligning": [
+      "Tự bắt đầu khi {count} video đã được căn chỉnh với video tham chiếu"
+    ],
+    "Will start automatically once {count} video finishes loading": [
+      "Tự bắt đầu khi đã đọc xong {count} video"
+    ],
+    "{count} video not added: the same file is already in this group with different settings.": [
+      "Chưa thêm {count} video: cùng tệp đó đã có ở bên này, được chấm điểm theo cách khác."
+    ],
+    "{count} video excluded; hover for details.": [
+      "Đã bỏ {count} video; trỏ chuột vào đây để xem lý do."
+    ],
+    "{count} video not added; hover for details.": [
+      "Chưa thêm {count} video; trỏ chuột vào đây để xem lý do."
     ]
   }
 }

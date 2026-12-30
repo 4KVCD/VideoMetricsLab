@@ -80,8 +80,6 @@
     "this score summary": "tento souhrn skóre",
     "Click to dismiss.": "Kliknutím skryjete.",
     "Restart now": "Restartovat nyní",
-    "Restart VideoMetricsLab now? The videos open now are not opened again ({setting}).": "Restartovat VideoMetricsLab nyní? Právě otevřená videa se znovu neotevřou ({setting}).",
-    "Restart VideoMetricsLab now? The videos open now are opened again.": "Restartovat VideoMetricsLab nyní? Právě otevřená videa se znovu otevřou.",
     "Restart VideoMetricsLab once the run ends.": "Restartujte VideoMetricsLab, až běh skončí.",
     "Restart to apply": "Restart pro použití změny",
     "The new language shows when VideoMetricsLab is next started.": "Nový jazyk se zobrazí při příštím spuštění VideoMetricsLab.",
@@ -474,8 +472,6 @@
     "Type a name for the preset.": "Zadejte název předvolby.",
     "There is already a preset called \"{name}\". Choose another name.": "Předvolba „{name}“ již existuje. Zvolte jiný název.",
     "Partly failed": "Částečně selhalo",
-    "Finishing up; the window will close on its own.": "Dokončování; okno se zavře samo.",
-    "Sending the run's notification; the window will close on its own.": "Odesílá se oznámení o běhu; okno se zavře samo.",
     "Locate ffmpeg.exe": "Najít ffmpeg.exe",
     "Videos": "Videa",
     "Metric Graphs": "Grafy metrik",
@@ -1322,7 +1318,6 @@
     "JSON file (*.json);;CSV file (*.csv)": "Soubor JSON (*.json);;Soubor CSV (*.csv)",
     "{name}'s weak segments use {condition}, Worst Frames' default: the profile has no condition on the metrics scored.": "Slabé úseky videa {name} používají {condition}, výchozí podmínku karty Nejhorší snímky: profil nemá podmínku na vyhodnocených metrikách.",
     "Creates a new profile starting from the current rules.": "Nový profil vycházející z pravidel tohoto profilu.",
-    "A profile needs a name of its own, without commas, and not Default or another profile's.": "Profil potřebuje vlastní název bez čárek, ne Výchozí ani název jiného profilu.",
     "As saved in profile {profile}.": "Jak je uloženo v profilu {profile}.",
     "Changed here only: Save to profile keeps these in {profile}.": "Změněno jen zde: Uložit do profilu je ponechá v {profile}.",
     "Default": "Výchozí",
@@ -1377,8 +1372,6 @@
     "{size:.0f} KB": "{size:.0f} KB",
     "{size:.1f} MB": "{size:.1f} MB",
     "{path}\n\nNot found there: without it, these scores could not be calculated again.": "{path}\n\nTam nenalezeno: bez něj by tato skóre už nešlo znovu vypočítat.",
-    "Checking whether {name} is a remux of a video already scored: reading its stream…": "Zjišťuje se, zda je {name} přebalením již ohodnoceného videa: čte se jeho stream…",
-    "Recording {name}'s stream, so that a remux of it keeps its scores…": "Zaznamenává se stream videa {name}, aby si jeho přebalení ponechalo skóre…",
     "HDR VMAF (1080p / 3H)": "HDR VMAF (1080p / 3H)",
     "HDR VMAF (1080p phone / 5H)": "HDR VMAF (1080p telefon / 5H)",
     "HDR VMAF (4K / 1.5H)": "HDR VMAF (4K / 1.5H)",
@@ -1486,7 +1479,6 @@
     "Other keys": "Další klávesy",
     "Key": "Klávesa",
     "Mouse": "Myš",
-    "Keys in italics are the window's own and can't be changed.": "Klávesy psané kurzívou patří samotnému oknu a nelze je změnit.",
     "Metric Graphs, Worst Frames and the Bitrate Viewer, once a graph is clicked or reached with Tab": "Grafy metrik, Nejhorší snímky a Prohlížeč bitrate, jakmile na graf kliknete nebo se k němu dostanete klávesou Tab",
     "Previous, next, first or last metric, once Tab reaches the metric pills": "Předchozí, další, první nebo poslední metrika, jakmile se Tab dostane na tlačítka metrik",
     "Previous frame": "Předchozí snímek",
@@ -1674,7 +1666,6 @@
     "another file": "jiný soubor",
     "saved before its files were recorded: can't be checked": "uloženo před zaznamenáváním souborů: nelze ověřit",
     "modified since it was scored: can't be checked": "upraveno po vyhodnocení: nelze ověřit",
-    "follows the reference (a resolution test, with no file of its own)": "následuje referenci (test rozlišení, bez vlastního souboru)",
     "the same file": "stejný soubor",
     "{done} rewritten; {failed} could not be written (a file in use?).": "Přepsáno: {done}; nelze zapsat: {failed} (soubor se používá?).",
     "{count} left alone: a file at the new path changed since the preview.": "Beze změny: {count} (soubor na nové cestě se od náhledu změnil).",
@@ -1775,7 +1766,6 @@
     "As compared": "Jako při porovnání",
     "Both frames cropped and scaled to the same size used for metric scoring, ready to flip between.": "Oba snímky oříznuté a převedené na jednu velikost, jak je porovnávají metriky: pro přepínání mezi nimi.",
     "Choose a folder to save them in.": "Vyberte složku, do které se uloží.",
-    "Each frame saved at its own video's native resolution (with black bars cropped, without scaling).": "Každý snímek ve velikosti vlastního videa, s ořezanými černými pruhy jako při porovnání, bez přizpůsobení velikosti druhého.",
     "Saves each frame at its native resolution (with black bars cropped as compared, without scaling one video to the other).": "Každý snímek ve velikosti vlastního videa, s ořezanými černými pruhy jako při porovnání, bez přizpůsobení velikosti druhého.",
     "Folder": "Složka",
     "Frame pair at native resolution...": "Dvojice snímků v původním rozlišení...",
@@ -1929,7 +1919,17 @@
     "Reading reference video…": "Čte se referenční video…",
     "Reading {name}…": "Čte se {name}…",
     "Saving…": "Ukládání…",
-    "Counting frames…": "Počítání snímků…"
+    "Counting frames…": "Počítání snímků…",
+    "Enter a unique profile name without commas (cannot be Default or an existing name).": "Profil potřebuje vlastní název bez čárek, ne Výchozí ani název jiného profilu.",
+    "Checking whether {name} is a remux of a previously scored video…": "Zjišťuje se, zda je {name} přebalením již ohodnoceného videa: čte se jeho stream…",
+    "Saves each frame at its native resolution (cropped for black bars, without scaling).": "Každý snímek ve velikosti vlastního videa, s ořezanými černými pruhy jako při porovnání, bez přizpůsobení velikosti druhého.",
+    "Finishing up; the window will close automatically.": "Dokončování; okno se zavře samo.",
+    "Shortcuts in italics are built in and cannot be changed.": "Klávesy psané kurzívou patří samotnému oknu a nelze je změnit.",
+    "Recording stream fingerprint for {name} so remuxed copies reuse scores…": "Zaznamenává se stream videa {name}, aby si jeho přebalení ponechalo skóre…",
+    "Restart VideoMetricsLab now? Your open videos will not be restored ({setting}).": "Restartovat VideoMetricsLab nyní? Právě otevřená videa se znovu neotevřou ({setting}).",
+    "Restart VideoMetricsLab now? Your open videos will be restored.": "Restartovat VideoMetricsLab nyní? Právě otevřená videa se znovu otevřou.",
+    "Sending run notification; the window will close automatically.": "Odesílá se oznámení o běhu; okno se zavře samo.",
+    "uses the reference video (resolution test)": "následuje referenci (test rozlišení, bez vlastního souboru)"
   },
   "plurals": {
     "Your version {current} is {count} version behind. The latest is {version}.": [
@@ -1967,11 +1967,6 @@
       "{count} videa nepřidána: jejich datový tok není znám.",
       "{count} videí nepřidáno: jejich datový tok není znám."
     ],
-    "{count} video not added: the same file is already on this side, scored another way.": [
-      "{count} video nepřidáno: stejný soubor už na této straně je, hodnocený jinak.",
-      "{count} videa nepřidána: stejné soubory už na této straně jsou, hodnocené jinak.",
-      "{count} videí nepřidáno: stejné soubory už na této straně jsou, hodnocené jinak."
-    ],
     "{count} video taken out: its bitrate is no longer known.": [
       "{count} video odebráno: jeho datový tok už není znám.",
       "{count} videa odebrána: jejich datový tok už není znám.",
@@ -1996,16 +1991,6 @@
       "{count} video odebráno: teď je to test rozlišení, zmenšená či zvětšená reference bez vlastního datového toku.",
       "{count} videa odebrána: teď jsou to testy rozlišení, zmenšená či zvětšená reference bez vlastního datového toku.",
       "{count} videí odebráno: teď jsou to testy rozlišení, zmenšená či zvětšená reference bez vlastního datového toku."
-    ],
-    "{count} video not added; hover here for why.": [
-      "{count} video nepřidáno; důvod uvidíte po najetí myší sem.",
-      "{count} videa nepřidána; důvody uvidíte po najetí myší sem.",
-      "{count} videí nepřidáno; důvody uvidíte po najetí myší sem."
-    ],
-    "{count} video taken out; hover here for why.": [
-      "{count} video odebráno; důvod uvidíte po najetí myší sem.",
-      "{count} videa odebrána; důvody uvidíte po najetí myší sem.",
-      "{count} videí odebráno; důvody uvidíte po najetí myší sem."
     ],
     "{count} video's range or lead cleared: it was for the previous reference.": [
       "Rozsah nebo předstih {count} videa vymazán: platil pro předchozí referenci.",
@@ -2267,11 +2252,6 @@
       "Nalezené GPU: {names}",
       "Nalezené GPU: {names}"
     ],
-    "Counting the frames of the {count} video scored already…": [
-      "Počítají se snímky {count} již ohodnoceného videa…",
-      "Počítají se snímky {count} již ohodnocených videí…",
-      "Počítají se snímky {count} již ohodnocených videí…"
-    ],
     "Replace the {count} video with the comparison's?": [
       "Nahradit {count} video videi z porovnání?",
       "Nahradit {count} videa videi z porovnání?",
@@ -2286,16 +2266,6 @@
       "Znovu neotevřeno: {names} už neexistuje.",
       "Znovu neotevřeno: {names} už neexistují.",
       "Znovu neotevřeno: {names} už neexistují."
-    ],
-    "Starts by itself once {count} video is read": [
-      "Spustí se samo, až se načte {count} video",
-      "Spustí se samo, až se načtou {count} videa",
-      "Spustí se samo, až se načte {count} videí"
-    ],
-    "Starts by itself once {count} video is lined up with the reference": [
-      "Spustí se samo, až bude {count} video zarovnáno s referencí",
-      "Spustí se samo, až budou {count} videa zarovnána s referencí",
-      "Spustí se samo, až bude {count} videí zarovnáno s referencí"
     ],
     "Checking how {count} test video lines up with the reference ({percent}%).": [
       "Kontroluje se, jak {count} testovací video odpovídá referenci ({percent} %).",
@@ -2366,6 +2336,36 @@
       "Spouští se {count} video",
       "Spouští se {count} videa",
       "Spouští se {count} videí"
+    ],
+    "Counting frames for {count} already-scored video…": [
+      "Počítají se snímky {count} již ohodnoceného videa…",
+      "Počítají se snímky {count} již ohodnocených videí…",
+      "Počítají se snímky {count} již ohodnocených videí…"
+    ],
+    "Will start automatically once {count} video finishes aligning": [
+      "Spustí se samo, až bude {count} video zarovnáno s referencí",
+      "Spustí se samo, až budou {count} videa zarovnána s referencí",
+      "Spustí se samo, až bude {count} videí zarovnáno s referencí"
+    ],
+    "Will start automatically once {count} video finishes loading": [
+      "Spustí se samo, až se načte {count} video",
+      "Spustí se samo, až se načtou {count} videa",
+      "Spustí se samo, až se načte {count} videí"
+    ],
+    "{count} video not added: the same file is already in this group with different settings.": [
+      "{count} video nepřidáno: stejný soubor už na této straně je, hodnocený jinak.",
+      "{count} videa nepřidána: stejné soubory už na této straně jsou, hodnocené jinak.",
+      "{count} videí nepřidáno: stejné soubory už na této straně jsou, hodnocené jinak."
+    ],
+    "{count} video excluded; hover for details.": [
+      "{count} video odebráno; důvod uvidíte po najetí myší sem.",
+      "{count} videa odebrána; důvody uvidíte po najetí myší sem.",
+      "{count} videí odebráno; důvody uvidíte po najetí myší sem."
+    ],
+    "{count} video not added; hover for details.": [
+      "{count} video nepřidáno; důvod uvidíte po najetí myší sem.",
+      "{count} videa nepřidána; důvody uvidíte po najetí myší sem.",
+      "{count} videí nepřidáno; důvody uvidíte po najetí myší sem."
     ]
   }
 }

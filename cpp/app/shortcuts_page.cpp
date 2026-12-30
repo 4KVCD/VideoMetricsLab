@@ -35,7 +35,7 @@ enum Column { action_column, keys_column, other_column, reset_column, column_cou
 // window/tabs/Videos/Worst Frames go in the left column.
 bool on_the_right(KeyGroup group) { return group == KeyGroup::graphs || group == KeyGroup::video_compare; }
 
-QString fixed_text() { return app::tr("Keys in italics are the window's own and can't be changed."); }
+QString fixed_text() { return app::tr("Shortcuts in italics are built in and cannot be changed."); }
 
 // The outer scroll area handles both keyboard and mouse tables.
 void prepare_table(QTableWidget* table) {

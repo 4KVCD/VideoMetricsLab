@@ -131,8 +131,7 @@ void MainWindow::submit_lookup(SavedScoresLookup lookup) {
          .stream_check_started =
              [this](const std::filesystem::path& path) {
                  show_stream_check_status(
-                     app::tr("Checking whether {name} is a remux of a video already scored: "
-                             "reading its stream\xE2\x80\xA6",
+                     app::tr("Checking whether {name} is a remux of a previously scored video\xE2\x80\xA6",
                              {{"name", name_of(path)}}));
              }},
         [this, streams](bool current) {

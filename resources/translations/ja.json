@@ -80,8 +80,6 @@
     "this score summary": "このスコアの概要",
     "Click to dismiss.": "クリックで閉じます。",
     "Restart now": "今すぐ再起動",
-    "Restart VideoMetricsLab now? The videos open now are not opened again ({setting}).": "今すぐ VideoMetricsLab を再起動しますか？いま開いている動画は再び開かれません（{setting}）。",
-    "Restart VideoMetricsLab now? The videos open now are opened again.": "今すぐ VideoMetricsLab を再起動しますか？いま開いている動画は再び開かれます。",
     "Restart VideoMetricsLab once the run ends.": "実行が終わったら VideoMetricsLab を再起動してください。",
     "Restart to apply": "再起動して適用",
     "The new language shows when VideoMetricsLab is next started.": "新しい言語は次回 VideoMetricsLab を起動したときに表示されます。",
@@ -469,8 +467,6 @@
     "Type a name for the preset.": "プリセットの名前を入力してください。",
     "There is already a preset called \"{name}\". Choose another name.": "「{name}」という名前のプリセットはすでにあります。別の名前を選んでください。",
     "Partly failed": "一部失敗",
-    "Finishing up; the window will close on its own.": "終了処理中です。ウィンドウは自動的に閉じます。",
-    "Sending the run's notification; the window will close on its own.": "実行の通知を送信中です。ウィンドウは自動的に閉じます。",
     "Locate ffmpeg.exe": "ffmpeg.exe の場所を指定",
     "Videos": "動画",
     "Metric Graphs": "指標グラフ",
@@ -1322,7 +1318,6 @@
     "JSON file (*.json);;CSV file (*.csv)": "JSON ファイル (*.json);;CSV ファイル (*.csv)",
     "{name}'s weak segments use {condition}, Worst Frames' default: the profile has no condition on the metrics scored.": "{name} の弱い区間は {condition}（「最悪のフレーム」の既定）を使います。プロファイルには計算済みの指標の条件がありません。",
     "Creates a new profile starting from the current rules.": "このプロファイルのルールから始まる新しいプロファイルです。",
-    "A profile needs a name of its own, without commas, and not Default or another profile's.": "プロファイルには、カンマを含まず、既定 や他のプロファイルの名前ではない独自の名前が必要です。",
     "As saved in profile {profile}.": "プロファイル {profile} に保存されているとおりです。",
     "Changed here only: Save to profile keeps these in {profile}.": "ここだけの変更です。プロファイルに保存 を押すと {profile} にこれらを保持します。",
     "Default": "既定",
@@ -1377,8 +1372,6 @@
     "{size:.0f} KB": "{size:.0f} KB",
     "{size:.1f} MB": "{size:.1f} MB",
     "{path}\n\nNot found there: without it, these scores could not be calculated again.": "{path}\n\nそこに見つかりません。参照動画がないと、これらのスコアは再計算できません。",
-    "Checking whether {name} is a remux of a video already scored: reading its stream…": "{name} が採点済みの動画の再多重化かどうかを確認しています：ストリームを読み込み中…",
-    "Recording {name}'s stream, so that a remux of it keeps its scores…": "{name} のストリームを記録しています（再多重化してもスコアを引き継ぐため）…",
     "HDR VMAF (1080p / 3H)": "HDR VMAF（1080p / 3H）",
     "HDR VMAF (1080p phone / 5H)": "HDR VMAF（1080p スマートフォン / 5H）",
     "HDR VMAF (4K / 1.5H)": "HDR VMAF（4K / 1.5H）",
@@ -1486,7 +1479,6 @@
     "Other keys": "その他のキー",
     "Key": "キー",
     "Mouse": "マウス",
-    "Keys in italics are the window's own and can't be changed.": "斜体のキーはウィンドウ固有のもので、変更できません。",
     "Metric Graphs, Worst Frames and the Bitrate Viewer, once a graph is clicked or reached with Tab": "指標グラフ、最悪のフレーム、ビットレートビューアー（グラフをクリックするか Tab で移動した後）",
     "Previous, next, first or last metric, once Tab reaches the metric pills": "Tab で指標ボタンに移動した後の、前・次・最初・最後の指標",
     "Previous frame": "前のフレーム",
@@ -1674,7 +1666,6 @@
     "another file": "別のファイル",
     "saved before its files were recorded: can't be checked": "ファイルが記録される前に保存されたため確認できません",
     "modified since it was scored: can't be checked": "評価後に変更されたため確認できません",
-    "follows the reference (a resolution test, with no file of its own)": "参照動画に従う（解像度テストで、専用のファイルはありません）",
     "the same file": "同じファイル",
     "{done} rewritten; {failed} could not be written (a file in use?).": "{done} 件を書き換えました。{failed} 件は書き込めませんでした（使用中のファイル?）。",
     "{count} left alone: a file at the new path changed since the preview.": "{count} 件はそのまま残しました（新しいパスのファイルがプレビュー後に変更されました）。",
@@ -1775,7 +1766,6 @@
     "As compared": "比較時のまま",
     "Both frames cropped and scaled to the same size used for metric scoring, ready to flip between.": "指標が比較するときと同じように、両方のフレームを切り抜いて同じサイズにそろえます。切り替えて見比べるためのものです。",
     "Choose a folder to save them in.": "保存先のフォルダーを選んでください。",
-    "Each frame saved at its own video's native resolution (with black bars cropped, without scaling).": "各フレームをそれぞれの動画のサイズのまま、黒帯は比較時と同じように切り抜き、もう一方のサイズには合わせません。",
     "Saves each frame at its native resolution (with black bars cropped as compared, without scaling one video to the other).": "各フレームをそれぞれの動画のサイズのまま、黒帯は比較時と同じように切り抜き、もう一方のサイズには合わせません。",
     "Folder": "フォルダー",
     "Frame pair at native resolution...": "フレームペアを元の解像度で...",
@@ -1929,7 +1919,17 @@
     "Reading reference video…": "参照動画を読み込み中…",
     "Reading {name}…": "{name} を読み込み中…",
     "Saving…": "保存中…",
-    "Counting frames…": "フレーム数を数えています…"
+    "Counting frames…": "フレーム数を数えています…",
+    "Enter a unique profile name without commas (cannot be Default or an existing name).": "プロファイルには、カンマを含まず、既定 や他のプロファイルの名前ではない独自の名前が必要です。",
+    "Checking whether {name} is a remux of a previously scored video…": "{name} が採点済みの動画の再多重化かどうかを確認しています：ストリームを読み込み中…",
+    "Saves each frame at its native resolution (cropped for black bars, without scaling).": "各フレームをそれぞれの動画のサイズのまま、黒帯は比較時と同じように切り抜き、もう一方のサイズには合わせません。",
+    "Finishing up; the window will close automatically.": "終了処理中です。ウィンドウは自動的に閉じます。",
+    "Shortcuts in italics are built in and cannot be changed.": "斜体のキーはウィンドウ固有のもので、変更できません。",
+    "Recording stream fingerprint for {name} so remuxed copies reuse scores…": "{name} のストリームを記録しています（再多重化してもスコアを引き継ぐため）…",
+    "Restart VideoMetricsLab now? Your open videos will not be restored ({setting}).": "今すぐ VideoMetricsLab を再起動しますか？いま開いている動画は再び開かれません（{setting}）。",
+    "Restart VideoMetricsLab now? Your open videos will be restored.": "今すぐ VideoMetricsLab を再起動しますか？いま開いている動画は再び開かれます。",
+    "Sending run notification; the window will close automatically.": "実行の通知を送信中です。ウィンドウは自動的に閉じます。",
+    "uses the reference video (resolution test)": "参照動画に従う（解像度テストで、専用のファイルはありません）"
   },
   "plurals": {
     "Your version {current} is {count} version behind. The latest is {version}.": [
@@ -1953,9 +1953,6 @@
     "{count} video not added: its bitrate is not known.": [
       "{count} 本の動画を追加しませんでした: ビットレートが不明です。"
     ],
-    "{count} video not added: the same file is already on this side, scored another way.": [
-      "{count} 本の動画を追加しませんでした: 同じファイルが別の方法で評価されてこちら側にすでにあります。"
-    ],
     "{count} video taken out: its bitrate is no longer known.": [
       "{count} 本の動画を外しました: ビットレートが不明になりました。"
     ],
@@ -1970,12 +1967,6 @@
     ],
     "{count} video taken out: it is now a resolution test, the reference resized, with no bitrate of its own.": [
       "{count} 本の動画を外しました: 解像度テスト (リサイズしたリファレンス) になり、独自のビットレートがありません。"
-    ],
-    "{count} video not added; hover here for why.": [
-      "{count} 本の動画を追加しませんでした。理由はここにポインターを置くと表示されます。"
-    ],
-    "{count} video taken out; hover here for why.": [
-      "{count} 本の動画を外しました。理由はここにポインターを置くと表示されます。"
     ],
     "{count} video's range or lead cleared: it was for the previous reference.": [
       "{count} 件の動画の範囲または先頭スキップをクリアしました: 前の参照用のものでした。"
@@ -2133,9 +2124,6 @@
     "Detected GPU: {names}": [
       "検出された GPU：{names}"
     ],
-    "Counting the frames of the {count} video scored already…": [
-      "採点済みの {count} 本の動画のフレームを数えています…"
-    ],
     "Replace the {count} video with the comparison's?": [
       "{count} 本の動画を比較ファイルのものに置き換えますか？"
     ],
@@ -2144,12 +2132,6 @@
     ],
     "Not reopened: {names} is no longer there.": [
       "再度開きませんでした: {names} はもう存在しません。"
-    ],
-    "Starts by itself once {count} video is read": [
-      "{count} 本の動画を読み込み終えると自動で始まります"
-    ],
-    "Starts by itself once {count} video is lined up with the reference": [
-      "{count} 本の動画がリファレンスと位置合わせされると自動で開始します"
     ],
     "Checking how {count} test video lines up with the reference ({percent}%).": [
       "{count} 本のテスト動画がリファレンスとどう一致するか確認しています（{percent}%）。"
@@ -2192,6 +2174,24 @@
     ],
     "{count} video starting": [
       "{count} 本の動画を開始中"
+    ],
+    "Counting frames for {count} already-scored video…": [
+      "採点済みの {count} 本の動画のフレームを数えています…"
+    ],
+    "Will start automatically once {count} video finishes aligning": [
+      "{count} 本の動画がリファレンスと位置合わせされると自動で開始します"
+    ],
+    "Will start automatically once {count} video finishes loading": [
+      "{count} 本の動画を読み込み終えると自動で始まります"
+    ],
+    "{count} video not added: the same file is already in this group with different settings.": [
+      "{count} 本の動画を追加しませんでした: 同じファイルが別の方法で評価されてこちら側にすでにあります。"
+    ],
+    "{count} video excluded; hover for details.": [
+      "{count} 本の動画を外しました。理由はここにポインターを置くと表示されます。"
+    ],
+    "{count} video not added; hover for details.": [
+      "{count} 本の動画を追加しませんでした。理由はここにポインターを置くと表示されます。"
     ]
   }
 }

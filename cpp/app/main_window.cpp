@@ -182,7 +182,7 @@ MainWindow::MainWindow(Settings settings, Session& session, std::future<ToolsSta
                 this,
                 [this, name = name_of(test)] {
                     show_stream_record_status(
-                        app::tr("Recording {name}'s stream, so that a remux of it keeps its scores\xE2\x80\xA6",
+                        app::tr("Recording stream fingerprint for {name} so remuxed copies reuse scores\xE2\x80\xA6",
                                 {{"name", name}}));
                 },
                 Qt::QueuedConnection);
@@ -511,8 +511,8 @@ bool MainWindow::hold_close(QCloseEvent* event) {
     }
     if (busy || notifying) {
         // Pin the closing message on the status line so run ticks don't overwrite it.
-        const QString message = busy ? app::tr("Finishing up; the window will close on its own.")
-                                     : app::tr("Sending the run's notification; the window will close on its own.");
+        const QString message = busy ? app::tr("Finishing up; the window will close automatically.")
+                                     : app::tr("Sending run notification; the window will close automatically.");
         status_->hold(message);
         show_status(message);
         place_status_line();
@@ -583,8 +583,8 @@ void MainWindow::offer_restart(const QString& what) {
     message.title = app::tr("Restart to apply");
     message.headline = what;
     message.text = settings_.remember_videos
-                       ? app::tr("Restart VideoMetricsLab now? The videos open now are opened again.")
-                       : app::tr("Restart VideoMetricsLab now? The videos open now are not opened again ({setting}).",
+                       ? app::tr("Restart VideoMetricsLab now? Your open videos will be restored.")
+                       : app::tr("Restart VideoMetricsLab now? Your open videos will not be restored ({setting}).",
                                  {{"setting", app::tr("Settings") + " > " + app::tr("General") + " > " +
                                                   app::tr("Remember last open reference and test videos")}});
     message.buttons = {{app::tr("Restart now"), MessageButton::Role::primary},

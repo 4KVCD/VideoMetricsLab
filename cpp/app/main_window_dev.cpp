@@ -87,7 +87,7 @@ void MainWindow::run_dev_command(dev::Command command) {
         // Cycle through all supported locales, then the en-XL pseudo-locale (via
         // VML_DEV_LANGUAGE, never persisted to settings), then wrap back to English.
         if (run_active_) {
-            dev_logger.info("Not restarted: a run is under way");
+            dev_logger.info("Cannot restart while a run is in progress");
             break;
         }
         QStringList codes;
@@ -135,7 +135,7 @@ void MainWindow::next_fake_state() {
     case FakeStep::running:
     case FakeStep::failed: {
         if (run_ != nullptr) {
-            dev_logger.info("Faked run not started: a run is under way");
+            dev_logger.info("Cannot start fake run while a run is in progress");
             dev_fake_step_ = 0;
             return;
         }

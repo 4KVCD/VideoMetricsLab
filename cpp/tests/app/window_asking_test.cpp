@@ -911,7 +911,7 @@ TEST_F(WindowAskingTest, SavedCountsBelongToTheOriginalListedRow) {
 
     start_counting(scored);
     counting_started();
-    EXPECT_TRUE(status().startsWith("Counting the frames of the 1 video scored already"));
+    EXPECT_TRUE(status().startsWith("Counting frames for 1 already-scored video"));
     counted();
     join_run();
     const auto updated = scored->completed_run;

@@ -80,8 +80,6 @@
     "this score summary": "bu puan özeti",
     "Click to dismiss.": "Kapatmak için tıklayın.",
     "Restart now": "Şimdi yeniden başlat",
-    "Restart VideoMetricsLab now? The videos open now are not opened again ({setting}).": "VideoMetricsLab şimdi yeniden başlatılsın mı? Şu anda açık olan videolar yeniden açılmaz ({setting}).",
-    "Restart VideoMetricsLab now? The videos open now are opened again.": "VideoMetricsLab şimdi yeniden başlatılsın mı? Şu anda açık olan videolar yeniden açılır.",
     "Restart VideoMetricsLab once the run ends.": "Çalıştırma bittiğinde VideoMetricsLab'ı yeniden başlatın.",
     "Restart to apply": "Uygulamak için yeniden başlat",
     "The new language shows when VideoMetricsLab is next started.": "Yeni dil, VideoMetricsLab bir sonraki başlatıldığında görünür.",
@@ -474,8 +472,6 @@
     "Type a name for the preset.": "Ön ayar için bir ad yazın.",
     "There is already a preset called \"{name}\". Choose another name.": "\"{name}\" adlı bir ön ayar zaten var. Başka bir ad seçin.",
     "Partly failed": "Kısmen başarısız",
-    "Finishing up; the window will close on its own.": "Tamamlanıyor; pencere kendiliğinden kapanacak.",
-    "Sending the run's notification; the window will close on its own.": "Çalıştırmanın bildirimi gönderiliyor; pencere kendiliğinden kapanacak.",
     "Locate ffmpeg.exe": "ffmpeg.exe'yi bul",
     "Videos": "Videolar",
     "Metric Graphs": "Metrik grafikleri",
@@ -1322,7 +1318,6 @@
     "JSON file (*.json);;CSV file (*.csv)": "JSON dosyası (*.json);;CSV dosyası (*.csv)",
     "{name}'s weak segments use {condition}, Worst Frames' default: the profile has no condition on the metrics scored.": "{name} için zayıf bölümler {condition} kullanır, En kötü karelerin varsayılanı: profilin hesaplanan metriklerde koşulu yok.",
     "Creates a new profile starting from the current rules.": "Bu profilin kurallarından başlayan yeni bir profil.",
-    "A profile needs a name of its own, without commas, and not Default or another profile's.": "Bir profilin virgül içermeyen, Varsayılan ya da başka bir profilin adı olmayan, kendine ait bir adı olmalıdır.",
     "As saved in profile {profile}.": "{profile} profilinde kaydedildiği gibi.",
     "Changed here only: Save to profile keeps these in {profile}.": "Yalnızca burada değiştirildi: Profile kaydet bunları {profile} içinde saklar.",
     "Default": "Varsayılan",
@@ -1377,8 +1372,6 @@
     "{size:.0f} KB": "{size:.0f} KB",
     "{size:.1f} MB": "{size:.1f} MB",
     "{path}\n\nNot found there: without it, these scores could not be calculated again.": "{path}\n\nOrada bulunamadı: o olmadan bu puanlar yeniden hesaplanamaz.",
-    "Checking whether {name} is a remux of a video already scored: reading its stream…": "{name} zaten puanlanmış bir videonun yeniden muxlanmış hâli mi diye bakılıyor: akışı okunuyor…",
-    "Recording {name}'s stream, so that a remux of it keeps its scores…": "{name} akışı kaydediliyor, böylece yeniden muxlanmış hâli puanlarını korur…",
     "HDR VMAF (1080p / 3H)": "HDR VMAF (1080p / 3H)",
     "HDR VMAF (1080p phone / 5H)": "HDR VMAF (1080p telefon / 5H)",
     "HDR VMAF (4K / 1.5H)": "HDR VMAF (4K / 1,5H)",
@@ -1486,7 +1479,6 @@
     "Other keys": "Diğer tuşlar",
     "Key": "Tuş",
     "Mouse": "Fare",
-    "Keys in italics are the window's own and can't be changed.": "İtalik tuşlar pencerenin kendisine aittir ve değiştirilemez.",
     "Metric Graphs, Worst Frames and the Bitrate Viewer, once a graph is clicked or reached with Tab": "Metrik grafikleri, En kötü kareler ve Bit hızı görüntüleyici; bir grafik tıklandığında veya Tab ile ulaşıldığında",
     "Previous, next, first or last metric, once Tab reaches the metric pills": "Tab metrik düğmelerine ulaştığında önceki, sonraki, ilk veya son metrik",
     "Previous frame": "Önceki kare",
@@ -1674,7 +1666,6 @@
     "another file": "başka bir dosya",
     "saved before its files were recorded: can't be checked": "dosya bilgileri tutulmadan önce kaydedilmiş: denetlenemez",
     "modified since it was scored: can't be checked": "puanlandıktan sonra değiştirilmiş: denetlenemez",
-    "follows the reference (a resolution test, with no file of its own)": "referansı izler (kendi dosyası olmayan bir çözünürlük testi)",
     "the same file": "aynı dosya",
     "{done} rewritten; {failed} could not be written (a file in use?).": "{done} yeniden yazıldı; {failed} yazılamadı (kullanımda bir dosya mı?).",
     "{count} left alone: a file at the new path changed since the preview.": "{count} olduğu gibi bırakıldı: yeni yoldaki bir dosya önizlemeden sonra değişti.",
@@ -1775,7 +1766,6 @@
     "As compared": "Karşılaştırıldığı gibi",
     "Both frames cropped and scaled to the same size used for metric scoring, ready to flip between.": "İki kare de kırpılıp tek boyuta ölçeklenir, metriklerin karşılaştırdığı gibi: arasında geçiş yapmak için.",
     "Choose a folder to save them in.": "Kaydedileceği klasörü seçin.",
-    "Each frame saved at its own video's native resolution (with black bars cropped, without scaling).": "Her kare kendi videosunun boyutunda, siyah bantları karşılaştırmadaki gibi kırpılmış, diğerinin boyutuna ölçeklenmeden.",
     "Saves each frame at its native resolution (with black bars cropped as compared, without scaling one video to the other).": "Her kare kendi videosunun boyutunda, siyah bantları karşılaştırmadaki gibi kırpılmış, diğerinin boyutuna ölçeklenmeden.",
     "Folder": "Klasör",
     "Frame pair at native resolution...": "Kare çifti özgün çözünürlükte...",
@@ -1929,7 +1919,17 @@
     "Reading reference video…": "Referans video okunuyor…",
     "Reading {name}…": "Okunuyor: {name}…",
     "Saving…": "Kaydediliyor…",
-    "Counting frames…": "Kareler sayılıyor…"
+    "Counting frames…": "Kareler sayılıyor…",
+    "Enter a unique profile name without commas (cannot be Default or an existing name).": "Bir profilin virgül içermeyen, Varsayılan ya da başka bir profilin adı olmayan, kendine ait bir adı olmalıdır.",
+    "Checking whether {name} is a remux of a previously scored video…": "{name} zaten puanlanmış bir videonun yeniden muxlanmış hâli mi diye bakılıyor: akışı okunuyor…",
+    "Saves each frame at its native resolution (cropped for black bars, without scaling).": "Her kare kendi videosunun boyutunda, siyah bantları karşılaştırmadaki gibi kırpılmış, diğerinin boyutuna ölçeklenmeden.",
+    "Finishing up; the window will close automatically.": "Tamamlanıyor; pencere kendiliğinden kapanacak.",
+    "Shortcuts in italics are built in and cannot be changed.": "İtalik tuşlar pencerenin kendisine aittir ve değiştirilemez.",
+    "Recording stream fingerprint for {name} so remuxed copies reuse scores…": "{name} akışı kaydediliyor, böylece yeniden muxlanmış hâli puanlarını korur…",
+    "Restart VideoMetricsLab now? Your open videos will not be restored ({setting}).": "VideoMetricsLab şimdi yeniden başlatılsın mı? Şu anda açık olan videolar yeniden açılmaz ({setting}).",
+    "Restart VideoMetricsLab now? Your open videos will be restored.": "VideoMetricsLab şimdi yeniden başlatılsın mı? Şu anda açık olan videolar yeniden açılır.",
+    "Sending run notification; the window will close automatically.": "Çalıştırmanın bildirimi gönderiliyor; pencere kendiliğinden kapanacak.",
+    "uses the reference video (resolution test)": "referansı izler (kendi dosyası olmayan bir çözünürlük testi)"
   },
   "plurals": {
     "Your version {current} is {count} version behind. The latest is {version}.": [
@@ -1960,10 +1960,6 @@
       "{count} video eklenmedi: bit hızı bilinmiyor.",
       "{count} video eklenmedi: bit hızları bilinmiyor."
     ],
-    "{count} video not added: the same file is already on this side, scored another way.": [
-      "{count} video eklenmedi: aynı dosya bu tarafta zaten var, başka şekilde puanlanmış.",
-      "{count} video eklenmedi: aynı dosyalar bu tarafta zaten var, başka şekilde puanlanmış."
-    ],
     "{count} video taken out: its bitrate is no longer known.": [
       "{count} video çıkarıldı: bit hızı artık bilinmiyor.",
       "{count} video çıkarıldı: bit hızları artık bilinmiyor."
@@ -1983,14 +1979,6 @@
     "{count} video taken out: it is now a resolution test, the reference resized, with no bitrate of its own.": [
       "{count} video çıkarıldı: artık bir çözünürlük testi, yeniden boyutlandırılmış referans, kendi bit hızı yok.",
       "{count} video çıkarıldı: artık çözünürlük testleri, yeniden boyutlandırılmış referans, kendi bit hızları yok."
-    ],
-    "{count} video not added; hover here for why.": [
-      "{count} video eklenmedi; nedeni için imleci buraya getirin.",
-      "{count} video eklenmedi; nedenleri için imleci buraya getirin."
-    ],
-    "{count} video taken out; hover here for why.": [
-      "{count} video çıkarıldı; nedeni için imleci buraya getirin.",
-      "{count} video çıkarıldı; nedenleri için imleci buraya getirin."
     ],
     "{count} video's range or lead cleared: it was for the previous reference.": [
       "{count} videonun aralığı veya öncülü temizlendi: önceki referans içindi.",
@@ -2200,10 +2188,6 @@
       "Algılanan GPU: {names}",
       "Algılanan GPU'lar: {names}"
     ],
-    "Counting the frames of the {count} video scored already…": [
-      "Zaten puanlanmış {count} videonun kareleri sayılıyor…",
-      "Zaten puanlanmış {count} videonun kareleri sayılıyor…"
-    ],
     "Replace the {count} video with the comparison's?": [
       "{count} video, karşılaştırmanınkilerle değiştirilsin mi?",
       "{count} video, karşılaştırmanınkilerle değiştirilsin mi?"
@@ -2215,14 +2199,6 @@
     "Not reopened: {names} is no longer there.": [
       "Yeniden açılmadı: {names} artık yok.",
       "Yeniden açılmadı: {names} artık yok."
-    ],
-    "Starts by itself once {count} video is read": [
-      "{count} video okununca kendiliğinden başlar",
-      "{count} video okununca kendiliğinden başlar"
-    ],
-    "Starts by itself once {count} video is lined up with the reference": [
-      "{count} video referansla hizalandığında kendiliğinden başlar",
-      "{count} video referansla hizalandığında kendiliğinden başlar"
     ],
     "Checking how {count} test video lines up with the reference ({percent}%).": [
       "{count} test videosunun referansla nasıl örtüştüğü kontrol ediliyor (%{percent}).",
@@ -2279,6 +2255,30 @@
     "{count} video starting": [
       "{count} video başlatılıyor",
       "{count} video başlatılıyor"
+    ],
+    "Counting frames for {count} already-scored video…": [
+      "Zaten puanlanmış {count} videonun kareleri sayılıyor…",
+      "Zaten puanlanmış {count} videonun kareleri sayılıyor…"
+    ],
+    "Will start automatically once {count} video finishes aligning": [
+      "{count} video referansla hizalandığında kendiliğinden başlar",
+      "{count} video referansla hizalandığında kendiliğinden başlar"
+    ],
+    "Will start automatically once {count} video finishes loading": [
+      "{count} video okununca kendiliğinden başlar",
+      "{count} video okununca kendiliğinden başlar"
+    ],
+    "{count} video not added: the same file is already in this group with different settings.": [
+      "{count} video eklenmedi: aynı dosya bu tarafta zaten var, başka şekilde puanlanmış.",
+      "{count} video eklenmedi: aynı dosyalar bu tarafta zaten var, başka şekilde puanlanmış."
+    ],
+    "{count} video excluded; hover for details.": [
+      "{count} video çıkarıldı; nedeni için imleci buraya getirin.",
+      "{count} video çıkarıldı; nedenleri için imleci buraya getirin."
+    ],
+    "{count} video not added; hover for details.": [
+      "{count} video eklenmedi; nedeni için imleci buraya getirin.",
+      "{count} video eklenmedi; nedenleri için imleci buraya getirin."
     ]
   }
 }

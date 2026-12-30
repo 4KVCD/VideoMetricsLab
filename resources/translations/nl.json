@@ -80,8 +80,6 @@
     "this score summary": "deze scoresamenvatting",
     "Click to dismiss.": "Klik om te sluiten.",
     "Restart now": "Nu opnieuw starten",
-    "Restart VideoMetricsLab now? The videos open now are not opened again ({setting}).": "VideoMetricsLab nu opnieuw starten? De video's die nu open zijn, worden niet opnieuw geopend ({setting}).",
-    "Restart VideoMetricsLab now? The videos open now are opened again.": "VideoMetricsLab nu opnieuw starten? De video's die nu open zijn, worden opnieuw geopend.",
     "Restart VideoMetricsLab once the run ends.": "Start VideoMetricsLab opnieuw zodra de run klaar is.",
     "Restart to apply": "Opnieuw starten om toe te passen",
     "The new language shows when VideoMetricsLab is next started.": "De nieuwe taal verschijnt bij de volgende start van VideoMetricsLab.",
@@ -474,8 +472,6 @@
     "Type a name for the preset.": "Typ een naam voor de voorinstelling.",
     "There is already a preset called \"{name}\". Choose another name.": "Er is al een voorinstelling met de naam \"{name}\". Kies een andere naam.",
     "Partly failed": "Deels mislukt",
-    "Finishing up; the window will close on its own.": "Bezig met afronden; het venster sluit vanzelf.",
-    "Sending the run's notification; the window will close on its own.": "Bezig met het versturen van de melding van de run; het venster sluit vanzelf.",
     "Locate ffmpeg.exe": "ffmpeg.exe zoeken",
     "Videos": "Video's",
     "Metric Graphs": "Metriekgrafieken",
@@ -1322,7 +1318,6 @@
     "JSON file (*.json);;CSV file (*.csv)": "JSON-bestand (*.json);;CSV-bestand (*.csv)",
     "{name}'s weak segments use {condition}, Worst Frames' default: the profile has no condition on the metrics scored.": "De zwakke segmenten van {name} gebruiken {condition}, de standaard van Slechtste frames: het profiel heeft geen voorwaarde op de berekende metrieken.",
     "Creates a new profile starting from the current rules.": "Een nieuw profiel, uitgaande van de regels van dit profiel.",
-    "A profile needs a name of its own, without commas, and not Default or another profile's.": "Een profiel heeft een eigen naam nodig, zonder komma's, en niet Standaard of die van een ander profiel.",
     "As saved in profile {profile}.": "Zoals opgeslagen in profiel {profile}.",
     "Changed here only: Save to profile keeps these in {profile}.": "Alleen hier gewijzigd: Opslaan in profiel bewaart deze in {profile}.",
     "Default": "Standaard",
@@ -1377,8 +1372,6 @@
     "{size:.0f} KB": "{size:.0f} KB",
     "{size:.1f} MB": "{size:.1f} MB",
     "{path}\n\nNot found there: without it, these scores could not be calculated again.": "{path}\n\nDaar niet gevonden: zonder deze video zouden deze scores niet opnieuw te berekenen zijn.",
-    "Checking whether {name} is a remux of a video already scored: reading its stream…": "Controleren of {name} een remux is van een al gescoorde video: de stream wordt gelezen…",
-    "Recording {name}'s stream, so that a remux of it keeps its scores…": "De stream van {name} wordt vastgelegd, zodat een remux ervan de scores houdt…",
     "HDR VMAF (1080p / 3H)": "HDR VMAF (1080p / 3H)",
     "HDR VMAF (1080p phone / 5H)": "HDR VMAF (1080p telefoon / 5H)",
     "HDR VMAF (4K / 1.5H)": "HDR VMAF (4K / 1.5H)",
@@ -1486,7 +1479,6 @@
     "Other keys": "Andere toetsen",
     "Key": "Toets",
     "Mouse": "Muis",
-    "Keys in italics are the window's own and can't be changed.": "Cursieve toetsen zijn van het venster zelf en kunnen niet worden gewijzigd.",
     "Metric Graphs, Worst Frames and the Bitrate Viewer, once a graph is clicked or reached with Tab": "Metriekgrafieken, Slechtste frames en Bitrateweergave, zodra een grafiek is aangeklikt of met Tab bereikt",
     "Previous, next, first or last metric, once Tab reaches the metric pills": "Vorige, volgende, eerste of laatste metriek, zodra Tab de metriekknoppen bereikt",
     "Previous frame": "Vorig beeld",
@@ -1674,7 +1666,6 @@
     "another file": "een ander bestand",
     "saved before its files were recorded: can't be checked": "opgeslagen voordat de bestanden werden vastgelegd: niet te controleren",
     "modified since it was scored: can't be checked": "gewijzigd sinds het werd beoordeeld: niet te controleren",
-    "follows the reference (a resolution test, with no file of its own)": "volgt de referentie (een resolutietest, zonder eigen bestand)",
     "the same file": "hetzelfde bestand",
     "{done} rewritten; {failed} could not be written (a file in use?).": "{done} herschreven; {failed} konden niet worden geschreven (een bestand in gebruik?).",
     "{count} left alone: a file at the new path changed since the preview.": "{count} ongewijzigd gelaten: een bestand op het nieuwe pad is sinds het voorbeeld gewijzigd.",
@@ -1775,7 +1766,6 @@
     "As compared": "Zoals vergeleken",
     "Both frames cropped and scaled to the same size used for metric scoring, ready to flip between.": "Beide frames bijgesneden en op één formaat geschaald, zoals de metrieken ze vergelijken: om tussen te wisselen.",
     "Choose a folder to save them in.": "Kies een map om ze in op te slaan.",
-    "Each frame saved at its own video's native resolution (with black bars cropped, without scaling).": "Elk frame op het formaat van zijn eigen video, zijn zwarte balken bijgesneden zoals bij het vergelijken, niet geschaald naar die van de ander.",
     "Saves each frame at its native resolution (with black bars cropped as compared, without scaling one video to the other).": "Elk frame op het formaat van zijn eigen video, zijn zwarte balken bijgesneden zoals bij het vergelijken, niet geschaald naar die van de ander.",
     "Folder": "Map",
     "Frame pair at native resolution...": "Beeldpaar in oorspronkelijke resolutie...",
@@ -1929,7 +1919,17 @@
     "Reading reference video…": "Referentievideo lezen…",
     "Reading {name}…": "{name} lezen…",
     "Saving…": "Opslaan…",
-    "Counting frames…": "Frames tellen…"
+    "Counting frames…": "Frames tellen…",
+    "Enter a unique profile name without commas (cannot be Default or an existing name).": "Een profiel heeft een eigen naam nodig, zonder komma's, en niet Standaard of die van een ander profiel.",
+    "Checking whether {name} is a remux of a previously scored video…": "Controleren of {name} een remux is van een al gescoorde video: de stream wordt gelezen…",
+    "Saves each frame at its native resolution (cropped for black bars, without scaling).": "Elk frame op het formaat van zijn eigen video, zijn zwarte balken bijgesneden zoals bij het vergelijken, niet geschaald naar die van de ander.",
+    "Finishing up; the window will close automatically.": "Bezig met afronden; het venster sluit vanzelf.",
+    "Shortcuts in italics are built in and cannot be changed.": "Cursieve toetsen zijn van het venster zelf en kunnen niet worden gewijzigd.",
+    "Recording stream fingerprint for {name} so remuxed copies reuse scores…": "De stream van {name} wordt vastgelegd, zodat een remux ervan de scores houdt…",
+    "Restart VideoMetricsLab now? Your open videos will not be restored ({setting}).": "VideoMetricsLab nu opnieuw starten? De video's die nu open zijn, worden niet opnieuw geopend ({setting}).",
+    "Restart VideoMetricsLab now? Your open videos will be restored.": "VideoMetricsLab nu opnieuw starten? De video's die nu open zijn, worden opnieuw geopend.",
+    "Sending run notification; the window will close automatically.": "Bezig met het versturen van de melding van de run; het venster sluit vanzelf.",
+    "uses the reference video (resolution test)": "volgt de referentie (een resolutietest, zonder eigen bestand)"
   },
   "plurals": {
     "Your version {current} is {count} version behind. The latest is {version}.": [
@@ -1960,10 +1960,6 @@
       "{count} video niet toegevoegd: de bitrate is onbekend.",
       "{count} video's niet toegevoegd: de bitrate is onbekend."
     ],
-    "{count} video not added: the same file is already on this side, scored another way.": [
-      "{count} video niet toegevoegd: hetzelfde bestand staat al aan deze kant, anders beoordeeld.",
-      "{count} video's niet toegevoegd: dezelfde bestanden staan al aan deze kant, anders beoordeeld."
-    ],
     "{count} video taken out: its bitrate is no longer known.": [
       "{count} video verwijderd: de bitrate is niet meer bekend.",
       "{count} video's verwijderd: de bitrate is niet meer bekend."
@@ -1983,14 +1979,6 @@
     "{count} video taken out: it is now a resolution test, the reference resized, with no bitrate of its own.": [
       "{count} video verwijderd: het is nu een resolutietest, de geschaalde referentie, zonder eigen bitrate.",
       "{count} video's verwijderd: het zijn nu resolutietests, de geschaalde referentie, zonder eigen bitrate."
-    ],
-    "{count} video not added; hover here for why.": [
-      "{count} video niet toegevoegd; wijs hier aan voor de reden.",
-      "{count} video's niet toegevoegd; wijs hier aan voor de redenen."
-    ],
-    "{count} video taken out; hover here for why.": [
-      "{count} video verwijderd; wijs hier aan voor de reden.",
-      "{count} video's verwijderd; wijs hier aan voor de redenen."
     ],
     "{count} video's range or lead cleared: it was for the previous reference.": [
       "Bereik of voorloop van {count} video gewist: gold voor de vorige referentie.",
@@ -2200,10 +2188,6 @@
       "Gevonden GPU: {names}",
       "Gevonden GPU's: {names}"
     ],
-    "Counting the frames of the {count} video scored already…": [
-      "De frames van de {count} al gescoorde video worden geteld…",
-      "De frames van de {count} al gescoorde video's worden geteld…"
-    ],
     "Replace the {count} video with the comparison's?": [
       "De {count} video vervangen door die van de vergelijking?",
       "De {count} video's vervangen door die van de vergelijking?"
@@ -2215,14 +2199,6 @@
     "Not reopened: {names} is no longer there.": [
       "Niet opnieuw geopend: {names} bestaat niet meer.",
       "Niet opnieuw geopend: {names} bestaan niet meer."
-    ],
-    "Starts by itself once {count} video is read": [
-      "Start vanzelf zodra {count} video gelezen is",
-      "Start vanzelf zodra {count} video's gelezen zijn"
-    ],
-    "Starts by itself once {count} video is lined up with the reference": [
-      "Start vanzelf zodra {count} video is uitgelijnd met de referentie",
-      "Start vanzelf zodra {count} video's zijn uitgelijnd met de referentie"
     ],
     "Checking how {count} test video lines up with the reference ({percent}%).": [
       "Controleren hoe {count} testvideo gelijkloopt met de referentie ({percent}%).",
@@ -2279,6 +2255,30 @@
     "{count} video starting": [
       "{count} video wordt gestart",
       "{count} video's worden gestart"
+    ],
+    "Counting frames for {count} already-scored video…": [
+      "De frames van de {count} al gescoorde video worden geteld…",
+      "De frames van de {count} al gescoorde video's worden geteld…"
+    ],
+    "Will start automatically once {count} video finishes aligning": [
+      "Start vanzelf zodra {count} video is uitgelijnd met de referentie",
+      "Start vanzelf zodra {count} video's zijn uitgelijnd met de referentie"
+    ],
+    "Will start automatically once {count} video finishes loading": [
+      "Start vanzelf zodra {count} video gelezen is",
+      "Start vanzelf zodra {count} video's gelezen zijn"
+    ],
+    "{count} video not added: the same file is already in this group with different settings.": [
+      "{count} video niet toegevoegd: hetzelfde bestand staat al aan deze kant, anders beoordeeld.",
+      "{count} video's niet toegevoegd: dezelfde bestanden staan al aan deze kant, anders beoordeeld."
+    ],
+    "{count} video excluded; hover for details.": [
+      "{count} video verwijderd; wijs hier aan voor de reden.",
+      "{count} video's verwijderd; wijs hier aan voor de redenen."
+    ],
+    "{count} video not added; hover for details.": [
+      "{count} video niet toegevoegd; wijs hier aan voor de reden.",
+      "{count} video's niet toegevoegd; wijs hier aan voor de redenen."
     ]
   }
 }

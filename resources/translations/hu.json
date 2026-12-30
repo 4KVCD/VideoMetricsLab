@@ -80,8 +80,6 @@
     "this score summary": "e pontszám-összesítő",
     "Click to dismiss.": "Kattintson a bezáráshoz.",
     "Restart now": "Újraindítás most",
-    "Restart VideoMetricsLab now? The videos open now are not opened again ({setting}).": "Újraindítja most a VideoMetricsLab-ot? A most megnyitott videók nem nyílnak meg újra ({setting}).",
-    "Restart VideoMetricsLab now? The videos open now are opened again.": "Újraindítja most a VideoMetricsLab-ot? A most megnyitott videók újra megnyílnak.",
     "Restart VideoMetricsLab once the run ends.": "Indítsa újra a VideoMetricsLab-ot, amikor a futás véget ér.",
     "Restart to apply": "Újraindítás az érvénybe lépéshez",
     "The new language shows when VideoMetricsLab is next started.": "Az új nyelv a VideoMetricsLab következő indításakor jelenik meg.",
@@ -474,8 +472,6 @@
     "Type a name for the preset.": "Adjon nevet az előbeállításnak.",
     "There is already a preset called \"{name}\". Choose another name.": "Már van ilyen nevű előbeállítás: „{name}”. Válasszon másik nevet.",
     "Partly failed": "Részben sikertelen",
-    "Finishing up; the window will close on its own.": "Befejezés folyamatban; az ablak magától bezárul.",
-    "Sending the run's notification; the window will close on its own.": "A futás értesítésének küldése; az ablak magától bezárul.",
     "Locate ffmpeg.exe": "ffmpeg.exe keresése",
     "Videos": "Videók",
     "Metric Graphs": "Metrikagrafikonok",
@@ -1322,7 +1318,6 @@
     "JSON file (*.json);;CSV file (*.csv)": "JSON-fájl (*.json);;CSV-fájl (*.csv)",
     "{name}'s weak segments use {condition}, Worst Frames' default: the profile has no condition on the metrics scored.": "{name} gyenge szakaszai a(z) {condition} feltételt használják, a Legrosszabb képkockák alapértelmezését: a profilnak nincs feltétele a kiszámolt metrikákra.",
     "Creates a new profile starting from the current rules.": "Új profil ennek a profilnak a szabályaiból kiindulva.",
-    "A profile needs a name of its own, without commas, and not Default or another profile's.": "A profilnak saját név kell, vessző nélkül, nem Alapértelmezett és nem egy másik profil neve.",
     "As saved in profile {profile}.": "Ahogy a(z) {profile} profilban mentve van.",
     "Changed here only: Save to profile keeps these in {profile}.": "Csak itt módosítva: a Mentés profilba megtartja ezeket a(z) {profile} profilban.",
     "Default": "Alapértelmezett",
@@ -1377,8 +1372,6 @@
     "{size:.0f} KB": "{size:.0f} KB",
     "{size:.1f} MB": "{size:.1f} MB",
     "{path}\n\nNot found there: without it, these scores could not be calculated again.": "{path}\n\nOtt nem található: nélküle ezeket a pontszámokat nem lehetne újra kiszámolni.",
-    "Checking whether {name} is a remux of a video already scored: reading its stream…": "Ellenőrzés, hogy a(z) {name} egy már pontozott videó újramuxolása-e: a stream beolvasása…",
-    "Recording {name}'s stream, so that a remux of it keeps its scores…": "A(z) {name} streamjének rögzítése, hogy újramuxolása megtartsa a pontszámait…",
     "HDR VMAF (1080p / 3H)": "HDR VMAF (1080p / 3H)",
     "HDR VMAF (1080p phone / 5H)": "HDR VMAF (1080p telefon / 5H)",
     "HDR VMAF (4K / 1.5H)": "HDR VMAF (4K / 1.5H)",
@@ -1486,7 +1479,6 @@
     "Other keys": "Egyéb billentyűk",
     "Key": "Billentyű",
     "Mouse": "Egér",
-    "Keys in italics are the window's own and can't be changed.": "A dőlt billentyűk az ablak sajátjai, és nem módosíthatók.",
     "Metric Graphs, Worst Frames and the Bitrate Viewer, once a graph is clicked or reached with Tab": "Metrikagrafikonok, Legrosszabb képkockák és Bitrátanéző, ha egy grafikonra kattintott, vagy Tab-bal elérte",
     "Previous, next, first or last metric, once Tab reaches the metric pills": "Előző, következő, első vagy utolsó metrika, ha a Tab eléri a metrikagombokat",
     "Previous frame": "Előző képkocka",
@@ -1674,7 +1666,6 @@
     "another file": "egy másik fájl",
     "saved before its files were recorded: can't be checked": "a fájljai rögzítése előtt mentve: nem ellenőrizhető",
     "modified since it was scored: can't be checked": "a kiértékelése óta módosult: nem ellenőrizhető",
-    "follows the reference (a resolution test, with no file of its own)": "a referenciát követi (felbontásteszt, saját fájl nélkül)",
     "the same file": "ugyanaz a fájl",
     "{done} rewritten; {failed} could not be written (a file in use?).": "Átírva: {done}; nem írható: {failed} (használatban lévő fájl?).",
     "{count} left alone: a file at the new path changed since the preview.": "Változatlanul hagyva: {count} (egy fájl az új elérési úton megváltozott az előnézet óta).",
@@ -1775,7 +1766,6 @@
     "As compared": "Összehasonlítás szerint",
     "Both frames cropped and scaled to the same size used for metric scoring, ready to flip between.": "Mindkét képkocka körbevágva és egy méretre skálázva, ahogy a metrikák összehasonlítják őket: a váltogatáshoz.",
     "Choose a folder to save them in.": "Válasszon mappát a mentésükhöz.",
-    "Each frame saved at its own video's native resolution (with black bars cropped, without scaling).": "Minden képkocka a saját videója méretében, a fekete sávjai az összehasonlításnak megfelelően levágva, a másikéhoz nem skálázva.",
     "Saves each frame at its native resolution (with black bars cropped as compared, without scaling one video to the other).": "Minden képkocka a saját videója méretében, a fekete sávjai az összehasonlításnak megfelelően levágva, a másikéhoz nem skálázva.",
     "Folder": "Mappa",
     "Frame pair at native resolution...": "Képpár eredeti felbontásban...",
@@ -1929,7 +1919,17 @@
     "Reading reference video…": "A referenciavideó olvasása…",
     "Reading {name}…": "Olvasás: {name}…",
     "Saving…": "Mentés…",
-    "Counting frames…": "Képkockák számlálása…"
+    "Counting frames…": "Képkockák számlálása…",
+    "Enter a unique profile name without commas (cannot be Default or an existing name).": "A profilnak saját név kell, vessző nélkül, nem Alapértelmezett és nem egy másik profil neve.",
+    "Checking whether {name} is a remux of a previously scored video…": "Ellenőrzés, hogy a(z) {name} egy már pontozott videó újramuxolása-e: a stream beolvasása…",
+    "Saves each frame at its native resolution (cropped for black bars, without scaling).": "Minden képkocka a saját videója méretében, a fekete sávjai az összehasonlításnak megfelelően levágva, a másikéhoz nem skálázva.",
+    "Finishing up; the window will close automatically.": "Befejezés folyamatban; az ablak magától bezárul.",
+    "Shortcuts in italics are built in and cannot be changed.": "A dőlt billentyűk az ablak sajátjai, és nem módosíthatók.",
+    "Recording stream fingerprint for {name} so remuxed copies reuse scores…": "A(z) {name} streamjének rögzítése, hogy újramuxolása megtartsa a pontszámait…",
+    "Restart VideoMetricsLab now? Your open videos will not be restored ({setting}).": "Újraindítja most a VideoMetricsLab-ot? A most megnyitott videók nem nyílnak meg újra ({setting}).",
+    "Restart VideoMetricsLab now? Your open videos will be restored.": "Újraindítja most a VideoMetricsLab-ot? A most megnyitott videók újra megnyílnak.",
+    "Sending run notification; the window will close automatically.": "A futás értesítésének küldése; az ablak magától bezárul.",
+    "uses the reference video (resolution test)": "a referenciát követi (felbontásteszt, saját fájl nélkül)"
   },
   "plurals": {
     "Your version {current} is {count} version behind. The latest is {version}.": [
@@ -1960,10 +1960,6 @@
       "{count} videó nincs hozzáadva: a bitrátája nem ismert.",
       "{count} videó nincs hozzáadva: a bitrátájuk nem ismert."
     ],
-    "{count} video not added: the same file is already on this side, scored another way.": [
-      "{count} videó nincs hozzáadva: ugyanez a fájl már ezen az oldalon van, másképp pontozva.",
-      "{count} videó nincs hozzáadva: ugyanezek a fájlok már ezen az oldalon vannak, másképp pontozva."
-    ],
     "{count} video taken out: its bitrate is no longer known.": [
       "{count} videó kivéve: a bitrátája már nem ismert.",
       "{count} videó kivéve: a bitrátájuk már nem ismert."
@@ -1983,14 +1979,6 @@
     "{count} video taken out: it is now a resolution test, the reference resized, with no bitrate of its own.": [
       "{count} videó kivéve: most felbontásteszt, az átméretezett referencia, saját bitráta nélkül.",
       "{count} videó kivéve: most felbontástesztek, az átméretezett referencia, saját bitráta nélkül."
-    ],
-    "{count} video not added; hover here for why.": [
-      "{count} videó nincs hozzáadva; az okért vigye ide a mutatót.",
-      "{count} videó nincs hozzáadva; az okokért vigye ide a mutatót."
-    ],
-    "{count} video taken out; hover here for why.": [
-      "{count} videó kivéve; az okért vigye ide a mutatót.",
-      "{count} videó kivéve; az okokért vigye ide a mutatót."
     ],
     "{count} video's range or lead cleared: it was for the previous reference.": [
       "{count} videó tartománya vagy előtagja törölve: az előző referenciához tartozott.",
@@ -2200,10 +2188,6 @@
       "Talált GPU: {names}",
       "Talált GPU-k: {names}"
     ],
-    "Counting the frames of the {count} video scored already…": [
-      "A már pontozott videó ({count}) képkockáinak számlálása…",
-      "A(z) {count} már pontozott videó képkockáinak számlálása…"
-    ],
     "Replace the {count} video with the comparison's?": [
       "Lecseréli a videót ({count}) az összehasonlítás videóira?",
       "Lecseréli a(z) {count} videót az összehasonlítás videóira?"
@@ -2215,14 +2199,6 @@
     "Not reopened: {names} is no longer there.": [
       "Nincs újra megnyitva: {names} már nem létezik.",
       "Nincsenek újra megnyitva: {names} már nem léteznek."
-    ],
-    "Starts by itself once {count} video is read": [
-      "Magától indul, amint {count} videó beolvasása kész",
-      "Magától indul, amint {count} videó beolvasása kész"
-    ],
-    "Starts by itself once {count} video is lined up with the reference": [
-      "Magától indul, amint {count} videó illeszkedett a referenciához",
-      "Magától indul, amint {count} videó illeszkedett a referenciához"
     ],
     "Checking how {count} test video lines up with the reference ({percent}%).": [
       "Ellenőrzés: hogyan illeszkedik {count} tesztvideó a referenciához ({percent}%).",
@@ -2279,6 +2255,30 @@
     "{count} video starting": [
       "{count} videó indul",
       "{count} videó indul"
+    ],
+    "Counting frames for {count} already-scored video…": [
+      "A már pontozott videó ({count}) képkockáinak számlálása…",
+      "A(z) {count} már pontozott videó képkockáinak számlálása…"
+    ],
+    "Will start automatically once {count} video finishes aligning": [
+      "Magától indul, amint {count} videó illeszkedett a referenciához",
+      "Magától indul, amint {count} videó illeszkedett a referenciához"
+    ],
+    "Will start automatically once {count} video finishes loading": [
+      "Magától indul, amint {count} videó beolvasása kész",
+      "Magától indul, amint {count} videó beolvasása kész"
+    ],
+    "{count} video not added: the same file is already in this group with different settings.": [
+      "{count} videó nincs hozzáadva: ugyanez a fájl már ezen az oldalon van, másképp pontozva.",
+      "{count} videó nincs hozzáadva: ugyanezek a fájlok már ezen az oldalon vannak, másképp pontozva."
+    ],
+    "{count} video excluded; hover for details.": [
+      "{count} videó kivéve; az okért vigye ide a mutatót.",
+      "{count} videó kivéve; az okokért vigye ide a mutatót."
+    ],
+    "{count} video not added; hover for details.": [
+      "{count} videó nincs hozzáadva; az okért vigye ide a mutatót.",
+      "{count} videó nincs hozzáadva; az okokért vigye ide a mutatót."
     ]
   }
 }

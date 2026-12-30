@@ -322,7 +322,7 @@ struct DetectionStatus::Ticker {
             try {
                 tick();
             } catch (const std::exception& error) {  // catch on worker thread to avoid std::terminate
-                logger.warning("Black-bar detection's progress is no longer said: " + std::string(error.what()));
+                logger.warning("Stopped reporting black-bar detection progress: " + std::string(error.what()));
                 return;
             }
             lock.lock();
@@ -374,9 +374,9 @@ DetectionStatus::~DetectionStatus() {
         return;
     }
     try {  // clear the black-bar status line while the scoring pass starts
-        ticker_->on_status({"The check for black bars has ended"});
+        ticker_->on_status({"Black-bar detection finished"});
     } catch (const std::exception& error) {  // never throw from destructor
-        logger.warning("The end of the check for black bars was not said: " + std::string(error.what()));
+        logger.warning("Failed to report end of black-bar detection: " + std::string(error.what()));
     }
 }
 

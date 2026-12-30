@@ -80,8 +80,6 @@
     "this score summary": "ملخص الدرجات هذا",
     "Click to dismiss.": "انقر للإخفاء.",
     "Restart now": "إعادة التشغيل الآن",
-    "Restart VideoMetricsLab now? The videos open now are not opened again ({setting}).": "إعادة تشغيل VideoMetricsLab الآن؟ لن يُعاد فتح الفيديوهات المفتوحة حاليًا ({setting}).",
-    "Restart VideoMetricsLab now? The videos open now are opened again.": "إعادة تشغيل VideoMetricsLab الآن؟ سيُعاد فتح الفيديوهات المفتوحة حاليًا.",
     "Restart VideoMetricsLab once the run ends.": "أعد تشغيل VideoMetricsLab بعد أن ينتهي التشغيل الجاري.",
     "Restart to apply": "إعادة التشغيل لتفعيل التغيير",
     "The new language shows when VideoMetricsLab is next started.": "ستظهر اللغة الجديدة عند تشغيل VideoMetricsLab في المرة القادمة.",
@@ -474,8 +472,6 @@
     "Type a name for the preset.": "اكتب اسمًا للإعداد المسبق.",
     "There is already a preset called \"{name}\". Choose another name.": "يوجد بالفعل إعداد مسبق باسم «{name}». اختر اسمًا آخر.",
     "Partly failed": "فشل جزئيًا",
-    "Finishing up; the window will close on its own.": "جارٍ الإنهاء؛ ستُغلق النافذة من تلقاء نفسها.",
-    "Sending the run's notification; the window will close on its own.": "جارٍ إرسال إشعار التشغيل؛ ستُغلق النافذة من تلقاء نفسها.",
     "Locate ffmpeg.exe": "تحديد موقع ffmpeg.exe",
     "Videos": "الفيديو",
     "Metric Graphs": "رسوم المقاييس",
@@ -1322,7 +1318,6 @@
     "JSON file (*.json);;CSV file (*.csv)": "ملف JSON (*.json);;ملف CSV (*.csv)",
     "{name}'s weak segments use {condition}, Worst Frames' default: the profile has no condition on the metrics scored.": "تستخدم المقاطع الضعيفة لـ {name} الشرط {condition}، الافتراضي في «أسوأ الإطارات»: لا شرط في الملف الشخصي على المقاييس المحسوبة.",
     "Creates a new profile starting from the current rules.": "ملف تعريف جديد يبدأ من قواعد هذا الملف.",
-    "A profile needs a name of its own, without commas, and not Default or another profile's.": "يحتاج ملف التعريف إلى اسم خاص به، بلا فواصل، لا «الافتراضي» ولا اسم ملف تعريف آخر.",
     "As saved in profile {profile}.": "كما هو محفوظ في ملف التعريف {profile}.",
     "Changed here only: Save to profile keeps these in {profile}.": "تغيّر هنا فقط: «حفظ في ملف التعريف» يُبقي هذه الشروط في {profile}.",
     "Default": "الافتراضي",
@@ -1377,8 +1372,6 @@
     "{size:.0f} KB": "{size:.0f} كيلوبايت",
     "{size:.1f} MB": "{size:.1f} ميغابايت",
     "{path}\n\nNot found there: without it, these scores could not be calculated again.": "{path}\n\nغير موجود هناك: من دونه لا يمكن حساب هذه الدرجات من جديد.",
-    "Checking whether {name} is a remux of a video already scored: reading its stream…": "يجري التحقق مما إذا كان {name} إعادة تغليف لفيديو قُيِّم من قبل: تُقرأ تدفقاته…",
-    "Recording {name}'s stream, so that a remux of it keeps its scores…": "يجري تسجيل تدفق {name}، كي تحتفظ أي إعادة تغليف له بدرجاته…",
     "HDR VMAF (1080p / 3H)": "HDR VMAF (1080p / 3H)",
     "HDR VMAF (1080p phone / 5H)": "HDR VMAF (1080p هاتف / 5H)",
     "HDR VMAF (4K / 1.5H)": "HDR VMAF (4K / 1.5H)",
@@ -1486,7 +1479,6 @@
     "Other keys": "مفاتيح أخرى",
     "Key": "المفتاح",
     "Mouse": "الفأرة",
-    "Keys in italics are the window's own and can't be changed.": "المفاتيح بخط مائل خاصة بالنافذة ولا يمكن تغييرها.",
     "Metric Graphs, Worst Frames and the Bitrate Viewer, once a graph is clicked or reached with Tab": "رسوم المقاييس وأسوأ الإطارات وعارض معدل البت، بعد النقر على رسم بياني أو الوصول إليه بمفتاح Tab",
     "Previous, next, first or last metric, once Tab reaches the metric pills": "المقياس السابق أو التالي أو الأول أو الأخير، بعد الوصول إلى أزرار المقاييس بمفتاح Tab",
     "Previous frame": "الإطار السابق",
@@ -1674,7 +1666,6 @@
     "another file": "ملف آخر",
     "saved before its files were recorded: can't be checked": "حُفظت قبل تسجيل ملفاتها: لا يمكن التحقق",
     "modified since it was scored: can't be checked": "عُدّل بعد قياسه: لا يمكن التحقق",
-    "follows the reference (a resolution test, with no file of its own)": "يتبع المرجع (اختبار دقة، بلا ملف خاص به)",
     "the same file": "الملف نفسه",
     "{done} rewritten; {failed} could not be written (a file in use?).": "أُعيدت كتابة {done}؛ وتعذّرت كتابة {failed} (ملف قيد الاستخدام؟).",
     "{count} left alone: a file at the new path changed since the preview.": "بلا تغيير: {count} (تغيّر ملف في المسار الجديد منذ المعاينة).",
@@ -1775,7 +1766,6 @@
     "As compared": "كما في المقارنة",
     "Both frames cropped and scaled to the same size used for metric scoring, ready to flip between.": "كلا الإطارين مقتصّان ومُغيَّر حجمهما إلى حجم واحد، كما تقارنهما المقاييس: للتبديل بينهما.",
     "Choose a folder to save them in.": "اختر مجلدًا لحفظها فيه.",
-    "Each frame saved at its own video's native resolution (with black bars cropped, without scaling).": "كل إطار بحجم الفيديو الخاص به، مع اقتصاص أشرطته السوداء كما في المقارنة، دون تغيير حجمه إلى حجم الآخر.",
     "Saves each frame at its native resolution (with black bars cropped as compared, without scaling one video to the other).": "كل إطار بحجم الفيديو الخاص به، مع اقتصاص أشرطته السوداء كما في المقارنة، دون تغيير حجمه إلى حجم الآخر.",
     "Folder": "المجلد",
     "Frame pair at native resolution...": "زوج الإطارات بدقته الأصلية...",
@@ -1929,7 +1919,17 @@
     "Reading reference video…": "جارٍ قراءة الفيديو المرجعي…",
     "Reading {name}…": "جارٍ قراءة {name}…",
     "Saving…": "جارٍ الحفظ…",
-    "Counting frames…": "جارٍ عدّ الإطارات…"
+    "Counting frames…": "جارٍ عدّ الإطارات…",
+    "Enter a unique profile name without commas (cannot be Default or an existing name).": "يحتاج ملف التعريف إلى اسم خاص به، بلا فواصل، لا «الافتراضي» ولا اسم ملف تعريف آخر.",
+    "Checking whether {name} is a remux of a previously scored video…": "يجري التحقق مما إذا كان {name} إعادة تغليف لفيديو قُيِّم من قبل: تُقرأ تدفقاته…",
+    "Saves each frame at its native resolution (cropped for black bars, without scaling).": "كل إطار بحجم الفيديو الخاص به، مع اقتصاص أشرطته السوداء كما في المقارنة، دون تغيير حجمه إلى حجم الآخر.",
+    "Finishing up; the window will close automatically.": "جارٍ الإنهاء؛ ستُغلق النافذة من تلقاء نفسها.",
+    "Shortcuts in italics are built in and cannot be changed.": "المفاتيح بخط مائل خاصة بالنافذة ولا يمكن تغييرها.",
+    "Recording stream fingerprint for {name} so remuxed copies reuse scores…": "يجري تسجيل تدفق {name}، كي تحتفظ أي إعادة تغليف له بدرجاته…",
+    "Restart VideoMetricsLab now? Your open videos will not be restored ({setting}).": "إعادة تشغيل VideoMetricsLab الآن؟ لن يُعاد فتح الفيديوهات المفتوحة حاليًا ({setting}).",
+    "Restart VideoMetricsLab now? Your open videos will be restored.": "إعادة تشغيل VideoMetricsLab الآن؟ سيُعاد فتح الفيديوهات المفتوحة حاليًا.",
+    "Sending run notification; the window will close automatically.": "جارٍ إرسال إشعار التشغيل؛ ستُغلق النافذة من تلقاء نفسها.",
+    "uses the reference video (resolution test)": "يتبع المرجع (اختبار دقة، بلا ملف خاص به)"
   },
   "plurals": {
     "Your version {current} is {count} version behind. The latest is {version}.": [
@@ -1988,14 +1988,6 @@
       "لم يُضف {count} فيديو: معدل البت غير معروف.",
       "لم يُضف {count} فيديو: معدل البت غير معروف."
     ],
-    "{count} video not added: the same file is already on this side, scored another way.": [
-      "لم يُضف {count} فيديو: الملف نفسه موجود في هذا الجانب، مقيّمًا بطريقة أخرى.",
-      "لم يُضف {count} فيديو: الملف نفسه موجود في هذا الجانب، مقيّمًا بطريقة أخرى.",
-      "لم يُضف {count} فيديو: الملف نفسه موجود في هذا الجانب، مقيّمًا بطريقة أخرى.",
-      "لم تُضف {count} فيديوهات: الملفات نفسها موجودة في هذا الجانب، مقيّمة بطريقة أخرى.",
-      "لم يُضف {count} فيديو: الملفات نفسها موجودة في هذا الجانب، مقيّمة بطريقة أخرى.",
-      "لم يُضف {count} فيديو: الملفات نفسها موجودة في هذا الجانب، مقيّمة بطريقة أخرى."
-    ],
     "{count} video taken out: its bitrate is no longer known.": [
       "أُخرج {count} فيديو: لم يعد معدل البت معروفًا.",
       "أُخرج {count} فيديو: لم يعد معدل البت معروفًا.",
@@ -2035,22 +2027,6 @@
       "أُخرجت {count} فيديوهات: صارت اختبارات دقة، أي المرجع بعد تغيير حجمه، بلا معدل بت خاص بها.",
       "أُخرج {count} فيديو: صار اختبار دقة، أي المرجع بعد تغيير حجمه، بلا معدل بت خاص به.",
       "أُخرج {count} فيديو: صار اختبار دقة، أي المرجع بعد تغيير حجمه، بلا معدل بت خاص به."
-    ],
-    "{count} video not added; hover here for why.": [
-      "لم يُضف {count} فيديو؛ مرّر المؤشر هنا لمعرفة السبب.",
-      "لم يُضف {count} فيديو؛ مرّر المؤشر هنا لمعرفة السبب.",
-      "لم يُضف {count} فيديو؛ مرّر المؤشر هنا لمعرفة السبب.",
-      "لم تُضف {count} فيديوهات؛ مرّر المؤشر هنا لمعرفة الأسباب.",
-      "لم يُضف {count} فيديو؛ مرّر المؤشر هنا لمعرفة السبب.",
-      "لم يُضف {count} فيديو؛ مرّر المؤشر هنا لمعرفة السبب."
-    ],
-    "{count} video taken out; hover here for why.": [
-      "أُخرج {count} فيديو؛ مرّر المؤشر هنا لمعرفة السبب.",
-      "أُخرج {count} فيديو؛ مرّر المؤشر هنا لمعرفة السبب.",
-      "أُخرج {count} فيديو؛ مرّر المؤشر هنا لمعرفة السبب.",
-      "أُخرجت {count} فيديوهات؛ مرّر المؤشر هنا لمعرفة الأسباب.",
-      "أُخرج {count} فيديو؛ مرّر المؤشر هنا لمعرفة السبب.",
-      "أُخرج {count} فيديو؛ مرّر المؤشر هنا لمعرفة السبب."
     ],
     "{count} video's range or lead cleared: it was for the previous reference.": [
       "مُسح النطاق أو تخطّي البداية لـ {count} فيديو: كان للمرجع السابق.",
@@ -2468,14 +2444,6 @@
       "وحدات GPU المكتشفة: {names}",
       "وحدات GPU المكتشفة: {names}"
     ],
-    "Counting the frames of the {count} video scored already…": [
-      "جارٍ عدّ إطارات الفيديو المقيَّم من قبل ({count})…",
-      "جارٍ عدّ إطارات الفيديو المقيَّم من قبل ({count})…",
-      "جارٍ عدّ إطارات الفيديوين المقيَّمين من قبل ({count})…",
-      "جارٍ عدّ إطارات الفيديوهات المقيَّمة من قبل ({count})…",
-      "جارٍ عدّ إطارات الفيديوهات المقيَّمة من قبل ({count})…",
-      "جارٍ عدّ إطارات الفيديوهات المقيَّمة من قبل ({count})…"
-    ],
     "Replace the {count} video with the comparison's?": [
       "هل تريد استبدال الفيديو ({count}) بفيديوهات المقارنة؟",
       "هل تريد استبدال الفيديو ({count}) بفيديوهات المقارنة؟",
@@ -2499,22 +2467,6 @@
       "لم يُعَد فتح: {names}، لم تعد موجودة.",
       "لم يُعَد فتح: {names}، لم تعد موجودة.",
       "لم يُعَد فتح: {names}، لم تعد موجودة."
-    ],
-    "Starts by itself once {count} video is read": [
-      "يبدأ تلقائيًا بعد قراءة {count} فيديو",
-      "يبدأ تلقائيًا بعد قراءة {count} فيديو",
-      "يبدأ تلقائيًا بعد قراءة {count} فيديو",
-      "يبدأ تلقائيًا بعد قراءة {count} فيديوهات",
-      "يبدأ تلقائيًا بعد قراءة {count} فيديو",
-      "يبدأ تلقائيًا بعد قراءة {count} فيديو"
-    ],
-    "Starts by itself once {count} video is lined up with the reference": [
-      "يبدأ تلقائيًا بعد محاذاة {count} فيديو مع المرجع",
-      "يبدأ تلقائيًا بعد محاذاة {count} فيديو مع المرجع",
-      "يبدأ تلقائيًا بعد محاذاة {count} فيديو مع المرجع",
-      "يبدأ تلقائيًا بعد محاذاة {count} فيديوهات مع المرجع",
-      "يبدأ تلقائيًا بعد محاذاة {count} فيديو مع المرجع",
-      "يبدأ تلقائيًا بعد محاذاة {count} فيديو مع المرجع"
     ],
     "Checking how {count} test video lines up with the reference ({percent}%).": [
       "جارٍ فحص تطابق {count} فيديو اختبار مع المرجع ({percent}%).",
@@ -2627,6 +2579,54 @@
       "بدء {count} فيديوهات",
       "بدء {count} فيديو",
       "بدء {count} فيديو"
+    ],
+    "Counting frames for {count} already-scored video…": [
+      "جارٍ عدّ إطارات الفيديو المقيَّم من قبل ({count})…",
+      "جارٍ عدّ إطارات الفيديو المقيَّم من قبل ({count})…",
+      "جارٍ عدّ إطارات الفيديوين المقيَّمين من قبل ({count})…",
+      "جارٍ عدّ إطارات الفيديوهات المقيَّمة من قبل ({count})…",
+      "جارٍ عدّ إطارات الفيديوهات المقيَّمة من قبل ({count})…",
+      "جارٍ عدّ إطارات الفيديوهات المقيَّمة من قبل ({count})…"
+    ],
+    "Will start automatically once {count} video finishes aligning": [
+      "يبدأ تلقائيًا بعد محاذاة {count} فيديو مع المرجع",
+      "يبدأ تلقائيًا بعد محاذاة {count} فيديو مع المرجع",
+      "يبدأ تلقائيًا بعد محاذاة {count} فيديو مع المرجع",
+      "يبدأ تلقائيًا بعد محاذاة {count} فيديوهات مع المرجع",
+      "يبدأ تلقائيًا بعد محاذاة {count} فيديو مع المرجع",
+      "يبدأ تلقائيًا بعد محاذاة {count} فيديو مع المرجع"
+    ],
+    "Will start automatically once {count} video finishes loading": [
+      "يبدأ تلقائيًا بعد قراءة {count} فيديو",
+      "يبدأ تلقائيًا بعد قراءة {count} فيديو",
+      "يبدأ تلقائيًا بعد قراءة {count} فيديو",
+      "يبدأ تلقائيًا بعد قراءة {count} فيديوهات",
+      "يبدأ تلقائيًا بعد قراءة {count} فيديو",
+      "يبدأ تلقائيًا بعد قراءة {count} فيديو"
+    ],
+    "{count} video not added: the same file is already in this group with different settings.": [
+      "لم يُضف {count} فيديو: الملف نفسه موجود في هذا الجانب، مقيّمًا بطريقة أخرى.",
+      "لم يُضف {count} فيديو: الملف نفسه موجود في هذا الجانب، مقيّمًا بطريقة أخرى.",
+      "لم يُضف {count} فيديو: الملف نفسه موجود في هذا الجانب، مقيّمًا بطريقة أخرى.",
+      "لم تُضف {count} فيديوهات: الملفات نفسها موجودة في هذا الجانب، مقيّمة بطريقة أخرى.",
+      "لم يُضف {count} فيديو: الملفات نفسها موجودة في هذا الجانب، مقيّمة بطريقة أخرى.",
+      "لم يُضف {count} فيديو: الملفات نفسها موجودة في هذا الجانب، مقيّمة بطريقة أخرى."
+    ],
+    "{count} video excluded; hover for details.": [
+      "أُخرج {count} فيديو؛ مرّر المؤشر هنا لمعرفة السبب.",
+      "أُخرج {count} فيديو؛ مرّر المؤشر هنا لمعرفة السبب.",
+      "أُخرج {count} فيديو؛ مرّر المؤشر هنا لمعرفة السبب.",
+      "أُخرجت {count} فيديوهات؛ مرّر المؤشر هنا لمعرفة الأسباب.",
+      "أُخرج {count} فيديو؛ مرّر المؤشر هنا لمعرفة السبب.",
+      "أُخرج {count} فيديو؛ مرّر المؤشر هنا لمعرفة السبب."
+    ],
+    "{count} video not added; hover for details.": [
+      "لم يُضف {count} فيديو؛ مرّر المؤشر هنا لمعرفة السبب.",
+      "لم يُضف {count} فيديو؛ مرّر المؤشر هنا لمعرفة السبب.",
+      "لم يُضف {count} فيديو؛ مرّر المؤشر هنا لمعرفة السبب.",
+      "لم تُضف {count} فيديوهات؛ مرّر المؤشر هنا لمعرفة الأسباب.",
+      "لم يُضف {count} فيديو؛ مرّر المؤشر هنا لمعرفة السبب.",
+      "لم يُضف {count} فيديو؛ مرّر المؤشر هنا لمعرفة السبب."
     ]
   }
 }

@@ -80,8 +80,6 @@
     "this score summary": "此分數摘要",
     "Click to dismiss.": "按一下即可關閉。",
     "Restart now": "立即重新啟動",
-    "Restart VideoMetricsLab now? The videos open now are not opened again ({setting}).": "立即重新啟動 VideoMetricsLab？目前開啟的影片不會再次開啟（{setting}）。",
-    "Restart VideoMetricsLab now? The videos open now are opened again.": "立即重新啟動 VideoMetricsLab？目前開啟的影片會再次開啟。",
     "Restart VideoMetricsLab once the run ends.": "請在執行結束後重新啟動 VideoMetricsLab。",
     "Restart to apply": "重新啟動以套用",
     "The new language shows when VideoMetricsLab is next started.": "新語言會在下次啟動 VideoMetricsLab 時顯示。",
@@ -469,8 +467,6 @@
     "Type a name for the preset.": "請輸入預設集名稱。",
     "There is already a preset called \"{name}\". Choose another name.": "已經有名為「{name}」的預設集。請換一個名稱。",
     "Partly failed": "部分失敗",
-    "Finishing up; the window will close on its own.": "正在收尾；視窗會自動關閉。",
-    "Sending the run's notification; the window will close on its own.": "正在傳送執行通知；視窗會自動關閉。",
     "Locate ffmpeg.exe": "找出 ffmpeg.exe",
     "Videos": "影片",
     "Metric Graphs": "指標圖表",
@@ -1322,7 +1318,6 @@
     "JSON file (*.json);;CSV file (*.csv)": "JSON 檔案 (*.json);;CSV 檔案 (*.csv)",
     "{name}'s weak segments use {condition}, Worst Frames' default: the profile has no condition on the metrics scored.": "{name} 的弱片段使用 {condition}，即「最差影格」的預設條件：設定檔中沒有針對已計算指標的條件。",
     "Creates a new profile starting from the current rules.": "一個從此方案的規則開始的新方案。",
-    "A profile needs a name of its own, without commas, and not Default or another profile's.": "方案需要自己的名稱，不能含逗號，也不能是 預設 或其他方案的名稱。",
     "As saved in profile {profile}.": "與方案 {profile} 中儲存的相同。",
     "Changed here only: Save to profile keeps these in {profile}.": "僅在此處變更：儲存到方案 會將這些條件保留在 {profile} 中。",
     "Default": "預設",
@@ -1377,8 +1372,6 @@
     "{size:.0f} KB": "{size:.0f} KB",
     "{size:.1f} MB": "{size:.1f} MB",
     "{path}\n\nNot found there: without it, these scores could not be calculated again.": "{path}\n\n在該位置找不到：沒有它，就無法重新計算這些分數。",
-    "Checking whether {name} is a remux of a video already scored: reading its stream…": "正在檢查 {name} 是否為已評分影片的重新封裝：正在讀取其串流…",
-    "Recording {name}'s stream, so that a remux of it keeps its scores…": "正在記錄 {name} 的串流，以便其重新封裝版本保留分數…",
     "HDR VMAF (1080p / 3H)": "HDR VMAF（1080p / 3H）",
     "HDR VMAF (1080p phone / 5H)": "HDR VMAF（1080p 手機 / 5H）",
     "HDR VMAF (4K / 1.5H)": "HDR VMAF（4K / 1.5H）",
@@ -1486,7 +1479,6 @@
     "Other keys": "其他按鍵",
     "Key": "按鍵",
     "Mouse": "滑鼠",
-    "Keys in italics are the window's own and can't be changed.": "斜體的按鍵屬於視窗本身，無法變更。",
     "Metric Graphs, Worst Frames and the Bitrate Viewer, once a graph is clicked or reached with Tab": "指標圖表、最差影格和位元速率檢視器（按一下圖表或用 Tab 移到圖表後）",
     "Previous, next, first or last metric, once Tab reaches the metric pills": "用 Tab 移到指標按鈕後的上一個、下一個、第一個或最後一個指標",
     "Previous frame": "上一個影格",
@@ -1674,7 +1666,6 @@
     "another file": "另一個檔案",
     "saved before its files were recorded: can't be checked": "儲存時尚未記錄其檔案：無法檢查",
     "modified since it was scored: can't be checked": "評分後已被修改：無法檢查",
-    "follows the reference (a resolution test, with no file of its own)": "跟隨參考影片（解析度測試，沒有自己的檔案）",
     "the same file": "同一檔案",
     "{done} rewritten; {failed} could not be written (a file in use?).": "已改寫 {done} 個；{failed} 個無法寫入（檔案正在使用？）。",
     "{count} left alone: a file at the new path changed since the preview.": "{count} 個保持原樣（新路徑處的檔案在預覽後已變更）。",
@@ -1775,7 +1766,6 @@
     "As compared": "與比較時一致",
     "Both frames cropped and scaled to the same size used for metric scoring, ready to flip between.": "兩個影格都經裁切並縮放到同一尺寸，與指標比較時一致：便於來回切換。",
     "Choose a folder to save them in.": "選擇儲存的資料夾。",
-    "Each frame saved at its own video's native resolution (with black bars cropped, without scaling).": "每個影格維持其所屬影片的尺寸，黑邊與比較時一樣裁掉，不縮放到另一個的尺寸。",
     "Saves each frame at its native resolution (with black bars cropped as compared, without scaling one video to the other).": "每個影格維持其所屬影片的尺寸，黑邊與比較時一樣裁掉，不縮放到另一個的尺寸。",
     "Folder": "資料夾",
     "Frame pair at native resolution...": "畫格組（原始解析度）...",
@@ -1929,7 +1919,17 @@
     "Reading reference video…": "正在讀取參考影片…",
     "Reading {name}…": "正在讀取 {name}…",
     "Saving…": "正在儲存…",
-    "Counting frames…": "正在統計影格數…"
+    "Counting frames…": "正在統計影格數…",
+    "Enter a unique profile name without commas (cannot be Default or an existing name).": "方案需要自己的名稱，不能含逗號，也不能是 預設 或其他方案的名稱。",
+    "Checking whether {name} is a remux of a previously scored video…": "正在檢查 {name} 是否為已評分影片的重新封裝：正在讀取其串流…",
+    "Saves each frame at its native resolution (cropped for black bars, without scaling).": "每個影格維持其所屬影片的尺寸，黑邊與比較時一樣裁掉，不縮放到另一個的尺寸。",
+    "Finishing up; the window will close automatically.": "正在收尾；視窗會自動關閉。",
+    "Shortcuts in italics are built in and cannot be changed.": "斜體的按鍵屬於視窗本身，無法變更。",
+    "Recording stream fingerprint for {name} so remuxed copies reuse scores…": "正在記錄 {name} 的串流，以便其重新封裝版本保留分數…",
+    "Restart VideoMetricsLab now? Your open videos will not be restored ({setting}).": "立即重新啟動 VideoMetricsLab？目前開啟的影片不會再次開啟（{setting}）。",
+    "Restart VideoMetricsLab now? Your open videos will be restored.": "立即重新啟動 VideoMetricsLab？目前開啟的影片會再次開啟。",
+    "Sending run notification; the window will close automatically.": "正在傳送執行通知；視窗會自動關閉。",
+    "uses the reference video (resolution test)": "跟隨參考影片（解析度測試，沒有自己的檔案）"
   },
   "plurals": {
     "Your version {current} is {count} version behind. The latest is {version}.": [
@@ -1953,9 +1953,6 @@
     "{count} video not added: its bitrate is not known.": [
       "{count} 部影片未加入：位元率未知。"
     ],
-    "{count} video not added: the same file is already on this side, scored another way.": [
-      "{count} 部影片未加入：同一檔案已在這一側，以另一種方式評分。"
-    ],
     "{count} video taken out: its bitrate is no longer known.": [
       "已移出 {count} 部影片：位元率已無法得知。"
     ],
@@ -1970,12 +1967,6 @@
     ],
     "{count} video taken out: it is now a resolution test, the reference resized, with no bitrate of its own.": [
       "已移出 {count} 部影片：它現在是解析度測試（縮放後的參考影片），沒有自己的位元率。"
-    ],
-    "{count} video not added; hover here for why.": [
-      "{count} 部影片未加入；將指標停在此處以查看原因。"
-    ],
-    "{count} video taken out; hover here for why.": [
-      "已移出 {count} 部影片；將指標停在此處以查看原因。"
     ],
     "{count} video's range or lead cleared: it was for the previous reference.": [
       "已清除 {count} 個影片的範圍或開頭略過：它是針對先前的參考影片的。"
@@ -2133,9 +2124,6 @@
     "Detected GPU: {names}": [
       "偵測到的 GPU：{names}"
     ],
-    "Counting the frames of the {count} video scored already…": [
-      "正在計算 {count} 部已評分影片的影格數…"
-    ],
     "Replace the {count} video with the comparison's?": [
       "要以比較檔案中的影片取代這 {count} 部影片嗎？"
     ],
@@ -2144,12 +2132,6 @@
     ],
     "Not reopened: {names} is no longer there.": [
       "未重新開啟：{names} 已不存在。"
-    ],
-    "Starts by itself once {count} video is read": [
-      "讀取完 {count} 部影片後自動開始"
-    ],
-    "Starts by itself once {count} video is lined up with the reference": [
-      "{count} 部影片與參考影片對齊後自動開始"
     ],
     "Checking how {count} test video lines up with the reference ({percent}%).": [
       "正在檢查 {count} 部測試影片與參考影片如何對齊（{percent}%）。"
@@ -2192,6 +2174,24 @@
     ],
     "{count} video starting": [
       "正在啟動 {count} 個影片"
+    ],
+    "Counting frames for {count} already-scored video…": [
+      "正在計算 {count} 部已評分影片的影格數…"
+    ],
+    "Will start automatically once {count} video finishes aligning": [
+      "{count} 部影片與參考影片對齊後自動開始"
+    ],
+    "Will start automatically once {count} video finishes loading": [
+      "讀取完 {count} 部影片後自動開始"
+    ],
+    "{count} video not added: the same file is already in this group with different settings.": [
+      "{count} 部影片未加入：同一檔案已在這一側，以另一種方式評分。"
+    ],
+    "{count} video excluded; hover for details.": [
+      "已移出 {count} 部影片；將指標停在此處以查看原因。"
+    ],
+    "{count} video not added; hover for details.": [
+      "{count} 部影片未加入；將指標停在此處以查看原因。"
     ]
   }
 }

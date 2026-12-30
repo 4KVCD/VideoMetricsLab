@@ -80,8 +80,6 @@
     "this score summary": "to podsumowanie ocen",
     "Click to dismiss.": "Kliknij, aby zamknąć.",
     "Restart now": "Uruchom ponownie teraz",
-    "Restart VideoMetricsLab now? The videos open now are not opened again ({setting}).": "Uruchomić ponownie VideoMetricsLab teraz? Otwarte teraz wideo nie zostaną ponownie otwarte ({setting}).",
-    "Restart VideoMetricsLab now? The videos open now are opened again.": "Uruchomić ponownie VideoMetricsLab teraz? Otwarte teraz wideo zostaną ponownie otwarte.",
     "Restart VideoMetricsLab once the run ends.": "Uruchom ponownie VideoMetricsLab po zakończeniu przebiegu.",
     "Restart to apply": "Uruchom ponownie, aby zastosować",
     "The new language shows when VideoMetricsLab is next started.": "Nowy język pojawi się przy następnym uruchomieniu VideoMetricsLabu.",
@@ -474,8 +472,6 @@
     "Type a name for the preset.": "Wpisz nazwę profilu.",
     "There is already a preset called \"{name}\". Choose another name.": "Profil o nazwie „{name}” już istnieje. Wybierz inną nazwę.",
     "Partly failed": "Częściowy błąd",
-    "Finishing up; the window will close on its own.": "Kończenie pracy; okno zamknie się samo.",
-    "Sending the run's notification; the window will close on its own.": "Wysyłanie powiadomienia o przebiegu; okno zamknie się samo.",
     "Locate ffmpeg.exe": "Wskaż ffmpeg.exe",
     "Videos": "Wideo",
     "Metric Graphs": "Wykresy metryk",
@@ -1322,7 +1318,6 @@
     "JSON file (*.json);;CSV file (*.csv)": "Plik JSON (*.json);;Plik CSV (*.csv)",
     "{name}'s weak segments use {condition}, Worst Frames' default: the profile has no condition on the metrics scored.": "Słabe odcinki filmu {name} używają {condition}, domyślnego warunku karty Najgorsze klatki: profil nie ma warunku dla obliczonych metryk.",
     "Creates a new profile starting from the current rules.": "Nowy profil wychodzący od reguł tego profilu.",
-    "A profile needs a name of its own, without commas, and not Default or another profile's.": "Profil musi mieć własną nazwę, bez przecinków, i nie Domyślny ani nazwę innego profilu.",
     "As saved in profile {profile}.": "Tak jak zapisano w profilu {profile}.",
     "Changed here only: Save to profile keeps these in {profile}.": "Zmienione tylko tutaj: Zapisz w profilu zachowa je w {profile}.",
     "Default": "Domyślny",
@@ -1377,8 +1372,6 @@
     "{size:.0f} KB": "{size:.0f} KB",
     "{size:.1f} MB": "{size:.1f} MB",
     "{path}\n\nNot found there: without it, these scores could not be calculated again.": "{path}\n\nNie znaleziono tam: bez niego tych wyników nie dałoby się ponownie obliczyć.",
-    "Checking whether {name} is a remux of a video already scored: reading its stream…": "Sprawdzanie, czy {name} to przemuksowanie już ocenionego wideo: czytanie jego strumienia…",
-    "Recording {name}'s stream, so that a remux of it keeps its scores…": "Zapisywanie strumienia {name}, by jego przemuksowanie zachowało wyniki…",
     "HDR VMAF (1080p / 3H)": "HDR VMAF (1080p / 3H)",
     "HDR VMAF (1080p phone / 5H)": "HDR VMAF (1080p telefon / 5H)",
     "HDR VMAF (4K / 1.5H)": "HDR VMAF (4K / 1,5H)",
@@ -1486,7 +1479,6 @@
     "Other keys": "Inne klawisze",
     "Key": "Klawisz",
     "Mouse": "Mysz",
-    "Keys in italics are the window's own and can't be changed.": "Klawisze kursywą należą do samego okna i nie można ich zmienić.",
     "Metric Graphs, Worst Frames and the Bitrate Viewer, once a graph is clicked or reached with Tab": "Wykresy metryk, Najgorsze klatki i Przeglądarka bitrate, po kliknięciu wykresu lub przejściu do niego klawiszem Tab",
     "Previous, next, first or last metric, once Tab reaches the metric pills": "Poprzednia, następna, pierwsza lub ostatnia metryka, gdy Tab dotrze do przycisków metryk",
     "Previous frame": "Poprzednia klatka",
@@ -1674,7 +1666,6 @@
     "another file": "inny plik",
     "saved before its files were recorded: can't be checked": "zapisany przed rejestrowaniem plików: nie można sprawdzić",
     "modified since it was scored: can't be checked": "zmieniony od czasu oceny: nie można sprawdzić",
-    "follows the reference (a resolution test, with no file of its own)": "podąża za referencją (test rozdzielczości, bez własnego pliku)",
     "the same file": "ten sam plik",
     "{done} rewritten; {failed} could not be written (a file in use?).": "Przepisano: {done}; nie udało się zapisać: {failed} (plik w użyciu?).",
     "{count} left alone: a file at the new path changed since the preview.": "Bez zmian: {count} (plik pod nową ścieżką zmienił się od czasu podglądu).",
@@ -1775,7 +1766,6 @@
     "As compared": "Jak porównywane",
     "Both frames cropped and scaled to the same size used for metric scoring, ready to flip between.": "Obie klatki przycięte i przeskalowane do jednego rozmiaru, tak jak porównują je metryki: do przełączania.",
     "Choose a folder to save them in.": "Wybierz folder, w którym je zapisać.",
-    "Each frame saved at its own video's native resolution (with black bars cropped, without scaling).": "Każda klatka w rozmiarze własnego wideo, z czarnymi pasami przyciętymi tak jak przy porównaniu, bez skalowania do rozmiaru drugiej.",
     "Saves each frame at its native resolution (with black bars cropped as compared, without scaling one video to the other).": "Każda klatka w rozmiarze własnego wideo, z czarnymi pasami przyciętymi tak jak przy porównaniu, bez skalowania do rozmiaru drugiej.",
     "Folder": "Folder",
     "Frame pair at native resolution...": "Para klatek w natywnej rozdzielczości...",
@@ -1929,7 +1919,17 @@
     "Reading reference video…": "Wczytywanie wideo referencyjnego…",
     "Reading {name}…": "Wczytywanie {name}…",
     "Saving…": "Zapisywanie…",
-    "Counting frames…": "Liczenie klatek…"
+    "Counting frames…": "Liczenie klatek…",
+    "Enter a unique profile name without commas (cannot be Default or an existing name).": "Profil musi mieć własną nazwę, bez przecinków, i nie Domyślny ani nazwę innego profilu.",
+    "Checking whether {name} is a remux of a previously scored video…": "Sprawdzanie, czy {name} to przemuksowanie już ocenionego wideo: czytanie jego strumienia…",
+    "Saves each frame at its native resolution (cropped for black bars, without scaling).": "Każda klatka w rozmiarze własnego wideo, z czarnymi pasami przyciętymi tak jak przy porównaniu, bez skalowania do rozmiaru drugiej.",
+    "Finishing up; the window will close automatically.": "Kończenie pracy; okno zamknie się samo.",
+    "Shortcuts in italics are built in and cannot be changed.": "Klawisze kursywą należą do samego okna i nie można ich zmienić.",
+    "Recording stream fingerprint for {name} so remuxed copies reuse scores…": "Zapisywanie strumienia {name}, by jego przemuksowanie zachowało wyniki…",
+    "Restart VideoMetricsLab now? Your open videos will not be restored ({setting}).": "Uruchomić ponownie VideoMetricsLab teraz? Otwarte teraz wideo nie zostaną ponownie otwarte ({setting}).",
+    "Restart VideoMetricsLab now? Your open videos will be restored.": "Uruchomić ponownie VideoMetricsLab teraz? Otwarte teraz wideo zostaną ponownie otwarte.",
+    "Sending run notification; the window will close automatically.": "Wysyłanie powiadomienia o przebiegu; okno zamknie się samo.",
+    "uses the reference video (resolution test)": "podąża za referencją (test rozdzielczości, bez własnego pliku)"
   },
   "plurals": {
     "Your version {current} is {count} version behind. The latest is {version}.": [
@@ -1967,11 +1967,6 @@
       "Nie dodano {count} wideo: ich przepływność jest nieznana.",
       "Nie dodano {count} wideo: ich przepływność jest nieznana."
     ],
-    "{count} video not added: the same file is already on this side, scored another way.": [
-      "Nie dodano {count} wideo: ten sam plik jest już po tej stronie, oceniony inaczej.",
-      "Nie dodano {count} wideo: te same pliki są już po tej stronie, ocenione inaczej.",
-      "Nie dodano {count} wideo: te same pliki są już po tej stronie, ocenione inaczej."
-    ],
     "{count} video taken out: its bitrate is no longer known.": [
       "Usunięto {count} wideo: jego przepływność nie jest już znana.",
       "Usunięto {count} wideo: ich przepływność nie jest już znana.",
@@ -1996,16 +1991,6 @@
       "Usunięto {count} wideo: teraz to test rozdzielczości, przeskalowany materiał odniesienia bez własnej przepływności.",
       "Usunięto {count} wideo: teraz to testy rozdzielczości, przeskalowany materiał odniesienia bez własnej przepływności.",
       "Usunięto {count} wideo: teraz to testy rozdzielczości, przeskalowany materiał odniesienia bez własnej przepływności."
-    ],
-    "{count} video not added; hover here for why.": [
-      "Nie dodano {count} wideo; najedź tutaj, aby zobaczyć dlaczego.",
-      "Nie dodano {count} wideo; najedź tutaj, aby zobaczyć dlaczego.",
-      "Nie dodano {count} wideo; najedź tutaj, aby zobaczyć dlaczego."
-    ],
-    "{count} video taken out; hover here for why.": [
-      "Usunięto {count} wideo; najedź tutaj, aby zobaczyć dlaczego.",
-      "Usunięto {count} wideo; najedź tutaj, aby zobaczyć dlaczego.",
-      "Usunięto {count} wideo; najedź tutaj, aby zobaczyć dlaczego."
     ],
     "{count} video's range or lead cleared: it was for the previous reference.": [
       "Wyczyszczono zakres lub wyprzedzenie {count} wideo: dotyczyło poprzedniego wzorca.",
@@ -2267,11 +2252,6 @@
       "Wykryte GPU: {names}",
       "Wykryte GPU: {names}"
     ],
-    "Counting the frames of the {count} video scored already…": [
-      "Liczenie klatek {count} już ocenionego wideo…",
-      "Liczenie klatek {count} już ocenionych wideo…",
-      "Liczenie klatek {count} już ocenionych wideo…"
-    ],
     "Replace the {count} video with the comparison's?": [
       "Zastąpić {count} wideo tym z porównania?",
       "Zastąpić {count} wideo tymi z porównania?",
@@ -2286,16 +2266,6 @@
       "Nie otwarto ponownie: {names} już nie istnieje.",
       "Nie otwarto ponownie: {names} już nie istnieją.",
       "Nie otwarto ponownie: {names} już nie istnieją."
-    ],
-    "Starts by itself once {count} video is read": [
-      "Uruchomi się samo po wczytaniu {count} wideo",
-      "Uruchomi się samo po wczytaniu {count} wideo",
-      "Uruchomi się samo po wczytaniu {count} wideo"
-    ],
-    "Starts by itself once {count} video is lined up with the reference": [
-      "Uruchomi się samo, gdy {count} wideo zostanie dopasowane do referencyjnego",
-      "Uruchomi się samo, gdy {count} wideo zostaną dopasowane do referencyjnego",
-      "Uruchomi się samo, gdy {count} wideo zostanie dopasowanych do referencyjnego"
     ],
     "Checking how {count} test video lines up with the reference ({percent}%).": [
       "Sprawdzanie, jak {count} wideo testowe pasuje do referencyjnego ({percent}%).",
@@ -2366,6 +2336,36 @@
       "Uruchamianie {count} wideo",
       "Uruchamianie {count} wideo",
       "Uruchamianie {count} wideo"
+    ],
+    "Counting frames for {count} already-scored video…": [
+      "Liczenie klatek {count} już ocenionego wideo…",
+      "Liczenie klatek {count} już ocenionych wideo…",
+      "Liczenie klatek {count} już ocenionych wideo…"
+    ],
+    "Will start automatically once {count} video finishes aligning": [
+      "Uruchomi się samo, gdy {count} wideo zostanie dopasowane do referencyjnego",
+      "Uruchomi się samo, gdy {count} wideo zostaną dopasowane do referencyjnego",
+      "Uruchomi się samo, gdy {count} wideo zostanie dopasowanych do referencyjnego"
+    ],
+    "Will start automatically once {count} video finishes loading": [
+      "Uruchomi się samo po wczytaniu {count} wideo",
+      "Uruchomi się samo po wczytaniu {count} wideo",
+      "Uruchomi się samo po wczytaniu {count} wideo"
+    ],
+    "{count} video not added: the same file is already in this group with different settings.": [
+      "Nie dodano {count} wideo: ten sam plik jest już po tej stronie, oceniony inaczej.",
+      "Nie dodano {count} wideo: te same pliki są już po tej stronie, ocenione inaczej.",
+      "Nie dodano {count} wideo: te same pliki są już po tej stronie, ocenione inaczej."
+    ],
+    "{count} video excluded; hover for details.": [
+      "Usunięto {count} wideo; najedź tutaj, aby zobaczyć dlaczego.",
+      "Usunięto {count} wideo; najedź tutaj, aby zobaczyć dlaczego.",
+      "Usunięto {count} wideo; najedź tutaj, aby zobaczyć dlaczego."
+    ],
+    "{count} video not added; hover for details.": [
+      "Nie dodano {count} wideo; najedź tutaj, aby zobaczyć dlaczego.",
+      "Nie dodano {count} wideo; najedź tutaj, aby zobaczyć dlaczego.",
+      "Nie dodano {count} wideo; najedź tutaj, aby zobaczyć dlaczego."
     ]
   }
 }

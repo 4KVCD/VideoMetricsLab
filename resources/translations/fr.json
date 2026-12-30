@@ -80,8 +80,6 @@
     "this score summary": "ce résumé des scores",
     "Click to dismiss.": "Cliquez pour masquer.",
     "Restart now": "Redémarrer maintenant",
-    "Restart VideoMetricsLab now? The videos open now are not opened again ({setting}).": "Redémarrer VideoMetricsLab maintenant ? Les vidéos ouvertes ne seront pas rouvertes ({setting}).",
-    "Restart VideoMetricsLab now? The videos open now are opened again.": "Redémarrer VideoMetricsLab maintenant ? Les vidéos ouvertes seront rouvertes.",
     "Restart VideoMetricsLab once the run ends.": "Redémarrez VideoMetricsLab une fois l'exécution terminée.",
     "Restart to apply": "Redémarrer pour appliquer",
     "The new language shows when VideoMetricsLab is next started.": "La nouvelle langue s'affichera au prochain démarrage de VideoMetricsLab.",
@@ -474,8 +472,6 @@
     "Type a name for the preset.": "Saisissez un nom pour le préréglage.",
     "There is already a preset called \"{name}\". Choose another name.": "Un préréglage nommé « {name} » existe déjà. Choisissez un autre nom.",
     "Partly failed": "Échec partiel",
-    "Finishing up; the window will close on its own.": "Finalisation ; la fenêtre se fermera d'elle-même.",
-    "Sending the run's notification; the window will close on its own.": "Envoi de la notification de l'exécution ; la fenêtre se fermera d'elle-même.",
     "Locate ffmpeg.exe": "Localiser ffmpeg.exe",
     "Videos": "Vidéos",
     "Metric Graphs": "Graphiques des métriques",
@@ -1322,7 +1318,6 @@
     "JSON file (*.json);;CSV file (*.csv)": "Fichier JSON (*.json);;Fichier CSV (*.csv)",
     "{name}'s weak segments use {condition}, Worst Frames' default: the profile has no condition on the metrics scored.": "Les segments faibles de {name} utilisent {condition}, la condition par défaut de Pires images : le profil n'a aucune condition sur les métriques calculées.",
     "Creates a new profile starting from the current rules.": "Un nouveau profil, à partir des règles de celui-ci.",
-    "A profile needs a name of its own, without commas, and not Default or another profile's.": "Un profil doit avoir un nom à lui, sans virgules, ni Par défaut ni celui d'un autre profil.",
     "As saved in profile {profile}.": "Tel qu'enregistré dans le profil {profile}.",
     "Changed here only: Save to profile keeps these in {profile}.": "Modifié ici seulement : Enregistrer dans le profil les garde dans {profile}.",
     "Default": "Par défaut",
@@ -1377,8 +1372,6 @@
     "{size:.0f} KB": "{size:.0f} Ko",
     "{size:.1f} MB": "{size:.1f} Mo",
     "{path}\n\nNot found there: without it, these scores could not be calculated again.": "{path}\n\nIntrouvable à cet endroit : sans elle, ces scores ne pourraient pas être recalculés.",
-    "Checking whether {name} is a remux of a video already scored: reading its stream…": "Vérification que {name} est un remux d'une vidéo déjà notée : lecture de son flux…",
-    "Recording {name}'s stream, so that a remux of it keeps its scores…": "Enregistrement du flux de {name}, pour qu'un remux de celle-ci garde ses scores…",
     "HDR VMAF (1080p / 3H)": "HDR VMAF (1080p / 3H)",
     "HDR VMAF (1080p phone / 5H)": "HDR VMAF (1080p téléphone / 5H)",
     "HDR VMAF (4K / 1.5H)": "HDR VMAF (4K / 1,5H)",
@@ -1486,7 +1479,6 @@
     "Other keys": "Autres touches",
     "Key": "Touche",
     "Mouse": "Souris",
-    "Keys in italics are the window's own and can't be changed.": "Les touches en italique sont propres à la fenêtre et ne peuvent pas être changées.",
     "Metric Graphs, Worst Frames and the Bitrate Viewer, once a graph is clicked or reached with Tab": "Graphiques des métriques, Pires images et Visionneuse de débit, une fois un graphique cliqué ou atteint avec Tab",
     "Previous, next, first or last metric, once Tab reaches the metric pills": "Métrique précédente, suivante, première ou dernière, une fois les boutons des métriques atteints avec Tab",
     "Previous frame": "Image précédente",
@@ -1674,7 +1666,6 @@
     "another file": "un autre fichier",
     "saved before its files were recorded: can't be checked": "enregistré avant que ses fichiers soient consignés : vérification impossible",
     "modified since it was scored: can't be checked": "modifié depuis son évaluation : vérification impossible",
-    "follows the reference (a resolution test, with no file of its own)": "suit la référence (un test de résolution, sans fichier propre)",
     "the same file": "le même fichier",
     "{done} rewritten; {failed} could not be written (a file in use?).": "{done} réécrits ; échec d'écriture pour {failed} (un fichier en cours d'utilisation ?).",
     "{count} left alone: a file at the new path changed since the preview.": "{count} sans changement : un fichier au nouveau chemin a changé depuis l'aperçu.",
@@ -1775,7 +1766,6 @@
     "As compared": "Comme comparé",
     "Both frames cropped and scaled to the same size used for metric scoring, ready to flip between.": "Les deux images rognées et mises à la même taille, comme les métriques les comparent : pour passer de l'une à l'autre.",
     "Choose a folder to save them in.": "Choisissez un dossier où les enregistrer.",
-    "Each frame saved at its own video's native resolution (with black bars cropped, without scaling).": "Chaque image à la taille de sa propre vidéo, ses bandes noires rognées comme pour la comparaison, sans être mise à l'échelle de l'autre.",
     "Saves each frame at its native resolution (with black bars cropped as compared, without scaling one video to the other).": "Chaque image à la taille de sa propre vidéo, ses bandes noires rognées comme pour la comparaison, sans être mise à l'échelle de l'autre.",
     "Folder": "Dossier",
     "Frame pair at native resolution...": "Paire d'images en résolution native...",
@@ -1929,7 +1919,17 @@
     "Reading reference video…": "Lecture de la vidéo de référence…",
     "Reading {name}…": "Lecture de {name}…",
     "Saving…": "Enregistrement…",
-    "Counting frames…": "Comptage des images…"
+    "Counting frames…": "Comptage des images…",
+    "Enter a unique profile name without commas (cannot be Default or an existing name).": "Un profil doit avoir un nom à lui, sans virgules, ni Par défaut ni celui d'un autre profil.",
+    "Checking whether {name} is a remux of a previously scored video…": "Vérification que {name} est un remux d'une vidéo déjà notée : lecture de son flux…",
+    "Saves each frame at its native resolution (cropped for black bars, without scaling).": "Chaque image à la taille de sa propre vidéo, ses bandes noires rognées comme pour la comparaison, sans être mise à l'échelle de l'autre.",
+    "Finishing up; the window will close automatically.": "Finalisation ; la fenêtre se fermera d'elle-même.",
+    "Shortcuts in italics are built in and cannot be changed.": "Les touches en italique sont propres à la fenêtre et ne peuvent pas être changées.",
+    "Recording stream fingerprint for {name} so remuxed copies reuse scores…": "Enregistrement du flux de {name}, pour qu'un remux de celle-ci garde ses scores…",
+    "Restart VideoMetricsLab now? Your open videos will not be restored ({setting}).": "Redémarrer VideoMetricsLab maintenant ? Les vidéos ouvertes ne seront pas rouvertes ({setting}).",
+    "Restart VideoMetricsLab now? Your open videos will be restored.": "Redémarrer VideoMetricsLab maintenant ? Les vidéos ouvertes seront rouvertes.",
+    "Sending run notification; the window will close automatically.": "Envoi de la notification de l'exécution ; la fenêtre se fermera d'elle-même.",
+    "uses the reference video (resolution test)": "suit la référence (un test de résolution, sans fichier propre)"
   },
   "plurals": {
     "Your version {current} is {count} version behind. The latest is {version}.": [
@@ -1960,10 +1960,6 @@
       "{count} vidéo non ajoutée : son débit est inconnu.",
       "{count} vidéos non ajoutées : leur débit est inconnu."
     ],
-    "{count} video not added: the same file is already on this side, scored another way.": [
-      "{count} vidéo non ajoutée : le même fichier est déjà de ce côté, évalué autrement.",
-      "{count} vidéos non ajoutées : les mêmes fichiers sont déjà de ce côté, évalués autrement."
-    ],
     "{count} video taken out: its bitrate is no longer known.": [
       "{count} vidéo retirée : son débit n'est plus connu.",
       "{count} vidéos retirées : leur débit n'est plus connu."
@@ -1983,14 +1979,6 @@
     "{count} video taken out: it is now a resolution test, the reference resized, with no bitrate of its own.": [
       "{count} vidéo retirée : c'est désormais un test de résolution, la référence redimensionnée, sans débit propre.",
       "{count} vidéos retirées : ce sont désormais des tests de résolution, la référence redimensionnée, sans débit propre."
-    ],
-    "{count} video not added; hover here for why.": [
-      "{count} vidéo non ajoutée ; survolez ici pour savoir pourquoi.",
-      "{count} vidéos non ajoutées ; survolez ici pour savoir pourquoi."
-    ],
-    "{count} video taken out; hover here for why.": [
-      "{count} vidéo retirée ; survolez ici pour savoir pourquoi.",
-      "{count} vidéos retirées ; survolez ici pour savoir pourquoi."
     ],
     "{count} video's range or lead cleared: it was for the previous reference.": [
       "Plage ou avance de {count} vidéo effacée : elle valait pour la référence précédente.",
@@ -2200,10 +2188,6 @@
       "GPU détecté : {names}",
       "GPU détectés : {names}"
     ],
-    "Counting the frames of the {count} video scored already…": [
-      "Comptage des images de la {count} vidéo déjà notée…",
-      "Comptage des images des {count} vidéos déjà notées…"
-    ],
     "Replace the {count} video with the comparison's?": [
       "Remplacer la {count} vidéo par celles de la comparaison ?",
       "Remplacer les {count} vidéos par celles de la comparaison ?"
@@ -2215,14 +2199,6 @@
     "Not reopened: {names} is no longer there.": [
       "Non rouvert : {names} n'existe plus.",
       "Non rouverts : {names} n'existent plus."
-    ],
-    "Starts by itself once {count} video is read": [
-      "Démarre tout seul une fois {count} vidéo lue",
-      "Démarre tout seul une fois {count} vidéos lues"
-    ],
-    "Starts by itself once {count} video is lined up with the reference": [
-      "Démarre tout seul une fois {count} vidéo alignée sur la référence",
-      "Démarre tout seul une fois {count} vidéos alignées sur la référence"
     ],
     "Checking how {count} test video lines up with the reference ({percent}%).": [
       "Vérification de l'alignement de {count} vidéo de test sur la référence ({percent} %).",
@@ -2279,6 +2255,30 @@
     "{count} video starting": [
       "Démarrage de {count} vidéo",
       "Démarrage de {count} vidéos"
+    ],
+    "Counting frames for {count} already-scored video…": [
+      "Comptage des images de la {count} vidéo déjà notée…",
+      "Comptage des images des {count} vidéos déjà notées…"
+    ],
+    "Will start automatically once {count} video finishes aligning": [
+      "Démarre tout seul une fois {count} vidéo alignée sur la référence",
+      "Démarre tout seul une fois {count} vidéos alignées sur la référence"
+    ],
+    "Will start automatically once {count} video finishes loading": [
+      "Démarre tout seul une fois {count} vidéo lue",
+      "Démarre tout seul une fois {count} vidéos lues"
+    ],
+    "{count} video not added: the same file is already in this group with different settings.": [
+      "{count} vidéo non ajoutée : le même fichier est déjà de ce côté, évalué autrement.",
+      "{count} vidéos non ajoutées : les mêmes fichiers sont déjà de ce côté, évalués autrement."
+    ],
+    "{count} video excluded; hover for details.": [
+      "{count} vidéo retirée ; survolez ici pour savoir pourquoi.",
+      "{count} vidéos retirées ; survolez ici pour savoir pourquoi."
+    ],
+    "{count} video not added; hover for details.": [
+      "{count} vidéo non ajoutée ; survolez ici pour savoir pourquoi.",
+      "{count} vidéos non ajoutées ; survolez ici pour savoir pourquoi."
     ]
   }
 }

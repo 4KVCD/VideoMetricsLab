@@ -54,7 +54,7 @@ QString check_text(RelocationCheck check) {
         case RelocationCheck::written_since:
             return app::tr("modified since it was scored: can't be checked");
         case RelocationCheck::follows_reference:
-            return app::tr("follows the reference (a resolution test, with no file of its own)");
+            return app::tr("uses the reference video (resolution test)");
     }
     return {};
 }

@@ -166,8 +166,8 @@ void RunStatus::counting_saved(std::size_t count) {
         return;  // Keep higher-priority hold message (e.g. Canceling...)
     }
     hold_message_ =
-        ntr("Counting the frames of the {count} video scored already\xE2\x80\xA6",
-            "Counting the frames of the {count} videos scored already\xE2\x80\xA6", static_cast<long long>(count));
+        ntr("Counting frames for {count} already-scored video\xE2\x80\xA6",
+            "Counting frames for {count} already-scored videos\xE2\x80\xA6", static_cast<long long>(count));
     if (hold_ == Hold::none) {
         hold_ = Hold::message;
         update();  // Refresh an open progress panel at the same time as the status line.

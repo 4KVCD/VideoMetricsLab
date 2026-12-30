@@ -80,8 +80,6 @@
     "this score summary": "эту сводку оценок",
     "Click to dismiss.": "Нажмите, чтобы скрыть.",
     "Restart now": "Перезапустить сейчас",
-    "Restart VideoMetricsLab now? The videos open now are not opened again ({setting}).": "Перезапустить VideoMetricsLab сейчас? Открытые сейчас видео не откроются снова ({setting}).",
-    "Restart VideoMetricsLab now? The videos open now are opened again.": "Перезапустить VideoMetricsLab сейчас? Открытые сейчас видео откроются снова.",
     "Restart VideoMetricsLab once the run ends.": "Перезапустите VideoMetricsLab после окончания запуска.",
     "Restart to apply": "Перезапуск для применения",
     "The new language shows when VideoMetricsLab is next started.": "Новый язык появится при следующем запуске VideoMetricsLab.",
@@ -474,8 +472,6 @@
     "Type a name for the preset.": "Введите название пресета.",
     "There is already a preset called \"{name}\". Choose another name.": "Пресет с названием «{name}» уже существует. Выберите другое название.",
     "Partly failed": "Частично не удалось",
-    "Finishing up; the window will close on its own.": "Завершение работы; окно закроется само.",
-    "Sending the run's notification; the window will close on its own.": "Отправка уведомления о запуске; окно закроется само.",
     "Locate ffmpeg.exe": "Указать ffmpeg.exe",
     "Videos": "Видео",
     "Metric Graphs": "Графики метрик",
@@ -1322,7 +1318,6 @@
     "JSON file (*.json);;CSV file (*.csv)": "Файл JSON (*.json);;Файл CSV (*.csv)",
     "{name}'s weak segments use {condition}, Worst Frames' default: the profile has no condition on the metrics scored.": "Слабые участки {name} используют {condition}, условие «Худших кадров» по умолчанию: в профиле нет условий для посчитанных метрик.",
     "Creates a new profile starting from the current rules.": "Новый профиль на основе правил этого профиля.",
-    "A profile needs a name of its own, without commas, and not Default or another profile's.": "Профилю нужно собственное название без запятых, не «По умолчанию» и не название другого профиля.",
     "As saved in profile {profile}.": "Как сохранено в профиле {profile}.",
     "Changed here only: Save to profile keeps these in {profile}.": "Изменено только здесь: «Сохранить в профиль» сохранит их в {profile}.",
     "Default": "По умолчанию",
@@ -1377,8 +1372,6 @@
     "{size:.0f} KB": "{size:.0f} КБ",
     "{size:.1f} MB": "{size:.1f} МБ",
     "{path}\n\nNot found there: without it, these scores could not be calculated again.": "{path}\n\nТам не найдено: без него эти оценки нельзя было бы рассчитать заново.",
-    "Checking whether {name} is a remux of a video already scored: reading its stream…": "Проверка, не перепакован ли {name} из уже оценённого видео: чтение потока…",
-    "Recording {name}'s stream, so that a remux of it keeps its scores…": "Запись потока {name}, чтобы его перепакованная версия сохранила оценки…",
     "HDR VMAF (1080p / 3H)": "HDR VMAF (1080p / 3H)",
     "HDR VMAF (1080p phone / 5H)": "HDR VMAF (1080p телефон / 5H)",
     "HDR VMAF (4K / 1.5H)": "HDR VMAF (4K / 1,5H)",
@@ -1486,7 +1479,6 @@
     "Other keys": "Другие клавиши",
     "Key": "Клавиша",
     "Mouse": "Мышь",
-    "Keys in italics are the window's own and can't be changed.": "Клавиши курсивом принадлежат самому окну, их нельзя изменить.",
     "Metric Graphs, Worst Frames and the Bitrate Viewer, once a graph is clicked or reached with Tab": "«Графики метрик», «Худшие кадры» и «Просмотр битрейта», после щелчка по графику или перехода к нему клавишей Tab",
     "Previous, next, first or last metric, once Tab reaches the metric pills": "Предыдущая, следующая, первая или последняя метрика, когда Tab дошёл до кнопок метрик",
     "Previous frame": "Предыдущий кадр",
@@ -1674,7 +1666,6 @@
     "another file": "другой файл",
     "saved before its files were recorded: can't be checked": "сохранён до того, как стали записываться сведения о файлах: проверить нельзя",
     "modified since it was scored: can't be checked": "изменён после оценки: проверить нельзя",
-    "follows the reference (a resolution test, with no file of its own)": "следует за эталоном (тест разрешения без собственного файла)",
     "the same file": "тот же файл",
     "{done} rewritten; {failed} could not be written (a file in use?).": "Переписано: {done}; не удалось записать: {failed} (файл занят?).",
     "{count} left alone: a file at the new path changed since the preview.": "Без изменений: {count} (файл по новому пути изменился после предпросмотра).",
@@ -1775,7 +1766,6 @@
     "As compared": "Как при сравнении",
     "Both frames cropped and scaled to the same size used for metric scoring, ready to flip between.": "Оба кадра обрезаны и приведены к одному размеру, как их сравнивают метрики: для переключения между ними.",
     "Choose a folder to save them in.": "Выберите папку для сохранения.",
-    "Each frame saved at its own video's native resolution (with black bars cropped, without scaling).": "Каждый кадр в размере своего видео, с обрезанными, как при сравнении, чёрными полосами, без масштабирования под другой.",
     "Saves each frame at its native resolution (with black bars cropped as compared, without scaling one video to the other).": "Каждый кадр в размере своего видео, с обрезанными, как при сравнении, чёрными полосами, без масштабирования под другой.",
     "Folder": "Папка",
     "Frame pair at native resolution...": "Пара кадров в исходном разрешении...",
@@ -1929,7 +1919,17 @@
     "Reading reference video…": "Чтение эталонного видео…",
     "Reading {name}…": "Чтение {name}…",
     "Saving…": "Сохранение…",
-    "Counting frames…": "Подсчёт кадров…"
+    "Counting frames…": "Подсчёт кадров…",
+    "Enter a unique profile name without commas (cannot be Default or an existing name).": "Профилю нужно собственное название без запятых, не «По умолчанию» и не название другого профиля.",
+    "Checking whether {name} is a remux of a previously scored video…": "Проверка, не перепакован ли {name} из уже оценённого видео: чтение потока…",
+    "Saves each frame at its native resolution (cropped for black bars, without scaling).": "Каждый кадр в размере своего видео, с обрезанными, как при сравнении, чёрными полосами, без масштабирования под другой.",
+    "Finishing up; the window will close automatically.": "Завершение работы; окно закроется само.",
+    "Shortcuts in italics are built in and cannot be changed.": "Клавиши курсивом принадлежат самому окну, их нельзя изменить.",
+    "Recording stream fingerprint for {name} so remuxed copies reuse scores…": "Запись потока {name}, чтобы его перепакованная версия сохранила оценки…",
+    "Restart VideoMetricsLab now? Your open videos will not be restored ({setting}).": "Перезапустить VideoMetricsLab сейчас? Открытые сейчас видео не откроются снова ({setting}).",
+    "Restart VideoMetricsLab now? Your open videos will be restored.": "Перезапустить VideoMetricsLab сейчас? Открытые сейчас видео откроются снова.",
+    "Sending run notification; the window will close automatically.": "Отправка уведомления о запуске; окно закроется само.",
+    "uses the reference video (resolution test)": "следует за эталоном (тест разрешения без собственного файла)"
   },
   "plurals": {
     "Your version {current} is {count} version behind. The latest is {version}.": [
@@ -1967,11 +1967,6 @@
       "{count} видео не добавлены: их битрейт неизвестен.",
       "{count} видео не добавлено: их битрейт неизвестен."
     ],
-    "{count} video not added: the same file is already on this side, scored another way.": [
-      "{count} видео не добавлено: тот же файл уже есть на этой стороне, оценённый иначе.",
-      "{count} видео не добавлены: те же файлы уже есть на этой стороне, оценённые иначе.",
-      "{count} видео не добавлено: те же файлы уже есть на этой стороне, оценённые иначе."
-    ],
     "{count} video taken out: its bitrate is no longer known.": [
       "{count} видео убрано: его битрейт больше неизвестен.",
       "{count} видео убраны: их битрейт больше неизвестен.",
@@ -1996,16 +1991,6 @@
       "{count} видео убрано: теперь это тест разрешения, масштабированный эталон без собственного битрейта.",
       "{count} видео убраны: теперь это тесты разрешения, масштабированный эталон без собственного битрейта.",
       "{count} видео убрано: теперь это тесты разрешения, масштабированный эталон без собственного битрейта."
-    ],
-    "{count} video not added; hover here for why.": [
-      "{count} видео не добавлено; наведите сюда указатель, чтобы узнать почему.",
-      "{count} видео не добавлены; наведите сюда указатель, чтобы узнать почему.",
-      "{count} видео не добавлено; наведите сюда указатель, чтобы узнать почему."
-    ],
-    "{count} video taken out; hover here for why.": [
-      "{count} видео убрано; наведите сюда указатель, чтобы узнать почему.",
-      "{count} видео убраны; наведите сюда указатель, чтобы узнать почему.",
-      "{count} видео убрано; наведите сюда указатель, чтобы узнать почему."
     ],
     "{count} video's range or lead cleared: it was for the previous reference.": [
       "Диапазон или пропуск в начале у {count} видео сброшен: он относился к прежнему эталону.",
@@ -2267,11 +2252,6 @@
       "Найденные GPU: {names}",
       "Найденные GPU: {names}"
     ],
-    "Counting the frames of the {count} video scored already…": [
-      "Подсчёт кадров {count} уже оценённого видео…",
-      "Подсчёт кадров {count} уже оценённых видео…",
-      "Подсчёт кадров {count} уже оценённых видео…"
-    ],
     "Replace the {count} video with the comparison's?": [
       "Заменить {count} видео на видео из сравнения?",
       "Заменить {count} видео на видео из сравнения?",
@@ -2286,16 +2266,6 @@
       "Не открыто повторно: {names} больше нет.",
       "Не открыты повторно: {names} больше нет.",
       "Не открыты повторно: {names} больше нет."
-    ],
-    "Starts by itself once {count} video is read": [
-      "Начнётся само, когда будет прочитано {count} видео",
-      "Начнётся само, когда будут прочитаны {count} видео",
-      "Начнётся само, когда будет прочитано {count} видео"
-    ],
-    "Starts by itself once {count} video is lined up with the reference": [
-      "Начнётся само, когда {count} видео будет сопоставлено с эталоном",
-      "Начнётся само, когда {count} видео будут сопоставлены с эталоном",
-      "Начнётся само, когда {count} видео будут сопоставлены с эталоном"
     ],
     "Checking how {count} test video lines up with the reference ({percent}%).": [
       "Проверяется, как {count} тестовое видео совпадает с эталоном ({percent}%).",
@@ -2366,6 +2336,36 @@
       "Запуск {count} видео",
       "Запуск {count} видео",
       "Запуск {count} видео"
+    ],
+    "Counting frames for {count} already-scored video…": [
+      "Подсчёт кадров {count} уже оценённого видео…",
+      "Подсчёт кадров {count} уже оценённых видео…",
+      "Подсчёт кадров {count} уже оценённых видео…"
+    ],
+    "Will start automatically once {count} video finishes aligning": [
+      "Начнётся само, когда {count} видео будет сопоставлено с эталоном",
+      "Начнётся само, когда {count} видео будут сопоставлены с эталоном",
+      "Начнётся само, когда {count} видео будут сопоставлены с эталоном"
+    ],
+    "Will start automatically once {count} video finishes loading": [
+      "Начнётся само, когда будет прочитано {count} видео",
+      "Начнётся само, когда будут прочитаны {count} видео",
+      "Начнётся само, когда будет прочитано {count} видео"
+    ],
+    "{count} video not added: the same file is already in this group with different settings.": [
+      "{count} видео не добавлено: тот же файл уже есть на этой стороне, оценённый иначе.",
+      "{count} видео не добавлены: те же файлы уже есть на этой стороне, оценённые иначе.",
+      "{count} видео не добавлено: те же файлы уже есть на этой стороне, оценённые иначе."
+    ],
+    "{count} video excluded; hover for details.": [
+      "{count} видео убрано; наведите сюда указатель, чтобы узнать почему.",
+      "{count} видео убраны; наведите сюда указатель, чтобы узнать почему.",
+      "{count} видео убрано; наведите сюда указатель, чтобы узнать почему."
+    ],
+    "{count} video not added; hover for details.": [
+      "{count} видео не добавлено; наведите сюда указатель, чтобы узнать почему.",
+      "{count} видео не добавлены; наведите сюда указатель, чтобы узнать почему.",
+      "{count} видео не добавлено; наведите сюда указатель, чтобы узнать почему."
     ]
   }
 }

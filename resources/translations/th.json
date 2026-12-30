@@ -80,8 +80,6 @@
     "this score summary": "สรุปคะแนนนี้",
     "Click to dismiss.": "คลิกเพื่อปิด",
     "Restart now": "รีสตาร์ทเลย",
-    "Restart VideoMetricsLab now? The videos open now are not opened again ({setting}).": "รีสตาร์ท VideoMetricsLab ตอนนี้หรือไม่ วิดีโอที่เปิดอยู่ตอนนี้จะไม่ถูกเปิดอีกครั้ง ({setting})",
-    "Restart VideoMetricsLab now? The videos open now are opened again.": "รีสตาร์ท VideoMetricsLab ตอนนี้หรือไม่ วิดีโอที่เปิดอยู่ตอนนี้จะถูกเปิดอีกครั้ง",
     "Restart VideoMetricsLab once the run ends.": "รีสตาร์ท VideoMetricsLab เมื่อการรันจบ",
     "Restart to apply": "รีสตาร์ทเพื่อใช้การเปลี่ยนแปลง",
     "The new language shows when VideoMetricsLab is next started.": "ภาษาใหม่จะแสดงเมื่อเปิด VideoMetricsLab ครั้งถัดไป",
@@ -474,8 +472,6 @@
     "Type a name for the preset.": "พิมพ์ชื่อพรีเซ็ต",
     "There is already a preset called \"{name}\". Choose another name.": "มีพรีเซ็ตชื่อ \"{name}\" อยู่แล้ว โปรดเลือกชื่ออื่น",
     "Partly failed": "ล้มเหลวบางส่วน",
-    "Finishing up; the window will close on its own.": "กำลังเสร็จสิ้น หน้าต่างจะปิดเอง",
-    "Sending the run's notification; the window will close on its own.": "กำลังส่งการแจ้งเตือนของการรัน หน้าต่างจะปิดเอง",
     "Locate ffmpeg.exe": "ค้นหา ffmpeg.exe",
     "Videos": "วิดีโอ",
     "Metric Graphs": "กราฟเมตริก",
@@ -1322,7 +1318,6 @@
     "JSON file (*.json);;CSV file (*.csv)": "ไฟล์ JSON (*.json);;ไฟล์ CSV (*.csv)",
     "{name}'s weak segments use {condition}, Worst Frames' default: the profile has no condition on the metrics scored.": "ช่วงที่อ่อนของ {name} ใช้ {condition} ซึ่งเป็นค่าเริ่มต้นของ เฟรมที่แย่ที่สุด: โปรไฟล์ไม่มีเงื่อนไขสำหรับเมตริกที่คำนวณแล้ว",
     "Creates a new profile starting from the current rules.": "โปรไฟล์ใหม่ที่เริ่มจากกฎของโปรไฟล์นี้",
-    "A profile needs a name of its own, without commas, and not Default or another profile's.": "โปรไฟล์ต้องมีชื่อของตัวเองที่ไม่มีเครื่องหมายจุลภาค ไม่ใช่ ค่าเริ่มต้น หรือชื่อของโปรไฟล์อื่น",
     "As saved in profile {profile}.": "ตามที่บันทึกไว้ในโปรไฟล์ {profile}",
     "Changed here only: Save to profile keeps these in {profile}.": "เปลี่ยนเฉพาะที่นี่: บันทึกลงโปรไฟล์ จะเก็บค่าเหล่านี้ไว้ใน {profile}",
     "Default": "ค่าเริ่มต้น",
@@ -1377,8 +1372,6 @@
     "{size:.0f} KB": "{size:.0f} KB",
     "{size:.1f} MB": "{size:.1f} MB",
     "{path}\n\nNot found there: without it, these scores could not be calculated again.": "{path}\n\nไม่พบที่ตำแหน่งนี้ หากไม่มีวิดีโอนี้ จะคำนวณคะแนนเหล่านี้ใหม่ไม่ได้",
-    "Checking whether {name} is a remux of a video already scored: reading its stream…": "กำลังตรวจว่า {name} เป็นการรีมักซ์ของวิดีโอที่ให้คะแนนแล้วหรือไม่: กำลังอ่านสตรีม…",
-    "Recording {name}'s stream, so that a remux of it keeps its scores…": "กำลังบันทึกสตรีมของ {name} เพื่อให้การรีมักซ์ยังคงใช้คะแนนเดิม…",
     "HDR VMAF (1080p / 3H)": "HDR VMAF (1080p / 3H)",
     "HDR VMAF (1080p phone / 5H)": "HDR VMAF (1080p โทรศัพท์ / 5H)",
     "HDR VMAF (4K / 1.5H)": "HDR VMAF (4K / 1.5H)",
@@ -1486,7 +1479,6 @@
     "Other keys": "แป้นอื่น",
     "Key": "แป้น",
     "Mouse": "เมาส์",
-    "Keys in italics are the window's own and can't be changed.": "แป้นที่เป็นตัวเอียงเป็นของหน้าต่างเองและเปลี่ยนไม่ได้",
     "Metric Graphs, Worst Frames and the Bitrate Viewer, once a graph is clicked or reached with Tab": "กราฟเมตริก เฟรมที่แย่ที่สุด และดูบิตเรต เมื่อคลิกกราฟหรือไปถึงด้วย Tab",
     "Previous, next, first or last metric, once Tab reaches the metric pills": "เมตริกก่อนหน้า ถัดไป แรก หรือสุดท้าย เมื่อ Tab ไปถึงปุ่มเมตริก",
     "Previous frame": "เฟรมก่อนหน้า",
@@ -1674,7 +1666,6 @@
     "another file": "ไฟล์อื่น",
     "saved before its files were recorded: can't be checked": "บันทึกไว้ก่อนมีการบันทึกข้อมูลไฟล์: ตรวจสอบไม่ได้",
     "modified since it was scored: can't be checked": "ถูกแก้ไขหลังจากให้คะแนนแล้ว: ตรวจสอบไม่ได้",
-    "follows the reference (a resolution test, with no file of its own)": "ตามวิดีโออ้างอิง (เป็นการทดสอบความละเอียด ไม่มีไฟล์ของตัวเอง)",
     "the same file": "ไฟล์เดียวกัน",
     "{done} rewritten; {failed} could not be written (a file in use?).": "เขียนใหม่แล้ว {done} รายการ เขียนไม่ได้ {failed} รายการ (ไฟล์กำลังถูกใช้อยู่?)",
     "{count} left alone: a file at the new path changed since the preview.": "คงไว้ตามเดิม {count} รายการ (ไฟล์ที่พาธใหม่เปลี่ยนไปหลังจากดูตัวอย่าง)",
@@ -1775,7 +1766,6 @@
     "As compared": "ตามที่เปรียบเทียบ",
     "Both frames cropped and scaled to the same size used for metric scoring, ready to flip between.": "ครอบตัดทั้งสองเฟรมและปรับเป็นขนาดเดียวกัน ตามที่เมตริกเปรียบเทียบ: สำหรับสลับดู",
     "Choose a folder to save them in.": "เลือกโฟลเดอร์สำหรับบันทึก",
-    "Each frame saved at its own video's native resolution (with black bars cropped, without scaling).": "แต่ละเฟรมตามขนาดของวิดีโอตัวเอง ตัดแถบดำออกเหมือนตอนเปรียบเทียบ ไม่ปรับให้เท่าอีกฝั่ง",
     "Saves each frame at its native resolution (with black bars cropped as compared, without scaling one video to the other).": "แต่ละเฟรมตามขนาดของวิดีโอตัวเอง ตัดแถบดำออกเหมือนตอนเปรียบเทียบ ไม่ปรับให้เท่าอีกฝั่ง",
     "Folder": "โฟลเดอร์",
     "Frame pair at native resolution...": "คู่เฟรมที่ความละเอียดดั้งเดิม...",
@@ -1929,7 +1919,17 @@
     "Reading reference video…": "กำลังอ่านวิดีโออ้างอิง…",
     "Reading {name}…": "กำลังอ่าน {name}…",
     "Saving…": "กำลังบันทึก…",
-    "Counting frames…": "กำลังนับเฟรม…"
+    "Counting frames…": "กำลังนับเฟรม…",
+    "Enter a unique profile name without commas (cannot be Default or an existing name).": "โปรไฟล์ต้องมีชื่อของตัวเองที่ไม่มีเครื่องหมายจุลภาค ไม่ใช่ ค่าเริ่มต้น หรือชื่อของโปรไฟล์อื่น",
+    "Checking whether {name} is a remux of a previously scored video…": "กำลังตรวจว่า {name} เป็นการรีมักซ์ของวิดีโอที่ให้คะแนนแล้วหรือไม่: กำลังอ่านสตรีม…",
+    "Saves each frame at its native resolution (cropped for black bars, without scaling).": "แต่ละเฟรมตามขนาดของวิดีโอตัวเอง ตัดแถบดำออกเหมือนตอนเปรียบเทียบ ไม่ปรับให้เท่าอีกฝั่ง",
+    "Finishing up; the window will close automatically.": "กำลังเสร็จสิ้น หน้าต่างจะปิดเอง",
+    "Shortcuts in italics are built in and cannot be changed.": "แป้นที่เป็นตัวเอียงเป็นของหน้าต่างเองและเปลี่ยนไม่ได้",
+    "Recording stream fingerprint for {name} so remuxed copies reuse scores…": "กำลังบันทึกสตรีมของ {name} เพื่อให้การรีมักซ์ยังคงใช้คะแนนเดิม…",
+    "Restart VideoMetricsLab now? Your open videos will not be restored ({setting}).": "รีสตาร์ท VideoMetricsLab ตอนนี้หรือไม่ วิดีโอที่เปิดอยู่ตอนนี้จะไม่ถูกเปิดอีกครั้ง ({setting})",
+    "Restart VideoMetricsLab now? Your open videos will be restored.": "รีสตาร์ท VideoMetricsLab ตอนนี้หรือไม่ วิดีโอที่เปิดอยู่ตอนนี้จะถูกเปิดอีกครั้ง",
+    "Sending run notification; the window will close automatically.": "กำลังส่งการแจ้งเตือนของการรัน หน้าต่างจะปิดเอง",
+    "uses the reference video (resolution test)": "ตามวิดีโออ้างอิง (เป็นการทดสอบความละเอียด ไม่มีไฟล์ของตัวเอง)"
   },
   "plurals": {
     "Your version {current} is {count} version behind. The latest is {version}.": [
@@ -1953,9 +1953,6 @@
     "{count} video not added: its bitrate is not known.": [
       "ไม่ได้เพิ่มวิดีโอ {count} รายการ: ไม่ทราบบิตเรต"
     ],
-    "{count} video not added: the same file is already on this side, scored another way.": [
-      "ไม่ได้เพิ่มวิดีโอ {count} รายการ: ไฟล์เดียวกันอยู่ฝั่งนี้แล้ว โดยให้คะแนนด้วยวิธีอื่น"
-    ],
     "{count} video taken out: its bitrate is no longer known.": [
       "นำวิดีโอ {count} รายการออก: ไม่ทราบบิตเรตอีกต่อไป"
     ],
@@ -1970,12 +1967,6 @@
     ],
     "{count} video taken out: it is now a resolution test, the reference resized, with no bitrate of its own.": [
       "นำวิดีโอ {count} รายการออก: ตอนนี้เป็นการทดสอบความละเอียด คือวิดีโออ้างอิงที่ปรับขนาด ไม่มีบิตเรตของตัวเอง"
-    ],
-    "{count} video not added; hover here for why.": [
-      "ไม่ได้เพิ่มวิดีโอ {count} รายการ วางเมาส์ที่นี่เพื่อดูเหตุผล"
-    ],
-    "{count} video taken out; hover here for why.": [
-      "นำวิดีโอ {count} รายการออก วางเมาส์ที่นี่เพื่อดูเหตุผล"
     ],
     "{count} video's range or lead cleared: it was for the previous reference.": [
       "ล้างช่วงหรือค่าข้ามตอนต้นของวิดีโอ {count} รายการแล้ว: เป็นค่าสำหรับต้นฉบับก่อนหน้า"
@@ -2133,9 +2124,6 @@
     "Detected GPU: {names}": [
       "GPU ที่ตรวจพบ: {names}"
     ],
-    "Counting the frames of the {count} video scored already…": [
-      "กำลังนับเฟรมของวิดีโอที่ให้คะแนนแล้ว {count} รายการ…"
-    ],
     "Replace the {count} video with the comparison's?": [
       "แทนที่วิดีโอ {count} รายการด้วยของการเปรียบเทียบหรือไม่"
     ],
@@ -2144,12 +2132,6 @@
     ],
     "Not reopened: {names} is no longer there.": [
       "ไม่ได้เปิดอีกครั้ง: {names} ไม่มีอยู่แล้ว"
-    ],
-    "Starts by itself once {count} video is read": [
-      "จะเริ่มเองเมื่ออ่านวิดีโอ {count} รายการเสร็จ"
-    ],
-    "Starts by itself once {count} video is lined up with the reference": [
-      "เริ่มเองเมื่อจัดแนววิดีโอ {count} รายการกับต้นฉบับแล้ว"
     ],
     "Checking how {count} test video lines up with the reference ({percent}%).": [
       "กำลังตรวจว่าวิดีโอทดสอบ {count} รายการตรงกับต้นฉบับอย่างไร ({percent}%)"
@@ -2192,6 +2174,24 @@
     ],
     "{count} video starting": [
       "กำลังเริ่ม {count} วิดีโอ"
+    ],
+    "Counting frames for {count} already-scored video…": [
+      "กำลังนับเฟรมของวิดีโอที่ให้คะแนนแล้ว {count} รายการ…"
+    ],
+    "Will start automatically once {count} video finishes aligning": [
+      "เริ่มเองเมื่อจัดแนววิดีโอ {count} รายการกับต้นฉบับแล้ว"
+    ],
+    "Will start automatically once {count} video finishes loading": [
+      "จะเริ่มเองเมื่ออ่านวิดีโอ {count} รายการเสร็จ"
+    ],
+    "{count} video not added: the same file is already in this group with different settings.": [
+      "ไม่ได้เพิ่มวิดีโอ {count} รายการ: ไฟล์เดียวกันอยู่ฝั่งนี้แล้ว โดยให้คะแนนด้วยวิธีอื่น"
+    ],
+    "{count} video excluded; hover for details.": [
+      "นำวิดีโอ {count} รายการออก วางเมาส์ที่นี่เพื่อดูเหตุผล"
+    ],
+    "{count} video not added; hover for details.": [
+      "ไม่ได้เพิ่มวิดีโอ {count} รายการ วางเมาส์ที่นี่เพื่อดูเหตุผล"
     ]
   }
 }

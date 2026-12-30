@@ -561,11 +561,11 @@ TEST_F(CantStartTest, CalculateCountsDownReadsAndKeepsThePathBeingTyped) {
     run_button()->click();
     EXPECT_EQ(Callout::current(), nullptr);  // nothing to say "no" to
     expect_waiting(true);
-    EXPECT_EQ(reads_note()->text(), "Starts by itself once 2 videos are read");
+    EXPECT_EQ(reads_note()->text(), "Will start automatically once 2 videos finish loading");
 
     answers.probed(read(first_path));
     settle();
-    EXPECT_EQ(reads_note()->text(), "Starts by itself once 1 video is read");
+    EXPECT_EQ(reads_note()->text(), "Will start automatically once 1 video finishes loading");
     EXPECT_FALSE(run_started());
     ASSERT_NO_FATAL_FAILURE(type_reference("Y:/vml"));
     finish_read(answers, read(second_path));
@@ -720,7 +720,7 @@ TEST_F(CantStartTest, AClickWhileAVideoIsLinedUpWaitsAndScoresItsCommonLength) {
     run_button()->click();
     EXPECT_EQ(Callout::current(), nullptr);
     expect_waiting(true);
-    EXPECT_EQ(reads_note()->text(), "Starts by itself once 1 video is lined up with the reference");
+    EXPECT_EQ(reads_note()->text(), "Will start automatically once 1 video finishes aligning");
     const int id = check_id(row);
     report_progress(id, 1.0);
     EXPECT_TRUE(length_note().endsWith("(99%)."));  // 100% is reserved for completion
