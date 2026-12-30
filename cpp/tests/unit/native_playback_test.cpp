@@ -2,6 +2,7 @@
 // what the presenter's shader does to each video's colours and with which parameters, and the YUV-to-RGB rows.
 #include "vml/native_playback.h"
 #include "vml/platform/system.h"
+#include "vml/yuv_matrix.h"
 
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
@@ -53,8 +54,8 @@ TEST(NativePlayback, DecidesAndShadesAsThePythonAppDoes) {
 
     // The rows exactly: worked out in the same order, they round alike.
     test::check_rows(reference, "rows", 24, [&](const Json& item) {
-        const std::array<float, 12> made = yuv_to_rgb(item.at("matrix").get<std::string>(),
-                                                      item.at("full_range").get<bool>(), item.at("ten_bit").get<bool>());
+        const auto matrix = yuv_matrix(item.at("matrix").get<std::string>(), 1080);
+        const auto& made = yuv_to_rgb(matrix, item.at("full_range").get<bool>(), item.at("ten_bit").get<bool>());
         const Json& wanted = item.at("rows");
         ASSERT_EQ(wanted.size(), made.size());
         for (std::size_t index = 0; index < made.size(); ++index) {

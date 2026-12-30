@@ -2,8 +2,6 @@
 
 #include <cstring>
 
-#include "vml/native_playback.h"
-
 namespace vml::app {
 
 namespace {
@@ -87,7 +85,7 @@ bool is_420(AVPixelFormat format) {
 
 UploadColour upload_colour(const AVFrame& source) {
     const char* space = av_color_space_name(source.colorspace);
-    const auto matrix = yuv_matrix_name(space ? space : "", source.height);
+    const auto matrix = yuv_matrix(space ? space : "", source.height);
     // Older decoders may indicate full range only through the pixel format.
     const auto format = static_cast<AVPixelFormat>(source.format);
     const bool jpeg = format == AV_PIX_FMT_YUVJ420P || format == AV_PIX_FMT_YUVJ422P ||
@@ -95,20 +93,15 @@ UploadColour upload_colour(const AVFrame& source) {
     return {matrix, source.color_range == AVCOL_RANGE_JPEG || jpeg};
 }
 
-static AVColorSpace output_matrix(std::string_view matrix) {
-    if (matrix == "bt709") {
-        return AVCOL_SPC_BT709;
+static AVColorSpace output_matrix(YuvMatrix matrix) {
+    switch (matrix) {
+    case YuvMatrix::bt709: return AVCOL_SPC_BT709;
+    case YuvMatrix::bt2020: return AVCOL_SPC_BT2020_NCL;
+    case YuvMatrix::smpte240m: return AVCOL_SPC_SMPTE240M;
+    case YuvMatrix::fcc: return AVCOL_SPC_FCC;
+    case YuvMatrix::bt601: return AVCOL_SPC_SMPTE170M;
     }
-    if (matrix == "bt2020") {
-        return AVCOL_SPC_BT2020_NCL;
-    }
-    if (matrix == "smpte240m") {
-        return AVCOL_SPC_SMPTE240M;
-    }
-    if (matrix == "fcc") {
-        return AVCOL_SPC_FCC;
-    }
-    return AVCOL_SPC_SMPTE170M;
+    return AVCOL_SPC_UNSPECIFIED;
 }
 
 OwnedFrame converted_to_420(OwnedScaler& converter, const AVFrame& source, bool ten_bit, UploadColour colour) {

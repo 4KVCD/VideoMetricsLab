@@ -4,7 +4,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
-#include <string>
+
+#include "vml/yuv_matrix.h"
 
 #ifdef _WIN32
 struct ID3D11Texture2D;
@@ -41,8 +42,7 @@ struct NativeFrame {
     int width = 0;
     int height = 0;
     bool ten_bit = false;
-    // YUV matrix name (yuv_matrix_name) and range flag.
-    std::string matrix = "bt709";
+    YuvMatrix matrix = YuvMatrix::bt709;
     bool full_range = false;
     // True when presenting PQ/BT.2020 directly to an HDR10 swapchain.
     bool hdr10 = false;

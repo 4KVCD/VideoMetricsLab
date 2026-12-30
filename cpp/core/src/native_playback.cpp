@@ -5,6 +5,7 @@
 #include <utility>
 
 #include "vml/python_text.h"
+#include "vml/yuv_matrix.h"
 
 namespace vml {
 
@@ -179,22 +180,11 @@ std::array<float, 16> shading_parameters(std::string_view kind, std::string_view
     return parameters;
 }
 
-std::array<float, 12> yuv_to_rgb(std::string_view matrix, bool full_range, bool ten_bit) {
-    double kr = 0.2126;
-    double kb = 0.0722;
-    if (matrix == "bt601") {
-        kr = 0.299;
-        kb = 0.114;
-    } else if (matrix == "bt2020") {
-        kr = 0.2627;
-        kb = 0.0593;
-    } else if (matrix == "smpte240m") {
-        kr = 0.212;
-        kb = 0.087;
-    } else if (matrix == "fcc") {
-        kr = 0.30;
-        kb = 0.11;
-    }
+namespace {
+
+using Rows = std::array<float, 12>;
+
+constexpr Rows shader_rows(double kr, double kb, bool full_range, bool ten_bit) {
     const double kg = 1 - kr - kb;
     const int bits = ten_bit ? 10 : 8;
     const double code = ten_bit ? 65535.0 / 64 : 255.0;  // Normalized 1.0 in texture-sampled integer codes (P010 uses top 10 bits).
@@ -230,23 +220,47 @@ std::array<float, 12> yuv_to_rgb(std::string_view matrix, bool full_range, bool 
     return result;
 }
 
-std::string_view yuv_matrix_name(std::string_view ffmpeg_space, int height) {
-    if (ffmpeg_space == "bt709") {
-        return "bt709";
+// All 20 transforms are constant. Neither presenter needs to allocate,
+// lock a cache or interpret FFmpeg colour tags on the display thread.
+struct MatrixRows {
+    Rows limited8, limited10, full8, full10;
+
+    constexpr MatrixRows(double kr, double kb)
+        : limited8(shader_rows(kr, kb, false, false)), limited10(shader_rows(kr, kb, false, true)),
+          full8(shader_rows(kr, kb, true, false)), full10(shader_rows(kr, kb, true, true)) {}
+};
+
+const MatrixRows& rows_for_matrix(YuvMatrix matrix) {
+    static constexpr MatrixRows bt709{0.2126, 0.0722};
+    static constexpr MatrixRows bt601{0.299, 0.114};
+    static constexpr MatrixRows bt2020{0.2627, 0.0593};
+    static constexpr MatrixRows smpte240m{0.212, 0.087};
+    static constexpr MatrixRows fcc{0.30, 0.11};
+    switch (matrix) {
+    case YuvMatrix::bt601: return bt601;
+    case YuvMatrix::bt2020: return bt2020;
+    case YuvMatrix::smpte240m: return smpte240m;
+    case YuvMatrix::fcc: return fcc;
+    case YuvMatrix::bt709: return bt709;
     }
-    if (ffmpeg_space == "bt470bg" || ffmpeg_space == "smpte170m") {
-        return "bt601";
-    }
-    if (ffmpeg_space == "bt2020nc" || ffmpeg_space == "bt2020c") {
-        return "bt2020";
-    }
-    if (ffmpeg_space == "smpte240m") {
-        return "smpte240m";
-    }
-    if (ffmpeg_space == "fcc") {
-        return "fcc";
-    }
-    return height > 576 ? "bt709" : "bt601";
+    return bt709;
+}
+
+}  // namespace
+
+const std::array<float, 12>& yuv_to_rgb(YuvMatrix matrix, bool full_range, bool ten_bit) {
+    const auto& rows = rows_for_matrix(matrix);
+    if (full_range) return ten_bit ? rows.full10 : rows.full8;
+    return ten_bit ? rows.limited10 : rows.limited8;
+}
+
+YuvMatrix yuv_matrix(std::string_view space, int height) {
+    if (space == "bt709") return YuvMatrix::bt709;
+    if (space == "bt601" || space == "bt470bg" || space == "smpte170m") return YuvMatrix::bt601;
+    if (space == "bt2020" || space == "bt2020nc" || space == "bt2020c") return YuvMatrix::bt2020;
+    if (space == "smpte240m") return YuvMatrix::smpte240m;
+    if (space == "fcc") return YuvMatrix::fcc;
+    return height > 576 ? YuvMatrix::bt709 : YuvMatrix::bt601;
 }
 
 }  // namespace vml

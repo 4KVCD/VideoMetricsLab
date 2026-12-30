@@ -37,13 +37,4 @@ NativeShading native_shading_mode(const VideoInfo& info, const PreviewColorSetti
 // matrix, 1000-nit reference peak, and 100-nit SDR white.
 std::array<float, 16> shading_parameters(std::string_view kind, std::string_view primaries, bool hdr);
 
-// Computes the 3x4 YUV-to-RGB matrix + offset for normalized NV12 (8-bit) or
-// P010 (10-bit high-aligned) shader samples (`bt709`, `bt601`, `bt2020`,
-// `smpte240m`, `fcc`; defaults to BT.709).
-std::array<float, 12> yuv_to_rgb(std::string_view matrix, bool full_range, bool ten_bit);
-
-// Maps an FFmpeg colorspace name to yuv_to_rgb()'s matrix name (guessing BT.601
-// for height <= 576 and BT.709 above when unspecified).
-std::string_view yuv_matrix_name(std::string_view ffmpeg_space, int height);
-
 }  // namespace vml

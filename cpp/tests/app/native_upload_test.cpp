@@ -111,13 +111,13 @@ TEST(NativeUpload, ConvertedPicturesKeepTheirRangeAndUseThePresentationMatrix) {
         }
     }
     source->colorspace = AVCOL_SPC_RGB;
-    EXPECT_EQ(upload_colour(*source).matrix, "bt709");
+    EXPECT_EQ(upload_colour(*source).matrix, vml::YuvMatrix::bt709);
     EXPECT_FALSE(upload_colour(*source).full_range);
     const auto hd = converted_to_420(converter, *source, false, upload_colour(*source));
     ASSERT_TRUE(hd);
     EXPECT_NEAR(hd->data[0][0], 63, 1);  // 16 + 219 * 0.2126
     source->colorspace = AVCOL_SPC_SMPTE170M;
-    EXPECT_EQ(upload_colour(*source).matrix, "bt601");
+    EXPECT_EQ(upload_colour(*source).matrix, vml::YuvMatrix::bt601);
     const auto sd = converted_to_420(converter, *source, false, upload_colour(*source));
     ASSERT_TRUE(sd);
     EXPECT_NEAR(sd->data[0][0], 81, 1);  // 16 + 219 * 0.299

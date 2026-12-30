@@ -4,9 +4,9 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <string_view>
 
 #include "ffmpeg_handles.h"
+#include "vml/yuv_matrix.h"
 
 namespace vml::app {
 
@@ -24,7 +24,7 @@ bool is_420(AVPixelFormat format);
 
 // The pixel conversion and the presenter's inverse transform must agree.
 struct UploadColour {
-    std::string_view matrix;
+    YuvMatrix matrix;
     bool full_range;
 };
 UploadColour upload_colour(const AVFrame& source);
