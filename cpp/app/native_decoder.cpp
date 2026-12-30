@@ -43,19 +43,16 @@ namespace {
 constexpr std::int64_t counted_decode_on_ns = 5'000'000'000;
 
 // Allocate and configure an unopened AVCodecContext for `stream` (hardware if `gpu != nullptr`).
-AVCodecContext* make_decoder(const AVCodec* codec, const AVStream& stream, AVBufferRef* gpu, int exported) {
-    AVCodecContext* made = avcodec_alloc_context3(codec);
-    if (made == nullptr) {
-        return nullptr;
+OwnedCodec make_decoder(const AVCodec* codec, const AVStream& stream, AVBufferRef* gpu, int exported) {
+    auto made = codec_for_stream(codec, stream);
+    if (!made) {
+        return {};
     }
-    avcodec_parameters_to_context(made, stream.codecpar);
-    made->pkt_timebase = stream.time_base;
     made->export_side_data |= exported;
     if (gpu != nullptr) {
         made->hw_device_ctx = av_buffer_ref(gpu);
         if (!made->hw_device_ctx) {
-            avcodec_free_context(&made);
-            return nullptr;
+            return {};
         }
         made->get_format = native_codec(*gpu).choose;
         made->extra_hw_frames = held_frames;
@@ -69,50 +66,45 @@ AVCodecContext* make_decoder(const AVCodec* codec, const AVStream& stream, AVBuf
 
 // Active demuxer, decoder, and upload/scaling resources for one opened video.
 struct FfmpegNativeVideo::Decoding {
-    AVFormatContext* format = nullptr;
-    AVCodecContext* codec = nullptr;
+    OwnedInput format;
+    OwnedCodec codec;
     // Software AV1 (dav1d) or AV2 (splot) decoder, used in place of `codec`.
     std::unique_ptr<SoftwareVideo> software;
     // Built-in AV2 reader and closed-loop keyframe list (FFmpeg cannot demux AV2).
     std::optional<av2::Reader> av2_reader;
     std::shared_ptr<const std::vector<av2::TemporalUnit>> av2_keyframes;
-    AVPacket* packet = nullptr;
-    AVFrame* frame = nullptr;
+    // Release the frame before the software decoder that backs its planes.
+    OwnedPacket packet{av_packet_alloc()};
+    OwnedFrame frame{av_frame_alloc()};
     int stream = -1;
     AVRational time_base{};
     bool from_header = false;
     std::int64_t frame_ns = 0;  // Nominal frame duration in nanoseconds.
     const NativeCodec* hardware = nullptr;  // The active decoder, excluding a pending ProRes warm-up.
     bool start_prores_hardware = false;
-    struct FreeCodec {
-        void operator()(AVCodecContext* value) const { avcodec_free_context(&value); }
-    };
-    using Codec = std::unique_ptr<AVCodecContext, FreeCodec>;
-    std::future<Codec> warming;
+    std::future<OwnedCodec> warming;
 
     // Prime a private decoder with one independent picture. Keep delivering
     // software frames until the hardware session actually produces output.
     void warm_prores(AVBufferRef* device) {
         const auto is_ready = native_codec(*device).ready_prores;
         start_prores_hardware = false;
-        Codec next(make_decoder(codec->codec, *format->streams[stream], device, 0));
+        auto next = make_decoder(codec->codec, *format->streams[stream], device, 0);
         if (!is_ready || !next || !next->hw_device_ctx) {
             return;
         }
-        const auto release = [](AVPacket* value) { av_packet_free(&value); };
-        std::unique_ptr<AVPacket, decltype(release)> sample(av_packet_clone(packet), release);
+        OwnedPacket sample(av_packet_clone(packet.get()));
         if (!sample) {
             return;
         }
         try {
             warming = std::async(std::launch::async,
-                [is_ready, next = std::move(next), sample = std::move(sample)]() mutable -> Codec {
-                    AVFrame* picture = av_frame_alloc();
+                [is_ready, next = std::move(next), sample = std::move(sample)]() mutable -> OwnedCodec {
+                    OwnedFrame picture(av_frame_alloc());
                     const bool ready = picture && avcodec_open2(next.get(), next->codec, nullptr) >= 0 &&
                                        avcodec_send_packet(next.get(), sample.get()) >= 0 &&
-                                       avcodec_receive_frame(next.get(), picture) >= 0 &&
-                                       is_ready(picture);
-                    av_frame_free(&picture);
+                                       avcodec_receive_frame(next.get(), picture.get()) >= 0 &&
+                                       is_ready(picture.get());
                     if (!ready) {
                         return {};
                     }
@@ -129,20 +121,10 @@ struct FfmpegNativeVideo::Decoding {
     NativeSurfaces surfaces;
     bool draining = false;  // True once EOF has been sent to the decoder.
 
-    Decoding() = default;
-    Decoding(const Decoding&) = delete;
-    Decoding& operator=(const Decoding&) = delete;
-    ~Decoding() {
-        av_frame_free(&frame);
-        av_packet_free(&packet);
-        avcodec_free_context(&codec);
-        avformat_close_input(&format);
-    }
-
     // Read the next packet from FFmpeg or the built-in AV2 reader.
     int read(AVPacket* into) {
         if (!av2_reader) {
-            const int result = av_read_frame(format, into);
+            const int result = av_read_frame(format.get(), into);
             if (result >= 0 && into->stream_index == stream && references_outlive_flush()) {
                 keep_configuration(*into);
             }
@@ -174,27 +156,27 @@ struct FfmpegNativeVideo::Decoding {
             return 0;
         }
         codec->skip_frame = discard;
-        return avcodec_send_packet(codec, given);
+        return avcodec_send_packet(codec.get(), given);
     }
-    int receive(AVFrame* into) { return software ? software->receive(into) : avcodec_receive_frame(codec, into); }
+    int receive(AVFrame* into) { return software ? software->receive(into) : avcodec_receive_frame(codec.get(), into); }
     // Flush decoder state after a seek.
     void flush() {
         if (software) {
             software->flush();
             return;
         }
-        avcodec_flush_buffers(codec);
+        avcodec_flush_buffers(codec.get());
         flushed_ = true;
         if (skipping) {
             skipping->flushed();
         }
         // Drain any stale buffered frames left in FFmpeg 9.0.2's HEVC output_fifo after flush.
-        while (avcodec_receive_frame(codec, frame) >= 0) {
-            av_frame_unref(frame);
+        while (avcodec_receive_frame(codec.get(), frame.get()) >= 0) {
+            av_frame_unref(frame.get());
         }
     }
     void unref_frame() {
-        av_frame_unref(frame);
+        av_frame_unref(frame.get());
         if (software) {
             software->release();
         }
@@ -232,17 +214,15 @@ private:
     }
     // Replace `codec` with a freshly opened decoder using the same parameters.
     void renew_decoder() {
-        AVCodecContext* made =
+        auto made =
             make_decoder(codec->codec, *format->streams[stream], codec->hw_device_ctx, codec->export_side_data);
-        if (made == nullptr || avcodec_open2(made, made->codec, nullptr) < 0) {
-            avcodec_free_context(&made);
+        if (made == nullptr || avcodec_open2(made.get(), made->codec, nullptr) < 0) {
             app_log::write(app_log::Level::warning, "vml.playback",
                            "Video Compare: no new decoder could be started after a seek: pictures can be wrong until "
                            "the next IDR picture");
             return;
         }
-        avcodec_free_context(&codec);
-        codec = made;
+        codec = std::move(made);
     }
     // Capture updated extradata (or in-band Annex B SPS/PPS) so renew_decoder()
     // starts with the right parameter sets after a seek in concatenated/TS streams.
@@ -320,8 +300,6 @@ std::unique_ptr<FfmpegNativeVideo::Decoding> open_av2(const std::filesystem::pat
         return nullptr;
     }
     auto decoding = std::make_unique<FfmpegNativeVideo::Decoding>();
-    decoding->packet = av_packet_alloc();
-    decoding->frame = av_frame_alloc();
     if (decoding->packet == nullptr || decoding->frame == nullptr) {
         error = QStringLiteral("Out of memory");
         return nullptr;
@@ -365,7 +343,7 @@ std::unique_ptr<FfmpegNativeVideo::Decoding> open_video(const VideoInfo& info, A
         return nullptr;
     }
     const AVCodec* codec = nullptr;
-    decoding->stream = av_find_best_stream(decoding->format, AVMEDIA_TYPE_VIDEO, -1, -1, &codec, 0);
+    decoding->stream = av_find_best_stream(decoding->format.get(), AVMEDIA_TYPE_VIDEO, -1, -1, &codec, 0);
     if (decoding->stream < 0 || codec == nullptr) {
         error = QStringLiteral("The bundled FFmpeg cannot decode this video");
         return nullptr;
@@ -391,8 +369,6 @@ std::unique_ptr<FfmpegNativeVideo::Decoding> open_video(const VideoInfo& info, A
             return nullptr;
         }
     }
-    decoding->packet = av_packet_alloc();
-    decoding->frame = av_frame_alloc();
     if (decoding->packet == nullptr || decoding->frame == nullptr) {
         error = QStringLiteral("Out of memory");
         return nullptr;
@@ -438,7 +414,7 @@ std::unique_ptr<FfmpegNativeVideo::Decoding> open_video(const VideoInfo& info, A
     if (decoding->start_prores_hardware) {
         decoding->codec->thread_type = FF_THREAD_SLICE;  // No pending frame at the handoff.
     }
-    const int result = avcodec_open2(decoding->codec, codec, &options);
+    const int result = avcodec_open2(decoding->codec.get(), codec, &options);
     av_dict_free(&options);
     if (result < 0) {
         error = QStringLiteral("Could not start the decoder: %1").arg(av_error_text(result));
@@ -588,7 +564,7 @@ void FfmpegNativeVideo::Session::run() {
         // A seek can interrupt take_frames with output still pending. Drain it
         // before sending another packet so EAGAIN cannot lose that packet.
         if (!resume && !decoding_->draining) {
-            result = decoding_->read(decoding_->packet);
+            result = decoding_->read(decoding_->packet.get());
             if (result == AVERROR_EOF) {
                 decoding_->draining = true;
                 result = decoding_->send(nullptr);
@@ -598,10 +574,10 @@ void FfmpegNativeVideo::Session::run() {
                 }
                 return;
             } else if (decoding_->packet->stream_index != decoding_->stream) {
-                av_packet_unref(decoding_->packet);
+                av_packet_unref(decoding_->packet.get());
                 continue;
             } else if (leave_out(*decoding_->packet)) {
-                av_packet_unref(decoding_->packet);
+                av_packet_unref(decoding_->packet.get());
                 continue;
             } else {
                 if (decoding_->start_prores_hardware && reported_) {
@@ -610,14 +586,13 @@ void FfmpegNativeVideo::Session::run() {
                 auto& warming = decoding_->warming;
                 if (warming.valid() && warming.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
                     if (auto next = warming.get()) {
-                        avcodec_free_context(&decoding_->codec);
-                        decoding_->codec = next.release();
+                        decoding_->codec = std::move(next);
                         decoding_->hardware = &native_codec(*video_.device_->hardware());
                         reported_ = false;
                     }
                 }
-                result = decoding_->send(decoding_->packet, discard_before_target(*decoding_->packet));
-                av_packet_unref(decoding_->packet);
+                result = decoding_->send(decoding_->packet.get(), discard_before_target(*decoding_->packet));
+                av_packet_unref(decoding_->packet.get());
             }
         }
         QString failure;
@@ -772,7 +747,7 @@ bool FfmpegNativeVideo::Session::make_seek() {
 RawKeyframes* FfmpegNativeVideo::Session::raw_map() {
     if (!raw_map_checked_) {
         raw_map_checked_ = true;
-        const AVFormatContext* format = decoding_->format;
+        const AVFormatContext* format = decoding_->format.get();
         const std::string_view demuxer = format != nullptr ? format->iformat->name : "";
         if (demuxer == "vvc") {
             raw_map_ = shared_keyframes<RawKeyframes>(path_, RawCodec::vvc);
@@ -791,7 +766,7 @@ std::int64_t FfmpegNativeVideo::Session::counted_number(std::int64_t time_ns) co
 
 // Byte-seek a raw stream to `start` and reset frame counter to `start.first_output`.
 bool FfmpegNativeVideo::Session::start_at(const RawKeyframe& start) {
-    if (av_seek_frame(decoding_->format, decoding_->stream, start.offset, AVSEEK_FLAG_BYTE) < 0) {
+    if (av_seek_frame(decoding_->format.get(), decoding_->stream, start.offset, AVSEEK_FLAG_BYTE) < 0) {
         return false;
     }
     decoding_->flush();
@@ -805,7 +780,7 @@ bool FfmpegNativeVideo::Session::start_at(const RawKeyframe& start) {
 ContainerKeyframes* FfmpegNativeVideo::Session::container_map() {
     if (!container_map_checked_) {
         container_map_checked_ = true;
-        const AVFormatContext* format = decoding_->format;
+        const AVFormatContext* format = decoding_->format.get();
         if (always_counted_ && format != nullptr) {
             const AVCodecID codec = format->streams[decoding_->stream]->codecpar->codec_id;
             if (codec == AV_CODEC_ID_HEVC) {
@@ -823,26 +798,26 @@ ContainerKeyframes* FfmpegNativeVideo::Session::container_map() {
 // Seek a repeated-PTS container to `start` and verify the first packet is an
 // indexed keyframe at or before `start.first_output`.
 bool FfmpegNativeVideo::Session::start_at_packet(const ContainerKeyframes::Start& start) {
-    if (av_seek_frame(decoding_->format, decoding_->stream, start.time, AVSEEK_FLAG_BACKWARD) < 0) {
+    if (av_seek_frame(decoding_->format.get(), decoding_->stream, start.time, AVSEEK_FLAG_BACKWARD) < 0) {
         return false;
     }
     decoding_->flush();
     decoding_->draining = false;
     at_end_ = false;
     while (true) {
-        int result = decoding_->read(decoding_->packet);
+        int result = decoding_->read(decoding_->packet.get());
         if (result < 0) {
             return false;
         }
         if (decoding_->packet->stream_index != decoding_->stream) {
-            av_packet_unref(decoding_->packet);
+            av_packet_unref(decoding_->packet.get());
             continue;
         }
         const std::optional<std::int64_t> first = container_map_->first_output_at(decoding_->packet->pos);
         if (first && *first <= start.first_output) {
-            result = decoding_->send(decoding_->packet);
+            result = decoding_->send(decoding_->packet.get());
         }
-        av_packet_unref(decoding_->packet);
+        av_packet_unref(decoding_->packet.get());
         if (!first || *first > start.first_output || result < 0) {
             return false;
         }
@@ -868,7 +843,7 @@ bool FfmpegNativeVideo::Session::seek_from(std::int64_t time_ns) {
         decoding_->av2_reader->seek(key == keyframes.begin() ? keyframes.front() : *std::prev(key));
         return true;
     }
-    return av_seek_frame(decoding_->format, decoding_->stream, stamp, AVSEEK_FLAG_BACKWARD) >= 0;
+    return av_seek_frame(decoding_->format.get(), decoding_->stream, stamp, AVSEEK_FLAG_BACKWARD) >= 0;
 }
 
 // Seek to a keyframe at or before `target_ns` and empty the decoder for what follows.
@@ -1001,7 +976,7 @@ bool FfmpegNativeVideo::Session::take_frames(QString& failure) {
         if (!mailbox_.wait_for_room()) {
             return true;  // Cancelled or superseded by a seek.
         }
-        const int result = decoding_->receive(decoding_->frame);
+        const int result = decoding_->receive(decoding_->frame.get());
         if (result == AVERROR(EAGAIN)) {
             return true;
         }
@@ -1043,8 +1018,8 @@ bool FfmpegNativeVideo::Session::take_frames(QString& failure) {
                                           : *last_decoded_ns_ >= keep_from_ns_;
         if (wanted) {
             const std::int64_t own_ns = *time - *origin_ns_;
-            if ((decoding_->software && decoding_->software->prepare_for_display(decoding_->frame) < 0) ||
-                !give(decoding_->frame, own_ns)) {
+            if ((decoding_->software && decoding_->software->prepare_for_display(decoding_->frame.get()) < 0) ||
+                !give(decoding_->frame.get(), own_ns)) {
                 failure = QStringLiteral("A decoded picture could not be shown");
             } else {
                 last_given_ns_ = own_ns;
@@ -1061,7 +1036,7 @@ bool FfmpegNativeVideo::Session::take_frames(QString& failure) {
 // Determine the decoded frame's timestamp (or synthesize one for counted streams)
 // and initialize origin_ns_ from the first frame.
 std::optional<std::int64_t> FfmpegNativeVideo::Session::frame_time() {
-    std::optional<std::int64_t> time = always_counted_ ? std::nullopt : picture_time(*decoding_, decoding_->frame);
+    std::optional<std::int64_t> time = always_counted_ ? std::nullopt : picture_time(*decoding_, decoding_->frame.get());
     if (!time && (!origin_ns_ || counted_)) {
         if (!counted_) {
             counted_ = 0;
@@ -1087,7 +1062,7 @@ std::optional<std::int64_t> FfmpegNativeVideo::Session::frame_time() {
         mailbox_.set_first_frame(static_cast<int>(video_.lead_ns_ / 1'000'000));
     } else if (!origin_ns_) {
         origin_ns_ = *time + video_.lead_ns_;
-        const AVFormatContext* format = decoding_->format;  // Null for AV2 (starts at 0).
+        const AVFormatContext* format = decoding_->format.get();  // Null for AV2 (starts at 0).
         std::int64_t file_start = 0;
         if (decoding_->from_header) {
             // Audio and edit lists can put the file origin before the first picture.

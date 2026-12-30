@@ -47,9 +47,8 @@ TEST(NativeProbe, AMonochromeVvcWithChromaGrainProbesWithoutFfmpegsDecoder) {
     if (!ffmpeg_loaded()) {
         GTEST_SKIP() << "the bundled FFmpeg libraries are not there";
     }
-    AVFormatContext* format = nullptr;
+    OwnedInput format;
     // Closed whatever the test ends on
-    const std::unique_ptr<AVFormatContext*, void (*)(AVFormatContext**)> closing(&format, avformat_close_input);
     ASSERT_TRUE(open_media(format, std::string(VML_TEST_MEDIA_DIR) + "/vvc_gray_afgs1_chroma.266", AVIOInterruptCB{}));
     ASSERT_EQ(format->nb_streams, 1u);
     const AVCodecParameters* stream = format->streams[0]->codecpar;
@@ -65,9 +64,9 @@ TEST(NativeProbe, AFileThatCannotBeOpenedSaysSo) {
         GTEST_SKIP() << "the bundled FFmpeg libraries are not there";
     }
     const auto opening_of = [](const std::string& name) {
-        AVFormatContext* format = nullptr;
+        OwnedInput format;
         const MediaOpening opening = open_media(format, std::string(VML_TEST_MEDIA_DIR) + "/" + name, AVIOInterruptCB{});
-        avformat_close_input(&format);
+        EXPECT_FALSE(format);
         return opening;
     };
     const MediaOpening missing = opening_of("no such file.mp4");

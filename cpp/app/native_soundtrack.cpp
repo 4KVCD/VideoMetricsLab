@@ -42,11 +42,11 @@ constexpr double ready_ms = 100;
 
 // Demuxer, decoder, and resampler state for the soundtrack stream.
 struct Reader {
-    AVFormatContext* format = nullptr;
-    AVCodecContext* codec = nullptr;
-    AVPacket* packet = nullptr;
-    AVFrame* frame = nullptr;
-    SwrContext* resampler = nullptr;
+    OwnedInput format;
+    OwnedCodec codec;
+    OwnedPacket packet;
+    OwnedFrame frame;
+    OwnedResampler resampler;
     int stream = -1;
     // Video stream index used for fast cue-based seeking (mkvmerge indexes video only).
     int video = -1;
@@ -54,17 +54,6 @@ struct Reader {
     double file_start_ms = 0;  // Container start_time in ms.
     bool draining = false;
     bool ended = false;
-
-    Reader() = default;
-    Reader(const Reader&) = delete;
-    Reader& operator=(const Reader&) = delete;
-    ~Reader() {
-        swr_free(&resampler);
-        av_frame_free(&frame);
-        av_packet_free(&packet);
-        avcodec_free_context(&codec);
-        avformat_close_input(&format);
-    }
 };
 
 }  // namespace
@@ -251,27 +240,25 @@ bool FfmpegSoundtrack::Player::open_file() {
         return false;
     }
     const AVCodec* decoder = nullptr;
-    reader_.stream = av_find_best_stream(reader_.format, AVMEDIA_TYPE_AUDIO, -1, -1, &decoder, 0);
+    reader_.stream = av_find_best_stream(reader_.format.get(), AVMEDIA_TYPE_AUDIO, -1, -1, &decoder, 0);
     if (reader_.stream < 0 || decoder == nullptr) {
         fail(playback::no_audio_track());
         return false;
     }
-    reader_.video = av_find_best_stream(reader_.format, AVMEDIA_TYPE_VIDEO, -1, -1, nullptr, 0);
+    reader_.video = av_find_best_stream(reader_.format.get(), AVMEDIA_TYPE_VIDEO, -1, -1, nullptr, 0);
     read_only(*reader_.format, reader_.stream);
     const AVStream* stream = reader_.format->streams[reader_.stream];
     reader_.time_base = stream->time_base;
     reader_.file_start_ms =
         reader_.format->start_time == AV_NOPTS_VALUE ? 0 : static_cast<double>(reader_.format->start_time) / 1000;
-    reader_.codec = avcodec_alloc_context3(decoder);
-    reader_.packet = av_packet_alloc();
-    reader_.frame = av_frame_alloc();
-    if (reader_.codec == nullptr || reader_.packet == nullptr || reader_.frame == nullptr ||
-        avcodec_parameters_to_context(reader_.codec, stream->codecpar) < 0) {
+    reader_.codec = codec_for_stream(decoder, *stream);
+    reader_.packet.reset(av_packet_alloc());
+    reader_.frame.reset(av_frame_alloc());
+    if (!reader_.codec || !reader_.packet || !reader_.frame) {
         fail(QStringLiteral("Out of memory"));
         return false;
     }
-    reader_.codec->pkt_timebase = stream->time_base;
-    if (const int result = avcodec_open2(reader_.codec, decoder, nullptr); result < 0) {
+    if (const int result = avcodec_open2(reader_.codec.get(), decoder, nullptr); result < 0) {
         fail(QStringLiteral("the reference's audio could not be read: %1").arg(av_error_text(result)));
         return false;
     }
@@ -304,11 +291,13 @@ bool FfmpegSoundtrack::Player::open_device() {
     } else {
         av_channel_layout_copy(&in_layout, &reader_.codec->ch_layout);
     }
-    const int result = swr_alloc_set_opts2(&reader_.resampler, &out_layout, sample_format, rate_, &in_layout,
+    SwrContext* resampler = nullptr;
+    const int result = swr_alloc_set_opts2(&resampler, &out_layout, sample_format, rate_, &in_layout,
                                            reader_.codec->sample_fmt, reader_.codec->sample_rate, 0, nullptr);
+    reader_.resampler.reset(resampler);
     av_channel_layout_uninit(&in_layout);
     av_channel_layout_uninit(&out_layout);
-    if (result < 0 || swr_init(reader_.resampler) < 0) {
+    if (result < 0 || swr_init(reader_.resampler.get()) < 0) {
         fail(QStringLiteral("the sound device can't play"));
         return false;
     }
@@ -321,7 +310,7 @@ bool FfmpegSoundtrack::Player::open_device() {
 bool FfmpegSoundtrack::Player::reopen_device() {
     output_.reset();
     started_ = false;
-    swr_free(&reader_.resampler);
+    reader_.resampler.reset();
     if (!open_device()) {
         return false;
     }
@@ -404,9 +393,9 @@ void FfmpegSoundtrack::Player::make_seek(double position_ms) {
     queue_.clear();
     reader_.draining = false;
     reader_.ended = false;
-    avcodec_flush_buffers(reader_.codec);
-    swr_close(reader_.resampler);
-    swr_init(reader_.resampler);
+    avcodec_flush_buffers(reader_.codec.get());
+    swr_close(reader_.resampler.get());
+    swr_init(reader_.resampler.get());
     target_ms_ = position_ms;
     base_ms_ = position_ms;
     next_ms_.reset();
@@ -419,13 +408,13 @@ void FfmpegSoundtrack::Player::make_seek(double position_ms) {
         AVStream* video = reader_.format->streams[reader_.video];
         video->discard = AVDISCARD_DEFAULT;
         const auto stamp = static_cast<std::int64_t>(seconds * AV_TIME_BASE);
-        const int sought = avformat_seek_file(reader_.format, -1, INT64_MIN, stamp, stamp, 0);
+        const int sought = avformat_seek_file(reader_.format.get(), -1, INT64_MIN, stamp, stamp, 0);
         video->discard = AVDISCARD_ALL;
         if (sought >= 0) {
             return;
         }
     }
-    av_seek_frame(reader_.format, reader_.stream, static_cast<std::int64_t>(seconds / av_q2d(reader_.time_base)),
+    av_seek_frame(reader_.format.get(), reader_.stream, static_cast<std::int64_t>(seconds / av_q2d(reader_.time_base)),
                   AVSEEK_FLAG_BACKWARD);
 }
 
@@ -446,10 +435,10 @@ bool FfmpegSoundtrack::Player::fill_queue() {
 // Read and decode one packet into `queue_`; returns false on fatal read/decode error.
 bool FfmpegSoundtrack::Player::decode_some() {
     if (!reader_.draining) {
-        const int result = av_read_frame(reader_.format, reader_.packet);
+        const int result = av_read_frame(reader_.format.get(), reader_.packet.get());
         if (result == AVERROR_EOF) {
             reader_.draining = true;
-            avcodec_send_packet(reader_.codec, nullptr);
+            avcodec_send_packet(reader_.codec.get(), nullptr);
         } else if (result < 0) {
             if (!soundtrack_.stopping()) {
                 fail(QStringLiteral("the reference's audio could not be read: %1").arg(av_error_text(result)));
@@ -457,13 +446,13 @@ bool FfmpegSoundtrack::Player::decode_some() {
             return false;
         } else {
             if (reader_.packet->stream_index == reader_.stream) {
-                avcodec_send_packet(reader_.codec, reader_.packet);
+                avcodec_send_packet(reader_.codec.get(), reader_.packet.get());
             }
-            av_packet_unref(reader_.packet);
+            av_packet_unref(reader_.packet.get());
         }
     }
     while (true) {
-        const int result = avcodec_receive_frame(reader_.codec, reader_.frame);
+        const int result = avcodec_receive_frame(reader_.codec.get(), reader_.frame.get());
         if (result == AVERROR(EAGAIN)) {
             return true;
         }
@@ -505,12 +494,12 @@ void FfmpegSoundtrack::Player::take_sound() {
     if (!next_ms_) {
         next_ms_ = target_ms_;
     }
-    const int most = swr_get_out_samples(reader_.resampler, reader_.frame->nb_samples);
+    const int most = swr_get_out_samples(reader_.resampler.get(), reader_.frame->nb_samples);
     converted_.resize(static_cast<std::size_t>(std::max(most, 0)) * frame_bytes_);
     std::uint8_t* out = converted_.data();
     const int made_frames =
-        swr_convert(reader_.resampler, &out, most, reader_.frame->extended_data, reader_.frame->nb_samples);
-    av_frame_unref(reader_.frame);
+        swr_convert(reader_.resampler.get(), &out, most, reader_.frame->extended_data, reader_.frame->nb_samples);
+    av_frame_unref(reader_.frame.get());
     if (made_frames <= 0) {
         return;
     }

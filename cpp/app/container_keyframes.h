@@ -13,9 +13,6 @@
 
 #include "vml/raw_keyframes.h"
 
-struct AVFormatContext;
-struct AVPacket;
-
 namespace vml::app {
 
 enum class CountedCodec { hevc, vvc, h264 };
@@ -29,7 +26,6 @@ public:
     };
 
     ContainerKeyframes(std::filesystem::path path, CountedCodec codec);
-    ~ContainerKeyframes();
     ContainerKeyframes(const ContainerKeyframes&) = delete;
     ContainerKeyframes& operator=(const ContainerKeyframes&) = delete;
 
@@ -43,23 +39,17 @@ public:
 private:
     const std::vector<RawKeyframe>& found_keys() const;
     bool usable() const;
-    void close();
-    bool open();
-    bool open_file();
-    static int interrupted(void* self);
-    bool read_packet();
-    void count_h264();
+    struct Scan;
+    bool open(Scan& scan) const;
+    bool open_file(Scan& scan) const;
+    bool read_packet(Scan& scan);
+    void count_h264(const Scan& scan);
 
     std::filesystem::path path_;
     std::mutex mutex_;
-    const std::function<bool()>* stop_ = nullptr;  // Active caller's stop predicate during start_for().
     RawKeyframes counting_;
     H264Keyframes h264_;
     CountedCodec codec_;
-    AVFormatContext* format_ = nullptr;
-    AVPacket* packet_ = nullptr;
-    int stream_ = -1;
-    int length_size_ = 4;
     std::map<std::int64_t, std::int64_t> times_;  // Keyframe PTS indexed by packet byte offset.
     // Last scanned packet position and preceding keyframe PTS for resuming.
     std::int64_t last_place_ = -1;

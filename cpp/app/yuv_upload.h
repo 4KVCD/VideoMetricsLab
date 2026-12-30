@@ -4,17 +4,10 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <memory>
 
-#include "ffmpeg_api.h"
+#include "ffmpeg_handles.h"
 
 namespace vml::app {
-
-// Custom deleter for owning AVFrame pointers.
-struct FrameFree {
-    void operator()(AVFrame* frame) const { av_frame_free(&frame); }
-};
-using OwnedFrame = std::unique_ptr<AVFrame, FrameFree>;
 
 // Duplicate the last luma column/row into the even padding of an NV12/P010
 // upload texture when a software-decoded picture has odd dimensions, avoiding

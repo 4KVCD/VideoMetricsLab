@@ -17,27 +17,34 @@ ContainerKeyframes::ContainerKeyframes(std::filesystem::path path, CountedCodec 
       counting_("", codec == CountedCodec::vvc ? RawCodec::vvc : RawCodec::hevc),
       codec_(codec) {}
 
-ContainerKeyframes::~ContainerKeyframes() { close(); }
+// One file handle per request. Close it while the caller's interruption
+// predicate is still alive, including when indexing exits early.
+struct ContainerKeyframes::Scan {
+    explicit Scan(const std::function<bool()>& stopped) : stop(stopped) {}
+
+    static int interrupted(void* opaque) { return static_cast<Scan*>(opaque)->stop() ? 1 : 0; }
+
+    const std::function<bool()>& stop;
+    OwnedInput format;
+    OwnedPacket packet;
+    int stream = -1;
+    int length_size = 0;
+};
 
 std::optional<ContainerKeyframes::Start> ContainerKeyframes::start_for(std::int64_t frame,
                                                                        const std::function<bool()>& stop) {
     const std::lock_guard lock(mutex_);
-    stop_ = &stop;
+    Scan scan(stop);
     const auto known = [&] {
         const std::vector<RawKeyframe>& keys = found_keys();
         return !keys.empty() && keys.back().first_output > frame;
     };
-    bool stopped = false;
     while (!failed_ && !ended_ && usable() && !known()) {
-        if (stop() || !read_packet()) {
-            stopped = true;
-            break;
+        if (stop() || !read_packet(scan)) {
+            return std::nullopt;
         }
     }
-    // Close handle between scans so Windows doesn't lock the file.
-    close();
-    stop_ = nullptr;
-    if (stopped || failed_ || !usable()) {
+    if (failed_ || !usable()) {
         return std::nullopt;
     }
     const std::vector<RawKeyframe>& keys = found_keys();
@@ -73,25 +80,20 @@ const std::vector<RawKeyframe>& ContainerKeyframes::found_keys() const {
 
 bool ContainerKeyframes::usable() const { return codec_ == CountedCodec::h264 ? h264_.usable() : counting_.usable(); }
 
-void ContainerKeyframes::close() {
-    av_packet_free(&packet_);
-    avformat_close_input(&format_);
-}
-
-bool ContainerKeyframes::open() {
-    if (!open_file()) {
+bool ContainerKeyframes::open(Scan& scan) const {
+    if (!open_file(scan)) {
         return false;
     }
     if (last_place_ < 0) {
         return true;
     }
-    if (av_seek_frame(format_, stream_, last_key_time_, AVSEEK_FLAG_BACKWARD) < 0) {
+    if (av_seek_frame(scan.format.get(), scan.stream, last_key_time_, AVSEEK_FLAG_BACKWARD) < 0) {
         return false;
     }
-    while (av_read_frame(format_, packet_) >= 0) {
-        const bool video = packet_->stream_index == stream_;
-        const std::int64_t place = packet_->pos;
-        av_packet_unref(packet_);
+    while (av_read_frame(scan.format.get(), scan.packet.get()) >= 0) {
+        const bool video = scan.packet->stream_index == scan.stream;
+        const std::int64_t place = scan.packet->pos;
+        av_packet_unref(scan.packet.get());
         if (video && place == last_place_) {
             return true;
         }
@@ -102,18 +104,18 @@ bool ContainerKeyframes::open() {
     return false;
 }
 
-bool ContainerKeyframes::open_file() {
-    if (!open_media(format_, path_, AVIOInterruptCB{&ContainerKeyframes::interrupted, this})) {
+bool ContainerKeyframes::open_file(Scan& scan) const {
+    if (!open_media(scan.format, path_, AVIOInterruptCB{&Scan::interrupted, &scan})) {
         return false;
     }
-    stream_ = av_find_best_stream(format_, AVMEDIA_TYPE_VIDEO, -1, -1, nullptr, 0);
-    if (stream_ < 0) {
+    scan.stream = av_find_best_stream(scan.format.get(), AVMEDIA_TYPE_VIDEO, -1, -1, nullptr, 0);
+    if (scan.stream < 0) {
         return false;
     }
-    read_only(*format_, stream_);
+    read_only(*scan.format, scan.stream);
     // Parse NAL unit length-field size from avcC / hvcC / vvcC extradata
     // (Annex B start-code streams are not handled here).
-    const AVCodecParameters* parameters = format_->streams[stream_]->codecpar;
+    const AVCodecParameters* parameters = scan.format->streams[scan.stream]->codecpar;
     if (parameters->extradata == nullptr || parameters->extradata_size <= 0) {
         return false;
     }
@@ -125,20 +127,18 @@ bool ContainerKeyframes::open_file() {
         codec_ == CountedCodec::h264 ? "h264" : codec_ == CountedCodec::hevc ? "hevc" : "vvc";
     const std::span<const std::uint8_t> extradata(parameters->extradata,
                                                   static_cast<std::size_t>(parameters->extradata_size));
-    length_size_ = nal_length_size(codec_name, extradata);
-    if (length_size_ == 0) {
+    scan.length_size = nal_length_size(codec_name, extradata);
+    if (scan.length_size == 0) {
         return false;
     }
-    packet_ = av_packet_alloc();
-    return packet_ != nullptr;
+    scan.packet.reset(av_packet_alloc());
+    return scan.packet != nullptr;
 }
 
-int ContainerKeyframes::interrupted(void* self) { return (*static_cast<ContainerKeyframes*>(self)->stop_)() ? 1 : 0; }
-
-bool ContainerKeyframes::read_packet() {
-    const bool opened = format_ != nullptr || open();
-    const int result = opened ? av_read_frame(format_, packet_) : AVERROR_UNKNOWN;
-    if ((*stop_)()) {
+bool ContainerKeyframes::read_packet(Scan& scan) {
+    const bool opened = scan.format != nullptr || open(scan);
+    const int result = opened ? av_read_frame(scan.format.get(), scan.packet.get()) : AVERROR_UNKNOWN;
+    if (scan.stop()) {
         return false;
     }
     if (result == AVERROR_EOF) {
@@ -154,37 +154,37 @@ bool ContainerKeyframes::read_packet() {
         failed_ = true;
         return true;
     }
-    if (packet_->stream_index == stream_) {
-        if (packet_->pos < 0) {
+    if (scan.packet->stream_index == scan.stream) {
+        if (scan.packet->pos < 0) {
             failed_ = true;  // Byte offset unavailable; cannot match sought keyframes.
         } else {
-            if ((packet_->flags & AV_PKT_FLAG_KEY) != 0 && packet_->pts != AV_NOPTS_VALUE) {
-                times_[packet_->pos] = packet_->pts;
-                last_key_time_ = packet_->pts;
+            if ((scan.packet->flags & AV_PKT_FLAG_KEY) != 0 && scan.packet->pts != AV_NOPTS_VALUE) {
+                times_[scan.packet->pos] = scan.packet->pts;
+                last_key_time_ = scan.packet->pts;
             }
-            last_place_ = packet_->pos;
+            last_place_ = scan.packet->pos;
             if (codec_ == CountedCodec::h264) {
-                count_h264();
+                count_h264(scan);
             } else {
-                counting_.add_packet(packet_->pos, packet_->data, static_cast<std::size_t>(packet_->size),
-                                     length_size_);
+                counting_.add_packet(scan.packet->pos, scan.packet->data, static_cast<std::size_t>(scan.packet->size),
+                                     scan.length_size);
             }
         }
     }
-    av_packet_unref(packet_);
+    av_packet_unref(scan.packet.get());
     return true;
 }
 
-void ContainerKeyframes::count_h264() {
-    if (packet_->pts == AV_NOPTS_VALUE) {
+void ContainerKeyframes::count_h264(const Scan& scan) {
+    if (scan.packet->pts == AV_NOPTS_VALUE) {
         failed_ = true;  // PTS is required to identify leading pictures.
         return;
     }
     std::vector<std::uint8_t> annex_b;
-    annex_b.reserve(static_cast<std::size_t>(packet_->size) + 16);
-    const std::span<const std::uint8_t> packet(packet_->data, static_cast<std::size_t>(packet_->size));
-    (void)length_prefixed_to_annex_b(packet, length_size_, annex_b);
-    h264_.add_packet(packet_->pos, packet_->pts, annex_b);
+    annex_b.reserve(static_cast<std::size_t>(scan.packet->size) + 16);
+    const std::span<const std::uint8_t> packet(scan.packet->data, static_cast<std::size_t>(scan.packet->size));
+    (void)length_prefixed_to_annex_b(packet, scan.length_size, annex_b);
+    h264_.add_packet(scan.packet->pos, scan.packet->pts, annex_b);
 }
 
 }  // namespace vml::app

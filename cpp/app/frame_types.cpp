@@ -10,6 +10,7 @@
 #ifdef VML_NATIVE_PLAYBACK
 #include "ffmpeg_api.h"
 #include "native_device.h"
+#include "native_probe.h"
 #include "vml/app_log.h"
 #include "vml/platform/system.h"
 #endif
@@ -41,34 +42,13 @@ std::vector<std::uint8_t> types_matching_frames(std::vector<ReadFrame> frames, b
 
 namespace {
 
-struct FormatCloser {
-    void operator()(AVFormatContext* format) const { avformat_close_input(&format); }
-};
-struct CodecFreer {
-    void operator()(AVCodecContext* codec) const { avcodec_free_context(&codec); }
-};
-struct ParserCloser {
-    void operator()(AVCodecParserContext* parser) const { av_parser_close(parser); }
-};
-struct PacketFreer {
-    void operator()(AVPacket* packet) const { av_packet_free(&packet); }
-};
-
-// Opens container without calling avformat_find_stream_info (which decodes and can crash on VVC).
-std::unique_ptr<AVFormatContext, FormatCloser> open_file(const VideoInfo& info, const FrameTypeReader& reader) {
-    AVFormatContext* format = avformat_alloc_context();
-    if (format == nullptr) {
-        return nullptr;
-    }
-    format->interrupt_callback.callback = [](void* opaque) {
+OwnedInput open_file(const VideoInfo& info, const FrameTypeReader& reader) {
+    const auto stopping = [](void* opaque) {
         return static_cast<const FrameTypeReader*>(opaque)->stopping() ? 1 : 0;
     };
-    format->interrupt_callback.opaque = const_cast<FrameTypeReader*>(&reader);
-    // It frees the context when it fails.
-    if (avformat_open_input(&format, platform::path_text(info.path).c_str(), nullptr, nullptr) < 0) {
-        return nullptr;
-    }
-    return std::unique_ptr<AVFormatContext, FormatCloser>(format);
+    OwnedInput format;
+    open_container(format, info.path, {stopping, const_cast<FrameTypeReader*>(&reader)});
+    return format;
 }
 
 // Picks the first non-attached-picture video stream (matching ffprobe -select_streams V:0).
@@ -131,8 +111,8 @@ public:
     }
 
 private:
-    std::unique_ptr<AVCodecParserContext, ParserCloser> parser_;
-    std::unique_ptr<AVCodecContext, CodecFreer> codec_;
+    OwnedParser parser_;
+    OwnedCodec codec_;
 };
 
 // Resolves packet timestamp (PTS, falling back to DTS, then `next_time`), matching bitrate.cpp.
@@ -147,7 +127,7 @@ double packet_time(const AVPacket& packet, double seconds_per_tick, double next_
 // got to the file's end (not stopped, nor cut short by a read error).
 std::vector<ReadFrame> read_frames(AVFormatContext& format, bool& whole) {
     whole = false;
-    const std::unique_ptr<AVPacket, PacketFreer> packet(av_packet_alloc());
+    const OwnedPacket packet(av_packet_alloc());
     if (!packet) {
         return {};
     }

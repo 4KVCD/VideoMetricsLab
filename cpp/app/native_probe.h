@@ -9,8 +9,7 @@
 #include <filesystem>
 #include <string>
 
-struct AVFormatContext;
-struct AVIOInterruptCB;
+#include "ffmpeg_handles.h"
 
 namespace vml {
 struct VideoInfo;
@@ -31,11 +30,16 @@ struct MediaOpening {
     explicit operator bool() const { return step == Step::opened || step == Step::from_header; }
 };
 
-// Open and probe `path` into `format` with `interrupt` installed. Caller owns
-// `format` and must close it with avformat_close_input(). Only the video
-// player passes import metadata to allow a header-only open.
-MediaOpening open_media(AVFormatContext*& format, const std::filesystem::path& path, const AVIOInterruptCB& interrupt,
+// Open without decoding or probing. Frame type inspection only needs the
+// demuxer, and must not start a decoder on a stream it has not identified.
+MediaOpening open_container(OwnedInput& input, const std::filesystem::path& path, const AVIOInterruptCB& interrupt);
+
+// Open and probe. Only the video player passes metadata for a header-only open.
+MediaOpening open_media(OwnedInput& input, const std::filesystem::path& path, const AVIOInterruptCB& interrupt,
                         const VideoInfo* video = nullptr);
+
+// Initialize an unopened decoder with the stream parameters and packet clock.
+OwnedCodec codec_for_stream(const AVCodec* decoder, const AVStream& stream);
 
 // Discard packets from every stream except `stream`.
 void read_only(AVFormatContext& format, int stream);

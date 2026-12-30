@@ -1,9 +1,9 @@
 #include "native_probe.h"
 
 #include <array>
-
 #include <cmath>
 #include <cstring>
+#include <utility>
 
 #include "ffmpeg_api.h"
 #include "vml/platform/system.h"
@@ -77,23 +77,48 @@ static bool video_header_ready(const AVFormatContext& format, const VideoInfo& v
     }
 }
 
-MediaOpening open_media(AVFormatContext*& format, const std::filesystem::path& path, const AVIOInterruptCB& interrupt,
-                        const VideoInfo* video) {
+namespace {
+
+MediaOpening open_input(OwnedInput& input, const std::filesystem::path& path, const AVIOInterruptCB& interrupt,
+                        const char* whitelist) {
     using Step = MediaOpening::Step;
-    format = avformat_alloc_context();
-    if (format == nullptr) {
+    const auto filename = platform::path_text(path);
+    AVFormatContext* format = avformat_alloc_context();
+    if (!format) {
         return {Step::out_of_memory, AVERROR(ENOMEM)};
     }
-    // Owned by `format` and freed on avformat_close_input() / failed open.
-    format->codec_whitelist = av_strdup(probe_decoder_whitelist().c_str());
-    if (format->codec_whitelist == nullptr) {
-        return {Step::out_of_memory, AVERROR(ENOMEM)};
+    if (whitelist) {
+        format->codec_whitelist = av_strdup(whitelist);
+        if (!format->codec_whitelist) {
+            avformat_free_context(format);
+            return {Step::out_of_memory, AVERROR(ENOMEM)};
+        }
     }
     format->interrupt_callback = interrupt;
-    if (const int error = avformat_open_input(&format, platform::path_text(path).c_str(), nullptr, nullptr); error < 0) {
+    // FFmpeg takes the allocated context and frees it on failure. Adopt only
+    // the successfully opened input, which needs avformat_close_input.
+    if (const int error = avformat_open_input(&format, filename.c_str(), nullptr, nullptr); error < 0) {
         return {Step::not_opened, error};
     }
+    input.reset(format);
+    return {};
+}
+
+}  // namespace
+
+MediaOpening open_container(OwnedInput& input, const std::filesystem::path& path, const AVIOInterruptCB& interrupt) {
+    return open_input(input, path, interrupt, nullptr);
+}
+
+MediaOpening open_media(OwnedInput& input, const std::filesystem::path& path, const AVIOInterruptCB& interrupt,
+                        const VideoInfo* video) {
+    using Step = MediaOpening::Step;
+    OwnedInput format;
+    if (auto opened = open_input(format, path, interrupt, probe_decoder_whitelist().c_str()); !opened) {
+        return opened;
+    }
     if (video && video->path == path && video_header_ready(*format, *video)) {
+        input = std::move(format);
         return {Step::from_header, 0};
     }
     // A transport stream still needs track discovery, but playback already
@@ -102,10 +127,20 @@ MediaOpening open_media(AVFormatContext*& format, const std::filesystem::path& p
         video->file_start_seconds && std::strcmp(format->iformat->name, "mpegts") == 0) {
         format->skip_estimate_duration_from_pts = 1;
     }
-    if (const int error = avformat_find_stream_info(format, nullptr); error < 0) {
+    if (const int error = avformat_find_stream_info(format.get(), nullptr); error < 0) {
         return {Step::not_probed, error};
     }
+    input = std::move(format);
     return {};
+}
+
+OwnedCodec codec_for_stream(const AVCodec* decoder, const AVStream& stream) {
+    OwnedCodec codec(avcodec_alloc_context3(decoder));
+    if (!codec || avcodec_parameters_to_context(codec.get(), stream.codecpar) < 0) {
+        return {};
+    }
+    codec->pkt_timebase = stream.time_base;
+    return codec;
 }
 
 void read_only(AVFormatContext& format, int stream) {
