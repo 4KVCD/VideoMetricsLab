@@ -8,8 +8,11 @@
 #include <QFocusEvent>
 #include <QKeyEvent>
 #include <QPainter>
+#include <QPaintEvent>
 #include <QPalette>
 #include <QScreen>
+#include <QScrollArea>
+#include <QScrollBar>
 #include <QTextDocument>
 #include <QTextDocumentFragment>
 #include <QTimer>
@@ -19,9 +22,33 @@
 
 namespace vml::app {
 
+namespace {
+
+// Keep the card's palette and the exact text measurements used to size it.
+// The scroll area moves this widget and clips painting to the visible lines.
+class ProgressText final : public QWidget {
+public:
+    explicit ProgressText(QTextDocument& document) : document_(document) {}
+
+protected:
+    void paintEvent(QPaintEvent* event) override {
+        QPainter painter(this);
+        QAbstractTextDocumentLayout::PaintContext context;
+        context.palette = palette();
+        context.palette.setColor(QPalette::Text, palette().color(QPalette::WindowText));
+        context.clip = event->rect();
+        document_.documentLayout()->draw(&painter, context);
+    }
+
+private:
+    QTextDocument& document_;
+};
+
+}  // namespace
+
 ProgressPanel::ProgressPanel(QWidget* anchor)
-    : QFrame(anchor, Qt::ToolTip | Qt::FramelessWindowHint), anchor_(anchor), document_(new QTextDocument(this)),
-      closing_(new QTimer(this)) {
+    : QFrame(anchor, Qt::ToolTip | Qt::FramelessWindowHint), anchor_(anchor), scroll_(new QScrollArea(this)),
+      document_(new QTextDocument(this)), closing_(new QTimer(this)) {
     // Style as a themed card matching MetricsPanel.
     setFrameShape(QFrame::StyledPanel);
     setFrameShadow(QFrame::Raised);
@@ -30,6 +57,13 @@ ProgressPanel::ProgressPanel(QWidget* anchor)
     setAttribute(Qt::WA_ShowWithoutActivating);
     set_accessible_role(this, QAccessible::ToolTip);
     document_->setDocumentMargin(0);
+    scroll_->setFrameShape(QFrame::NoFrame);
+    scroll_->setFocusPolicy(Qt::NoFocus);
+    scroll_->verticalScrollBar()->setFocusPolicy(Qt::NoFocus);
+    scroll_->horizontalScrollBar()->setFocusPolicy(Qt::NoFocus);
+    scroll_->setWidget(new ProgressText(*document_));
+    scroll_->widget()->setAutoFillBackground(false);
+    scroll_->viewport()->setAutoFillBackground(false);
     closing_->setSingleShot(true);
     closing_->setInterval(close_delay_ms);
     connect(closing_, &QTimer::timeout, this, [this] { close_unless_wanted(); });
@@ -49,7 +83,7 @@ void ProgressPanel::set_text(const QString& html) {
     }
     if (isVisible()) {
         lay_out();
-        update();
+        scroll_->widget()->update();
     }
 }
 
@@ -62,11 +96,13 @@ void ProgressPanel::open() {
         opening();
     }
     lay_out();
+    if (!isVisible()) {
+        scroll_->verticalScrollBar()->setValue(0);
+        scroll_->horizontalScrollBar()->setValue(0);
+    }
     show();
     raise();
 }
-
-int ProgressPanel::padding() const { return frameWidth() + theme::scaled(10); }
 
 void ProgressPanel::lay_out() {
     ensurePolished();  // Apply stylesheet border and font before measuring.
@@ -75,38 +111,52 @@ void ProgressPanel::lay_out() {
         document_->setHtml(html_);
         laid_out_ = true;
     }
-    const QScreen* screen = anchor_ != nullptr ? anchor_->screen() : this->screen();
+    if (!anchor_) return;
+    const QScreen* screen = anchor_->screen();
     const QRect room = screen != nullptr ? screen->availableGeometry() : QRect(0, 0, 1920, 1080);
-    const int pad = padding();
+    const int pad = frameWidth() + theme::scaled(10);
     // Wrap flowing paragraphs at ~80 chars while letting preformatted lines expand up to screen width.
     const int widest = std::max(1, room.width() - 2 * pad);
     document_->setTextWidth(std::min(widest, fontMetrics().averageCharWidth() * 80));
     const int width = std::min(widest, static_cast<int>(std::ceil(document_->idealWidth())));
     document_->setTextWidth(width);
-    const int height = static_cast<int>(std::ceil(document_->size().height()));
-    resize(width + 2 * pad, height + 2 * pad);
-    // Right-align below the anchor (flipping above if out of vertical room).
-    if (anchor_ == nullptr) {
-        return;
-    }
-    QPoint at = anchor_->mapToGlobal(QPoint(anchor_->width() - this->width(), anchor_->height() + 2));
-    at.setX(std::clamp(at.x(), room.left(), std::max(room.left(), room.right() + 1 - this->width())));
-    if (at.y() + this->height() > room.bottom() + 1) {
-        at.setY(anchor_->mapToGlobal(QPoint(0, 0)).y() - this->height() - 2);
-    }
-    move(at);
+    // Preformatted names can exceed the wrapping width.
+    const QSizeF size = document_->size();
+    const QSize text(qCeil(size.width()), qCeil(size.height()));
+    const QRect button(anchor_->mapToGlobal(QPoint()), anchor_->size());
+    const int below = room.bottom() - button.bottom() - 2;
+    const int above = button.top() - room.top() - 2;
+    QSize wanted = text + QSize(2 * pad, 2 * pad);
+    if (wanted.width() > room.width()) wanted.rheight() += scroll_->horizontalScrollBar()->sizeHint().height();
+    const bool flip = wanted.height() > below && above > below;
+    const int height = std::clamp(flip ? above : below, 1, room.height());
+    if (wanted.height() > height) wanted.rwidth() += scroll_->verticalScrollBar()->sizeHint().width();
+
+    resize(wanted.boundedTo(QSize(room.width(), height)));
+    scroll_->setGeometry(rect().adjusted(pad, pad, -pad, -pad));
+    scroll_->widget()->resize(text);
+    const int x = button.right() + 1 - this->width();
+    const int y = flip ? button.top() - this->height() - 2 : button.bottom() + 3;
+    move(std::clamp(x, room.left(), room.right() + 1 - this->width()),
+         std::clamp(y, room.top(), room.bottom() + 1 - this->height()));
 }
 
-void ProgressPanel::paintEvent(QPaintEvent* event) {
-    QFrame::paintEvent(event);
-    QPainter painter(this);
-    const int pad = padding();
-    painter.translate(pad, pad);
-    QAbstractTextDocumentLayout::PaintContext context;
-    context.palette = palette();
-    context.palette.setColor(QPalette::Text, palette().color(QPalette::WindowText));
-    context.clip = QRectF(0, 0, width() - 2 * pad, height() - 2 * pad);
-    document_->documentLayout()->draw(&painter, context);
+bool ProgressPanel::scroll_key(QEvent* event) {
+    if (!isVisible() || !anchor_ || !anchor_->hasFocus()) return false;
+    const auto* key = static_cast<QKeyEvent*>(event);
+    if (key->modifiers() != Qt::NoModifier) return false;
+    const bool vertical = key->key() == Qt::Key_PageUp || key->key() == Qt::Key_PageDown;
+    if (!vertical && key->key() != Qt::Key_Left && key->key() != Qt::Key_Right) return false;
+
+    auto* bar = vertical ? scroll_->verticalScrollBar() : scroll_->horizontalScrollBar();
+    if (bar->maximum() == 0) return false;
+    event->accept();
+    if (event->type() == QEvent::KeyPress) {
+        const bool forward = vertical ? key->key() == Qt::Key_PageDown
+                                      : (key->key() == Qt::Key_Right) != bar->isRightToLeft();
+        bar->triggerAction(forward ? QAbstractSlider::SliderPageStepAdd : QAbstractSlider::SliderPageStepSub);
+    }
+    return true;
 }
 
 void ProgressPanel::close_unless_wanted() {
@@ -141,6 +191,9 @@ bool ProgressPanel::event(QEvent* event) {
 bool ProgressPanel::eventFilter(QObject* watched, QEvent* event) {
     if (watched == anchor_) {
         switch (event->type()) {
+        case QEvent::ShortcutOverride:
+        case QEvent::KeyPress:
+            return scroll_key(event);
         case QEvent::ToolTip:
             open();
             return true;  // Suppress Qt's built-in tooltip.

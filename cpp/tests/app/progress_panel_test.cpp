@@ -11,6 +11,8 @@
 #include <QPushButton>
 #include <QScreen>
 #include <QShortcut>
+#include <QScrollArea>
+#include <QScrollBar>
 #include <QTest>
 #include <QToolTip>
 #include <QVBoxLayout>
@@ -78,6 +80,57 @@ TEST(ProgressPanel, SizedToEachText) {
     const int padding = 2 * (panel.frameWidth() + theme::scaled(10));
     EXPECT_LE(panel.width(), panel.fontMetrics().averageCharWidth() * 80 + padding);
     EXPECT_GT(panel.height(), 5 * panel.fontMetrics().lineSpacing());
+}
+
+TEST(ProgressPanel, LongFailureListsStayOnScreenAndScrollToTheLastVideo) {
+    Window window;
+    auto& panel = window.panel();
+    auto* button = window.buttons->progress_button();
+    const auto room = window.window.screen()->availableGeometry();
+    window.window.move(room.center() - window.window.rect().center());
+    window.window.activateWindow();
+    ASSERT_TRUE(QTest::qWaitForWindowActive(&window.window));
+    window.other->setFocus();
+    const QString failures = details("Failed video", "Could not open video.").repeated(50) +
+                             details(QString(800, 'W'), "Last failure");
+    panel.set_text(failures);
+    button->setFocus(Qt::TabFocusReason);
+    QApplication::processEvents();
+    ASSERT_TRUE(panel.isVisible());
+    ASSERT_TRUE(button->hasFocus());
+    EXPECT_TRUE(room.contains(panel.frameGeometry()));
+    EXPECT_TRUE(button->accessibleDescription().endsWith("Last failure"));
+    auto* area = panel.findChild<QScrollArea*>();
+    ASSERT_NE(area, nullptr);
+    auto* vertical = area->verticalScrollBar();
+    auto* horizontal = area->horizontalScrollBar();
+    ASSERT_GT(vertical->maximum(), 0);
+    ASSERT_GT(horizontal->maximum(), 0);
+
+    QTest::keyClick(button, Qt::Key_PageDown);
+    ASSERT_GT(vertical->value(), 0);
+    const int offset = vertical->value();
+    panel.set_text(failures + details("Another video", "New failure"));
+    EXPECT_EQ(vertical->value(), offset);
+    QTest::keyClick(button, Qt::Key_PageUp);
+    EXPECT_EQ(vertical->value(), 0);
+    QTest::keyClick(button, Qt::Key_Right);
+    EXPECT_GT(horizontal->value(), 0);
+    QTest::keyClick(button, Qt::Key_Left);
+    EXPECT_EQ(horizontal->value(), 0);
+
+    vertical->setValue(vertical->maximum());
+    EXPECT_EQ(area->widget()->geometry().bottom(), area->viewport()->rect().bottom());
+    panel.hide();
+    panel.open();
+    EXPECT_EQ(vertical->value(), 0);
+    vertical->setValue(vertical->maximum());
+    panel.set_text(details("Done", "All scored"));
+    QApplication::processEvents();
+    EXPECT_EQ(vertical->maximum(), 0);
+    EXPECT_EQ(horizontal->maximum(), 0);
+    EXPECT_TRUE(area->viewport()->rect().contains(area->widget()->geometry()));
+    EXPECT_TRUE(button->hasFocus());
 }
 
 // Opened as Qt would open the button's tooltip, never Qt's tooltip: it asks

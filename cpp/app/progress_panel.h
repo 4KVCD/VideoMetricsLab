@@ -11,6 +11,7 @@
 
 #include <functional>
 
+class QScrollArea;
 class QTextDocument;
 class QTimer;
 
@@ -37,16 +38,16 @@ public:
 protected:
     bool event(QEvent* event) override;
     bool eventFilter(QObject* watched, QEvent* event) override;
-    void paintEvent(QPaintEvent* event) override;
     void showEvent(QShowEvent* event) override;
     void hideEvent(QHideEvent* event) override;
 
 private:
     void lay_out();
     void close_unless_wanted();
-    int padding() const;
+    bool scroll_key(QEvent* event);
 
     QPointer<QWidget> anchor_;
+    QScrollArea* scroll_;
     QTextDocument* document_;
     QTimer* closing_;
     QString html_;
