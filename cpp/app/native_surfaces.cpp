@@ -30,15 +30,13 @@ bool supported_prores(AVPixelFormat format) {
     return layout && layout->prores_surface();
 }
 
-NativeSurfaces::~NativeSurfaces() { sws_freeContext(converter_); }
-
 bool NativeSurfaces::prepare(NativeDevice& device, const AVFrame& source, NativeFrame& frame,
                              const std::optional<CropBox>& crop, const std::optional<Size>& target) {
     frame.width = source.width;
     frame.height = source.height;
-    const char* space = av_color_space_name(source.colorspace);
-    frame.matrix = yuv_matrix_name(space != nullptr ? space : "", source.height);
-    frame.full_range = source.color_range == AVCOL_RANGE_JPEG;
+    const auto colour = upload_colour(source);
+    frame.matrix = colour.matrix;
+    frame.full_range = colour.full_range;
 
     const auto format = static_cast<AVPixelFormat>(source.format);
     const AVPixFmtDescriptor* description = av_pix_fmt_desc_get(format);
@@ -56,7 +54,7 @@ bool NativeSurfaces::prepare(NativeDevice& device, const AVFrame& source, Native
         frame.ten_bit = description->comp[0].depth > 8;
         OwnedFrame converted;
         if (!is_420(format)) {
-            converted = converted_to_420(converter_, &source, frame.ten_bit);
+            converted = converted_to_420(converter_, source, frame.ten_bit, colour);
             if (!converted) {
                 return false;
             }

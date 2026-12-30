@@ -8,7 +8,6 @@
 #include <QThread>
 
 #include <array>
-#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -21,11 +20,6 @@
 namespace vml::app {
 
 class NativeDevice;
-
-// Duplicate the last luma column/row into the even padding of an NV12/P010
-// upload texture when a software-decoded picture has odd dimensions, avoiding
-// uninitialized edge pixels during bilinear filtering.
-void fill_odd_edges(std::uint8_t* luma, std::size_t pitch, int width, int height, std::size_t sample);
 
 // Abstract decoder thread interface consumed by NativePool.
 class NativeVideo : public QThread {

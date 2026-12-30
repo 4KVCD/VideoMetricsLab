@@ -14,6 +14,7 @@ struct ReleaseMedia {
     void operator()(AVCodecParserContext* parser) const { av_parser_close(parser); }
     void operator()(AVPacket* packet) const { av_packet_free(&packet); }
     void operator()(AVFrame* frame) const { av_frame_free(&frame); }
+    void operator()(SwsContext* scaler) const { sws_free_context(&scaler); }
     void operator()(SwrContext* resampler) const { swr_free(&resampler); }
 };
 
@@ -22,6 +23,7 @@ using OwnedCodec = std::unique_ptr<AVCodecContext, ReleaseMedia>;
 using OwnedParser = std::unique_ptr<AVCodecParserContext, ReleaseMedia>;
 using OwnedPacket = std::unique_ptr<AVPacket, ReleaseMedia>;
 using OwnedFrame = std::unique_ptr<AVFrame, ReleaseMedia>;
+using OwnedScaler = std::unique_ptr<SwsContext, ReleaseMedia>;
 using OwnedResampler = std::unique_ptr<SwrContext, ReleaseMedia>;
 
 }  // namespace vml::app

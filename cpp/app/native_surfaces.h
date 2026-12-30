@@ -5,7 +5,7 @@
 #include <memory>
 #include <optional>
 
-#include "ffmpeg_api.h"
+#include "ffmpeg_handles.h"
 #include "native_frame.h"
 #include "vml/frame_extract.h"
 
@@ -30,7 +30,6 @@ public:
     NativeSurfaces() = default;
     NativeSurfaces(const NativeSurfaces&) = delete;
     NativeSurfaces& operator=(const NativeSurfaces&) = delete;
-    ~NativeSurfaces();
 
     bool prepare(NativeDevice& device, const AVFrame& source, NativeFrame& frame,
                  const std::optional<CropBox>& crop, const std::optional<Size>& target);
@@ -40,7 +39,7 @@ private:
     bool scale(NativeDevice& device, NativeFrame& frame, const std::optional<CropBox>& crop, Size target);
     static bool attach(std::shared_ptr<AVFrame> owner, NativeFrame& frame);
 
-    SwsContext* converter_ = nullptr;
+    OwnedScaler converter_;
     bool scaling_failed_ = false;
 #ifdef _WIN32
     Microsoft::WRL::ComPtr<ID3D11Texture2D> staging_;

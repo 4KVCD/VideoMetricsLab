@@ -4,6 +4,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <string_view>
 
 #include "ffmpeg_handles.h"
 
@@ -14,14 +15,6 @@ namespace vml::app {
 // uninitialized edge pixels during bilinear filtering.
 void fill_odd_edges(std::uint8_t* luma, std::size_t pitch, int width, int height, std::size_t sample);
 
-// Copy `rows` scanlines of `bytes` width between pitched buffers.
-void copy_rows(std::uint8_t* target, std::size_t target_pitch, const std::uint8_t* source, std::ptrdiff_t source_pitch,
-               std::size_t bytes, int rows);
-
-// Copy a 4:2:0 AVFrame (planar or semi-planar) into NV12 or P010 destination planes.
-bool copy_planes(const AVFrame* frame, std::uint8_t* luma, std::uint8_t* chroma, std::size_t pitch,
-                 std::size_t chroma_pitch);
-
 // Copy frame planes into NV12/P010 layout and pad odd luma edges.
 bool write_planes(const AVFrame* frame, std::uint8_t* luma, std::uint8_t* chroma, std::size_t pitch,
                   std::size_t chroma_pitch);
@@ -29,7 +22,12 @@ bool write_planes(const AVFrame* frame, std::uint8_t* luma, std::uint8_t* chroma
 // Returns true if `format` can be uploaded directly into NV12/P010 without swscale.
 bool is_420(AVPixelFormat format);
 
-// Convert a non-4:2:0 AVFrame to P010 (`ten_bit`) or NV12 using a cached SwsContext.
-OwnedFrame converted_to_420(SwsContext*& converter, const AVFrame* frame, bool ten_bit);
+// The pixel conversion and the presenter's inverse transform must agree.
+struct UploadColour {
+    std::string_view matrix;
+    bool full_range;
+};
+UploadColour upload_colour(const AVFrame& source);
+OwnedFrame converted_to_420(OwnedScaler& converter, const AVFrame& source, bool ten_bit, UploadColour colour);
 
 }  // namespace vml::app

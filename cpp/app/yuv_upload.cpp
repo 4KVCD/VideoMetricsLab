@@ -2,7 +2,11 @@
 
 #include <cstring>
 
+#include "vml/native_playback.h"
+
 namespace vml::app {
+
+namespace {
 
 void copy_rows(std::uint8_t* target, std::size_t target_pitch, const std::uint8_t* source, std::ptrdiff_t source_pitch,
                std::size_t bytes, int rows) {
@@ -63,6 +67,8 @@ bool copy_planes(const AVFrame* frame, std::uint8_t* luma, std::uint8_t* chroma,
     return false;
 }
 
+}  // namespace
+
 bool write_planes(const AVFrame* frame, std::uint8_t* luma, std::uint8_t* chroma, std::size_t pitch,
                   std::size_t chroma_pitch) {
     if (!copy_planes(frame, luma, chroma, pitch, chroma_pitch)) {
@@ -79,21 +85,51 @@ bool is_420(AVPixelFormat format) {
            format == AV_PIX_FMT_YUVJ420P || format == AV_PIX_FMT_YUV420P10LE;
 }
 
-OwnedFrame converted_to_420(SwsContext*& converter, const AVFrame* frame, bool ten_bit) {
-    const AVPixelFormat target = ten_bit ? AV_PIX_FMT_P010LE : AV_PIX_FMT_NV12;
-    converter = sws_getCachedContext(converter, frame->width, frame->height, static_cast<AVPixelFormat>(frame->format),
-                                     frame->width, frame->height, target, SWS_BICUBIC, nullptr, nullptr, nullptr);
-    OwnedFrame converted(av_frame_alloc());
-    if (converter == nullptr || converted == nullptr) {
-        return nullptr;
+UploadColour upload_colour(const AVFrame& source) {
+    const char* space = av_color_space_name(source.colorspace);
+    const auto matrix = yuv_matrix_name(space ? space : "", source.height);
+    // Older decoders may indicate full range only through the pixel format.
+    const auto format = static_cast<AVPixelFormat>(source.format);
+    const bool jpeg = format == AV_PIX_FMT_YUVJ420P || format == AV_PIX_FMT_YUVJ422P ||
+                      format == AV_PIX_FMT_YUVJ444P || format == AV_PIX_FMT_YUVJ440P || format == AV_PIX_FMT_YUVJ411P;
+    return {matrix, source.color_range == AVCOL_RANGE_JPEG || jpeg};
+}
+
+static AVColorSpace output_matrix(std::string_view matrix) {
+    if (matrix == "bt709") {
+        return AVCOL_SPC_BT709;
     }
-    converted->format = target;
-    converted->width = frame->width;
-    converted->height = frame->height;
-    if (av_frame_get_buffer(converted.get(), 0) < 0 ||
-        sws_scale(converter, frame->data, frame->linesize, 0, frame->height, converted->data, converted->linesize) <=
-            0) {
-        return nullptr;
+    if (matrix == "bt2020") {
+        return AVCOL_SPC_BT2020_NCL;
+    }
+    if (matrix == "smpte240m") {
+        return AVCOL_SPC_SMPTE240M;
+    }
+    if (matrix == "fcc") {
+        return AVCOL_SPC_FCC;
+    }
+    return AVCOL_SPC_SMPTE170M;
+}
+
+OwnedFrame converted_to_420(OwnedScaler& converter, const AVFrame& source, bool ten_bit, UploadColour colour) {
+    if (!converter) {
+        converter.reset(sws_alloc_context());
+    }
+    OwnedFrame converted(av_frame_alloc());
+    if (!converter || !converted) {
+        return {};
+    }
+    converted->format = ten_bit ? AV_PIX_FMT_P010LE : AV_PIX_FMT_NV12;
+    converted->width = source.width;
+    converted->height = source.height;
+    converted->color_range = colour.full_range ? AVCOL_RANGE_JPEG : AVCOL_RANGE_MPEG;
+    converted->colorspace = output_matrix(colour.matrix);
+    converted->color_primaries = source.color_primaries;
+    converted->color_trc = source.color_trc;
+    // The dynamic API reuses the scaler while respecting changes in frame
+    // colour metadata even when the pixel format and dimensions stay fixed.
+    if (sws_scale_frame(converter.get(), converted.get(), &source) < 0) {
+        return {};
     }
     return converted;
 }

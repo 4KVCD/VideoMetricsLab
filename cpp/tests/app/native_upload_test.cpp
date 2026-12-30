@@ -1,13 +1,13 @@
-// A software-decoded picture of an odd size, written into NV12's or P010's
-// even sizes, has its last column and row repeated into the one more each:
-// nothing unwritten at its edge for Video Compare to draw or scale in.
+// Software-decoded pictures uploaded to the native Video Compare presenter.
 #include <gtest/gtest.h>
 
+#include <array>
 #include <cstdint>
 #include <cstring>
 #include <vector>
 
-#include "native_decoder.h"
+#include "native_device.h"
+#include "yuv_upload.h"
 
 namespace {
 
@@ -50,6 +50,77 @@ TEST(NativeUpload, AnOddSizedPicturesEdgeIsRepeatedIntoTheEvenSizes) {
     even[0] = 1;
     vml::app::fill_odd_edges(even.data(), 4, 2, 2, 1);
     EXPECT_EQ(even[2], 0xEE);
+}
+
+TEST(NativeUpload, ConvertedPicturesKeepTheirRangeAndUseThePresentationMatrix) {
+    using namespace vml::app;
+    if (const auto problem = load_ffmpeg_libraries()) {
+        GTEST_SKIP() << *problem;
+    }
+    OwnedFrame source(av_frame_alloc());
+    ASSERT_TRUE(source);
+    source->width = 32;
+    source->height = 16;
+    source->format = AV_PIX_FMT_YUVJ444P;
+    ASSERT_EQ(av_frame_get_buffer(source.get(), 0), 0);
+    for (int y = 0; y < source->height; ++y) {
+        std::memset(source->data[0] + y * source->linesize[0], y < 8 ? 0 : 255, source->width);
+        for (int plane : {1, 2}) {
+            std::memset(source->data[plane] + y * source->linesize[plane], 128, source->width);
+        }
+    }
+    OwnedScaler converter;
+    EXPECT_TRUE(upload_colour(*source).full_range);
+    const auto levels = converted_to_420(converter, *source, false, upload_colour(*source));
+    ASSERT_TRUE(levels);
+    EXPECT_EQ(levels->data[0][0], 0);
+    EXPECT_EQ(levels->data[0][12 * levels->linesize[0]], 255);
+
+    // External decoders lend their planes without an AVBufferRef. Keep
+    // full-range 10-bit samples when packing a 4:4:4 picture into P010.
+    av_frame_unref(source.get());
+    source->format = AV_PIX_FMT_YUV444P10LE;
+    source->width = 32;
+    source->height = 16;
+    source->color_range = AVCOL_RANGE_JPEG;
+    alignas(64) std::array<std::uint16_t, 32 * 16> white;
+    alignas(64) std::array<std::uint16_t, 32 * 16> neutral;
+    white.fill(1023);
+    neutral.fill(512);
+    for (int plane = 0; plane < 3; ++plane) {
+        source->data[plane] = reinterpret_cast<std::uint8_t*>(plane == 0 ? white.data() : neutral.data());
+        source->linesize[plane] = 64;
+    }
+    const auto deep = converted_to_420(converter, *source, true, upload_colour(*source));
+    ASSERT_TRUE(deep);
+    EXPECT_EQ(deep->format, AV_PIX_FMT_P010LE);
+    EXPECT_EQ(*reinterpret_cast<const std::uint16_t*>(deep->data[0]) >> 6, 1023);
+    EXPECT_EQ(*reinterpret_cast<const std::uint16_t*>(deep->data[1]) >> 6, 512);
+
+    // Solid red. Changing only the matrix must also change the luma.
+    av_frame_unref(source.get());
+    source->format = AV_PIX_FMT_RGB24;
+    source->width = 32;
+    source->height = 720;
+    ASSERT_EQ(av_frame_get_buffer(source.get(), 0), 0);
+    for (int y = 0; y < source->height; ++y) {
+        auto* row = source->data[0] + y * source->linesize[0];
+        for (int x = 0; x < source->width; ++x) {
+            row[3 * x] = 255;
+            row[3 * x + 1] = row[3 * x + 2] = 0;
+        }
+    }
+    source->colorspace = AVCOL_SPC_RGB;
+    EXPECT_EQ(upload_colour(*source).matrix, "bt709");
+    EXPECT_FALSE(upload_colour(*source).full_range);
+    const auto hd = converted_to_420(converter, *source, false, upload_colour(*source));
+    ASSERT_TRUE(hd);
+    EXPECT_NEAR(hd->data[0][0], 63, 1);  // 16 + 219 * 0.2126
+    source->colorspace = AVCOL_SPC_SMPTE170M;
+    EXPECT_EQ(upload_colour(*source).matrix, "bt601");
+    const auto sd = converted_to_420(converter, *source, false, upload_colour(*source));
+    ASSERT_TRUE(sd);
+    EXPECT_NEAR(sd->data[0][0], 81, 1);  // 16 + 219 * 0.299
 }
 
 }  // namespace
