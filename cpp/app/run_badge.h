@@ -58,8 +58,9 @@ struct BadgeLook {
     Tone tone = Tone::normal;
 };
 
-// Computes the button's display model for `phase`, `paused`, `counts`, and `cancelling`.
-BadgeLook badge_look(RunBadge::Phase phase, bool paused, const RunCounts& counts, bool cancelling = false);
+// Computes the button's display model for `phase`, `paused`, `counts`, `cancelling`, and `counting_saved`.
+BadgeLook badge_look(RunBadge::Phase phase, bool paused, const RunCounts& counts, bool cancelling = false,
+                     bool counting_saved = false);
 
 // Builds the Ready-state tooltip summarizing how many videos and metrics are ticked.
 QString ready_tooltip(const RunTicks& ticks);

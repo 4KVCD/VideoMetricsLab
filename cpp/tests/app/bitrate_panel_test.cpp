@@ -694,14 +694,14 @@ TEST_F(BitratePanelTest, FollowingVideosKeepsManualFilesAndReusesOnlyUnchangedLi
     ASSERT_EQ(table.rowCount(), 3);
     EXPECT_FALSE(entry(2).data);
     const QString complete = "Bitrate analysis complete. Values contain the first video stream only.";
-    panel.status_label->setText(complete);
+    panel.status_label->set_text(complete);
     panel.follow_videos({});
     ASSERT_EQ(table.rowCount(), 1);
     EXPECT_EQ(entry(0).path, encode);
-    EXPECT_EQ(panel.status_label->text(), complete);
+    EXPECT_EQ(panel.status_label->full_text(), complete);
     panel.follow_videos({}, true);
     EXPECT_EQ(table.rowCount(), 0);
-    EXPECT_EQ(panel.status_label->text(), empty_status);
+    EXPECT_EQ(panel.status_label->full_text(), empty_status);
     panel.add_files({first});
     ASSERT_EQ(table.rowCount(), 1);
     EXPECT_FALSE(entry(0).data);

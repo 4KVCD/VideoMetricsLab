@@ -320,7 +320,7 @@ void ExportIndicator::show_text() {
             break;
         case State::saving:
             return QStringLiteral("<span style=\"color: %1;\">%2</span>")
-                .arg(theme::color("muted").name(), app::tr("Saving...").toHtmlEscaped());
+                .arg(theme::color("muted").name(), app::tr("Saving\xE2\x80\xA6").toHtmlEscaped());
         case State::note:
         case State::kept_note:
             return state_ == State::note && note_done_
@@ -354,14 +354,14 @@ void ExportIndicator::show_text() {
     if (const auto* parent = parentWidget()) {
         const QString fixed = compose([](const QString&) { return QString(); });
         const auto plain = QTextDocumentFragment::fromHtml(fixed).toPlainText();
-        // Preserve ordinary short notices in full. Combined export messages
-        // can take up to three fifths of the row, including the link.
-        const int available = state_ == State::saved || state_ == State::failed
+        // Preserve transient short notices in full. Combined export messages and pinned
+        // kept notes take at most three fifths of the row so run progress keeps room.
+        const int available = state_ == State::saved || state_ == State::failed || state_ == State::kept_note
                                   ? parent->width() * 3 / 5
                                   : parent->width() - metrics.horizontalAdvance(app::tr("Paused")) - 12;
         budget = std::min(budget, available - metrics.horizontalAdvance(plain) - 24);
     }
-    budget = std::max(budget, metrics.horizontalAdvance(QStringLiteral("...")) * 2);
+    budget = std::max(budget, metrics.horizontalAdvance(QStringLiteral("\xE2\x80\xA6")) * 2);
     int file_width = budget;
     if (state_ == State::saved && !outcome_.note.isEmpty()) {
         // Rounded up: QFontMetrics rounds to the nearest pixel, but elidedText()

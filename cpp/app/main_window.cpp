@@ -140,8 +140,9 @@ MainWindow::MainWindow(Settings settings, Session& session, std::future<ToolsSta
         .row_index_of = [this](const RowData* row_data) { return rows_.index_of(row_data); },
         .ticks = [this] { return run_ticks(); },
         .clear_summary = [this] {
-            if (!run_summary_.isEmpty() && status_label_->full_text() == run_summary_) show_status({});
+            const bool was_shown = !run_summary_.isEmpty() && status_label_->full_text() == run_summary_;
             run_summary_.clear();
+            if (was_shown) refresh_idle_status();
         },
     });
     // Background file writer for saved scores; failures report on the status
@@ -180,12 +181,13 @@ MainWindow::MainWindow(Settings settings, Session& session, std::future<ToolsSta
             QMetaObject::invokeMethod(
                 this,
                 [this, name = name_of(test)] {
-                    show_stream_status(app::tr("Recording {name}'s stream, so that a remux of it keeps its scores\xE2\x80\xA6",
-                                               {{"name", name}}));
+                    show_stream_record_status(
+                        app::tr("Recording {name}'s stream, so that a remux of it keeps its scores\xE2\x80\xA6",
+                                {{"name", name}}));
                 },
                 Qt::QueuedConnection);
         },
-        [this] { QMetaObject::invokeMethod(this, [this] { end_stream_status(); }, Qt::QueuedConnection); });
+        [this] { QMetaObject::invokeMethod(this, [this] { end_stream_record_status(); }, Qt::QueuedConnection); });
     connect(file_writes_, &FileWrites::write_failed, this, [this](const QString& description, const QString& error) {
         notify_failed(app::tr("Could not {description}: {error}", {{"description", description}, {"error", error}}));
     });

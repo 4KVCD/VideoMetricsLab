@@ -616,8 +616,6 @@
     "Still not usable": "Nog steeds niet bruikbaar",
     "Using FFmpeg {version} from {directory}": "FFmpeg {version} uit {directory} wordt gebruikt",
     "Select reference video": "Referentievideo kiezen",
-    "Reading {name}...": "{name} lezen...",
-    "Reading reference video...": "Referentievideo lezen...",
     "Cleared, as they were for the previous reference. Set them again if the new reference needs them:": "Gewist, omdat ze voor de vorige referentie golden. Stel ze opnieuw in als de nieuwe referentie ze nodig heeft:",
     "\n\nAdd them again to test the new source.": "\n\nVoeg ze opnieuw toe om de nieuwe bron te testen.",
     "\n\nCalculating metrics needs a range within both videos (Range, under Video preparation). Video Compare shows the part they share.": "\n\nVoor het berekenen van de metrieken is een bereik binnen beide video's nodig (Bereik, onder Videovoorbereiding). Video vergelijken toont het deel dat ze gemeen hebben.",
@@ -716,7 +714,6 @@
     "Deleted the CVVDP preset \"{name}\".": "CVVDP-voorinstelling \"{name}\" verwijderd.",
     "Select VMAF model file (.json)": "VMAF-modelbestand kiezen (.json)",
     "Queued": "In wachtrij",
-    "Canceling...": "Annuleren...",
     "Resume": "Hervatten",
     "Calculating": "Berekenen",
     "video {number}": "Video {number}",
@@ -1927,16 +1924,17 @@
     "Skips notifications for quick runs shorter than this duration (0 notifies for every run).": "Slaat meldingen over voor korte runs onder deze duur (0 meldt elke run).",
     "Target resolution to downscale the reference to, then upscale back to its original size to measure scaling quality loss.": "Doelresolutie waarnaar de referentie wordt verkleind en daarna weer vergroot om het kwaliteitsverlies door schalen te meten.",
     "Where notification API tokens and webhooks are saved. Encrypting them keeps secrets out of the plain-text settings file.": "Waar API-tokens en webhooks voor meldingen worden opgeslagen. Versleuteling houdt geheimen buiten het platte tekstbestand met instellingen.",
-    "Which GPU hardware decoder to use when multiple GPUs are present. Auto-detect picks the best available decoder.": "Welke GPU-hardwaredecoder wordt gebruikt bij meerdere GPU's. Automatisch detecteren kiest de beste beschikbare decoder."
+    "Which GPU hardware decoder to use when multiple GPUs are present. Auto-detect picks the best available decoder.": "Welke GPU-hardwaredecoder wordt gebruikt bij meerdere GPU's. Automatisch detecteren kiest de beste beschikbare decoder.",
+    "Canceling…": "Annuleren…",
+    "Reading reference video…": "Referentievideo lezen…",
+    "Reading {name}…": "{name} lezen…",
+    "Saving…": "Opslaan…",
+    "Counting frames…": "Frames tellen…"
   },
   "plurals": {
     "Your version {current} is {count} version behind. The latest is {version}.": [
       "Uw versie {current} loopt {count} versie achter. De nieuwste is {version}.",
       "Uw versie {current} loopt {count} versies achter. De nieuwste is {version}."
-    ],
-    "No scores: all metrics failed (hover over the name for why).": [
-      "Geen scores: alle metrieken zijn mislukt (wijs de naam aan om te zien waarom).",
-      "Geen scores: alle metrieken zijn mislukt (wijs de namen aan om te zien waarom)."
     ],
     "some metrics failed for {count} video": [
       "sommige metrieken mislukt voor {count} video",
@@ -2106,10 +2104,6 @@
       "{count} resolutietest hoorde bij de vorige bron en is verwijderd:\n\n",
       "{count} resolutietests hoorden bij de vorige bron en zijn verwijderd:\n\n"
     ],
-    "Reading {count} video...": [
-      "{count} video lezen...",
-      "{count} video's lezen..."
-    ],
     "{count} scored frame; metrics: ": [
       "{count} frame beoordeeld; metrieken: ",
       "{count} frames beoordeeld; metrieken: "
@@ -2273,6 +2267,18 @@
     "{count} file was saved before it.": [
       "Daarvoor is {count} bestand opgeslagen.",
       "Daarvoor zijn {count} bestanden opgeslagen."
+    ],
+    "Reading {count} video…": [
+      "{count} video lezen…",
+      "{count} video's lezen…"
+    ],
+    "No scores: video failed (hover over its name for details).": [
+      "Geen scores: video mislukt (wijs de naam aan voor details).",
+      "Geen scores: alle video's mislukt (wijs de namen aan voor details)."
+    ],
+    "{count} video starting": [
+      "{count} video wordt gestart",
+      "{count} video's worden gestart"
     ]
   }
 }

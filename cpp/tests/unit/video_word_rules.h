@@ -34,7 +34,7 @@ inline bool known_beside(const std::string& text) {
         "Starting over (with another decoder|after a decoding problem|after a problem reading a video|"
         "after a GPU error|on the CPU after a GPU error|after an error)|"
         "Low on memory, starting over in two parts|Starting on the CPU instead of the GPU|"
-        "More frames than expected|Finishing|Counting the video's frames \\([0-9:]+ so far\\)|Paused|Canceling\\.\\.\\.)");
+        "More frames than expected|Finishing|Counting the video's frames \\([0-9:]+ so far\\)|Paused|Canceling\xE2\x80\xA6)");
     return std::regex_match(text, known);
 }
 

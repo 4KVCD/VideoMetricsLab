@@ -219,7 +219,7 @@ protected:
                 return nullptr;
             },
             [] { window_->on_lane_probed(); });
-        window_->show_reading("Reading reference video...");
+        window_->show_reading(QStringLiteral("Reading reference video\u2026"));
         return callbacks;
     }
     static void reference_read(const ReadAnswers& reading, const std::filesystem::path& path) {
@@ -249,11 +249,11 @@ protected:
     static void cancel_counting(bool late_count = false) {
         window_->cancel_button_->click();
         ASSERT_TRUE(window_->run_book_.cancel_requested());
-        EXPECT_EQ(status(), "Canceling...");
+        EXPECT_EQ(status(), QStringLiteral("Canceling\u2026"));
         if (late_count) {
             // The worker posted this before the click but the GUI received it afterwards.
             counting_started();
-            EXPECT_EQ(status(), "Canceling...");
+            EXPECT_EQ(status(), QStringLiteral("Canceling\u2026"));
         }
         // Fake runs skip saved counts. Supply the worker's acknowledgement before draining its queued end.
         window_->on_run_event(run_events::RunCancelled{});
@@ -386,8 +386,8 @@ protected:
         window_->source_edit_->setModified(true);
         ASSERT_TRUE(window_->on_source_path_entered(true));
     }
-    static void finish_remux_check() { window_->end_stream_status(); }
-    static void show_remux_check() { window_->show_stream_status("Checking remux"); }
+    static void finish_remux_check() { window_->end_stream_check_status(); }
+    static void show_remux_check() { window_->show_stream_check_status("Checking remux"); }
     static void reread_reference(long long modified) {
         const VideoInfo info = *window_->rows_.reference();
         window_->set_reference(info, MainWindow::ReferenceFrom::its_read, platform::FileStamp{100, modified});

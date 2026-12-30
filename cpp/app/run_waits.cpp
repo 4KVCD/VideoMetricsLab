@@ -46,6 +46,9 @@ bool RunWaits::wait_for_saved_scores(bool looking_up) {
     if (!looking_up) {
         return false;
     }
+    if (waits_for_saved_scores_) {
+        return true;
+    }
     waits_for_saved_scores_ = true;
     show_waiting_to_run(app::tr("Looking up saved scores before the run\xE2\x80\xA6"));
     return true;

@@ -153,7 +153,7 @@ protected:
     }
     void cancel() {
         run_.request_cancel();
-        status_.hold("Canceling...");
+        status_.hold(QStringLiteral("Canceling\u2026"));
         status_.canceling();
     }
 
@@ -203,13 +203,13 @@ TEST_F(RunStatusTest, EveryVideoSaysCancelingAtTheClick) {
     status_.paused(false);
     EXPECT_EQ(queue_, "2 videos in progress, 0:00:03 elapsed");
     cancel();
-    EXPECT_EQ(queue_, "Canceling...");
-    EXPECT_EQ(shown("Canceling..."), 2);
+    EXPECT_EQ(queue_, QStringLiteral("Canceling\u2026"));
+    EXPECT_EQ(shown(QStringLiteral("Canceling\u2026")), 2);
     says(0, plays);
     status_.update();
-    EXPECT_EQ(shown("Canceling..."), 2);
+    EXPECT_EQ(shown(QStringLiteral("Canceling\u2026")), 2);
     EXPECT_EQ(shown("remaining"), 0);
-    EXPECT_EQ(queue_, "Canceling...");
+    EXPECT_EQ(queue_, QStringLiteral("Canceling\u2026"));
 }
 
 TEST_F(RunStatusTest, CompletedPanelKeepsGroupedFailuresAndCountsOnlySuccessfulBackups) {
@@ -272,15 +272,19 @@ TEST_F(RunStatusTest, CountingSavedFramesReachesTheProgressPanelBeforeTheNextTic
     const auto counting = queue_;
     EXPECT_EQ(counting, QStringLiteral("Counting the frames of the 2 videos scored already\u2026"));
     EXPECT_TRUE(button->accessibleDescription().contains(counting));
+    EXPECT_FALSE(button->accessibleDescription().contains("elapsed"));
+    EXPECT_EQ(button->property("text").toString(), QStringLiteral("Counting frames\u2026"));
 
     run_.pause(now_);
     status_.paused(true);
     EXPECT_TRUE(queue_.startsWith("Paused"));
     EXPECT_FALSE(button->accessibleDescription().contains(counting));
+    EXPECT_EQ(button->property("text").toString(), QStringLiteral("Paused \u00B7 Counting frames\u2026"));
     run_.resume(now_);
     status_.paused(false);
     EXPECT_EQ(queue_, counting);
     EXPECT_TRUE(button->accessibleDescription().contains(counting));
+    EXPECT_EQ(button->property("text").toString(), QStringLiteral("Counting frames\u2026"));
 }
 
 // After a run canceled before any score, one that only counts saved videos' frames has no videos on the lines: its Cancel
@@ -303,10 +307,10 @@ TEST_F(RunStatusTest, ACountAfterACanceledRunHasNoneOfItsVideos) {
     EXPECT_TRUE(queue_.startsWith("Counting the frames of the 1 video scored already"));
     EXPECT_EQ(button->accessibleDescription(), summary);
     cancel();
-    EXPECT_EQ(queue_, "Canceling...");
+    EXPECT_EQ(queue_, QStringLiteral("Canceling\u2026"));
     EXPECT_EQ(button->accessibleDescription(), summary);
     EXPECT_EQ(shown("clip0"), 0);
-    EXPECT_EQ(shown("Canceling..."), 0);
+    EXPECT_EQ(shown(QStringLiteral("Canceling\u2026")), 0);
 }
 
 }  // namespace

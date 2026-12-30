@@ -130,7 +130,7 @@ void MainWindow::submit_lookup(SavedScoresLookup lookup) {
          .other_displays_found = [this](OtherDisplaysFound&& found) { on_other_displays_found(std::move(found)); },
          .stream_check_started =
              [this](const std::filesystem::path& path) {
-                 show_stream_status(
+                 show_stream_check_status(
                      app::tr("Checking whether {name} is a remux of a video already scored: "
                              "reading its stream\xE2\x80\xA6",
                              {{"name", name_of(path)}}));
@@ -143,7 +143,7 @@ void MainWindow::submit_lookup(SavedScoresLookup lookup) {
 
 void MainWindow::cancel_stream_check() {
     if (lookups_.stream_checking()) {
-        end_stream_status();
+        end_stream_check_status();
     }
     lookups_.cancel_stream_check();
 }
@@ -151,21 +151,32 @@ void MainWindow::cancel_stream_check() {
 void MainWindow::on_stream_check_finished(bool was_current) {
     on_lane_probed();
     if (was_current) {  // Cancelled checks already cleared their status.
-        end_stream_status();
+        end_stream_check_status();
     }
 }
 
-void MainWindow::show_stream_status(const QString& text) {
-    if (run_active_ || closing_ || reading_videos() || waits_->showing_status()) return;
-    stream_status_ = text;
-    show_status(text);
+void MainWindow::show_stream_check_status(const QString& text) {
+    if (closing_) return;
+    stream_check_status_ = text;
+    refresh_idle_status();
 }
 
-void MainWindow::end_stream_status() {
-    if (!stream_status_.isEmpty() && status_label_->full_text() == stream_status_ && !run_active_ && !closing_) {
-        show_status(run_summary_);
-    }
-    stream_status_.clear();
+void MainWindow::end_stream_check_status() {
+    const bool was_shown = !stream_check_status_.isEmpty() && status_label_->full_text() == stream_check_status_;
+    stream_check_status_.clear();
+    if (was_shown) refresh_idle_status();
+}
+
+void MainWindow::show_stream_record_status(const QString& text) {
+    if (run_active_ || closing_) return;
+    stream_record_status_ = text;
+    refresh_idle_status();
+}
+
+void MainWindow::end_stream_record_status() {
+    const bool was_shown = !stream_record_status_.isEmpty() && status_label_->full_text() == stream_record_status_;
+    stream_record_status_.clear();
+    if (was_shown) refresh_idle_status();
 }
 
 void MainWindow::reload_saved_scores(const std::vector<int>& rows) {
@@ -180,7 +191,7 @@ std::vector<std::filesystem::path> MainWindow::interrupt_lookups() {
     const bool checking = lookups_.stream_checking();
     std::vector<std::filesystem::path> interrupted = lookups_.interrupt();
     if (checking) {
-        end_stream_status();
+        end_stream_check_status();
     }
     return interrupted;
 }

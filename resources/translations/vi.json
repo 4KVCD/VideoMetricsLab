@@ -616,8 +616,6 @@
     "Still not usable": "Vẫn không dùng được",
     "Using FFmpeg {version} from {directory}": "Đang dùng FFmpeg {version} từ {directory}",
     "Select reference video": "Chọn video tham chiếu",
-    "Reading {name}...": "Đang đọc {name}...",
-    "Reading reference video...": "Đang đọc video tham chiếu...",
     "Cleared, as they were for the previous reference. Set them again if the new reference needs them:": "Đã xóa vì thuộc về video gốc trước đó. Hãy đặt lại nếu video gốc mới cần:",
     "\n\nAdd them again to test the new source.": "\n\nThêm lại để thử nguồn mới.",
     "\n\nCalculating metrics needs a range within both videos (Range, under Video preparation). Video Compare shows the part they share.": "\n\nTính chỉ số cần một khoảng nằm trong cả hai video (Khoảng, trong Chuẩn bị video). So sánh video hiển thị phần chung của hai video.",
@@ -716,7 +714,6 @@
     "Deleted the CVVDP preset \"{name}\".": "Đã xóa cài đặt sẵn CVVDP \"{name}\".",
     "Select VMAF model file (.json)": "Chọn tệp mô hình VMAF (.json)",
     "Queued": "Đang xếp hàng",
-    "Canceling...": "Đang hủy...",
     "Resume": "Tiếp tục",
     "Calculating": "Đang tính",
     "video {number}": "Video {number}",
@@ -1927,14 +1924,16 @@
     "Skips notifications for quick runs shorter than this duration (0 notifies for every run).": "Bỏ qua thông báo cho các lượt chạy nhanh ngắn hơn thời lượng này (0 thông báo mọi lượt chạy).",
     "Target resolution to downscale the reference to, then upscale back to its original size to measure scaling quality loss.": "Độ phân giải đích để thu nhỏ video tham chiếu rồi phóng to lại kích thước gốc nhằm đo suy hao chất lượng do co giãn.",
     "Where notification API tokens and webhooks are saved. Encrypting them keeps secrets out of the plain-text settings file.": "Nơi lưu mã thông báo API và webhook thông báo. Mã hóa giúp giữ bí mật không nằm dạng văn bản thuần trong tệp cài đặt.",
-    "Which GPU hardware decoder to use when multiple GPUs are present. Auto-detect picks the best available decoder.": "Bộ giải mã phần cứng GPU nào sẽ dùng khi có nhiều GPU. Tự động phát hiện chọn bộ giải mã tốt nhất hiện có."
+    "Which GPU hardware decoder to use when multiple GPUs are present. Auto-detect picks the best available decoder.": "Bộ giải mã phần cứng GPU nào sẽ dùng khi có nhiều GPU. Tự động phát hiện chọn bộ giải mã tốt nhất hiện có.",
+    "Canceling…": "Đang hủy…",
+    "Reading reference video…": "Đang đọc video tham chiếu…",
+    "Reading {name}…": "Đang đọc {name}…",
+    "Saving…": "Đang lưu…",
+    "Counting frames…": "Đang đếm khung hình…"
   },
   "plurals": {
     "Your version {current} is {count} version behind. The latest is {version}.": [
       "Phiên bản {current} của bạn chậm {count} phiên bản. Mới nhất là {version}."
-    ],
-    "No scores: all metrics failed (hover over the name for why).": [
-      "Không có điểm: mọi chỉ số đều thất bại (rê chuột lên tên để xem lý do)."
     ],
     "some metrics failed for {count} video": [
       "một số chỉ số thất bại ở {count} video"
@@ -2062,9 +2061,6 @@
     "{count} resolution test belonged to the previous source and has been removed:\n\n": [
       "{count} phép thử độ phân giải thuộc về nguồn trước đã bị xóa:\n\n"
     ],
-    "Reading {count} video...": [
-      "Đang đọc {count} video..."
-    ],
     "{count} scored frame; metrics: ": [
       "Đã chấm {count} khung hình; chỉ số: "
     ],
@@ -2187,6 +2183,15 @@
     ],
     "{count} file was saved before it.": [
       "Trước đó đã lưu {count} tệp."
+    ],
+    "Reading {count} video…": [
+      "Đang đọc {count} video…"
+    ],
+    "No scores: video failed (hover over its name for details).": [
+      "Không có điểm: video thất bại (di chuột lên tên để xem chi tiết)."
+    ],
+    "{count} video starting": [
+      "Đang bắt đầu {count} video"
     ]
   }
 }

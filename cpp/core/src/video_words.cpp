@@ -129,7 +129,7 @@ std::string beside_words(const VideoView& view, const Wording& wording) {
     case Happens::is_paused:
         return say("Paused", {});
     case Happens::is_canceled:
-        return say("Canceling...", {});
+        return say("Canceling\xE2\x80\xA6", {});
     }
     return {};
 }

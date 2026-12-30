@@ -616,8 +616,6 @@
     "Still not usable": "Immer noch nicht nutzbar",
     "Using FFmpeg {version} from {directory}": "FFmpeg {version} aus {directory} wird verwendet",
     "Select reference video": "Referenzvideo auswählen",
-    "Reading {name}...": "{name} wird gelesen...",
-    "Reading reference video...": "Referenzvideo wird gelesen...",
     "Cleared, as they were for the previous reference. Set them again if the new reference needs them:": "Gelöscht, da für die vorige Referenz festgelegt. Legen Sie sie neu fest, wenn die neue Referenz sie braucht:",
     "\n\nAdd them again to test the new source.": "\n\nFügen Sie sie erneut hinzu, um die neue Quelle zu testen.",
     "\n\nCalculating metrics needs a range within both videos (Range, under Video preparation). Video Compare shows the part they share.": "\n\nDie Berechnung der Metriken braucht einen Bereich innerhalb beider Videos (Bereich, unter Videovorbereitung). Videovergleich zeigt den Teil, den beide gemeinsam haben.",
@@ -716,7 +714,6 @@
     "Deleted the CVVDP preset \"{name}\".": "Die CVVDP-Vorlage „{name}“ wurde gelöscht.",
     "Select VMAF model file (.json)": "VMAF-Modelldatei auswählen (.json)",
     "Queued": "In der Warteschlange",
-    "Canceling...": "Wird abgebrochen...",
     "Resume": "Fortsetzen",
     "Calculating": "Wird berechnet",
     "video {number}": "Video {number}",
@@ -1927,16 +1924,17 @@
     "Skips notifications for quick runs shorter than this duration (0 notifies for every run).": "Überspringt Benachrichtigungen für kurze Läufe unterhalb dieser Dauer (0 benachrichtigt bei jedem Lauf).",
     "Target resolution to downscale the reference to, then upscale back to its original size to measure scaling quality loss.": "Zielauflösung, auf die die Referenz herunter- und anschließend wieder hochskaliert wird, um den Skalierungsverlust zu messen.",
     "Where notification API tokens and webhooks are saved. Encrypting them keeps secrets out of the plain-text settings file.": "Speicherort für API-Tokens und Webhooks. Durch Verschlüsselung bleiben Geheimnisse außerhalb der Klartext-Einstellungsdatei.",
-    "Which GPU hardware decoder to use when multiple GPUs are present. Auto-detect picks the best available decoder.": "Welcher GPU-Hardwaredecoder bei mehreren GPUs verwendet wird. Automatisch wählt den besten verfügbaren Decoder."
+    "Which GPU hardware decoder to use when multiple GPUs are present. Auto-detect picks the best available decoder.": "Welcher GPU-Hardwaredecoder bei mehreren GPUs verwendet wird. Automatisch wählt den besten verfügbaren Decoder.",
+    "Canceling…": "Wird abgebrochen…",
+    "Reading reference video…": "Referenzvideo wird gelesen…",
+    "Reading {name}…": "{name} wird gelesen…",
+    "Saving…": "Speichern…",
+    "Counting frames…": "Bilder werden gezählt…"
   },
   "plurals": {
     "Your version {current} is {count} version behind. The latest is {version}.": [
       "Ihre Version {current} liegt {count} Version zurück. Die neueste ist {version}.",
       "Ihre Version {current} liegt {count} Versionen zurück. Die neueste ist {version}."
-    ],
-    "No scores: all metrics failed (hover over the name for why).": [
-      "Keine Werte: Alle Metriken sind fehlgeschlagen (für den Grund auf den Namen zeigen).",
-      "Keine Werte: Alle Metriken sind fehlgeschlagen (für den Grund auf die Namen zeigen)."
     ],
     "some metrics failed for {count} video": [
       "einige Metriken sind bei {count} Video fehlgeschlagen",
@@ -2106,10 +2104,6 @@
       "{count} Auflösungstest gehörte zur vorherigen Quelle und wurde entfernt:\n\n",
       "{count} Auflösungstests gehörten zur vorherigen Quelle und wurden entfernt:\n\n"
     ],
-    "Reading {count} video...": [
-      "{count} Video wird gelesen...",
-      "{count} Videos werden gelesen..."
-    ],
     "{count} scored frame; metrics: ": [
       "{count} bewertetes Bild; Metriken: ",
       "{count} bewertete Bilder; Metriken: "
@@ -2273,6 +2267,18 @@
     "{count} file was saved before it.": [
       "Davor wurde {count} Datei gespeichert.",
       "Davor wurden {count} Dateien gespeichert."
+    ],
+    "Reading {count} video…": [
+      "{count} Video wird gelesen…",
+      "{count} Videos werden gelesen…"
+    ],
+    "No scores: video failed (hover over its name for details).": [
+      "Keine Ergebnisse: Video fehlgeschlagen (für Details Maus über den Namen bewegen).",
+      "Keine Ergebnisse: Alle Videos fehlgeschlagen (für Details Maus über die Namen bewegen)."
+    ],
+    "{count} video starting": [
+      "{count} Video wird gestartet",
+      "{count} Videos werden gestartet"
     ]
   }
 }

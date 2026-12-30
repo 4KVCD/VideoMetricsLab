@@ -614,8 +614,6 @@
     "Still not usable": "仍然無法使用",
     "Using FFmpeg {version} from {directory}": "正在使用 {directory} 中的 FFmpeg {version}",
     "Select reference video": "選取參考影片",
-    "Reading {name}...": "正在讀取 {name}...",
-    "Reading reference video...": "正在讀取參考影片...",
     "Cleared, as they were for the previous reference. Set them again if the new reference needs them:": "已清除，因為它們是針對先前的參考影片的。如果新的參考影片需要，請重新設定：",
     "\n\nAdd them again to test the new source.": "\n\n若要測試新的來源影片，請重新新增。",
     "\n\nCalculating metrics needs a range within both videos (Range, under Video preparation). Video Compare shows the part they share.": "\n\n計算指標需要一個兩段影片都包含的範圍（影片準備 中的 範圍）。影片比較 會顯示兩者共有的部分。",
@@ -714,7 +712,6 @@
     "Deleted the CVVDP preset \"{name}\".": "已刪除 CVVDP 預設集「{name}」。",
     "Select VMAF model file (.json)": "選取 VMAF 模型檔案 (.json)",
     "Queued": "佇列中",
-    "Canceling...": "正在取消...",
     "Resume": "繼續",
     "Calculating": "計算中",
     "video {number}": "影片 {number}",
@@ -1927,14 +1924,16 @@
     "Skips notifications for quick runs shorter than this duration (0 notifies for every run).": "短於此時間的快速執行不發送通知（0 表示每次執行皆通知）。",
     "Target resolution to downscale the reference to, then upscale back to its original size to measure scaling quality loss.": "將參考影片先縮小至此目標解析度、再放大回原尺寸，以衡量縮放帶來的畫質損失。",
     "Where notification API tokens and webhooks are saved. Encrypting them keeps secrets out of the plain-text settings file.": "通知 API 權杖與 Webhook 的儲存位置。加密儲存可避免金鑰以明文出現在設定檔中。",
-    "Which GPU hardware decoder to use when multiple GPUs are present. Auto-detect picks the best available decoder.": "有多張 GPU 時指定使用的硬體解碼器。自動偵測會選擇最佳可用解碼器。"
+    "Which GPU hardware decoder to use when multiple GPUs are present. Auto-detect picks the best available decoder.": "有多張 GPU 時指定使用的硬體解碼器。自動偵測會選擇最佳可用解碼器。",
+    "Canceling…": "正在取消…",
+    "Reading reference video…": "正在讀取參考影片…",
+    "Reading {name}…": "正在讀取 {name}…",
+    "Saving…": "正在儲存…",
+    "Counting frames…": "正在統計影格數…"
   },
   "plurals": {
     "Your version {current} is {count} version behind. The latest is {version}.": [
       "你的版本 {current} 落後 {count} 個版本。最新版本是 {version}。"
-    ],
-    "No scores: all metrics failed (hover over the name for why).": [
-      "沒有分數：所有指標均失敗（將游標停在名稱上可查看原因）。"
     ],
     "some metrics failed for {count} video": [
       "{count} 部影片的部分指標失敗"
@@ -2062,9 +2061,6 @@
     "{count} resolution test belonged to the previous source and has been removed:\n\n": [
       "{count} 個解析度測試屬於先前的來源影片，已被移除：\n\n"
     ],
-    "Reading {count} video...": [
-      "正在讀取 {count} 部影片..."
-    ],
     "{count} scored frame; metrics: ": [
       "{count} 個已評分影格；指標："
     ],
@@ -2187,6 +2183,15 @@
     ],
     "{count} file was saved before it.": [
       "在此之前已儲存 {count} 個檔案。"
+    ],
+    "Reading {count} video…": [
+      "正在讀取 {count} 部影片…"
+    ],
+    "No scores: video failed (hover over its name for details).": [
+      "無分數：影片失敗（將滑鼠移到名稱上查看詳情）。"
+    ],
+    "{count} video starting": [
+      "正在啟動 {count} 個影片"
     ]
   }
 }

@@ -160,7 +160,7 @@ public:
     ReadoutLabel* hover_label = nullptr;
     FrameControls* frame_controls = nullptr;
     QLabel* range_label = nullptr;
-    QLabel* status_label = nullptr;
+    ElidedLabel* status_label = nullptr;
     QProgressBar* progress = nullptr;
 
 protected:

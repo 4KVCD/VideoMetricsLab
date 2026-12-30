@@ -616,8 +616,6 @@
     "Still not usable": "ما زال غير قابل للاستخدام",
     "Using FFmpeg {version} from {directory}": "يُستخدم FFmpeg {version} من {directory}",
     "Select reference video": "اختيار الفيديو المرجعي",
-    "Reading {name}...": "جارٍ قراءة {name}...",
-    "Reading reference video...": "جارٍ قراءة الفيديو المرجعي...",
     "Cleared, as they were for the previous reference. Set them again if the new reference needs them:": "مُسحت لأنها كانت للمرجع السابق. اضبطها من جديد إذا كان المرجع الجديد يحتاج إليها:",
     "\n\nAdd them again to test the new source.": "\n\nأضفها من جديد لاختبار المصدر الجديد.",
     "\n\nCalculating metrics needs a range within both videos (Range, under Video preparation). Video Compare shows the part they share.": "\n\nيتطلب حساب المقاييس نطاقًا داخل كلا الفيديوهين (النطاق، ضمن تحضير الفيديو). يعرض مقارنة الفيديو الجزء المشترك بينهما.",
@@ -716,7 +714,6 @@
     "Deleted the CVVDP preset \"{name}\".": "حُذف إعداد CVVDP المسبق «{name}».",
     "Select VMAF model file (.json)": "اختيار ملف نموذج VMAF (.json)",
     "Queued": "في قائمة الانتظار",
-    "Canceling...": "جارٍ الإلغاء...",
     "Resume": "استئناف",
     "Calculating": "جارٍ الحساب",
     "video {number}": "فيديو {number}",
@@ -1927,7 +1924,12 @@
     "Skips notifications for quick runs shorter than this duration (0 notifies for every run).": "يتخطى الإشعارات للتشغيلات السريعة الأقصر من هذه المدة (0 يرسل إشعاراً لكل تشغيل).",
     "Target resolution to downscale the reference to, then upscale back to its original size to measure scaling quality loss.": "الدقة المستهدفة لتصغير المرجع إليها، ثم تكبيره مجدداً إلى حجمه الأصلي لقياس فقدان جودة التحجيم.",
     "Where notification API tokens and webhooks are saved. Encrypting them keeps secrets out of the plain-text settings file.": "مكان حفظ رموز API وروابط Webhook للإشعارات. تشفيرها يبقي الأسرار خارج ملف الإعدادات النصي.",
-    "Which GPU hardware decoder to use when multiple GPUs are present. Auto-detect picks the best available decoder.": "مفكك ترميز GPU العتادي المستخدم عند وجود عدة بطاقات رسومات. الكشف التلقائي يختار أفضل مفكك متاح."
+    "Which GPU hardware decoder to use when multiple GPUs are present. Auto-detect picks the best available decoder.": "مفكك ترميز GPU العتادي المستخدم عند وجود عدة بطاقات رسومات. الكشف التلقائي يختار أفضل مفكك متاح.",
+    "Canceling…": "جارٍ الإلغاء…",
+    "Reading reference video…": "جارٍ قراءة الفيديو المرجعي…",
+    "Reading {name}…": "جارٍ قراءة {name}…",
+    "Saving…": "جارٍ الحفظ…",
+    "Counting frames…": "جارٍ عدّ الإطارات…"
   },
   "plurals": {
     "Your version {current} is {count} version behind. The latest is {version}.": [
@@ -1937,14 +1939,6 @@
       "إصدارك {current} متأخر بـ {count} إصدارات. الأحدث هو {version}.",
       "إصدارك {current} متأخر بـ {count} إصدارًا. الأحدث هو {version}.",
       "إصدارك {current} متأخر بـ {count} إصدار. الأحدث هو {version}."
-    ],
-    "No scores: all metrics failed (hover over the name for why).": [
-      "لا نتائج: فشلت كل المقاييس (مرّر المؤشر فوق الاسم لمعرفة السبب).",
-      "لا نتائج: فشلت كل المقاييس (مرّر المؤشر فوق الاسم لمعرفة السبب).",
-      "لا نتائج: فشلت كل المقاييس (مرّر المؤشر فوق الأسماء لمعرفة السبب).",
-      "لا نتائج: فشلت كل المقاييس (مرّر المؤشر فوق الأسماء لمعرفة السبب).",
-      "لا نتائج: فشلت كل المقاييس (مرّر المؤشر فوق الأسماء لمعرفة السبب).",
-      "لا نتائج: فشلت كل المقاييس (مرّر المؤشر فوق الأسماء لمعرفة السبب)."
     ],
     "some metrics failed for {count} video": [
       "فشلت بعض المقاييس لـ {count} فيديو",
@@ -2282,14 +2276,6 @@
       "{count} اختبارًا للدقة كانت تخص المصدر السابق وأُزيلت:\n\n",
       "{count} اختبار دقة كانت تخص المصدر السابق وأُزيلت:\n\n"
     ],
-    "Reading {count} video...": [
-      "جارٍ قراءة {count} فيديو...",
-      "جارٍ قراءة {count} فيديو...",
-      "جارٍ قراءة {count} فيديو...",
-      "جارٍ قراءة {count} فيديوهات...",
-      "جارٍ قراءة {count} فيديو...",
-      "جارٍ قراءة {count} فيديو..."
-    ],
     "{count} scored frame; metrics: ": [
       "{count} إطار مقيَّم؛ المقاييس: ",
       "{count} إطار مقيَّم؛ المقاييس: ",
@@ -2617,6 +2603,30 @@
       "حُفظت {count} ملفات قبله.",
       "حُفظ {count} ملفًا قبله.",
       "حُفظ {count} ملف قبله."
+    ],
+    "Reading {count} video…": [
+      "جارٍ قراءة {count} فيديو…",
+      "جارٍ قراءة {count} فيديو…",
+      "جارٍ قراءة {count} فيديو…",
+      "جارٍ قراءة {count} فيديوهات…",
+      "جارٍ قراءة {count} فيديو…",
+      "جارٍ قراءة {count} فيديو…"
+    ],
+    "No scores: video failed (hover over its name for details).": [
+      "لا توجد درجات: فشلت جميع الفيديوهات (مرّر المؤشر على أسمائها للتفاصيل).",
+      "لا توجد درجات: فشل الفيديو (مرّر المؤشر على اسمه للتفاصيل).",
+      "لا توجد درجات: فشل الفيديوهان (مرّر المؤشر على اسميهما للتفاصيل).",
+      "لا توجد درجات: فشلت جميع الفيديوهات (مرّر المؤشر على أسمائها للتفاصيل).",
+      "لا توجد درجات: فشلت جميع الفيديوهات (مرّر المؤشر على أسمائها للتفاصيل).",
+      "لا توجد درجات: فشلت جميع الفيديوهات (مرّر المؤشر على أسمائها للتفاصيل)."
+    ],
+    "{count} video starting": [
+      "بدء {count} فيديو",
+      "بدء {count} فيديو",
+      "بدء {count} فيديوهين",
+      "بدء {count} فيديوهات",
+      "بدء {count} فيديو",
+      "بدء {count} فيديو"
     ]
   }
 }

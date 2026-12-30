@@ -616,8 +616,6 @@
     "Still not usable": "По-прежнему нельзя использовать",
     "Using FFmpeg {version} from {directory}": "Используется FFmpeg {version} из {directory}",
     "Select reference video": "Выберите эталонное видео",
-    "Reading {name}...": "Чтение {name}...",
-    "Reading reference video...": "Чтение эталонного видео...",
     "Cleared, as they were for the previous reference. Set them again if the new reference needs them:": "Сброшено, так как относилось к прежнему эталону. Задайте снова, если это нужно для нового эталона:",
     "\n\nAdd them again to test the new source.": "\n\nДобавьте их снова, чтобы проверить новый исходник.",
     "\n\nCalculating metrics needs a range within both videos (Range, under Video preparation). Video Compare shows the part they share.": "\n\nДля расчёта метрик нужен диапазон внутри обоих видео (Диапазон, в разделе «Подготовка видео»). Сравнение видео показывает их общую часть.",
@@ -716,7 +714,6 @@
     "Deleted the CVVDP preset \"{name}\".": "Пресет CVVDP «{name}» удалён.",
     "Select VMAF model file (.json)": "Выберите файл модели VMAF (.json)",
     "Queued": "В очереди",
-    "Canceling...": "Отмена...",
     "Resume": "Продолжить",
     "Calculating": "Вычисление",
     "video {number}": "видео {number}",
@@ -1927,18 +1924,18 @@
     "Skips notifications for quick runs shorter than this duration (0 notifies for every run).": "Пропускает уведомления для быстрых запусков короче указанной длительности (0 — уведомлять о каждом запуске).",
     "Target resolution to downscale the reference to, then upscale back to its original size to measure scaling quality loss.": "Целевое разрешение, до которого эталон уменьшается, а затем увеличивается обратно для измерения потерь качества при масштабировании.",
     "Where notification API tokens and webhooks are saved. Encrypting them keeps secrets out of the plain-text settings file.": "Где хранятся API-токены и вебхуки уведомлений. Шифрование не хранит секреты в открытом виде в файле настроек.",
-    "Which GPU hardware decoder to use when multiple GPUs are present. Auto-detect picks the best available decoder.": "Какой аппаратный декодер GPU использовать при наличии нескольких GPU. Автоопределение выбирает лучший доступный декодер."
+    "Which GPU hardware decoder to use when multiple GPUs are present. Auto-detect picks the best available decoder.": "Какой аппаратный декодер GPU использовать при наличии нескольких GPU. Автоопределение выбирает лучший доступный декодер.",
+    "Canceling…": "Отмена…",
+    "Reading reference video…": "Чтение эталонного видео…",
+    "Reading {name}…": "Чтение {name}…",
+    "Saving…": "Сохранение…",
+    "Counting frames…": "Подсчёт кадров…"
   },
   "plurals": {
     "Your version {current} is {count} version behind. The latest is {version}.": [
       "Ваша версия {current} отстаёт на {count} версию. Последняя — {version}.",
       "Ваша версия {current} отстаёт на {count} версии. Последняя — {version}.",
       "Ваша версия {current} отстаёт на {count} версий. Последняя — {version}."
-    ],
-    "No scores: all metrics failed (hover over the name for why).": [
-      "Оценок нет: все метрики завершились с ошибкой (наведите на имя, чтобы узнать причину).",
-      "Оценок нет: все метрики завершились с ошибкой (наведите на имена, чтобы узнать причину).",
-      "Оценок нет: все метрики завершились с ошибкой (наведите на имена, чтобы узнать причину)."
     ],
     "some metrics failed for {count} video": [
       "часть метрик с ошибкой у {count} видео",
@@ -2150,11 +2147,6 @@
       "{count} теста разрешения относились к прежнему исходнику и удалены:\n\n",
       "{count} тестов разрешения относились к прежнему исходнику и удалены:\n\n"
     ],
-    "Reading {count} video...": [
-      "Чтение {count} видео...",
-      "Чтение {count} видео...",
-      "Чтение {count} видео..."
-    ],
     "{count} scored frame; metrics: ": [
       "{count} оценённый кадр; метрики: ",
       "{count} оценённых кадра; метрики: ",
@@ -2359,6 +2351,21 @@
       "Перед ним сохранён {count} файл.",
       "Перед ним сохранено {count} файла.",
       "Перед ним сохранено {count} файлов."
+    ],
+    "Reading {count} video…": [
+      "Чтение {count} видео…",
+      "Чтение {count} видео…",
+      "Чтение {count} видео…"
+    ],
+    "No scores: video failed (hover over its name for details).": [
+      "Нет оценок: видео завершилось с ошибкой (наведите на название для подробностей).",
+      "Нет оценок: все видео завершились с ошибкой (наведите на названия для подробностей).",
+      "Нет оценок: все видео завершились с ошибкой (наведите на названия для подробностей)."
+    ],
+    "{count} video starting": [
+      "Запуск {count} видео",
+      "Запуск {count} видео",
+      "Запуск {count} видео"
     ]
   }
 }

@@ -614,8 +614,6 @@
     "Still not usable": "여전히 사용할 수 없음",
     "Using FFmpeg {version} from {directory}": "{directory}의 FFmpeg {version} 사용 중",
     "Select reference video": "참조 영상 선택",
-    "Reading {name}...": "{name} 읽는 중...",
-    "Reading reference video...": "참조 영상 읽는 중...",
     "Cleared, as they were for the previous reference. Set them again if the new reference needs them:": "이전 기준 영상에 맞춘 것이어서 지웠습니다. 새 기준 영상에 필요하면 다시 설정하세요:",
     "\n\nAdd them again to test the new source.": "\n\n새 원본을 테스트하려면 다시 추가하세요.",
     "\n\nCalculating metrics needs a range within both videos (Range, under Video preparation). Video Compare shows the part they share.": "\n\n메트릭을 계산하려면 두 동영상 모두에 들어가는 범위가 필요합니다(영상 준비의 범위). 영상 비교에서는 두 동영상이 공유하는 부분을 보여줍니다.",
@@ -714,7 +712,6 @@
     "Deleted the CVVDP preset \"{name}\".": "CVVDP 사전 설정 \"{name}\"을(를) 삭제했습니다.",
     "Select VMAF model file (.json)": "VMAF 모델 파일(.json) 선택",
     "Queued": "대기열에 있음",
-    "Canceling...": "취소하는 중...",
     "Resume": "다시 시작",
     "Calculating": "계산 중",
     "video {number}": "영상 {number}",
@@ -1927,14 +1924,16 @@
     "Skips notifications for quick runs shorter than this duration (0 notifies for every run).": "이 시간보다 짧은 빠른 실행에는 알림을 건너뜁니다(0이면 모든 실행 알림).",
     "Target resolution to downscale the reference to, then upscale back to its original size to measure scaling quality loss.": "스케일링 화질 손실을 측정하기 위해 기준 영상을 축소했다가 다시 원본 크기로 확대할 대상 해상도입니다.",
     "Where notification API tokens and webhooks are saved. Encrypting them keeps secrets out of the plain-text settings file.": "알림 API 토큰과 웹훅이 저장되는 위치입니다. 암호화하면 일반 텍스트 설정 파일에 비밀 키가 남지 않습니다.",
-    "Which GPU hardware decoder to use when multiple GPUs are present. Auto-detect picks the best available decoder.": "GPU가 여러 개일 때 사용할 하드웨어 디코더를 선택합니다. 자동 감지는 가장 적합한 디코더를 선택합니다."
+    "Which GPU hardware decoder to use when multiple GPUs are present. Auto-detect picks the best available decoder.": "GPU가 여러 개일 때 사용할 하드웨어 디코더를 선택합니다. 자동 감지는 가장 적합한 디코더를 선택합니다.",
+    "Canceling…": "취소하는 중…",
+    "Reading reference video…": "참조 영상 읽는 중…",
+    "Reading {name}…": "{name} 읽는 중…",
+    "Saving…": "저장 중…",
+    "Counting frames…": "프레임 수 계산 중…"
   },
   "plurals": {
     "Your version {current} is {count} version behind. The latest is {version}.": [
       "사용 중인 버전 {current}은(는) {count}개 버전 뒤처져 있습니다. 최신 버전은 {version}입니다."
-    ],
-    "No scores: all metrics failed (hover over the name for why).": [
-      "점수 없음: 모든 지표가 실패했습니다(이유는 이름에 마우스를 올리면 표시됩니다)."
     ],
     "some metrics failed for {count} video": [
       "영상 {count}개에서 일부 지표 실패"
@@ -2062,9 +2061,6 @@
     "{count} resolution test belonged to the previous source and has been removed:\n\n": [
       "해상도 테스트 {count}개가 이전 원본에 속해 있어 제거했습니다.\n\n"
     ],
-    "Reading {count} video...": [
-      "영상 {count}개 읽는 중..."
-    ],
     "{count} scored frame; metrics: ": [
       "채점한 프레임 {count}개, 지표: "
     ],
@@ -2187,6 +2183,15 @@
     ],
     "{count} file was saved before it.": [
       "그 전에 파일 {count}개가 저장되었습니다."
+    ],
+    "Reading {count} video…": [
+      "영상 {count}개 읽는 중…"
+    ],
+    "No scores: video failed (hover over its name for details).": [
+      "점수 없음: 동영상에 실패했습니다(자세한 내용은 이름에 마우스를 올리세요)."
+    ],
+    "{count} video starting": [
+      "동영상 {count}개 시작 중"
     ]
   }
 }

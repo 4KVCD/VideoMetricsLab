@@ -616,8 +616,6 @@
     "Still not usable": "Nadal nie nadaje się do użycia",
     "Using FFmpeg {version} from {directory}": "Używany jest FFmpeg {version} z {directory}",
     "Select reference video": "Wybierz wideo referencyjne",
-    "Reading {name}...": "Wczytywanie {name}...",
-    "Reading reference video...": "Wczytywanie wideo referencyjnego...",
     "Cleared, as they were for the previous reference. Set them again if the new reference needs them:": "Wyczyszczono, ponieważ dotyczyło poprzedniego wzorca. Ustaw ponownie, jeśli nowy wzorzec tego wymaga:",
     "\n\nAdd them again to test the new source.": "\n\nDodaj je ponownie, aby przetestować nowe źródło.",
     "\n\nCalculating metrics needs a range within both videos (Range, under Video preparation). Video Compare shows the part they share.": "\n\nObliczenie metryk wymaga zakresu mieszczącego się w obu wideo (Zakres, w sekcji Przygotowanie wideo). Porównanie wideo pokazuje część wspólną.",
@@ -716,7 +714,6 @@
     "Deleted the CVVDP preset \"{name}\".": "Usunięto profil CVVDP „{name}”.",
     "Select VMAF model file (.json)": "Wybierz plik modelu VMAF (.json)",
     "Queued": "W kolejce",
-    "Canceling...": "Anulowanie...",
     "Resume": "Wznów",
     "Calculating": "Obliczanie",
     "video {number}": "wideo {number}",
@@ -1927,18 +1924,18 @@
     "Skips notifications for quick runs shorter than this duration (0 notifies for every run).": "Pomija powiadomienia dla krótkich przebiegów trwających krócej niż ten czas (0 powiadamia o każdym przebiegu).",
     "Target resolution to downscale the reference to, then upscale back to its original size to measure scaling quality loss.": "Rozdzielczość docelowa, do której referencja jest zmniejszana, a następnie powiększana z powrotem, aby zmierzyć stratę jakości skalowania.",
     "Where notification API tokens and webhooks are saved. Encrypting them keeps secrets out of the plain-text settings file.": "Miejsce przechowywania tokenów API i webhooków powiadomień. Szyfrowanie trzyma sekrety poza zwykłym plikiem ustawień.",
-    "Which GPU hardware decoder to use when multiple GPUs are present. Auto-detect picks the best available decoder.": "Który sprzętowy dekoder GPU użyć przy wielu GPU. Automatyczne wykrywanie wybiera najlepszy dostępny dekoder."
+    "Which GPU hardware decoder to use when multiple GPUs are present. Auto-detect picks the best available decoder.": "Który sprzętowy dekoder GPU użyć przy wielu GPU. Automatyczne wykrywanie wybiera najlepszy dostępny dekoder.",
+    "Canceling…": "Anulowanie…",
+    "Reading reference video…": "Wczytywanie wideo referencyjnego…",
+    "Reading {name}…": "Wczytywanie {name}…",
+    "Saving…": "Zapisywanie…",
+    "Counting frames…": "Liczenie klatek…"
   },
   "plurals": {
     "Your version {current} is {count} version behind. The latest is {version}.": [
       "Twoja wersja {current} jest {count} wersję za najnowszą. Najnowsza to {version}.",
       "Twoja wersja {current} jest {count} wersje za najnowszą. Najnowsza to {version}.",
       "Twoja wersja {current} jest {count} wersji za najnowszą. Najnowsza to {version}."
-    ],
-    "No scores: all metrics failed (hover over the name for why).": [
-      "Brak wyników: wszystkie metryki zakończyły się błędem (najedź na nazwę, aby zobaczyć przyczynę).",
-      "Brak wyników: wszystkie metryki zakończyły się błędem (najedź na nazwy, aby zobaczyć przyczynę).",
-      "Brak wyników: wszystkie metryki zakończyły się błędem (najedź na nazwy, aby zobaczyć przyczynę)."
     ],
     "some metrics failed for {count} video": [
       "część metryk z błędem dla {count} wideo",
@@ -2150,11 +2147,6 @@
       "{count} testy rozdzielczości należały do poprzedniego źródła i zostały usunięte:\n\n",
       "{count} testów rozdzielczości należało do poprzedniego źródła i zostało usuniętych:\n\n"
     ],
-    "Reading {count} video...": [
-      "Wczytywanie {count} wideo...",
-      "Wczytywanie {count} wideo...",
-      "Wczytywanie {count} wideo..."
-    ],
     "{count} scored frame; metrics: ": [
       "{count} oceniona klatka; metryki: ",
       "{count} ocenione klatki; metryki: ",
@@ -2359,6 +2351,21 @@
       "Przed nim zapisano {count} plik.",
       "Przed nim zapisano {count} pliki.",
       "Przed nim zapisano {count} plików."
+    ],
+    "Reading {count} video…": [
+      "Wczytywanie {count} wideo…",
+      "Wczytywanie {count} wideo…",
+      "Wczytywanie {count} wideo…"
+    ],
+    "No scores: video failed (hover over its name for details).": [
+      "Brak wyników: wideo nie powiodło się (najedź na nazwę, aby zobaczyć szczegóły).",
+      "Brak wyników: wszystkie wideo nie powiodły się (najedź na nazwy, aby zobaczyć szczegóły).",
+      "Brak wyników: wszystkie wideo nie powiodły się (najedź na nazwy, aby zobaczyć szczegóły)."
+    ],
+    "{count} video starting": [
+      "Uruchamianie {count} wideo",
+      "Uruchamianie {count} wideo",
+      "Uruchamianie {count} wideo"
     ]
   }
 }

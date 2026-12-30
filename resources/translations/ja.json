@@ -614,8 +614,6 @@
     "Still not usable": "まだ使用できません",
     "Using FFmpeg {version} from {directory}": "{directory} の FFmpeg {version} を使用中",
     "Select reference video": "参照動画を選択",
-    "Reading {name}...": "{name} を読み込み中...",
-    "Reading reference video...": "参照動画を読み込み中...",
     "Cleared, as they were for the previous reference. Set them again if the new reference needs them:": "前の参照用のものだったため、クリアしました。新しい参照で必要な場合は設定し直してください:",
     "\n\nAdd them again to test the new source.": "\n\n新しいソースをテストするには、もう一度追加してください。",
     "\n\nCalculating metrics needs a range within both videos (Range, under Video preparation). Video Compare shows the part they share.": "\n\nメトリクスの計算には、両方の動画に収まる範囲が必要です（動画の準備 の 範囲）。動画比較 では両方に共通する部分が表示されます。",
@@ -714,7 +712,6 @@
     "Deleted the CVVDP preset \"{name}\".": "CVVDP プリセット「{name}」を削除しました。",
     "Select VMAF model file (.json)": "VMAF モデルファイル (.json) を選択",
     "Queued": "待機中",
-    "Canceling...": "キャンセル中...",
     "Resume": "再開",
     "Calculating": "計算中",
     "video {number}": "動画 {number}",
@@ -1927,14 +1924,16 @@
     "Skips notifications for quick runs shorter than this duration (0 notifies for every run).": "この時間より短い実行では通知を省略します（0 ですべての実行を通知）。",
     "Target resolution to downscale the reference to, then upscale back to its original size to measure scaling quality loss.": "リファレンスを縮小してから元のサイズに戻し、スケーリングによる品質低下を測定するための目標解像度です。",
     "Where notification API tokens and webhooks are saved. Encrypting them keeps secrets out of the plain-text settings file.": "通知用 API トークンと Webhook の保存先です。暗号化すると平文の設定ファイルに秘密情報を残しません。",
-    "Which GPU hardware decoder to use when multiple GPUs are present. Auto-detect picks the best available decoder.": "複数の GPU があるときに使用するハードウェアデコーダーを選びます。自動検出は最適なデコーダーを選択します。"
+    "Which GPU hardware decoder to use when multiple GPUs are present. Auto-detect picks the best available decoder.": "複数の GPU があるときに使用するハードウェアデコーダーを選びます。自動検出は最適なデコーダーを選択します。",
+    "Canceling…": "キャンセル中…",
+    "Reading reference video…": "参照動画を読み込み中…",
+    "Reading {name}…": "{name} を読み込み中…",
+    "Saving…": "保存中…",
+    "Counting frames…": "フレーム数を数えています…"
   },
   "plurals": {
     "Your version {current} is {count} version behind. The latest is {version}.": [
       "お使いのバージョン {current} は最新版より {count} バージョン古くなっています。最新は {version} です。"
-    ],
-    "No scores: all metrics failed (hover over the name for why).": [
-      "スコアなし：すべての指標が失敗しました（理由は名前にカーソルを合わせると表示されます）。"
     ],
     "some metrics failed for {count} video": [
       "{count} 本の動画で一部の指標が失敗"
@@ -2062,9 +2061,6 @@
     "{count} resolution test belonged to the previous source and has been removed:\n\n": [
       "{count} 件の解像度テストは以前のソースのものだったため、削除しました：\n\n"
     ],
-    "Reading {count} video...": [
-      "{count} 本の動画を読み込み中..."
-    ],
     "{count} scored frame; metrics: ": [
       "採点済みフレーム {count}、指標："
     ],
@@ -2187,6 +2183,15 @@
     ],
     "{count} file was saved before it.": [
       "その前に {count} 個のファイルを保存しました。"
+    ],
+    "Reading {count} video…": [
+      "{count} 本の動画を読み込み中…"
+    ],
+    "No scores: video failed (hover over its name for details).": [
+      "スコアなし: 動画が失敗しました（詳細は名前にカーソルを合わせてください）。"
+    ],
+    "{count} video starting": [
+      "{count} 本の動画を開始中"
     ]
   }
 }

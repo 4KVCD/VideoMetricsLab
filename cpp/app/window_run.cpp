@@ -205,8 +205,11 @@ QString WindowRun::summary(int running, std::optional<double> now) const {
     }
     QString summary = running == total
                           ? ntr("{count} video in progress", "{count} videos in progress", total)
-                          : ntr("{count} video: {counts}", "{count} videos: {counts}", total,
-                                {{"counts", counts.join(app::tr(", "))}});
+                          : total > 0 && !cancelled_ && !cancel_requested_ && done == 0 && running == 0 &&
+                                    cancelled == 0 && waiting == total
+                                ? ntr("{count} video starting", "{count} videos starting", total)
+                                : ntr("{count} video: {counts}", "{count} videos: {counts}", total,
+                                      {{"counts", counts.join(app::tr(", "))}});
     if (const std::optional<double> taken = now ? elapsed(*now) : std::nullopt) {
         summary += app::tr(", ") + app::tr("{time} elapsed", {{"time", format_hms(*taken)}});
     }
@@ -240,8 +243,8 @@ QString WindowRun::end_message(int backups, double now) const {
         return app::tr("Finished in {time}.", {{"time", took}});
     }
     if (failed_ == static_cast<int>(jobs_.size())) {
-        return ntr("No scores: all metrics failed (hover over the name for why).",
-                   "No scores: all metrics failed (hover over the names for why).", failed_);
+        return ntr("No scores: video failed (hover over its name for details).",
+                   "No scores: all videos failed (hover over their names for details).", failed_);
     }
     QStringList issues;
     if (failed_ > 0) {
@@ -269,6 +272,9 @@ QString WindowRun::end_details(int backups, double now) const {
     const QString message = end_message(backups, now);
     if (cancelled_) {
         return total == 1 && skipped_ == 0 ? message : message + " " + app::tr("{counts}.", {{"counts", summary(0)}});
+    }
+    if (total == 1 && skipped_ == 0) {
+        return message;
     }
     const QString videos = ntr("{count} video", "{count} videos", total) + skipped_text();
     return message + " " + app::tr("{counts}.", {{"counts", videos}});

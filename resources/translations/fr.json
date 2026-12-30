@@ -616,8 +616,6 @@
     "Still not usable": "Toujours inutilisable",
     "Using FFmpeg {version} from {directory}": "Utilisation de FFmpeg {version} dans {directory}",
     "Select reference video": "Sélectionner la vidéo de référence",
-    "Reading {name}...": "Lecture de {name}...",
-    "Reading reference video...": "Lecture de la vidéo de référence...",
     "Cleared, as they were for the previous reference. Set them again if the new reference needs them:": "Effacées, car elles valaient pour la référence précédente. Définissez-les de nouveau si la nouvelle référence en a besoin :",
     "\n\nAdd them again to test the new source.": "\n\nAjoutez-les à nouveau pour tester la nouvelle source.",
     "\n\nCalculating metrics needs a range within both videos (Range, under Video preparation). Video Compare shows the part they share.": "\n\nLe calcul des métriques demande une plage comprise dans les deux vidéos (Plage, sous Préparation de la vidéo). Comparaison vidéo montre la partie qu'elles ont en commun.",
@@ -716,7 +714,6 @@
     "Deleted the CVVDP preset \"{name}\".": "Le préréglage CVVDP « {name} » a été supprimé.",
     "Select VMAF model file (.json)": "Sélectionner un fichier de modèle VMAF (.json)",
     "Queued": "En file d'attente",
-    "Canceling...": "Annulation...",
     "Resume": "Reprendre",
     "Calculating": "Calcul en cours",
     "video {number}": "vidéo {number}",
@@ -1927,16 +1924,17 @@
     "Skips notifications for quick runs shorter than this duration (0 notifies for every run).": "Ignore les notifications pour les analyses plus courtes que cette durée (0 notifie chaque analyse).",
     "Target resolution to downscale the reference to, then upscale back to its original size to measure scaling quality loss.": "Résolution cible vers laquelle réduire la référence puis la réagrandir à sa taille d'origine afin de mesurer la perte liée à la mise à l'échelle.",
     "Where notification API tokens and webhooks are saved. Encrypting them keeps secrets out of the plain-text settings file.": "Emplacement de stockage des jetons API et webhooks. Le chiffrement évite de les écrire en clair dans le fichier de paramètres.",
-    "Which GPU hardware decoder to use when multiple GPUs are present. Auto-detect picks the best available decoder.": "Décodeur matériel GPU à utiliser lorsque plusieurs GPU sont présents. La détection automatique choisit le meilleur disponible."
+    "Which GPU hardware decoder to use when multiple GPUs are present. Auto-detect picks the best available decoder.": "Décodeur matériel GPU à utiliser lorsque plusieurs GPU sont présents. La détection automatique choisit le meilleur disponible.",
+    "Canceling…": "Annulation…",
+    "Reading reference video…": "Lecture de la vidéo de référence…",
+    "Reading {name}…": "Lecture de {name}…",
+    "Saving…": "Enregistrement…",
+    "Counting frames…": "Comptage des images…"
   },
   "plurals": {
     "Your version {current} is {count} version behind. The latest is {version}.": [
       "Votre version {current} a {count} version de retard. La plus récente est la {version}.",
       "Votre version {current} a {count} versions de retard. La plus récente est la {version}."
-    ],
-    "No scores: all metrics failed (hover over the name for why).": [
-      "Aucun score : toutes les métriques ont échoué (survolez le nom pour voir pourquoi).",
-      "Aucun score : toutes les métriques ont échoué (survolez les noms pour voir pourquoi)."
     ],
     "some metrics failed for {count} video": [
       "certaines métriques ont échoué pour {count} vidéo",
@@ -2106,10 +2104,6 @@
       "{count} test de résolution appartenait à la source précédente et a été retiré :\n\n",
       "{count} tests de résolution appartenaient à la source précédente et ont été retirés :\n\n"
     ],
-    "Reading {count} video...": [
-      "Lecture de {count} vidéo...",
-      "Lecture de {count} vidéos..."
-    ],
     "{count} scored frame; metrics: ": [
       "{count} image notée ; métriques : ",
       "{count} images notées ; métriques : "
@@ -2273,6 +2267,18 @@
     "{count} file was saved before it.": [
       "{count} fichier a été enregistré avant elle.",
       "{count} fichiers ont été enregistrés avant elle."
+    ],
+    "Reading {count} video…": [
+      "Lecture de {count} vidéo…",
+      "Lecture de {count} vidéos…"
+    ],
+    "No scores: video failed (hover over its name for details).": [
+      "Aucun score : la vidéo a échoué (survolez son nom pour les détails).",
+      "Aucun score : toutes les vidéos ont échoué (survolez leurs noms pour les détails)."
+    ],
+    "{count} video starting": [
+      "Démarrage de {count} vidéo",
+      "Démarrage de {count} vidéos"
     ]
   }
 }

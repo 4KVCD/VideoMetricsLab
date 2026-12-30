@@ -89,7 +89,7 @@ TEST(ExportIndicator, AHiddenReminderRetainsItsSenderUntilWithdrawn) {
         indicator.show_note("Retry", Note::kept, {}, owner);
         EXPECT_FALSE(indicator.isHidden());
         indicator.show_saving();
-        EXPECT_TRUE(indicator.text().contains("Saving..."));
+        EXPECT_TRUE(indicator.text().contains(QStringLiteral("Saving\u2026")));
     };
     interrupt();
     indicator.dismiss_from(owner);
@@ -148,7 +148,7 @@ TEST(ExportIndicator, SavedAndFailedLinksUseTheFullOutcome) {
     EXPECT_EQ(indicator.text(), failure);
     indicator.show_saving();
     EXPECT_FALSE(indicator.failed());
-    EXPECT_TRUE(indicator.text().contains("Saving..."));
+    EXPECT_TRUE(indicator.text().contains(QStringLiteral("Saving\u2026")));
 }
 
 TEST(ExportIndicator, SaveNotesYieldToClickFeedback) {
@@ -240,7 +240,7 @@ TEST(ExportIndicator, KeptNoteReturnsAfterSaveCancelOrDismissalUnlessWithdrawn) 
     indicator.show_note("Settings saved.", Note::done, {}, note_from::settings_save);
     EXPECT_EQ(indicator.text(), "Restart");
     indicator.show_saving();
-    EXPECT_TRUE(indicator.text().contains("Saving..."));
+    EXPECT_TRUE(indicator.text().contains(QStringLiteral("Saving\u2026")));
     indicator.show_outcome({{"Y:/out/a.zip"}, {}, {}, "without a bitrate graph"});
     EXPECT_TRUE(indicator.text().contains("Saved a.zip"));
     EXPECT_TRUE(indicator.text().contains("without a bitrate graph"));
@@ -269,7 +269,7 @@ TEST(ExportIndicator, ExportsUnderWayTogetherAreEachSaid) {
     indicator.show_outcome({{"Y:/out/a.zip"}, {}, {}}, true);
     EXPECT_TRUE(indicator.text().contains("Saved a.zip"));
     finish_fade(indicator);
-    EXPECT_TRUE(indicator.text().contains("Saving..."));
+    EXPECT_TRUE(indicator.text().contains(QStringLiteral("Saving\u2026")));
 
     const ExportOutcome failed{{}, "Could not write a.zip", {}};
     indicator.show_outcome(failed, true);
@@ -301,7 +301,7 @@ TEST(ExportIndicator, ExportsUnderWayTogetherAreEachSaid) {
     EXPECT_TRUE(indicator.text().contains(failed.error));
     indicator.show_outcome({{"Y:/out/stale.zip"}, {}, {}}, true);
     indicator.show_saving();
-    EXPECT_TRUE(indicator.text().contains("Saving..."));
+    EXPECT_TRUE(indicator.text().contains(QStringLiteral("Saving\u2026")));
     indicator.show_outcome({});
     EXPECT_FALSE(indicator.isVisible());
 }

@@ -65,12 +65,18 @@ TEST(RunBadge, LookOfEachPhase) {
     // Cancel clicked: as the status line says, paused or not, never a video's
     // count or a full bar of the videos it cut short; the bar as given.
     for (const bool paused : {false, true}) {
-        const BadgeLook cancelling = badge_look(Phase::running, paused, {1, 1, 0, 0.7, 0}, true);
-        EXPECT_EQ(cancelling.text, "Canceling...");
-        EXPECT_EQ(cancelling.state, "Canceling...");
+        const BadgeLook cancelling = badge_look(Phase::running, paused, {1, 1, 0, 0.7, 0}, true, true);
+        EXPECT_EQ(cancelling.text, QStringLiteral("Canceling\u2026"));
+        EXPECT_EQ(cancelling.state, QStringLiteral("Canceling\u2026"));
         EXPECT_DOUBLE_EQ(cancelling.fraction, 0.7);
         EXPECT_EQ(cancelling.tone, Tone::muted);
     }
+
+    const BadgeLook counting = badge_look(Phase::running, false, {1, 1, 0, 1.0, 0}, false, true);
+    EXPECT_EQ(counting.text, QStringLiteral("Counting frames\u2026"));
+    EXPECT_DOUBLE_EQ(counting.fraction, 1.0);
+    EXPECT_EQ(badge_look(Phase::running, true, {1, 1, 0, 1.0, 0}, false, true).text,
+              QStringLiteral("Paused \u00B7 Counting frames\u2026"));
 
     const BadgeLook done = badge_look(Phase::done, false, {2, 2, 0, 0.98});
     EXPECT_EQ(done.text, "Finished · 2 of 2");

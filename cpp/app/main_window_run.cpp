@@ -650,7 +650,8 @@ bool MainWindow::confirm_skipping(const std::vector<std::pair<std::shared_ptr<Ro
                                   "Nothing calculated: {count} checked videos cannot be compared with the reference.",
                                   static_cast<long long>(skipped.size()));
         refused_note_tip_ = text;
-        show_status(QString());
+        status_->reset_summary();
+        refresh_idle_status();
         show_footer_note();
         return false;
     }
@@ -782,7 +783,8 @@ void MainWindow::set_run_ui_active(bool active) {
     if (active) {
         stream_records_->pause();
         cancel_stream_check();
-        end_stream_status();
+        end_stream_check_status();
+        end_stream_record_status();
     } else {
         stream_records_->resume();
     }
@@ -828,7 +830,7 @@ void MainWindow::on_cancel_clicked() {
     run_->cancel();
     pause_button_->setEnabled(false);  // Disable Pause while cancelling.
     if (!closing_) {
-        status_->hold(app::tr("Canceling..."));
+        status_->hold(app::tr("Canceling\xE2\x80\xA6"));
     }
     status_->canceling();
 }

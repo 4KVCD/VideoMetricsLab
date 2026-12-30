@@ -30,7 +30,8 @@ bool RunBadge::ticks_now(const RunTicks& ticks) {
     return true;
 }
 
-BadgeLook badge_look(RunBadge::Phase phase, bool paused, const RunCounts& counts, bool cancelling) {
+BadgeLook badge_look(RunBadge::Phase phase, bool paused, const RunCounts& counts, bool cancelling,
+                     bool counting_saved) {
     QStringList parts;
     BadgeLook look;
     switch (phase) {
@@ -39,10 +40,18 @@ BadgeLook badge_look(RunBadge::Phase phase, bool paused, const RunCounts& counts
         break;
     case RunBadge::Phase::running: {
         if (cancelling) {
-            // Show "Canceling..." even if paused, holding the progress bar where Cancel was clicked.
+            // Show "Canceling…" even if paused, holding the progress bar where Cancel was clicked.
             look.fraction = std::clamp(counts.fraction, 0.0, 1.0);
-            parts = {app::tr("Canceling...")};
+            parts = {app::tr("Canceling\xE2\x80\xA6")};
             look.tone = BadgeLook::Tone::muted;
+            break;
+        }
+        if (counting_saved) {
+            look.fraction = 1.0;
+            parts = {app::tr("Counting frames\xE2\x80\xA6")};
+            if (paused) {
+                parts.prepend(app::tr("Paused"));
+            }
             break;
         }
         // Show 1-based index (or range when multiple videos run concurrently) of active videos.

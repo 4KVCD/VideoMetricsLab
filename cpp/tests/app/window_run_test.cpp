@@ -85,6 +85,7 @@ TEST(WindowRun, CountsAVideoInProgressByItsPercent) {
 TEST(WindowRun, ACancelledRunSaysWhatItCancelled) {
     WindowRun run;
     run.start(rows(3), {}, 0, 0.0, {});
+    EXPECT_EQ(run.summary(0), "3 videos starting");
     run.job_started(0);
     run.mark_over(0);
     run.job_started(1);
@@ -169,10 +170,17 @@ TEST(WindowRun, AllFailuresNameOnlyTheVideosThatWereRecalculated) {
             run.job_failed();
             run.mark_over(i);
         }
-        const auto expected = count == 1 ? "No scores: all metrics failed (hover over the name for why). 1 video "
-                                         : "No scores: all metrics failed (hover over the names for why). 2 videos ";
+        const auto expected =
+            count == 1 ? "No scores: video failed (hover over its name for details). 1 video "
+                       : "No scores: all videos failed (hover over their names for details). 2 videos ";
         EXPECT_EQ(run.end_details(0, 5.0), QString::fromLatin1(expected) + "(3 already scored, not recalculated).");
     }
+    WindowRun single;
+    single.start(rows(1), {}, 0, 0.0, {});
+    EXPECT_EQ(single.summary(0), "1 video starting");
+    single.job_started(0);
+    single.mark_over(0);
+    EXPECT_EQ(single.end_details(0, 5.0), "Finished in 0:00:05.");
 }
 
 TEST(WindowRun, PauseBeforeFirstProgressKeepsTheFiguresUnknownUntilResume) {

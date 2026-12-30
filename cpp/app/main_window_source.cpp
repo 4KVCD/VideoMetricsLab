@@ -45,7 +45,7 @@ void MainWindow::choose_source(const std::filesystem::path& path) {
     // Probes `path` asynchronously as the new reference (cancelling any prior probe).
     drop_opening_list_unless(path);
     waits_->drop();
-    source_info_label_->setText(app::tr("Reading {name}...", {{"name", name_of(path)}}));
+    source_info_label_->setText(app::tr("Reading {name}\xE2\x80\xA6", {{"name", name_of(path)}}));
     try {
         start_read({text_of(path)}, StreamScan::every_codec,
                    {.probed = [this, path](const Probed& result) { on_source_probed(path, result); },
@@ -401,28 +401,38 @@ void MainWindow::refresh_reading() {
     // Retired probes can still be winding down. Count only pending answers.
     const auto count = read_batches_.unread_count();
     if (count == 0) {
-        if (!reading_text_.isEmpty() && status_label_->full_text() == reading_text_) show_status(run_summary_);
+        const bool was_shown = !reading_text_.isEmpty() && status_label_->full_text() == reading_text_;
         reading_text_.clear();
+        if (was_shown) refresh_idle_status();
     } else if (count == 1 && reading_reference()) {
-        show_reading(app::tr("Reading reference video..."));
+        show_reading(app::tr("Reading reference video\xE2\x80\xA6"));
     } else {
-        show_reading(ntr("Reading {count} video...", "Reading {count} videos...", count));
+        show_reading(ntr("Reading {count} video\xE2\x80\xA6", "Reading {count} videos\xE2\x80\xA6", count));
     }
 }
 
+void MainWindow::refresh_idle_status() {
+    if (run_active_ || closing_ || waits_->showing_status()) return;
+    if (reading_videos() && !reading_text_.isEmpty()) show_status(reading_text_);
+    else if (!stream_check_status_.isEmpty()) show_status(stream_check_status_);
+    else if (!stream_record_status_.isEmpty()) show_status(stream_record_status_);
+    else show_status(run_summary_);
+}
+
 QString MainWindow::status_to_restore() const {
-    // A wait can outlive a read, a remux check or a change of selection.
+    // A wait can outlive a read, a remux check, a stream record, or a change of selection.
     // Resolve these messages when the wait ends, never from a stale snapshot.
     const QString text = status_label_->full_text();
-    if (text == stream_status_ || text == reading_text_ || text == run_summary_) return {};
+    if (text == stream_check_status_ || text == stream_record_status_ || text == reading_text_ || text == run_summary_) {
+        return {};
+    }
     return text;
 }
 
 void MainWindow::restore_status(const QString& before) {
     if (closing_) return;
     if (!before.isEmpty()) show_status(before);
-    else if (reading_videos() && !reading_text_.isEmpty()) show_status(reading_text_);
-    else show_status(run_summary_);
+    else refresh_idle_status();
 }
 
 void MainWindow::on_source_lane_probed() {

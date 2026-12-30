@@ -616,8 +616,6 @@
     "Still not usable": "Stále nepoužitelné",
     "Using FFmpeg {version} from {directory}": "Používá se FFmpeg {version} z {directory}",
     "Select reference video": "Vyberte referenční video",
-    "Reading {name}...": "Čte se {name}...",
-    "Reading reference video...": "Čte se referenční video...",
     "Cleared, as they were for the previous reference. Set them again if the new reference needs them:": "Vymazáno, protože platilo pro předchozí referenci. Nastavte znovu, pokud to nová reference potřebuje:",
     "\n\nAdd them again to test the new source.": "\n\nPřidejte je znovu pro otestování nového zdroje.",
     "\n\nCalculating metrics needs a range within both videos (Range, under Video preparation). Video Compare shows the part they share.": "\n\nVýpočet metrik potřebuje rozsah uvnitř obou videí (Rozsah, v části Příprava videa). Porovnání videa ukazuje část, kterou mají společnou.",
@@ -716,7 +714,6 @@
     "Deleted the CVVDP preset \"{name}\".": "Předvolba CVVDP „{name}“ byla odstraněna.",
     "Select VMAF model file (.json)": "Vyberte soubor modelu VMAF (.json)",
     "Queued": "Ve frontě",
-    "Canceling...": "Rušení...",
     "Resume": "Pokračovat",
     "Calculating": "Počítá se",
     "video {number}": "Video {number}",
@@ -1927,18 +1924,18 @@
     "Skips notifications for quick runs shorter than this duration (0 notifies for every run).": "Přeskočí oznámení pro rychlé běhy kratší než tato doba (0 oznamuje každý běh).",
     "Target resolution to downscale the reference to, then upscale back to its original size to measure scaling quality loss.": "Cílové rozlišení, na které se reference zmenší a poté zvětší zpět na původní velikost k změření ztráty škálováním.",
     "Where notification API tokens and webhooks are saved. Encrypting them keeps secrets out of the plain-text settings file.": "Kde se ukládají API tokeny a webhooky oznámení. Šifrování uchovává tajné klíče mimo prostý text nastavení.",
-    "Which GPU hardware decoder to use when multiple GPUs are present. Auto-detect picks the best available decoder.": "Který hardwarový GPU dekodér použít při více GPU. Automatická detekce vybere nejlepší dostupný dekodér."
+    "Which GPU hardware decoder to use when multiple GPUs are present. Auto-detect picks the best available decoder.": "Který hardwarový GPU dekodér použít při více GPU. Automatická detekce vybere nejlepší dostupný dekodér.",
+    "Canceling…": "Rušení…",
+    "Reading reference video…": "Čte se referenční video…",
+    "Reading {name}…": "Čte se {name}…",
+    "Saving…": "Ukládání…",
+    "Counting frames…": "Počítání snímků…"
   },
   "plurals": {
     "Your version {current} is {count} version behind. The latest is {version}.": [
       "Vaše verze {current} je o {count} verzi pozadu. Nejnovější je {version}.",
       "Vaše verze {current} je o {count} verze pozadu. Nejnovější je {version}.",
       "Vaše verze {current} je o {count} verzí pozadu. Nejnovější je {version}."
-    ],
-    "No scores: all metrics failed (hover over the name for why).": [
-      "Žádná skóre: všechny metriky selhaly (důvod uvidíte po podržení ukazatele nad názvem).",
-      "Žádná skóre: všechny metriky selhaly (důvod uvidíte po podržení ukazatele nad názvy).",
-      "Žádná skóre: všechny metriky selhaly (důvod uvidíte po podržení ukazatele nad názvy)."
     ],
     "some metrics failed for {count} video": [
       "některé metriky selhaly u {count} videa",
@@ -2150,11 +2147,6 @@
       "{count} testy rozlišení patřily k předchozímu zdroji a byly odebrány:\n\n",
       "{count} testů rozlišení patřilo k předchozímu zdroji a bylo odebráno:\n\n"
     ],
-    "Reading {count} video...": [
-      "Čte se {count} video...",
-      "Čtou se {count} videa...",
-      "Čte se {count} videí..."
-    ],
     "{count} scored frame; metrics: ": [
       "{count} ohodnocený snímek; metriky: ",
       "{count} ohodnocené snímky; metriky: ",
@@ -2359,6 +2351,21 @@
       "Před ním byl uložen {count} soubor.",
       "Před ním byly uloženy {count} soubory.",
       "Před ním bylo uloženo {count} souborů."
+    ],
+    "Reading {count} video…": [
+      "Čte se {count} video…",
+      "Čtou se {count} videa…",
+      "Čte se {count} videí…"
+    ],
+    "No scores: video failed (hover over its name for details).": [
+      "Žádné výsledky: video selhalo (najeďte na jeho název pro podrobnosti).",
+      "Žádné výsledky: všechna videa selhala (najeďte na jejich názvy pro podrobnosti).",
+      "Žádné výsledky: všechna videa selhala (najeďte na jejich názvy pro podrobnosti)."
+    ],
+    "{count} video starting": [
+      "Spouští se {count} video",
+      "Spouští se {count} videa",
+      "Spouští se {count} videí"
     ]
   }
 }

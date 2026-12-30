@@ -315,6 +315,7 @@ private:
                                       bool refresh_unscored = false);
     void show_reading(const QString& text);
     void refresh_reading();
+    void refresh_idle_status();
     // Shows the status line from before a wait or a count again, unless it told of a reading that has ended since.
     QString status_to_restore() const;
     void restore_status(const QString& before);
@@ -429,8 +430,10 @@ private:
     void start_stream_check();
     void cancel_stream_check();
     void on_stream_check_finished(bool was_current);
-    void show_stream_status(const QString& text);
-    void end_stream_status();
+    void show_stream_check_status(const QString& text);
+    void end_stream_check_status();
+    void show_stream_record_status(const QString& text);
+    void end_stream_record_status();
     void reload_saved_scores(const std::vector<int>& rows);
     std::vector<std::filesystem::path> interrupt_lookups();
     void on_cache_lookup_finished(bool was_current);
@@ -642,7 +645,8 @@ private:
     SavedLookups lookups_{[this](SavedLookups::Request lookup, LookupAnswers answers, std::function<void()> finished) {
         return start_lookup(std::move(lookup), std::move(answers), std::move(finished));
     }};
-    QString stream_status_;
+    QString stream_check_status_;
+    QString stream_record_status_;
     QString run_summary_;
     FileWrites* file_writes_ = nullptr;
     ExportIndicator* export_indicator_ = nullptr;

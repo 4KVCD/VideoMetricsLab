@@ -527,7 +527,8 @@ QString empty_status() {
 
 void BitratePanel::add_status_row(QVBoxLayout* root) {
     auto* status_row = new QHBoxLayout;
-    status_label = new QLabel(empty_status());
+    status_label = new ElidedLabel;
+    status_label->set_text(empty_status());
     progress = new QProgressBar;
     progress->setRange(0, 100);
     progress->setValue(0);
@@ -688,7 +689,7 @@ void BitratePanel::remove_files(const std::set<QString>& keys) {
     if (entries_.empty()) {
         frame_controls->forget_range();  // a range of frames of no video
         refresh_range_label();
-        status_label->setText(empty_status());  // not what was said of files no longer listed (KI-35)
+        status_label->set_text(empty_status());  // not what was said of files no longer listed (KI-35)
     }
     rebuild_table();
     refresh_plot();
@@ -701,7 +702,7 @@ void BitratePanel::cancel() {
         }
     }
     if (queue_.reading()) {
-        status_label->setText(app::tr("Stopping bitrate analysis\xE2\x80\xA6"));
+        status_label->set_text(app::tr("Stopping bitrate analysis\xE2\x80\xA6"));
     }
     refresh_table_values();
     update_buttons();
@@ -865,7 +866,7 @@ void BitratePanel::on_file_started(const QString& path) {
     const QString key = key_of_text(path);
     if (BitrateEntry* entry = listed(key)) {
         entry->state = BitrateState::reading;
-        status_label->setText(
+        status_label->set_text(
             app::tr("Analyzing {name}\xE2\x80\xA6", {{"name", name_of(platform::path_from_text(path.toStdString()))}}));
         progress->setValue(0);
         refresh_file(key);
@@ -923,7 +924,7 @@ void BitratePanel::show_failed(const QString& key, const QString& error) {
     const auto message = failure_text(*entry);
     refresh_file(key);
     refresh_plot();
-    status_label->setText(message);
+    status_label->set_text(message);
 }
 
 void BitratePanel::on_frame_rate_wanted(const BitrateAnalyzed& wanted) {
@@ -986,7 +987,7 @@ void BitratePanel::on_scan_finished() {
         start_pending(ended.failed);
     } else {
         const BitrateEntry* failed = listed(ended.failed);
-        status_label->setText(
+        status_label->set_text(
             entries_.empty() ? empty_status()  // emptied while it read
             : ended.stopped ? app::tr("Bitrate analysis stopped. Completed bitrate data is kept.")
             // Why a file failed stays on show: "complete" would be said over it.

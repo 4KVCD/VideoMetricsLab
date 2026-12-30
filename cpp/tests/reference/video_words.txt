@@ -124,7 +124,7 @@ Paused, one metric left
     Decoder: Source: GPU, test video: CPU
 
 Canceled
-    38.2%   Canceling...
+    38.2%   Canceling…
 
 VMAF YUV and the colour difference, by their short names
     25.0%   0:00:17 remaining

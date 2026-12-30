@@ -202,8 +202,12 @@ QString RunStatus::queue_line(int running) const {
 }
 
 QString RunStatus::running_tooltip(const QString& queue) const {
-    // Show any held status message (e.g. Canceling... or counting saved frames) above the queue line.
-    QString html = hold_ == Hold::message ? tooltip_lines({hold_message_, queue}) : tooltip_lines({queue});
+    // Show any held status message (e.g. Canceling… or counting saved frames) above the queue line.
+    // Once all scored jobs have finished and only saved frame counting remains, omit the ticking queue line.
+    const bool only_counting = hold_ == Hold::message && counting_saved_ && window_.book.progress().running.empty();
+    QString html = only_counting           ? tooltip_lines({hold_message_})
+                   : hold_ == Hold::message ? tooltip_lines({hold_message_, queue})
+                                            : tooltip_lines({queue});
     for (const int index : window_.book.progress().running) {  // In start order
         QStringList lines;
         if (const auto drawn = drawn_.find(index); drawn != drawn_.end()) {
@@ -274,7 +278,8 @@ void RunStatus::draw_badge(const RunCounts& counts, const QString& queue) {
     const RunBadge::Phase phase = badge_.phase();
     const bool running = phase == RunBadge::Phase::running;
     const bool ended = phase == RunBadge::Phase::done || phase == RunBadge::Phase::cancelled;
-    const BadgeLook look = badge_look(phase, hold_ == Hold::paused, counts, window_.book.cancel_requested());
+    const BadgeLook look =
+        badge_look(phase, hold_ == Hold::paused, counts, window_.book.cancel_requested(), counting_saved_);
     // Build Ready tooltip lazily on demand (when the panel opens or a run ends), not on every tick change.
     QString tooltip = running ? running_tooltip(queue)
                       : ended ? badge_.ended_tooltip()

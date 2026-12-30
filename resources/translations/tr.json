@@ -616,8 +616,6 @@
     "Still not usable": "Hâlâ kullanılamıyor",
     "Using FFmpeg {version} from {directory}": "Kullanılan FFmpeg {version}, konum: {directory}",
     "Select reference video": "Referans videoyu seçin",
-    "Reading {name}...": "Okunuyor: {name}...",
-    "Reading reference video...": "Referans video okunuyor...",
     "Cleared, as they were for the previous reference. Set them again if the new reference needs them:": "Önceki referans için oldukları için temizlendi. Yeni referans için gerekiyorsa yeniden ayarlayın:",
     "\n\nAdd them again to test the new source.": "\n\nYeni kaynağı test etmek için bunları yeniden ekleyin.",
     "\n\nCalculating metrics needs a range within both videos (Range, under Video preparation). Video Compare shows the part they share.": "\n\nMetrikleri hesaplamak için her iki videonun içinde kalan bir aralık gerekir (Video hazırlama altında Aralık). Video karşılaştırma ikisinin ortak kısmını gösterir.",
@@ -716,7 +714,6 @@
     "Deleted the CVVDP preset \"{name}\".": "\"{name}\" CVVDP ön ayarı silindi.",
     "Select VMAF model file (.json)": "VMAF model dosyasını seçin (.json)",
     "Queued": "Sırada",
-    "Canceling...": "İptal ediliyor...",
     "Resume": "Sürdür",
     "Calculating": "Hesaplanıyor",
     "video {number}": "video {number}",
@@ -1927,16 +1924,17 @@
     "Skips notifications for quick runs shorter than this duration (0 notifies for every run).": "Bu süreden daha kısa hızlı çalıştırmalar için bildirimleri atlar (0 her çalıştırmada bildirir).",
     "Target resolution to downscale the reference to, then upscale back to its original size to measure scaling quality loss.": "Ölçekleme kalite kaybını ölçmek için referansın küçültülüp ardından özgün boyutuna geri büyütüleceği hedef çözünürlük.",
     "Where notification API tokens and webhooks are saved. Encrypting them keeps secrets out of the plain-text settings file.": "Bildirim API anahtarlarının ve webhook adreslerinin kaydedileceği yer. Şifreleme, gizli bilgileri düz metin ayar dosyasının dışında tutar.",
-    "Which GPU hardware decoder to use when multiple GPUs are present. Auto-detect picks the best available decoder.": "Birden fazla GPU varken hangi donanım GPU kod çözücüsünün kullanılacağını belirler. Otomatik algılama mevcut en iyi kod çözücüyü seçer."
+    "Which GPU hardware decoder to use when multiple GPUs are present. Auto-detect picks the best available decoder.": "Birden fazla GPU varken hangi donanım GPU kod çözücüsünün kullanılacağını belirler. Otomatik algılama mevcut en iyi kod çözücüyü seçer.",
+    "Canceling…": "İptal ediliyor…",
+    "Reading reference video…": "Referans video okunuyor…",
+    "Reading {name}…": "Okunuyor: {name}…",
+    "Saving…": "Kaydediliyor…",
+    "Counting frames…": "Kareler sayılıyor…"
   },
   "plurals": {
     "Your version {current} is {count} version behind. The latest is {version}.": [
       "Sizdeki {current} sürümü {count} sürüm geride. En yenisi {version}.",
       "Sizdeki {current} sürümü {count} sürüm geride. En yenisi {version}."
-    ],
-    "No scores: all metrics failed (hover over the name for why).": [
-      "Puan yok: tüm metrikler başarısız oldu (nedeni için adın üzerine gelin).",
-      "Puan yok: tüm metrikler başarısız oldu (nedeni için adların üzerine gelin)."
     ],
     "some metrics failed for {count} video": [
       "{count} videoda bazı metrikler başarısız",
@@ -2106,10 +2104,6 @@
       "{count} çözünürlük testi önceki kaynağa aitti ve kaldırıldı:\n\n",
       "{count} çözünürlük testi önceki kaynağa aitti ve kaldırıldı:\n\n"
     ],
-    "Reading {count} video...": [
-      "{count} video okunuyor...",
-      "{count} video okunuyor..."
-    ],
     "{count} scored frame; metrics: ": [
       "{count} puanlanmış kare; metrikler: ",
       "{count} puanlanmış kare; metrikler: "
@@ -2273,6 +2267,18 @@
     "{count} file was saved before it.": [
       "Ondan önce {count} dosya kaydedildi.",
       "Ondan önce {count} dosya kaydedildi."
+    ],
+    "Reading {count} video…": [
+      "{count} video okunuyor…",
+      "{count} video okunuyor…"
+    ],
+    "No scores: video failed (hover over its name for details).": [
+      "Puan yok: video başarısız oldu (ayrıntılar için adının üzerine gelin).",
+      "Puan yok: tüm videolar başarısız oldu (ayrıntılar için adlarının üzerine gelin)."
+    ],
+    "{count} video starting": [
+      "{count} video başlatılıyor",
+      "{count} video başlatılıyor"
     ]
   }
 }
