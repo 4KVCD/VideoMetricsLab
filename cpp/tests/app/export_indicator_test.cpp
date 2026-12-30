@@ -21,6 +21,7 @@
 #include <vector>
 
 #include "file_writes.h"
+#include "test_status_row.h"
 #include "theme.h"
 
 namespace vml::app {
@@ -55,7 +56,8 @@ void finish_fade(ExportIndicator& indicator) {
 }
 
 TEST(ExportIndicator, AClickOnlyDismissesTheNoticeItStartedOn) {
-    ExportIndicator indicator;
+    test_widgets::StatusRow status;
+    auto& indicator = status.indicator;
     auto* line = indicator.findChild<QLabel*>();
     ASSERT_NE(line, nullptr);
     indicator.show_note("First", Note::failed);
@@ -111,7 +113,8 @@ TEST(ExportIndicator, AHiddenReminderRetainsItsSenderUntilWithdrawn) {
 }
 
 TEST(ExportIndicator, SavedAndFailedLinksUseTheFullOutcome) {
-    ExportIndicator indicator;
+    test_widgets::StatusRow status;
+    auto& indicator = status.indicator;
     auto* line = indicator.findChild<QLabel*>();
     ASSERT_NE(line, nullptr);
     QString opened;
@@ -149,7 +152,8 @@ TEST(ExportIndicator, SavedAndFailedLinksUseTheFullOutcome) {
 }
 
 TEST(ExportIndicator, SaveNotesYieldToClickFeedback) {
-    ExportIndicator indicator;
+    test_widgets::StatusRow status;
+    auto& indicator = status.indicator;
     indicator.show_outcome({{"Y:/out/a - results.json"}, {}, {}, "Weak segments omitted."});
     EXPECT_FALSE(indicator.failed());
     EXPECT_TRUE(indicator.text().contains("Saved a - results.json"));
@@ -196,7 +200,8 @@ TEST(ExportIndicator, OnlyTheSenderCanReplaceOrClearItsFailure) {
 }
 
 TEST(ExportIndicator, KeptAndFailedNotesStayUntilClicked) {
-    ExportIndicator indicator;
+    test_widgets::StatusRow status;
+    auto& indicator = status.indicator;
     auto* line = indicator.findChild<QLabel*>();
     ASSERT_NE(line, nullptr);
     const auto click = [&] {
@@ -228,7 +233,8 @@ TEST(ExportIndicator, KeptAndFailedNotesStayUntilClicked) {
 }
 
 TEST(ExportIndicator, KeptNoteReturnsAfterSaveCancelOrDismissalUnlessWithdrawn) {
-    ExportIndicator indicator;
+    test_widgets::StatusRow status;
+    auto& indicator = status.indicator;
     indicator.show_outcome({{}, "disk full", {}});
     indicator.show_note("Restart", Note::kept);
     indicator.show_note("Settings saved.", Note::done, {}, note_from::settings_save);
@@ -255,7 +261,8 @@ TEST(ExportIndicator, KeptNoteReturnsAfterSaveCancelOrDismissalUnlessWithdrawn) 
 }
 
 TEST(ExportIndicator, ExportsUnderWayTogetherAreEachSaid) {
-    ExportIndicator indicator;
+    test_widgets::StatusRow status;
+    auto& indicator = status.indicator;
     bool saving = true;
     indicator.still_saving = [&] { return saving; };
     indicator.show_saving();
@@ -303,11 +310,11 @@ TEST(ExportIndicator, ExportsUnderWayTogetherAreEachSaid) {
 // the indicator shares the window's status line, which it must never widen
 // (issue #262).
 TEST(ExportIndicator, ALongLineIsCutRatherThanWidenTheWindow) {
-    QWidget row;
+    test_widgets::StatusRow status;
+    auto& row = status.host;
+    auto& indicator = status.indicator;
     row.resize(1600, 40);
-    ExportIndicator indicator;
-    indicator.setParent(&row);  // The status row adopts it after construction.
-    row.show();
+    status.progress.set_text(QStringLiteral("Paused"));
     indicator.show();
     auto* line = indicator.findChild<QLabel*>();
     ASSERT_NE(line, nullptr);
@@ -319,6 +326,11 @@ TEST(ExportIndicator, ALongLineIsCutRatherThanWidenTheWindow) {
     const QString wide = indicator.text();
     ASSERT_TRUE(wide.contains(file)) << wide.toStdString();
     row.resize(480, 40);
+    QCoreApplication::sendPostedEvents(&row, QEvent::LayoutRequest);
+    ASSERT_EQ(row.width(), 480);
+    EXPECT_GE(line->width(), line->sizeHint().width());
+    EXPECT_TRUE(row.rect().contains(indicator.geometry()));
+    EXPECT_EQ(status.progress.text(), "Paused");
     EXPECT_FALSE(indicator.text().contains(file));
     EXPECT_TRUE(indicator.text().contains("Open folder"));
     EXPECT_EQ(indicator.accessibleName(), full);
@@ -342,8 +354,13 @@ TEST(ExportIndicator, ALongLineIsCutRatherThanWidenTheWindow) {
     // Gone, it keeps its height (the status line doesn't move) but gives its
     // width back to the line on the left, which a run's progress needs.
     indicator.show_note(long_note, ExportIndicator::Note::kept);
+    QCoreApplication::sendPostedEvents(&row, QEvent::LayoutRequest);
     const int height = indicator.sizeHint().height();
+    const auto before = status.progress.size();
     indicator.dismiss_note(long_note);
+    QCoreApplication::sendPostedEvents(&row, QEvent::LayoutRequest);
+    EXPECT_GT(status.progress.width(), before.width());
+    EXPECT_EQ(status.progress.height(), before.height());
     EXPECT_EQ(indicator.sizeHint().width(), 0);
     EXPECT_EQ(indicator.sizeHint().height(), height);
 }

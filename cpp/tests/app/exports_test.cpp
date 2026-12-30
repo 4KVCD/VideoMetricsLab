@@ -26,6 +26,7 @@
 #include "window_helpers.h"
 #include "file_writes.h"
 #include "test_session.h"
+#include "test_status_row.h"
 #include "test_zip.h"
 #include "theme.h"
 #include "vml/results.h"
@@ -41,7 +42,8 @@ struct ExportsUnderTest {
     Settings settings;
     Dialogs dialogs;
     FileWrites writes{test_session().writes()};
-    ExportIndicator indicator;
+    test_widgets::StatusRow status;
+    ExportIndicator& indicator = status.indicator;
     int save_dialogs = 0;
     int queued = 0;
     bool reading = false;
