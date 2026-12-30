@@ -7,7 +7,7 @@
 #include <string>
 #include <utility>
 
-#ifdef VML_NATIVE_PLAYBACK
+#ifdef VML_FFMPEG_MEDIA
 #include "ffmpeg_api.h"
 #include "ffmpeg_runtime.h"
 #include "native_probe.h"
@@ -38,7 +38,7 @@ std::vector<std::uint8_t> types_matching_frames(std::vector<ReadFrame> frames, b
     return types;
 }
 
-#ifdef VML_NATIVE_PLAYBACK
+#ifdef VML_FFMPEG_MEDIA
 
 namespace {
 

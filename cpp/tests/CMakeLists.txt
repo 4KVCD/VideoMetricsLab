@@ -328,17 +328,15 @@ if(TARGET vml_app)
     if(APPLE)
         target_sources(vml_app_tests PRIVATE app/tab_keys_test.cpp)  # Control+Tab, the Mac's
     endif()
-    # Match the native player built in app/CMakeLists.txt.
-    if(TARGET vml_playback_headers)
+    if(TARGET vml_playback_media)
         target_sources(vml_app_tests PRIVATE
-            app/frame_types_test.cpp
-            $<$<BOOL:${APPLE}>:${CMAKE_CURRENT_SOURCE_DIR}/app/native_pacing_test.cpp>
-            app/native_probe_test.cpp
-            $<$<BOOL:${APPLE}>:${CMAKE_CURRENT_SOURCE_DIR}/app/soundtrack_test.cpp>
-            app/native_upload_test.cpp
-            app/seek_skipping_test.cpp
-            app/sound_queue_test.cpp)
+            app/frame_types_test.cpp app/native_probe_test.cpp app/native_upload_test.cpp
+            app/seek_skipping_test.cpp app/sound_queue_test.cpp)
         target_link_libraries(vml_app_tests PRIVATE vml_playback_headers)
+    endif()
+    get_target_property(vml_native_player_enabled vml_app VML_NATIVE_PLAYBACK)
+    if(APPLE AND vml_native_player_enabled)
+        target_sources(vml_app_tests PRIVATE app/native_pacing_test.cpp app/soundtrack_test.cpp)
     endif()
     if(WIN32 AND VML_DEPLOY_QT)
         # Qt beside the tests, with the platform they run on, and Qt's

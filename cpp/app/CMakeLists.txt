@@ -19,7 +19,6 @@ add_library(vml_app STATIC
     chevron_icons.cpp
     click_twice.cpp
     combo_behaviour.cpp
-    frame_types.cpp
     cvvdp_display_dialog.cpp
     frame_drag.cpp
     frame_loop.cpp
@@ -169,20 +168,33 @@ else()
     target_sources(vml_app PRIVATE theme_posix.cpp)
 endif()
 
-# The player and its tests must agree on both the feature and FFmpeg ABI.
-# A backend supplies its device, presentation and audio output in addition to these shared sources.
-function(vml_native_player)
+# File inspection, decoding helpers and conversion use FFmpeg without
+# a window, a graphics device or an audio endpoint. Keep this boundary
+# enforced by the target's includes and link dependencies.
+function(vml_add_playback_media)
     add_library(vml_playback_headers INTERFACE)
     target_include_directories(vml_playback_headers SYSTEM INTERFACE
         ${PROJECT_SOURCE_DIR}/../native/ffmpeg/include
         ${PROJECT_SOURCE_DIR}/../native/dav1d
         ${PROJECT_SOURCE_DIR}/../native)
+
+    add_library(vml_playback_media OBJECT
+        container_keyframes.cpp ffmpeg_runtime.cpp frame_types.cpp native_dav1d.cpp native_probe.cpp
+        seek_skipping.cpp sound_converter.cpp sound_queue.cpp yuv_upload.cpp)
+    target_compile_definitions(vml_playback_media PRIVATE VML_FFMPEG_MEDIA $<$<BOOL:${WIN32}>:NOMINMAX>)
+    target_link_libraries(vml_playback_media PRIVATE
+        Qt6::Core vml_core vml_decoder_contracts vml_playback_headers vml_compile_options)
+    target_link_libraries(vml_app PRIVATE vml_playback_media)
+endfunction()
+
+# A backend supplies its device, surfaces, presentation and audio output.
+function(vml_native_player)
+    vml_add_playback_media()
     target_link_libraries(vml_app PRIVATE vml_playback_headers)
-    target_sources(vml_app PRIVATE
-        container_keyframes.cpp ffmpeg_runtime.cpp native_backend.cpp native_common.cpp native_dav1d.cpp
-        native_decoder.cpp native_surfaces.cpp native_probe.cpp native_soundtrack.cpp
-        seek_skipping.cpp sound_converter.cpp sound_queue.cpp yuv_upload.cpp ${ARGN})
+    target_sources(vml_app PRIVATE native_backend.cpp native_common.cpp native_decoder.cpp
+        native_surfaces.cpp native_soundtrack.cpp ${ARGN})
     target_compile_definitions(vml_app PRIVATE VML_NATIVE_PLAYBACK)
+    set_property(TARGET vml_app PROPERTY VML_NATIVE_PLAYBACK TRUE)
 endfunction()
 
 if(WIN32 AND MSVC)
@@ -246,6 +258,10 @@ if(APPLE)
                                              "-framework CoreMedia" "-framework CoreVideo" "-framework Metal"
                                              "-framework QuartzCore" "-framework VideoToolbox")
     endif()
+endif()
+
+if(NOT TARGET vml_playback_media)
+    target_sources(vml_app PRIVATE frame_types.cpp)  # No packet reader without FFmpeg.
 endif()
 
 add_executable(VideoMetricsLab WIN32 MACOSX_BUNDLE main.cpp)
