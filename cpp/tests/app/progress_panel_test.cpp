@@ -10,6 +10,7 @@
 #include <QHelpEvent>
 #include <QPushButton>
 #include <QScreen>
+#include <QShortcut>
 #include <QTest>
 #include <QToolTip>
 #include <QVBoxLayout>
@@ -123,6 +124,25 @@ TEST(ProgressPanel, OpenThroughTheRunAndItsEnd) {
     // Reached by Tab: open while the button has the focus, closed as it leaves.
     window.window.activateWindow();
     ASSERT_TRUE(QTest::qWaitForWindowActive(&window.window));
+    window.other->setFocus(Qt::TabFocusReason);
+    QShortcut escape(QKeySequence(Qt::Key_Escape), &window.window);
+    int escaped = 0;
+    QObject::connect(&escape, &QShortcut::activated, [&] { ++escaped; });
+
+    // Tab onto the button while the pointer's panel is still open.
+    QApplication::sendEvent(button, &hover);
+    ASSERT_TRUE(panel.isVisible());
+    const int before = asked;
+    button->setFocus(Qt::TabFocusReason);
+    ASSERT_TRUE(button->hasFocus());
+    EXPECT_EQ(asked - before, 1);
+    QTest::keyClick(button, Qt::Key_Escape);
+    EXPECT_FALSE(panel.isVisible());
+    EXPECT_EQ(escaped, 0);
+    QTest::keyClick(button, Qt::Key_Escape);
+    EXPECT_EQ(escaped, 1);
+
+    window.other->setFocus(Qt::TabFocusReason);
     button->setFocus(Qt::TabFocusReason);
     EXPECT_TRUE(panel.isVisible());
     window.other->setFocus(Qt::TabFocusReason);

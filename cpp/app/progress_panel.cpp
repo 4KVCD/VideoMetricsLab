@@ -154,7 +154,8 @@ bool ProgressPanel::eventFilter(QObject* watched, QEvent* event) {
             break;
         case QEvent::FocusIn: {
             const Qt::FocusReason reason = static_cast<QFocusEvent*>(event)->reason();
-            if (reason == Qt::TabFocusReason || reason == Qt::BacktabFocusReason) {
+            // While open, both the application and the button filter see this event.
+            if (!by_focus_ && (reason == Qt::TabFocusReason || reason == Qt::BacktabFocusReason)) {
                 by_focus_ = true;
                 open();
             }
