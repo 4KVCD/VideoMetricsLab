@@ -1,10 +1,12 @@
 #include "vml/vmaf_cuda.h"
 
+#include <ffnvcodec/dynlink_cuda.h>
 #include <libvmaf/libvmaf_cuda.h>
 
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
 #include <cstring>
 #include <filesystem>
 #include <map>
@@ -23,74 +25,31 @@ namespace vml {
 
 namespace {
 
-// Minimal CUDA driver API declarations needed for frame uploads (matching cuda.h).
-using CudaResult = int;
-using CudaDevice = int;
-using CudaContext = struct CUctx_st*;
-using CudaStream = struct CUstream_st*;
-using CudaDevicePointer = unsigned long long;
+// Share the decoder's CUDA ABI without requiring a toolkit or linking
+// the driver at startup. The bundled header omits CU_MEMHOSTALLOC_PORTABLE.
+constexpr unsigned host_alloc_portable = 1;
+static_assert(sizeof(CUdeviceptr) == sizeof(std::uint64_t));
 
-// Mirrors CUDA_MEMCPY2D layout and field names.
-struct CudaCopy2D {
-    std::size_t srcXInBytes = 0;
-    std::size_t srcY = 0;
-    unsigned srcMemoryType = 0;
-    const void* srcHost = nullptr;
-    CudaDevicePointer srcDevice = 0;
-    void* srcArray = nullptr;
-    std::size_t srcPitch = 0;
-    std::size_t dstXInBytes = 0;
-    std::size_t dstY = 0;
-    unsigned dstMemoryType = 0;
-    void* dstHost = nullptr;
-    CudaDevicePointer dstDevice = 0;
-    void* dstArray = nullptr;
-    std::size_t dstPitch = 0;
-    std::size_t WidthInBytes = 0;
-    std::size_t Height = 0;
-};
-
-constexpr unsigned memory_host = 1, memory_device = 2;  // CU_MEMORYTYPE_HOST, CU_MEMORYTYPE_DEVICE
-constexpr unsigned host_alloc_portable = 1;              // CU_MEMHOSTALLOC_PORTABLE
-constexpr unsigned stream_non_blocking = 1;              // CU_STREAM_NON_BLOCKING
-
-// Dynamically loaded NVIDIA CUDA driver entry points used for frame uploads.
 struct CudaDriver {
-    explicit CudaDriver(platform::DynamicLibrary loaded)
-        : library(std::move(loaded)),
-          init(library.function<decltype(init)>("cuInit")),
-          device_get(library.function<decltype(device_get)>("cuDeviceGet")),
-          device_count(library.function<decltype(device_count)>("cuDeviceGetCount")),
-          device_name(library.function<decltype(device_name)>("cuDeviceGetName")),
-          primary_retain(library.function<decltype(primary_retain)>("cuDevicePrimaryCtxRetain")),
-          primary_release(library.function<decltype(primary_release)>("cuDevicePrimaryCtxRelease_v2")),
-          push_current(library.function<decltype(push_current)>("cuCtxPushCurrent_v2")),
-          pop_current(library.function<decltype(pop_current)>("cuCtxPopCurrent_v2")),
-          host_alloc(library.function<decltype(host_alloc)>("cuMemHostAlloc")),
-          free_host(library.function<decltype(free_host)>("cuMemFreeHost")),
-          stream_create(library.function<decltype(stream_create)>("cuStreamCreate")),
-          stream_destroy(library.function<decltype(stream_destroy)>("cuStreamDestroy_v2")),
-          copy_2d_async(library.function<decltype(copy_2d_async)>("cuMemcpy2DAsync_v2")),
-          stream_synchronize(library.function<decltype(stream_synchronize)>("cuStreamSynchronize")),
-          device_luid(reinterpret_cast<decltype(device_luid)>(library.find("cuDeviceGetLuid"))) {}
+    explicit CudaDriver(platform::DynamicLibrary loaded) : library(std::move(loaded)) {}
 
     platform::DynamicLibrary library;
-    CudaResult (*init)(unsigned flags);
-    CudaResult (*device_get)(CudaDevice* device, int ordinal);
-    CudaResult (*device_count)(int* count);
-    CudaResult (*device_name)(char* name, int length, CudaDevice device);
-    CudaResult (*primary_retain)(CudaContext* context, CudaDevice device);
-    CudaResult (*primary_release)(CudaDevice device);
-    CudaResult (*push_current)(CudaContext context);
-    CudaResult (*pop_current)(CudaContext* context);
-    CudaResult (*host_alloc)(void** pointer, std::size_t bytes, unsigned flags);
-    CudaResult (*free_host)(void* pointer);
-    CudaResult (*stream_create)(CudaStream* stream, unsigned flags);
-    CudaResult (*stream_destroy)(CudaStream stream);
-    CudaResult (*copy_2d_async)(const CudaCopy2D* copy, CudaStream stream);
-    CudaResult (*stream_synchronize)(CudaStream stream);
-    // Windows-only; null on other platforms.
-    CudaResult (*device_luid)(char* luid, unsigned* node_mask, CudaDevice device);
+    tcuInit* init = library.function<decltype(init)>("cuInit");
+    tcuDeviceGet* device_get = library.function<decltype(device_get)>("cuDeviceGet");
+    tcuDeviceGetCount* device_count = library.function<decltype(device_count)>("cuDeviceGetCount");
+    tcuDeviceGetName* device_name = library.function<decltype(device_name)>("cuDeviceGetName");
+    tcuDevicePrimaryCtxRetain* primary_retain = library.function<decltype(primary_retain)>("cuDevicePrimaryCtxRetain");
+    tcuDevicePrimaryCtxRelease* primary_release = library.function<decltype(primary_release)>("cuDevicePrimaryCtxRelease_v2");
+    tcuCtxPushCurrent_v2* push_current = library.function<decltype(push_current)>("cuCtxPushCurrent_v2");
+    tcuCtxPopCurrent_v2* pop_current = library.function<decltype(pop_current)>("cuCtxPopCurrent_v2");
+    tcuMemHostAlloc* host_alloc = library.function<decltype(host_alloc)>("cuMemHostAlloc");
+    tcuMemFreeHost* free_host = library.function<decltype(free_host)>("cuMemFreeHost");
+    tcuStreamCreate* stream_create = library.function<decltype(stream_create)>("cuStreamCreate");
+    tcuStreamDestroy_v2* stream_destroy = library.function<decltype(stream_destroy)>("cuStreamDestroy_v2");
+    tcuMemcpy2DAsync_v2* copy_2d_async = library.function<decltype(copy_2d_async)>("cuMemcpy2DAsync_v2");
+    tcuStreamSynchronize* stream_synchronize = library.function<decltype(stream_synchronize)>("cuStreamSynchronize");
+    // LUID queries are optional and only useful on Windows.
+    tcuDeviceGetLuid* device_luid = reinterpret_cast<tcuDeviceGetLuid*>(library.find("cuDeviceGetLuid"));
 };
 
 // Loads the CUDA driver library on first use, or throws LibvmafError if unavailable.
@@ -108,8 +67,8 @@ const CudaDriver& cuda_driver() {
 }
 
 // Throws LibvmafError if a CUDA call returned an error.
-void check_cuda(CudaResult error, const std::string& what) {
-    if (error != 0) {
+void check_cuda(CUresult error, const std::string& what) {
+    if (error != CUDA_SUCCESS) {
         throw LibvmafError(what + " failed (CUDA error " + std::to_string(error) + ")");
     }
 }
@@ -153,7 +112,7 @@ public:
         try {
             const Current current(*this);
             // Non-blocking stream so synchronizing waits only on uploads, not on libvmaf's work.
-            check_cuda(cu_.stream_create(&stream_, stream_non_blocking), "Starting the upload");
+            check_cuda(cu_.stream_create(&stream_, CU_STREAM_NON_BLOCKING), "Starting the upload");
             for (void*& buffer : staging_) {
                 check_cuda(cu_.host_alloc(&buffer, luma_bytes(), host_alloc_portable),
                            "Allocating the upload's memory");
@@ -175,7 +134,7 @@ public:
             check_cuda(cu_.push_current(upload.context_), "Taking the GPU");
         }
         ~Current() {
-            CudaContext popped = nullptr;
+            CUcontext popped = nullptr;
             cu_.pop_current(&popped);
         }
         Current(const Current&) = delete;
@@ -201,11 +160,11 @@ public:
 
     // Queues an async 2D copy from data already written into staging(side).
     void send_staged(int side, std::uint64_t address, std::int64_t pitch) {
-        CudaCopy2D copy;
-        copy.srcMemoryType = memory_host;
+        CUDA_MEMCPY2D copy{};
+        copy.srcMemoryType = CU_MEMORYTYPE_HOST;
         copy.srcHost = staging(side);
         copy.srcPitch = row_bytes_;
-        copy.dstMemoryType = memory_device;
+        copy.dstMemoryType = CU_MEMORYTYPE_DEVICE;
         copy.dstDevice = address;
         copy.dstPitch = static_cast<std::size_t>(pitch);
         copy.WidthInBytes = row_bytes_;
@@ -235,7 +194,7 @@ private:
                     cu_.free_host(buffer);
                 }
             }
-            CudaContext popped = nullptr;
+            CUcontext popped = nullptr;
             cu_.pop_current(&popped);
         }
         stream_ = nullptr;
@@ -247,9 +206,9 @@ private:
     const CudaDriver& cu_;
     std::size_t row_bytes_;
     std::size_t rows_;
-    CudaDevice device_ = 0;
-    CudaContext context_ = nullptr;
-    CudaStream stream_ = nullptr;
+    CUdevice device_ = 0;
+    CUcontext context_ = nullptr;
+    CUstream stream_ = nullptr;
     std::array<void*, 2> staging_{};
 };
 
@@ -267,7 +226,7 @@ std::vector<CudaGpu> cuda_gpus() {
             return gpus;
         }
         for (int index = 0; index < count; ++index) {
-            CudaDevice device = 0;
+            CUdevice device = 0;
             std::array<char, 256> name{};
             CudaGpu gpu;
             if (cu.device_get(&device, index) == 0) {
@@ -329,9 +288,9 @@ CudaScorer::CudaScorer(int width, int height, int bit_depth,
         if (device_ != 0) {
             const CudaDriver& cu = cuda_driver();
             check_cuda(cu.init(0), "Starting CUDA");
-            CudaDevice handle = 0;
+            CUdevice handle = 0;
             check_cuda(cu.device_get(&handle, device_), "Finding the GPU");
-            CudaContext primary = nullptr;
+            CUcontext primary = nullptr;
             check_cuda(cu.primary_retain(&primary, handle), "Taking the GPU");
             device_handle_ = handle;
             device_context_ = primary;
