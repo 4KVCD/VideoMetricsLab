@@ -8,6 +8,12 @@ target_compile_features(vml_structural_bench PRIVATE cxx_std_20)
 add_library(vml_test_zip STATIC unit/test_zip.cpp)
 target_link_libraries(vml_test_zip PRIVATE vml_compile_options vml_miniz)
 
+# Only helpers belong here. Keep test registrations in the executables so
+# the linker cannot discard translation units that contain only tests.
+add_library(vml_test_support STATIC unit/reference.cpp unit/saved_scores.cpp unit/test_scopes.cpp)
+target_link_libraries(vml_test_support PRIVATE vml_core vml_compile_options gtest)
+target_compile_definitions(vml_test_support PRIVATE VML_REFERENCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/reference")
+
 add_executable(vml_tests
     unit/main.cpp
     unit/frame_clock_limits.cpp
@@ -120,11 +126,8 @@ add_executable(vml_tests
     unit/vship_test.cpp
     unit/submission_fence_test.cpp
     unit/write_queue_test.cpp
-    unit/reference.cpp
-    unit/saved_scores.cpp
-    unit/test_scopes.cpp
 )
-target_link_libraries(vml_tests PRIVATE vml_metric_abi vml_decoder_contracts vml_test_zip)
+target_link_libraries(vml_tests PRIVATE vml_metric_abi vml_decoder_contracts vml_test_zip vml_test_support)
 target_link_libraries(vml_tests PRIVATE vml_cli vml_core vml_compile_options vml_miniz vml_sqlite nlohmann_json gtest)  # its own main (unit/main.cpp)
 target_include_directories(vml_tests PRIVATE ../../native)  # the decoders' headers the app shares (av2/display_order.h, av2/splot_api.h, software/one_keyframe.h, amd/hevc_start.h)
 target_include_directories(vml_tests PRIVATE ../core/src)  # core's parts its tests reach (temp_files_parts.h)
@@ -219,8 +222,8 @@ if(WIN32)
     set_target_properties(vml_sim_decoder PROPERTIES OUTPUT_NAME vpl_frames PREFIX ""
         WINDOWS_EXPORT_ALL_SYMBOLS ON
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/sim/$<CONFIG>/native")
-    add_executable(vml_decoder_tests unit/decoder_stream_test.cpp unit/test_scopes.cpp)
-    target_link_libraries(vml_decoder_tests PRIVATE vml_core vml_compile_options gtest_main)
+    add_executable(vml_decoder_tests unit/decoder_stream_test.cpp)
+    target_link_libraries(vml_decoder_tests PRIVATE vml_test_support vml_core vml_compile_options gtest_main)
     target_compile_definitions(vml_decoder_tests PRIVATE
         VML_REPLY_TOOL="$<TARGET_FILE:vml_picture_source>"
         VML_SIM_ROOT="${CMAKE_CURRENT_BINARY_DIR}/sim/$<CONFIG>")
@@ -304,37 +307,35 @@ if(TARGET vml_app)
         app/videos_table_test.cpp
         app/vship_names_test.cpp
         app/wrapping_label_test.cpp
-        unit/reference.cpp
-        unit/saved_scores.cpp
-        unit/test_scopes.cpp
     )
     target_include_directories(vml_app_tests PRIVATE unit)
-    target_link_libraries(vml_app_tests PRIVATE vml_app vml_test_zip Qt6::Test vml_compile_options nlohmann_json gtest)
+    target_link_libraries(vml_app_tests PRIVATE vml_app vml_test_zip vml_test_support Qt6::Test vml_compile_options nlohmann_json gtest)
     vml_precompile_headers(vml_app_tests ${VML_STD_PCH_HEADERS} ${VML_QT_PCH_HEADERS} <QTest> <gtest/gtest.h> <nlohmann/json.hpp>)
     target_compile_definitions(vml_app_tests PRIVATE
         VML_SOURCE_DIR="${PROJECT_SOURCE_DIR}"  # the sources, for theme_colours_test.cpp
-        VML_REFERENCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/reference"
         VML_TEST_MEDIA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/media"  # small crafted streams (media/README.md)
         VML_TEST_CHILD="$<TARGET_FILE:vml_test_child>"
         VML_CLI="$<TARGET_FILE:vml-cli>")  # the program isolated work runs in
     add_dependencies(vml_app_tests vml-cli vml_test_child)
     if(WIN32 AND MSVC)
-        # Native playback, where it is built (app/CMakeLists.txt), with
-        # FFmpeg's headers; no min and max macros from Windows' headers.
-        target_sources(vml_app_tests PRIVATE app/decoder_mailbox_test.cpp app/frame_types_test.cpp app/native_pool_test.cpp app/native_probe_test.cpp
-                                             app/native_upload_test.cpp app/seek_skipping_test.cpp app/sound_queue_test.cpp)
-        target_include_directories(vml_app_tests SYSTEM PRIVATE ${PROJECT_SOURCE_DIR}/../native/ffmpeg/include ${PROJECT_SOURCE_DIR}/../native)
         target_compile_definitions(vml_app_tests PRIVATE NOMINMAX)
     endif()
     if(APPLE)
         target_sources(vml_app_tests PRIVATE app/tab_keys_test.cpp)  # Control+Tab, the Mac's
     endif()
+    # Match the native player built in app/CMakeLists.txt.
     get_property(native_playback_macos GLOBAL PROPERTY vml_native_playback_macos)
-    if(APPLE AND native_playback_macos)
-        # Native playback on macOS, where FFmpeg's libraries are built
-        # (app/CMakeLists.txt).
-        target_sources(vml_app_tests PRIVATE app/decoder_mailbox_test.cpp app/frame_types_test.cpp app/native_pacing_test.cpp app/native_pool_test.cpp app/native_probe_test.cpp app/soundtrack_test.cpp
-                                             app/native_upload_test.cpp app/seek_skipping_test.cpp app/sound_queue_test.cpp)
+    if((WIN32 AND MSVC) OR (APPLE AND native_playback_macos))
+        target_sources(vml_app_tests PRIVATE
+            app/decoder_mailbox_test.cpp
+            app/frame_types_test.cpp
+            $<$<BOOL:${APPLE}>:${CMAKE_CURRENT_SOURCE_DIR}/app/native_pacing_test.cpp>
+            app/native_pool_test.cpp
+            app/native_probe_test.cpp
+            $<$<BOOL:${APPLE}>:${CMAKE_CURRENT_SOURCE_DIR}/app/soundtrack_test.cpp>
+            app/native_upload_test.cpp
+            app/seek_skipping_test.cpp
+            app/sound_queue_test.cpp)
         target_include_directories(vml_app_tests SYSTEM PRIVATE ${PROJECT_SOURCE_DIR}/../native/ffmpeg/include ${PROJECT_SOURCE_DIR}/../native)
     endif()
     if(WIN32 AND VML_DEPLOY_QT)
