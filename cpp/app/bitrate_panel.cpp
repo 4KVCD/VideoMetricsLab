@@ -684,9 +684,9 @@ void BitratePanel::remove_files(const std::set<QString>& keys) {
     std::erase_if(entries_, [&](const auto& item) { return keys.contains(item.first); });
     index_files();
     if (entries_.empty()) {
-        frame_controls->forget_range();  // a range of frames of no video
+        frame_controls->forget_range();  // Clear stale frame range when no videos remain.
         refresh_range_label();
-        status_label->set_text(empty_status());  // not what was said of files no longer listed (KI-35)
+        status_label->set_text(empty_status());  // Reset status so removed files' messages do not linger (KI-35).
     }
     rebuild_table();
     refresh_plot();

@@ -53,7 +53,7 @@ QStringList decoding_parts(const NativeDecoding& decoding, const QString& side) 
     return parts;
 }
 
-QString way_of(PlaybackProcessing processing) {
+QString describe_processing(PlaybackProcessing processing) {
     switch (processing) {
         case PlaybackProcessing::interop: return QStringLiteral("GPU decode + GPU tone mapping/RGB");
         case PlaybackProcessing::transfer:
@@ -89,7 +89,7 @@ QStringList parts_of(const FfmpegStarting& starting) {
 
 QStringList parts_of(const Ffmpeg& ffmpeg) {
     QStringList parts{playing_or_paused(ffmpeg.playing), counted(ffmpeg.streams),
-                      ffmpeg.test ? way_of(ffmpeg.test->way) : QStringLiteral("GPU processing starting")};
+                      ffmpeg.test ? describe_processing(ffmpeg.test->way) : QStringLiteral("GPU processing starting")};
     if (ffmpeg.test && !ffmpeg.test->failed_before.isEmpty()) {
         parts.append(QStringLiteral("retry: ") + ffmpeg.test->failed_before);
     }

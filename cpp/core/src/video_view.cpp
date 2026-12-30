@@ -83,7 +83,7 @@ std::vector<Metric> metrics_of(const VideoState& state) {
 }
 
 // Maps a running metric to its current display activity.
-State doing_of(const Metric& metric) {
+State state_of(const Metric& metric) {
     if (metric.starts_over) {
         return State::starts_over;
     }
@@ -134,7 +134,7 @@ void add_figures(MetricGroup& group, const std::vector<const PassState*>& passes
 }
 
 // Finds an existing MetricGroup with compatible activity (merging `plays` and `starts`) and restart state.
-MetricGroup* group_like(std::vector<MetricGroup>& groups, State doing, const std::optional<RestartInfo>& over) {
+MetricGroup* find_matching_group(std::vector<MetricGroup>& groups, State doing, const std::optional<RestartInfo>& over) {
     const auto goes_on = [](State one) { return one == State::running || one == State::starts; };
     const auto found = std::find_if(groups.begin(), groups.end(), [&](const MetricGroup& group) {
         return (group.doing == doing || (goes_on(group.doing) && goes_on(doing))) && group.start_over == over;
@@ -143,14 +143,14 @@ MetricGroup* group_like(std::vector<MetricGroup>& groups, State doing, const std
 }
 
 // Builds a DeviceSummary for one device (CPU or GPU) from its ordered metrics.
-class PlaceLine {
+class DeviceGroupBuilder {
 public:
-    PlaceLine(const VideoState& state, std::vector<const Metric*> numbered, double since)
+    DeviceGroupBuilder(const VideoState& state, std::vector<const Metric*> numbered, double since)
         : state_(state), numbered_(std::move(numbered)), since_(since) {}
 
     DeviceSummary view(Device place) const {
         DeviceSummary view{.place = place, .metrics = static_cast<int>(numbered_.size()), .sequential = sequential()};
-        view.groups = under_way_now();
+        view.groups = active_groups();
         if (view.groups.empty()) {
             view.groups = first_waiting();
         }
@@ -197,14 +197,14 @@ private:
         return group;
     }
 
-    std::vector<MetricGroup> under_way_now() const {
+    std::vector<MetricGroup> active_groups() const {
         std::vector<MetricGroup> groups;
         for (const Metric* metric : those(MetricPhase::running)) {
-            const State doing = doing_of(*metric);
+            const State doing = state_of(*metric);
             const std::optional<RestartInfo> over =
                 doing == State::starts_over ? std::optional(RestartInfo{metric->pass->restart, metric->to_cpu})
                                             : std::nullopt;
-            MetricGroup* group = group_like(groups, doing, over);
+            MetricGroup* group = find_matching_group(groups, doing, over);
             if (group == nullptr) {
                 groups.push_back({.names = {}, .numbers = {}, .doing = doing, .start_over = over});
                 group = &groups.back();
@@ -296,7 +296,7 @@ std::vector<DeviceSummary> places_of(const VideoState& state, double since) {
             }
         }
         if (!there.empty()) {
-            places.push_back(PlaceLine(state, std::move(there), since).view(place));
+            places.push_back(DeviceGroupBuilder(state, std::move(there), since).view(place));
         }
     }
     return places;

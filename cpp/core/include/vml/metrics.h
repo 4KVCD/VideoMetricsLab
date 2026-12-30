@@ -82,8 +82,8 @@ struct MetricDefinition {
     std::string_view bands_of = {};
     std::optional<double> weak_limit = {};
     MetricScorer scorer = MustBeGiven();  // planes inherit parent metric's scorer
-    // The metric whose GPU/CPU choice this one takes where it has none of its own: in settings saved before it had
-    // one, and on the command line (empty: none; a plane always goes by its metric). See device_choices.h.
+    // Parent metric whose GPU/CPU choice this metric inherits when not explicitly configured
+    // (for legacy settings or CLI flags; empty = none; YUV planes always inherit their parent). See device_choices.h.
     std::string_view chosen_with = {};
     // True if frame scores depend on neighboring frames (requires temporal
     // decode padding in ranged runs).
@@ -174,8 +174,8 @@ bool uses_vmaf_model(std::string_view key);
 bool is_vmaf_model_key(std::string_view key);
 bool has_vmaf_model_key(const std::vector<std::string>& keys);
 
-// True if FFmpeg has a filter of its own for `key` (PSNR, SSIM and XPSNR),
-// which scores it where the app's libvmaf cannot.
+// True if FFmpeg provides a native filter for `key` (PSNR, SSIM, XPSNR) used as a fallback
+// when bundled libvmaf cannot score the input.
 bool has_own_ffmpeg_filter(std::string_view key);
 
 // True if `key` is scored exclusively by bundled libvmaf-fast (not FFmpeg

@@ -159,10 +159,10 @@ Scores one or more test videos against a reference, prints formatted tables (plu
 
 | Option | Meaning |
 | --- | --- |
-| `--cpu` | Run every metric without an option of its own below on the CPU (CVVDP remains GPU-only). |
-| `--<metric>-on gpu\|cpu` | Compute device for one metric, named by its key: `--vmaf-on`, `--vmaf-neg-on`, `--vmaf-v1-on`, `--vmaf-hdr-on`, `--vmaf-yuv-on` (its U and V), `--psnr-on`, `--psnr-yuv-on`, `--psnr-yuv-mse-on`, `--ssim-on`, `--ssim-yuv-on`, `--ms-ssim-on`, `--ms-ssim-yuv-on`, `--xpsnr-on`, `--psnr-hvs-on`, `--cambi-on`, `--ciede2000-on`, `--3ssim-on`, `--hdr-psnr-on`, `--hdr-ssim-on`, `--hdr-ms-ssim-on`. Without its own option, a YUV version follows the option of its plain metric, and all of these but the last four follow `--vmaf-on`. A metric's own option overrules `--cpu`. |
-| `--ssimulacra2-on`, `--butteraugli-on gpu\|cpu\|vship\|vship-hip\|vship-cuda`, `--cvvdp-on gpu\|vship\|vship-hip\|vship-cuda` | What calculates SSIMULACRA2, Butteraugli, and CVVDP: `gpu` is Vship-fast (default); `vship` (Vulkan), `vship-hip` (AMD), and `vship-cuda` (NVIDIA) are the original Vship. The CPU, the original Vship, and Vship-fast give slightly different scores, saved apart. |
-| `--vship vship-fast\|vship\|vship-hip\|vship-cuda` | The Vship for each of those three that is not on the CPU and has no option of its own. |
+| `--cpu` | Run every metric on the CPU unless overridden by a per-metric flag below (CVVDP remains GPU-only). |
+| `--<metric>-on gpu\|cpu` | Compute device for a specific metric: `--vmaf-on`, `--vmaf-neg-on`, `--vmaf-v1-on`, `--vmaf-hdr-on`, `--vmaf-yuv-on` (U and V planes), `--psnr-on`, `--psnr-yuv-on`, `--psnr-yuv-mse-on`, `--ssim-on`, `--ssim-yuv-on`, `--ms-ssim-on`, `--ms-ssim-yuv-on`, `--xpsnr-on`, `--psnr-hvs-on`, `--cambi-on`, `--ciede2000-on`, `--3ssim-on`, `--hdr-psnr-on`, `--hdr-ssim-on`, `--hdr-ms-ssim-on`. Without an explicit flag, YUV variants inherit their base metric's setting, and all except the last four inherit `--vmaf-on`. Per-metric flags override `--cpu`. |
+| `--ssimulacra2-on`, `--butteraugli-on gpu\|cpu\|vship\|vship-hip\|vship-cuda`, `--cvvdp-on gpu\|vship\|vship-hip\|vship-cuda` | Compute backend for SSIMULACRA2, Butteraugli, and CVVDP: `gpu` uses Vship-fast (default); `vship` (Vulkan), `vship-hip` (AMD), and `vship-cuda` (NVIDIA) use stock Vship. CPU, stock Vship, and Vship-fast produce slightly different scores and are cached separately. |
+| `--vship vship-fast\|vship\|vship-hip\|vship-cuda` | Default Vship build for SSIMULACRA2, Butteraugli, and CVVDP when running on GPU without a per-metric override. |
 | `--vship-pass one\|each` | Run Vship metrics in `one` combined pass or `each` in its own pass (default: `each`). |
 | `--more-gpu-at-once on\|off` | Double GPU concurrency budget (beneficial only on high-end GPUs with ample VRAM; ignored on integrated GPUs). |
 | `--no-gpu-decode` | Decode all videos on the CPU (including VVC). |

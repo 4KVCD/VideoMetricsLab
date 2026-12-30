@@ -316,7 +316,7 @@ private:
     void show_reading(const QString& text);
     void refresh_reading();
     void refresh_idle_status();
-    // Shows the status line from before a wait or a count again, unless it told of a reading that has ended since.
+    // Restores the status line from before a wait or frame count, resolving dynamic background statuses freshly.
     QString status_to_restore() const;
     void restore_status(const QString& before);
     std::vector<QString> remove_rows_owned_by_the_previous_source();

@@ -25,7 +25,7 @@ namespace {
 
 // Resolves the CLI-requested compute device for `metric_key`: explicit flag first, then its
 // MetricDefinition::chosen_with parent (e.g. PSNR YUV -> PSNR -> VMAF), else `--cpu` if supported.
-std::optional<MetricDevice> asked_device(const CompareArguments& arguments, std::string_view metric_key) {
+std::optional<MetricDevice> requested_device(const CompareArguments& arguments, std::string_view metric_key) {
     for (std::string_view key = metric_key; !key.empty(); key = metric_definition(key).chosen_with) {
         if (const auto own = arguments.metrics_on.find(key); own != arguments.metrics_on.end()) {
             return own->second;
@@ -37,9 +37,9 @@ std::optional<MetricDevice> asked_device(const CompareArguments& arguments, std:
 
 // Applies CLI device overrides onto `devices`. `--vship` switches GPU-enabled Vship metrics
 // that were not given an explicit per-metric override.
-DeviceChoices asked_devices(const CompareArguments& arguments, DeviceChoices devices) {
+DeviceChoices apply_cli_devices(const CompareArguments& arguments, DeviceChoices devices) {
     for (const std::string_view key : metrics_with_a_device()) {
-        if (const std::optional<MetricDevice> asked = asked_device(arguments, key)) {
+        if (const std::optional<MetricDevice> asked = requested_device(arguments, key)) {
             devices.set(key, *asked);
         }
         if (arguments.vship && is_vship_metric(key) && !arguments.metrics_on.contains(key) && devices.on_gpu(key)) {
@@ -127,7 +127,7 @@ VmafOptions row_options(const CompareArguments& arguments, const Settings& setti
     options.gpu_decode = arguments.gpu_decode || (options.gpu_decode && !arguments.no_gpu_decode);
     options.gpu_vendor = gpu_vendor_for(options.gpu_decode, gpu_maker(arguments.gpu_decode));
     options.vvc_on_gpu = on_gpu(arguments.vvc_decoder, settings.vvc_decode_on_gpu);
-    options.devices = asked_devices(arguments, options.devices);
+    options.devices = apply_cli_devices(arguments, options.devices);
     options.n_threads = arguments.threads.value_or(0);
     options.n_subsample = arguments.subsample;
     options.scale_algorithm = arguments.scaler;
@@ -314,7 +314,7 @@ std::vector<std::string> options_from_settings(const CompareArguments& arguments
     // With `--list`, metrics, film-grain choices, and CVVDP displays come from the list file.
     left_out(arguments.metrics.has_value() || arguments.list, "--metrics");
     for (const std::string_view key : metrics_with_a_device()) {
-        left_out(asked_device(arguments, key).has_value(), device_option(key));
+        left_out(requested_device(arguments, key).has_value(), device_option(key));
     }
     left_out(arguments.vship.has_value(), "--vship");
     left_out(arguments.more_gpu_at_once.has_value(), "--more-gpu-at-once");

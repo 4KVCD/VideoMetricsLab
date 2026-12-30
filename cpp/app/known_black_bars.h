@@ -1,4 +1,4 @@
-// What Video Compare knows of its pairs' black bars, and which pairs they are being detected for.
+// Tracks cached black-bar crop boxes and in-flight black-bar detections for Video Compare pairs.
 #pragma once
 
 #include <compare>  // IWYU pragma: keep (the defaulted operator<=> below names nothing from it)
@@ -18,32 +18,30 @@ struct DetectedCrops {
     std::optional<CropBox> distorted;
 };
 
-// A pair's key for its black bars: the pair, and its two files (each
-// one's path, size and time). A pair keeps its identity when another
-// reference is chosen, and the bars found against the old one are not
-// the new one's.
+// Cache key for a pair's black bars: pair identity plus both file stamps (path, size, mtime).
+// Including file stamps ensures changing the reference invalidates bars detected against the old one.
 struct PairKey {
     std::string identity;
     std::string source_file;
     std::string distorted_file;
-    bool test_full_frame = false;  // FrameComparison::test_full_frame: the compared boxes differ
+    bool test_full_frame = false;  // FrameComparison::test_full_frame: compared boxes differ
     auto operator<=>(const PairKey&) const = default;
 };
 
 class KnownBlackBars {
 public:
-    // A file's own bars: nothing while it was not looked at, an empty box where it has none.
+    // Cached per-file bars: outer nullopt = not yet inspected, inner nullopt = no bars found.
     using OfFile = std::optional<std::optional<CropBox>>;
 
-    // The boxes compared, the picture both files show; null while not known.
+    // Returns the compared crop boxes for `key`, or nullptr if not yet known.
     const DetectedCrops* compared(const PairKey& key) const;
     void set_compared(const PairKey& key, const DetectedCrops& crops) { compared_[key] = crops; }
-    // By file, so that another pair with the same file does not detect them again.
+    // Cached per-file bars so other pairs sharing the same file skip re-detection.
     OfFile of_file(const std::string& file) const;
     void set_files(const PairKey& key, const DetectedCrops& files);
 
-    // Detections under way, each with a number: one cancelled no longer counts, so a pair shown again detects anew,
-    // and the end of the first must not be taken for the second's.
+    // Tracks active detections by sequence number so cancelling and restarting a pair
+    // ignores stale completions from the earlier attempt.
     std::uint64_t new_detection() { return next_detection_++; }
     void started(const PairKey& key, std::uint64_t number, CancelToken cancel);
     void ended(const PairKey& key, std::uint64_t number);

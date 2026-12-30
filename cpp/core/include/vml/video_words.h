@@ -18,7 +18,7 @@ namespace vml {
 //     CPU metrics: PSNR, SSIM, XPSNR   52.0% (212.4 fps, 0:00:20 remaining)
 //     GPU metrics 1–2 of 4: VMAF NEG, SSIMULACRA2   31.5% (158.9 fps, 0:00:41 remaining)
 //     Decoder: Source: GPU, test video: GPU
-// Ordinal ranges ("1–2 of 4") appear only when a device runs metrics in turns.
+// Ordinal ranges ("1–2 of 4") appear only when a device runs metrics sequentially.
 struct VideoProgressText {
     std::string percent;              // percentage or "<N> frames done"; empty before first frame
     std::string beside;               // ETA or activity text; empty if unknown

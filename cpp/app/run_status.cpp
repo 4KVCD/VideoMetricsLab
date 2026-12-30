@@ -80,7 +80,7 @@ QStringList failed_metrics(const RowData& row_data) {
 }
 
 // Collects secondary lines below a video's main progress line (backends, then decoder).
-QStringList below_of(const VideoProgressText& words) {
+QStringList secondary_lines(const VideoProgressText& words) {
     QStringList lines;
     for (const std::string& place : words.places) {
         lines.append(qt_text(place));
@@ -211,8 +211,8 @@ QString RunStatus::running_tooltip(const QString& queue) const {
     for (const int index : window_.book.progress().running) {  // In start order
         QStringList lines;
         if (const auto drawn = drawn_.find(index); drawn != drawn_.end()) {
-            const VideoProgressText words = words_of(index, drawn->second);
-            lines = QStringList{(qt_text(words.percent) + "   " + qt_text(words.beside)).trimmed()} + below_of(words);
+            const VideoProgressText words = format_video_words(index, drawn->second);
+            lines = QStringList{(qt_text(words.percent) + "   " + qt_text(words.beside)).trimmed()} + secondary_lines(words);
             lines.removeAll(QString());
         }
         html += tooltip_video(window_.book.job_label(index), lines);
@@ -319,7 +319,7 @@ int RunStatus::backup_count() const {
     }));
 }
 
-VideoProgressText RunStatus::words_of(int index, const VideoView& view) const {
+VideoProgressText RunStatus::format_video_words(int index, const VideoView& view) const {
     const WindowRun::Job& job = window_.book.jobs()[static_cast<std::size_t>(index)];
     return format_video_progress(view, job.options.resample_test.has_value(), app_wording());
 }
@@ -331,11 +331,11 @@ void RunStatus::draw_video(int index) {
         window_.lines.set(index, {.name = window_.book.job_label(index)});
         return;
     }
-    const VideoProgressText words = words_of(index, *view);
+    const VideoProgressText words = format_video_words(index, *view);
     VideoLine line{.name = window_.book.job_label(index),
                    .percent = qt_text(words.percent),
                    .beside = qt_text(words.beside),
-                   .below = below_of(words)};
+                   .below = secondary_lines(words)};
     if (!view->frames_done) {
         line.done = view->percent.value_or(0.0) / 100.0;
     }

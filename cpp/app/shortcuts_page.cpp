@@ -33,7 +33,7 @@ enum Column { action_column, keys_column, other_column, reset_column, column_cou
 
 // Places graph and Video Compare cards in the right column (above mouse gestures);
 // window/tabs/Videos/Worst Frames go in the left column.
-bool on_the_right(KeyGroup group) { return group == KeyGroup::graphs || group == KeyGroup::video_compare; }
+bool is_right_column_group(KeyGroup group) { return group == KeyGroup::graphs || group == KeyGroup::video_compare; }
 
 QString fixed_text() { return app::tr("Shortcuts in italics are built in and cannot be changed."); }
 
@@ -112,7 +112,7 @@ ShortcutsPage::ShortcutsPage(Settings& settings, std::vector<QWidget*> top, std:
     };
     for (const KeyGroup group : key_groups()) {
         if (has_keys(group)) {
-            (on_the_right(group) ? right : left)->addWidget(make_card(group));
+            (is_right_column_group(group) ? right : left)->addWidget(make_card(group));
         }
     }
 

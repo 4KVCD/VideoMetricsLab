@@ -31,7 +31,7 @@ void KnownBlackBars::ended(const PairKey& key, std::uint64_t number) {
 }
 
 void KnownBlackBars::cancel_detections(const std::optional<PairKey>& keep) {
-    // Forgotten too: a pair returned to starts anew rather than stay "detecting black bars" for good.
+    // Remove cancelled entries so revisiting the pair restarts detection instead of sticking on "detecting".
     std::erase_if(detections_, [&keep](auto& item) {
         if (keep && item.first == *keep) {
             return false;

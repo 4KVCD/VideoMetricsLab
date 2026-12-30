@@ -49,7 +49,7 @@ std::string reasons_of(const MetricFailures& failures, const std::vector<std::st
     return join(reasons, "; ");
 }
 
-// Why `key` failed: the reason of its own pass where `error` holds one, otherwise the whole error.
+// Returns the per-metric failure reason for `key` if present in `error`, otherwise the overall error message.
 std::string reason_for(const std::exception& error, const std::string& key) {
     const auto* passes = dynamic_cast<const VshipPassesFailedError*>(&error);
     const std::string* own = passes != nullptr ? failure_of(passes->failures(), key) : nullptr;

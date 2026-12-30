@@ -471,12 +471,12 @@ QSize ExportIndicator::minimumSizeHint() const {
 }
 
 void ExportIndicator::showEvent(QShowEvent* event) {
-    updateGeometry();  // its width back (sizeHint)
+    updateGeometry();  // Reclaim indicator width via sizeHint.
     QWidget::showEvent(event);
 }
 
 void ExportIndicator::hideEvent(QHideEvent* event) {
-    updateGeometry();  // its width given back (sizeHint)
+    updateGeometry();  // Release indicator width back to the status line via sizeHint.
     QWidget::hideEvent(event);
 }
 
