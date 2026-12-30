@@ -32,6 +32,7 @@
 #include "frame_compare_panel.h"
 #include "../device_groups.h"
 #include "vml/content_alignment.h"
+#include "label_widgets.h"
 #include "main_window.h"
 #include "result_tabs.h"
 #include "options_panel.h"
@@ -267,6 +268,8 @@ protected:
         EXPECT_FALSE(run_started());
     }
 
+    static bool looking_up() { return window_->lookups_.looking_up(); }
+    static QString status_line() { return window_->status_label_->full_text(); }
     static void look_for_scores(int row) { window_->start_cache_lookup({data(row).path}); }
     static bool cancel_requested() { return window_->run_book_.cancel_requested(); }
     static void deliver(const RunEvent& event) { window_->on_run_event(event); }
@@ -573,12 +576,28 @@ TEST_F(CantStartTest, CalculateWaitsForSavedScoresThenStartsOnAMiss) {
     default_options().crop_mode = CropMode::none;
     const int row = prepare_run();
     QScopedValueRollback<bool> cache(settings().use_cache, true);
-    look_for_scores(row);
-    run_button()->click();  // The worker's reply is still queued on this thread.
-    EXPECT_TRUE(waits().waiting_for_saved_scores());
+    const auto calculate = [&] {
+        look_for_scores(row);
+        run_button()->click();  // The worker's reply is still queued on this thread.
+        EXPECT_TRUE(waits().waiting_for_saved_scores());
+        EXPECT_EQ(status_line(), QStringLiteral("Looking up saved scores before the run\u2026"));
+        EXPECT_FALSE(run_started());
+        EXPECT_FALSE(run_button()->isEnabled());
+        EXPECT_TRUE(cancel_button()->isEnabled());
+    };
+    const auto before = status_line();
+    calculate();
+    cancel_button()->click();
+    EXPECT_FALSE(waits().waiting_for_saved_scores());
+    EXPECT_EQ(status_line(), before);
+    // Cancel drops the queued run. The reply must still arrive without restarting it.
+    ASSERT_TRUE(looking_up());
+    ASSERT_TRUE(QTest::qWaitFor([] { return !looking_up(); }));
     EXPECT_FALSE(run_started());
-    EXPECT_FALSE(run_button()->isEnabled());
-    EXPECT_TRUE(cancel_button()->isEnabled());
+    EXPECT_TRUE(run_button()->isEnabled());
+    EXPECT_FALSE(cancel_button()->isEnabled());
+
+    calculate();
     ASSERT_TRUE(QTest::qWaitFor([] { return !waits().waiting_for_saved_scores(); }));
     EXPECT_TRUE(run_started());
     EXPECT_EQ(run_videos(), 1U);
