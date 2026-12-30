@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "vml/ffprobe.h"
+#include "test_worker.h"
 #include "vml/task_pool.h"
 #include "vml/video_reader.h"
 
@@ -47,8 +48,7 @@ TEST(TaskPool, TakesNowTasksBeforeLaterOnes) {
     Events events;
     {
         TaskPool pool(1);
-        std::promise<void> release;
-        pool.submit([ready = release.get_future().share()] { ready.wait(); }, TaskPool::When::now);
+        auto release = test::hold_worker(pool);
         pool.submit([&events] { events.add("later"); }, TaskPool::When::later);
         pool.submit([&events] { events.add("now 1"); }, TaskPool::When::now);
         pool.submit([&events] { events.add("first"); }, TaskPool::When::first);
@@ -68,9 +68,7 @@ TEST(TaskPool, KeepsAThreadForNowTasksWhileLaterOnesRun) {
     std::vector<std::string> said_while_held;
     {
         TaskPool pool(2, 1);
-        std::promise<void> release;
-        const std::shared_future<void> released = release.get_future().share();
-        pool.submit([released] { released.wait(); }, TaskPool::When::later);
+        auto release = test::hold_worker(pool, TaskPool::When::later);
         pool.submit([&events] { events.add("later"); }, TaskPool::When::later);
         pool.submit(
             [&events, &now_ran] {

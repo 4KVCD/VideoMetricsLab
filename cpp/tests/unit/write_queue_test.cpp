@@ -3,8 +3,6 @@
 #include <gtest/gtest.h>
 
 #include <atomic>
-#include <chrono>
-#include <future>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -12,6 +10,7 @@
 #include <utility>
 #include <vector>
 
+#include "test_worker.h"
 #include "vml/task_pool.h"
 #include "vml/write_queue.h"
 
@@ -48,7 +47,6 @@ TEST(WriteQueue, WorkerStartFailureRejectsOnlyTheNewSubmission) {
     EXPECT_TRUE(completed.load());
 
     std::atomic<int> rejected_runs = 0;
-    std::promise<void> started;
     {
         TaskPool pool(2, 1, launch);
         const auto rejected = [&](TaskPool::When when) {
@@ -66,12 +64,7 @@ TEST(WriteQueue, WorkerStartFailureRejectsOnlyTheNewSubmission) {
 
         // A later success would drain any rejected task left on the queues.
         refuse = false;
-        std::promise<void> release;
-        pool.submit([&started, gate = release.get_future().share()] {
-            started.set_value();
-            gate.wait();
-        }, TaskPool::When::now);
-        ASSERT_EQ(started.get_future().wait_for(std::chrono::seconds(30)), std::future_status::ready);
+        auto release = test::hold_worker(pool);
         refuse = true;
         rejected(TaskPool::When::first);
         release.set_value();

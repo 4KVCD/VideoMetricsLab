@@ -42,7 +42,6 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
-#include <future>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -60,6 +59,7 @@
 #include "test_names.h"
 #include "test_session.h"
 #include "test_scopes.h"
+#include "test_worker.h"
 #include "text_panel.h"
 #include "video_compare_view.h"
 #include "vml/platform/system.h"
@@ -1689,8 +1689,7 @@ TEST_F(FramePanelTest, AFailedOrStoppedExportUnlocksTheDialogAtCompletion) {
     EXPECT_EQ(dialog.status()->text(), failed.front().front().toString());
 
     // Hold the next save in the queue so Stop always precedes the first write.
-    std::promise<void> release;
-    pool.submit([ready = release.get_future().share()] { ready.wait(); }, TaskPool::When::now);
+    auto release = test::hold_worker(pool);
     dialog.save();
     dialog.reject();
     EXPECT_FALSE(dialog.save_button()->isEnabled());

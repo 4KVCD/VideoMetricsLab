@@ -8,7 +8,6 @@
 
 #include <gtest/gtest.h>
 
-#include <future>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -16,15 +15,11 @@
 #include <thread>
 #include <vector>
 
+#include "test_worker.h"
 #include "vml/task_pool.h"
 
 namespace vml::app {
 namespace {
-
-// Holds a pool's only thread until `release` is set.
-void hold(TaskPool& pool, std::promise<void>& release) {
-    pool.submit([released = release.get_future().share()] { released.wait(); }, TaskPool::When::now);
-}
 
 // A task's calls run on the window's thread, in the order posted, then its
 // `finished`; it counts as running until then.
@@ -101,8 +96,7 @@ TEST(BackgroundTasks, CancellingOneOrAllDoesNotCancelFutureTasks) {
     std::vector<int> finished;
     {
         TaskPool pool(1);
-        std::promise<void> release;
-        hold(pool, release);
+        auto release = test::hold_worker(pool);
         const auto queue = [&](int id) {
             return tasks.run(
                 pool, TaskPool::When::now,
@@ -134,8 +128,7 @@ TEST(BackgroundTasks, DropsTheCallsOfAnOwnerThatHasGone) {
     bool called = false;
     {
         TaskPool pool(1);
-        std::promise<void> release;
-        hold(pool, release);
+        auto release = test::hold_worker(pool);
         auto tasks = std::make_unique<BackgroundTasks>();
         const BackgroundTasks::Post post = tasks->post();
         tasks->run(
