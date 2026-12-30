@@ -8,7 +8,7 @@
 
 #ifdef _WIN32
 struct ID3D11Texture2D;
-#else
+#elif defined(__APPLE__)
 struct __CVBuffer;
 #endif
 
@@ -24,8 +24,10 @@ constexpr std::size_t presenter_waiting_frames = 2;
 // pointer owns the frame reference that leases the slice, or the upload itself.
 #ifdef _WIN32
 using NativeSurface = ID3D11Texture2D;
-#else
+#elif defined(__APPLE__)
 using NativeSurface = __CVBuffer;
+#else
+struct NativeSurface;
 #endif
 
 struct NativeFrame {

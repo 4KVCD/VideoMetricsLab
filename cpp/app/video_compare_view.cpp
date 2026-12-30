@@ -13,6 +13,10 @@
 #include <cmath>
 #include <utility>
 
+#ifdef VML_NATIVE_PLAYBACK
+#include "native_backend.h"
+#endif
+#include "vml/native_playback.h"
 #include "video_surround.h"
 #include "vml/gpu_frames.h"
 #include "vml/app_log.h"
@@ -200,11 +204,9 @@ void VideoCompareView::resizeEvent(QResizeEvent* event) {
         surface->setGeometry(rect());
         surface->refresh_cursor();
     }
-#ifdef VML_NATIVE_PLAYBACK
     if (native_pool_) {
         native_pool_->resize();
     }
-#endif
     if (pool_active_) {
         resize_timer_->start();
     }
@@ -217,13 +219,10 @@ bool VideoCompareView::event(QEvent* event) {
         if (pool_active_) {
             resize_timer_->start();
         }
-#ifdef VML_NATIVE_PLAYBACK
         if (native_pool_) {
             native_pool_->resize();
         }
-#endif
     }
-#ifdef VML_NATIVE_PLAYBACK
     if (event->type() == QEvent::Paint && reveal_after_paint_) {
         // Reveal the native child surface after this paint reaches DWM; without
         // DwmFlush(), Windows shows the child surface 2 frames early over the
@@ -239,20 +238,19 @@ bool VideoCompareView::event(QEvent* event) {
             }
         });
     }
-#endif
     return QWidget::event(event);
 }
 
 void VideoCompareView::showEvent(QShowEvent* event) {
     QWidget::showEvent(event);
     on_screen_ = true;
-#ifdef VML_NATIVE_PLAYBACK
-    // Defer revealing the native surface until after the first paint.
-    ++shows_;
-    reveal_after_paint_ = true;
-    update();
-#endif
-    if (pool_active_ || native_active()) {
+    if (has_native_backend()) {
+        // Defer revealing the native surface until after the first paint.
+        ++shows_;
+        reveal_after_paint_ = true;
+        update();
+    }
+    if (pool_active_ || native_pool_) {
         wake();
     }
 }
@@ -261,12 +259,10 @@ void VideoCompareView::hideEvent(QHideEvent* event) {
     // Pause the tick timer while hidden so idle polling doesn't burn 2–4% CPU.
     on_screen_ = false;
     pool_timer_->stop();
-#ifdef VML_NATIVE_PLAYBACK
     reveal_after_paint_ = false;
     if (native_pool_) {
         native_pool_->conceal();
     }
-#endif
     QWidget::hideEvent(event);
 }
 
@@ -314,7 +310,6 @@ std::optional<Placement> VideoCompareView::zoom_placement(Size frame) const {
 }
 
 void VideoCompareView::zoom_changed() {
-#ifdef VML_NATIVE_PLAYBACK
     if (native_pool_) {
         try {
             native_pool_->place();
@@ -323,7 +318,6 @@ void VideoCompareView::zoom_changed() {
         }
         return;
     }
-#endif
     // When zoomed in, decode FFmpeg streams at full comparison resolution.
     follow_decode_size();
     for (StreamSurface* surface : {source_surface_, distorted_surface_}) {
@@ -517,7 +511,6 @@ bool VideoCompareView::load(const FrameComparison& comparison, int position_ms, 
         const bool changed = selected_ != selected;
         selected_ = selected;
         frame_ = playback_frame_at_ms(timestamp, comparison.fps);
-#ifdef VML_NATIVE_PLAYBACK
         if (native_pool_) {
             if (changed) {
                 try {
@@ -530,7 +523,6 @@ bool VideoCompareView::load(const FrameComparison& comparison, int position_ms, 
             set_playing(playing);
             return true;
         }
-#endif
         if (pool_active_) {
             if (changed) {
                 distorted_surface_->clear_frame();
@@ -549,13 +541,11 @@ bool VideoCompareView::load(const FrameComparison& comparison, int position_ms, 
         }
         return true;
     }
-#ifdef VML_NATIVE_PLAYBACK
     std::vector<std::optional<int>> previous;
     if (native_pool_ && same_settings) {
         previous = matched_pairs(series_, series);
     }
     const int timestamp = position();
-#endif
     series_ = std::move(series);
     selected_ = selected;
     // The shortest video sets the end for the entire list. Compute it once, not on each tick.
@@ -566,7 +556,6 @@ bool VideoCompareView::load(const FrameComparison& comparison, int position_ms, 
             if (!last_frame_seconds_ || last < *last_frame_seconds_) last_frame_seconds_ = last;
         }
     }
-#ifdef VML_NATIVE_PLAYBACK
     if (!previous.empty() && previous[static_cast<std::size_t>(selected)]) {
         // The selected pair is still decoding. NativePool sees the updated series before redrawing.
         frame_ = playback_frame_at_ms(timestamp, selected_pair().fps);
@@ -579,7 +568,6 @@ bool VideoCompareView::load(const FrameComparison& comparison, int position_ms, 
         set_playing(playing);
         return true;
     }
-#endif
     repeats_asked_.clear();  // fresh load: allow re-probing previously failed files
     source_native_ = source_native;
     colors_ = colors;
@@ -603,14 +591,12 @@ void VideoCompareView::clear() {
 }
 
 void VideoCompareView::set_position(int position_ms) {
-#ifdef VML_NATIVE_PLAYBACK
     if (native_pool_) {
         native_pool_->seek(position_ms);
         frame_ = native_pool_->frame();
         wake();
         return;
     }
-#endif
     if (series_.empty() || selected_pair().fps <= 0) {
         return;
     }
@@ -634,7 +620,6 @@ void VideoCompareView::set_playing(bool playing) {
         // stream ended earlier than its estimated frame count).
         set_position(0);
     }
-#ifdef VML_NATIVE_PLAYBACK
     if (native_pool_) {
         native_pool_->set_playing(playing);
         wanted_playing_ = is_playing_ = playing;
@@ -644,7 +629,6 @@ void VideoCompareView::set_playing(bool playing) {
         emit playing_changed(playing);
         return;
     }
-#endif
     if (!pool_active_) {
         // Decoders not running yet: start them if playing was requested.
         wanted_playing_ = playing;
@@ -677,11 +661,9 @@ void VideoCompareView::set_playing(bool playing) {
 
 void VideoCompareView::show_source(bool showing) {
     showing_source_ = showing;
-#ifdef VML_NATIVE_PLAYBACK
     if (native_pool_) {
         native_pool_->show_source(showing);
     }
-#endif
     if (pool_active_) {
         StreamSurface* surface = showing ? source_surface_ : distorted_surface_;
         surface->raise();
@@ -691,12 +673,10 @@ void VideoCompareView::show_source(bool showing) {
 
 void VideoCompareView::set_audio_enabled(bool enabled) {
     audio_enabled_ = enabled;
-#ifdef VML_NATIVE_PLAYBACK
     if (native_pool_) {
         native_pool_->set_audio_enabled(enabled);
         return;
     }
-#endif
     if (!enabled) {
         stop_audio();
         if (std::exchange(sound_held_back_, false) && pool_active_) {
@@ -723,7 +703,6 @@ void VideoCompareView::set_decoded_videos(int count) {
         return;
     }
     decoded_videos_ = count;
-#ifdef VML_NATIVE_PLAYBACK
     if (native_pool_) {
         try {
             native_pool_->sync(selected_);
@@ -732,7 +711,6 @@ void VideoCompareView::set_decoded_videos(int count) {
         }
         return;
     }
-#endif
     if (pool_active_) {
         sync_pool();
     }
@@ -767,7 +745,7 @@ void VideoCompareView::check_repeats() {
         repeats_check_->deleteLater();
         repeats_check_ = nullptr;
         // Only restart native playback; the FFmpeg path checks timestamps itself.
-        if (found && native_active()) {
+        if (found && native_pool_) {
             log_playback("a video's packets repeat timestamps: played again, its frames counted");
             restart_decoder(is_playing_);
         } else {
@@ -789,7 +767,22 @@ void VideoCompareView::restart_decoder(bool realtime) {
         return;
     }
     QString reason;
+    if (has_native_backend() && start_native(realtime, reason)) return;
+    stop_playback();
+    native_problem_ = reason;
+    start_ffmpeg(realtime);
+}
+
+bool VideoCompareView::has_native_backend() const {
 #ifdef VML_NATIVE_PLAYBACK
+    return true;
+#else
+    return static_cast<bool>(native_parts);
+#endif
+}
+
+// True once playback is running or its asynchronous startup has been scheduled.
+bool VideoCompareView::start_native(bool realtime, QString& reason) {
     std::optional<NativePool::Parts> parts;
     // Kick off async repeated-timestamp probing for native frame-counted seeking.
     check_repeats();
@@ -798,7 +791,9 @@ void VideoCompareView::restart_decoder(bool realtime) {
     } else if (native_parts) {
         // An injected backend supplies its own parts without loading the system player.
         parts = native_parts(colors_, reason);
-    } else if (!NativePool::loaded()) {
+    }
+#ifdef VML_NATIVE_PLAYBACK
+    else if (!native_backend::loaded()) {
         // Initialize native playback libraries off the UI thread on first use.
         wanted_playing_ = realtime;
         if (native_loading_ == nullptr) {
@@ -810,18 +805,19 @@ void VideoCompareView::restart_decoder(bool realtime) {
                     restart_decoder(wanted_playing_);
                 }
             });
-            native_loading_->setFuture(NativePool::load());
+            native_loading_->setFuture(native_backend::load());
         }
-        return;
-    } else if (const auto unavailable = NativePool::unavailable()) {
+        return true;
+    } else if (const auto unavailable = native_backend::unavailable()) {
         reason = *unavailable;
     } else {
         try {
-            parts = NativePool::default_parts(colors_);
+            parts = native_backend::default_parts(colors_);
         } catch (const std::exception& error) {
             reason = QString::fromUtf8(error.what());
         }
     }
+#endif
     if (parts) {
         stop_playback();
         try {
@@ -835,20 +831,16 @@ void VideoCompareView::restart_decoder(bool realtime) {
             wake();
             playing_status();
             emit playing_changed(realtime);
-            return;
+            return true;
         } catch (const std::exception& error) {
             native_pool_.reset();
             reason = QString::fromUtf8(error.what());
         }
     }
-#endif
-    stop_playback();
-    native_problem_ = reason;
-    start_ffmpeg(realtime);
+    return false;
 }
 
 void VideoCompareView::native_status() {
-#ifdef VML_NATIVE_PLAYBACK
     const NativePool& pool = *native_pool_;
     if (!wanted_playing_ && (at_end() || pool.ended())) {
         // Report Ended (matching the FFmpeg path) rather than Paused while stopped at EOF.
@@ -859,18 +851,15 @@ void VideoCompareView::native_status() {
         status.streams = {pool.decoders(), decoder_limit()};
         say(status);
     }
-#endif
 }
 
 void VideoCompareView::playing_status() {
     // Emit full playback status before playing_changed so FrameComparePanel
     // keeps its detailed status line instead of flashing a bare "Playing".
-#ifdef VML_NATIVE_PLAYBACK
     if (native_pool_) {
         native_status();
         return;
     }
-#endif
     if (pool_active_) {
         pool_status();
         return;
@@ -878,12 +867,10 @@ void VideoCompareView::playing_status() {
     say(playback::Idle{wanted_playing_});
 }
 
-void VideoCompareView::native_failed([[maybe_unused]] const std::exception& error) {
-#ifdef VML_NATIVE_PLAYBACK
+void VideoCompareView::native_failed(const std::exception& error) {
     native_pool_.reset();
     native_problem_ = QString::fromUtf8(error.what());
     start_ffmpeg(wanted_playing_);
-#endif
 }
 
 void VideoCompareView::start_ffmpeg(bool realtime, bool keep_frame) {
@@ -1024,12 +1011,10 @@ long long VideoCompareView::target_frame() const {
 
 void VideoCompareView::tick() {
     // Advance playback (native or FFmpeg pool) and present the newest common frame pair.
-#ifdef VML_NATIVE_PLAYBACK
     if (native_pool_) {
         native_tick();
         return;
     }
-#endif
     if (!pool_active_) {
         return;
     }
@@ -1135,16 +1120,7 @@ void VideoCompareView::show_pair(long long frame, long long target) {
     pace(false);  // next tick launches neighbor pre-decoders
 }
 
-bool VideoCompareView::native_active() const {
-#ifdef VML_NATIVE_PLAYBACK
-    return native_pool_ != nullptr;
-#else
-    return false;
-#endif
-}
-
 void VideoCompareView::native_tick() {
-#ifdef VML_NATIVE_PLAYBACK
     try {
         const int position = native_pool_->poll();
         const auto frame = playback_frame_at_ms(position, selected_pair().fps);
@@ -1167,10 +1143,8 @@ void VideoCompareView::native_tick() {
     } catch (const std::exception& error) {
         native_failed(error);
     }
-#endif
 }
 
-#ifdef VML_NATIVE_PLAYBACK
 NativeOutput::Placement VideoCompareView::native_placement(const NativeFrame& frame,
                                                                  const FrameComparison& comparison,
                                                                  FrameSide side) const {
@@ -1240,7 +1214,6 @@ NativeOutput::Placement VideoCompareView::native_placement(const NativeFrame& fr
                         std::max(1, even(part_h * down))};
     return placement;
 }
-#endif
 
 void VideoCompareView::pool_status() {
     playback::Ffmpeg status;
@@ -1269,11 +1242,9 @@ bool VideoCompareView::at_end() const {
 }
 
 bool VideoCompareView::shown_video_ended() const {
-#ifdef VML_NATIVE_PLAYBACK
     if (native_pool_) {
         return native_pool_->ended();
     }
-#endif
     // FFmpeg path: true if either visible worker exited cleanly with no newer
     // frames left queued or buffered past `timeline_.presented()`.
     if (!pool_active_ || timeline_.presented() < 0) {
@@ -1401,9 +1372,7 @@ void VideoCompareView::log_sound(const std::string& state) {
 }
 
 void VideoCompareView::stop_playback(bool keep_frame) {
-#ifdef VML_NATIVE_PLAYBACK
     native_pool_.reset();
-#endif
     pool_active_ = false;
     pool_timer_->stop();
     for (const auto& [key, video] : pool_) {

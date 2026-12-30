@@ -13,34 +13,13 @@
 #include <optional>
 
 #include "decoder_mailbox.h"
-#include "native_frame.h"
+#include "native_playback_parts.h"
 #include "vml/frame_extract.h"
 #include "vml/native_playback.h"
 
 namespace vml::app {
 
 class NativeDevice;
-
-// Abstract decoder thread interface consumed by NativePool.
-class NativeVideo : public QThread {
-    Q_OBJECT
-
-public:
-    using QThread::QThread;
-    // Queue a seek to `position_ms` (relative to first frame), replacing any pending seek.
-    virtual void seek(int position_ms) = 0;
-    // True while a queued seek has not yet been executed on the decoder thread.
-    virtual bool seeking() const = 0;
-    // Pull the next decoded frame, or nullptr if none is ready.
-    virtual NativeFramePtr try_pull() = 0;
-    virtual NativeUpdate poll() = 0;
-    // File-timeline timestamp of the video's first frame, once known.
-    virtual std::optional<int> first_frame_ms() const = 0;
-    // Shader constants for tone mapping / colour conversion, if any.
-    virtual const std::optional<std::array<float, 16>>& shading() const = 0;
-    // Request cancellation; thread exits asynchronously.
-    virtual void cancel() = 0;
-};
 
 class FfmpegNativeVideo : public NativeVideo {
     Q_OBJECT

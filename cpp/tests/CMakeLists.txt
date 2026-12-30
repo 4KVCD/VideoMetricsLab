@@ -296,6 +296,8 @@ if(TARGET vml_app)
         app/notifier_test.cpp
         app/options_panel_test.cpp
         app/playback_test.cpp
+        app/decoder_mailbox_test.cpp
+        app/native_pool_test.cpp
         app/quick_save_test.cpp
         app/results_export_test.cpp
         app/saved_results_panel_test.cpp
@@ -329,10 +331,8 @@ if(TARGET vml_app)
     # Match the native player built in app/CMakeLists.txt.
     if(TARGET vml_playback_headers)
         target_sources(vml_app_tests PRIVATE
-            app/decoder_mailbox_test.cpp
             app/frame_types_test.cpp
             $<$<BOOL:${APPLE}>:${CMAKE_CURRENT_SOURCE_DIR}/app/native_pacing_test.cpp>
-            app/native_pool_test.cpp
             app/native_probe_test.cpp
             $<$<BOOL:${APPLE}>:${CMAKE_CURRENT_SOURCE_DIR}/app/soundtrack_test.cpp>
             app/native_upload_test.cpp

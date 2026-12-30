@@ -11,41 +11,12 @@
 #include <thread>
 #include <vector>  // IWYU pragma: keep (used by the macOS functions below)
 
-#include "playback_status.h"
+#include "native_playback_parts.h"
 #include "vml/soundtrack_clock.h"
 
 struct AVChannelLayout;
 
 namespace vml::app {
-
-// Read the clock and its validity together. A device can fail or finish
-// preroll between any two calls from the UI thread.
-enum class SoundState { prerolling, ready, failed };
-
-struct SoundSample {
-    SoundState state = SoundState::prerolling;
-    std::optional<double> position_ms;  // Interpolated time from the first picture.
-    std::optional<double> reading_ms;   // Raw time for detecting decoder lag.
-};
-
-// Abstract soundtrack interface consumed by NativePool.
-class Soundtrack {
-public:
-    virtual ~Soundtrack() = default;
-    virtual SoundSample poll() = 0;
-    // Reason audio is unavailable, if failed.
-    virtual std::optional<playback::NoSound> failed() const = 0;
-    virtual void set_failed(const playback::NoSound& why) = 0;
-    // Clear a transient failure (e.g. preroll timeout) so the next seek/Play retries.
-    virtual void clear_failed() = 0;
-    virtual int offset_ms() const = 0;
-    // Align audio clock to the source's first-frame file offset and re-seek to `position_ms`.
-    virtual void set_offset(int first_ms, int position_ms) = 0;
-    virtual void set_playing(bool playing) = 0;
-    virtual void seek(int position_ms) = 0;
-    // Mute/unmute output (clock keeps advancing when muted).
-    virtual void set_enabled(bool enabled) = 0;
-};
 
 class FfmpegSoundtrack : public Soundtrack {
 public:

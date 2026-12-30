@@ -32,9 +32,7 @@
 #include "playback_worker.h"
 #include "stopping_threads.h"
 #include "played_video.h"
-#ifdef VML_NATIVE_PLAYBACK
 #include "native_pool.h"
-#endif
 #include "vml/frame_extract.h"
 #include "vml/platform/process.h"
 #include "zoom.h"
@@ -167,13 +165,11 @@ public:
     std::function<bool(const std::string& ffmpeg, const std::filesystem::path& file)> ask_repeats;
     // Monotonic playback clock in seconds (overridable in tests).
     std::function<double()> clock;
-#ifdef VML_NATIVE_PLAYBACK
     // Factory for NativePool's decoders/presenter/audio (overridable in tests).
     std::function<std::optional<NativePool::Parts>(const PreviewColorSettings& colors, QString& why)> native_parts;
     // Computes source crop and destination rect in device pixels for native presentation.
     NativeOutput::Placement native_placement(const NativeFrame& frame, const FrameComparison& comparison,
                                              FrameSide side) const;
-#endif
 
 signals:
     void position_changed(int position_ms);
@@ -210,8 +206,8 @@ private:
     void start_ffmpeg(bool realtime, bool keep_frame = false);
     // Falls back to FFmpeg playback after a native playback error.
     void native_failed(const std::exception& error);
-    // True while native playback is active or initializing.
-    bool native_active() const;
+    bool has_native_backend() const;
+    bool start_native(bool realtime, QString& reason);
     void native_tick();
     void native_status();
     // Emits current playing/paused status before playing_changed.
@@ -280,11 +276,9 @@ private:
     bool sound_held_back_ = false;
     std::map<VideoKey, PlayedVideo> pool_;  // active FFmpeg decoders
     StoppingThreads stopping_{*this};  // retiring decoders from either path still count against limit
-#ifdef VML_NATIVE_PLAYBACK
     std::unique_ptr<NativePool> native_pool_;
     // Async initialization of NativePool parts.
     QFutureWatcher<void>* native_loading_ = nullptr;
-#endif
     // Error string explaining fallback from native playback to FFmpeg (empty if none).
     QString native_problem_;
     std::vector<WantedVideo> desired_;  // source first, then selected and neighbor test videos

@@ -20,7 +20,7 @@
 #include "graph_panel.h"
 #include "i18n.h"
 #ifdef VML_NATIVE_PLAYBACK
-#include "native_pool.h"
+#include "native_backend.h"
 #endif
 #include "vml/film_grain_scoring.h"
 #include "vml/platform/system.h"
@@ -126,7 +126,7 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
     // (intercepting QLineEdit's default URL-paste behavior).
     const QEvent::Type type = event->type();
 #ifdef VML_NATIVE_PLAYBACK
-    if (type == QEvent::MouseMove && watched == tabs_->tabBar() && !NativePool::loaded()) {
+    if (type == QEvent::MouseMove && watched == tabs_->tabBar() && !native_backend::loaded()) {
         const auto* move = static_cast<QMouseEvent*>(event);
         if (tabs_->tabBar()->tabAt(move->position().toPoint()) == tab_frame_compare) {
             frame_compare_panel_->prepare_playback();

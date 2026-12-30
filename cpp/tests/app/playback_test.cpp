@@ -83,13 +83,11 @@ protected:
     auto workers() { return std::array{&source(), &encode()}; }
 
     void SetUp() override {
-#ifdef VML_NATIVE_PLAYBACK
         // Exercise FFmpeg fallback even on a display with native playback available.
         view.native_parts = [](const PreviewColorSettings&, QString& why) {
             why = QStringLiteral("Native playback unavailable");
             return std::nullopt;
         };
-#endif
         view.clock = [this] { return now; };
         view.set_found([](const auto&) { return true; });
         view.make_decoder = [](const auto&, FrameSide, long long start, const auto&, auto, QObject* parent) {
@@ -312,11 +310,9 @@ TEST_F(PlaybackTest, MetadataAndTimestampProbesKeepDecodersUntilTheInputsChange)
     ASSERT_TRUE(load());
     const auto old = workers();
     ASSERT_TRUE(probed());
-#ifdef VML_NATIVE_PLAYBACK
     std::ranges::sort(*asked);
     EXPECT_EQ(*asked, (std::vector{folder / "0.mkv", folder / "1.mkv", folder / "source.mkv"}));
     asked->clear();
-#endif
     for (auto* video : {&items.front().source_info, &items.front().distorted_info}) {
         video->bit_rate = 8'000'000;
         video->bit_rate_estimated = true;
@@ -358,9 +354,7 @@ TEST_F(PlaybackTest, MetadataAndTimestampProbesKeepDecodersUntilTheInputsChange)
     }
     ASSERT_TRUE(load());
     ASSERT_TRUE(probed());
-#ifdef VML_NATIVE_PLAYBACK
     EXPECT_EQ(*asked, std::vector{folder / "source.mkv"});  // raw streams have no packet times
-#endif
     for (auto* worker : restarted) EXPECT_TRUE(worker->cancelled);
     EXPECT_EQ(view.position(), 1000);
 }
@@ -375,9 +369,7 @@ TEST_F(PlaybackTest, BothSurfacesShareFocusZoomAndFallbackStatus) {
         EXPECT_FALSE(view.isAncestorOf(widget) && (widget->focusPolicy() & Qt::TabFocus) && !widget->focusProxy());
     }
     const auto starting = std::get<playback::FfmpegStarting>(status());
-#ifdef VML_NATIVE_PLAYBACK
     EXPECT_FALSE(starting.native_problem.isEmpty());
-#endif
     const auto old = workers();
     view.resize(4, 3);  // small enough to change the decoded size even at 2x device scale
     view.zoom_changed();

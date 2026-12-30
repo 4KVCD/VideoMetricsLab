@@ -17,7 +17,7 @@
 #include <optional>
 #include <thread>
 
-#include "native_frame.h"
+#include "native_playback_parts.h"
 
 class QWidget;
 
@@ -25,27 +25,6 @@ namespace vml::app {
 
 class NativeDevice;
 struct PresentationState;
-
-// Abstract frame output interface implemented by NativePresentation (and test fakes).
-class NativeOutput {
-public:
-    // Source crop rect (frame pixels) and destination rect (device pixels), as {x, y, w, h}.
-    struct Placement {
-        std::array<int, 4> source{};
-        std::array<int, 4> target{};
-        bool operator==(const Placement&) const = default;
-    };
-
-    virtual ~NativeOutput() = default;
-    virtual QString name() const = 0;
-    // Queue `frame` for the next display refresh with optional HDR/tonemap `shading`.
-    virtual void present(NativeFramePtr frame, const Placement& placement,
-                         const std::optional<std::array<float, 16>>& shading) = 0;
-    // Drop frames still waiting for a display slot. The GPU may already be drawing one.
-    virtual void discard_pending() = 0;
-    // Non-empty if presentation stopped due to an error.
-    virtual std::optional<QString> error() const = 0;
-};
 
 class NativePresentation final : public NativeOutput {
 public:

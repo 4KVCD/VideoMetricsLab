@@ -47,7 +47,7 @@
 #include "theme.h"
 #include "video_compare_view.h"
 #ifdef VML_NATIVE_PLAYBACK
-#include "native_pool.h"
+#include "native_backend.h"
 #endif
 #include "video_surround.h"
 #include "widgets.h"
@@ -78,7 +78,7 @@ const char* const nothing_to_compare = N_("Select a source video and add a test 
 // device is recreated off the UI thread (pre-warmed on hover via prepare_playback).
 constexpr int release_after_ms = 30'000;
 #ifdef VML_NATIVE_PLAYBACK
-// Retry interval when NativePool::unload() defers releasing the GPU device
+// Retry interval when native_backend::unload() defers releasing the GPU device
 // because a background load or teardown is still using it.
 constexpr int retry_unload_ms = 2'000;
 #endif
@@ -751,7 +751,7 @@ void FrameComparePanel::release_held() {
     }
 #ifdef VML_NATIVE_PLAYBACK
     // Unload the shared GPU device once decoders and presenter have released it.
-    if (!NativePool::unload()) {
+    if (!native_backend::unload()) {
         release_timer_->start(retry_unload_ms);
     }
 #endif
@@ -935,7 +935,7 @@ void FrameComparePanel::set_decoded_videos(int count) {
 
 void FrameComparePanel::prepare_playback() {
 #ifdef VML_NATIVE_PLAYBACK
-    (void)NativePool::load();  // Reuses any in-progress load.
+    (void)native_backend::load();  // Reuses any in-progress load.
     if (!on_screen_) {
         release_stage_ = ReleaseStage::everything;
         release_timer_->start(release_after_ms);

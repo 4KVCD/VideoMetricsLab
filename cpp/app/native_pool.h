@@ -5,7 +5,6 @@
 // source and test videos cannot drift apart.
 #pragma once
 
-#include <QFuture>
 #include <QString>
 #include <QWidget>
 
@@ -19,16 +18,13 @@
 #include <vector>
 
 #include "frame_drag.h"
-#include "native_decoder.h"
-#include "native_presentation.h"
-#include "native_soundtrack.h"
+#include "native_playback_parts.h"
 #include "playback_timeline.h"
 #include "played_video.h"
 #include "vml/frame_extract.h"
 
 namespace vml::app {
 
-class NativeDevice;
 class VideoCompareView;
 
 // Geometry of `widget` in its nearest native ancestor window's coordinates.
@@ -48,7 +44,6 @@ protected:
 
 class NativePool {
 public:
-    // Test seam for decoder creation.
     using VideoFactory = std::function<NativeVideo*(const FrameComparison& comparison, FrameSide side,
                                                     const PreviewColorSettings& colors, int position_ms,
                                                     QObject* owner)>;
@@ -68,18 +63,6 @@ public:
     ~NativePool();
     NativePool(const NativePool&) = delete;
     NativePool& operator=(const NativePool&) = delete;
-
-    // Default production dependencies, or error string if native playback is unavailable.
-    static Parts default_parts(const PreviewColorSettings& colors);
-    static std::optional<QString> unavailable();
-    // Preload FFmpeg libraries, shared GPU device, and presenter shaders off the
-    // UI thread (~79 ms driver load). Returns a shared future; loaded() is also
-    // true on the offscreen Qt platform.
-    static QFuture<void> load();
-    static bool loaded();
-    // Release the shared GPU device (freeing ~300 MB driver memory after 4K
-    // playback once decoders finish). Returns false if load() is still running.
-    static bool unload();
 
     // Switch active test video, keeping needed decoders and starting missing ones.
     void sync(int selected);

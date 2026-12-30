@@ -128,6 +128,7 @@ add_library(vml_app STATIC
     update_offer.cpp
     update_panel.cpp
     video_compare_view.cpp
+    native_playback_parts.h native_pool.cpp decoder_mailbox.cpp
     video_lines.cpp
     video_names.cpp
     videos_table.cpp
@@ -178,11 +179,10 @@ function(vml_native_player)
         ${PROJECT_SOURCE_DIR}/../native)
     target_link_libraries(vml_app PRIVATE vml_playback_headers)
     target_sources(vml_app PRIVATE
-        container_keyframes.cpp decoder_mailbox.cpp native_common.cpp native_dav1d.cpp
-        native_decoder.cpp native_surfaces.cpp native_pool.cpp native_probe.cpp native_soundtrack.cpp
+        container_keyframes.cpp native_backend.cpp native_common.cpp native_dav1d.cpp
+        native_decoder.cpp native_surfaces.cpp native_probe.cpp native_soundtrack.cpp
         seek_skipping.cpp sound_converter.cpp sound_queue.cpp yuv_upload.cpp ${ARGN})
-    # The view's members depend on this definition, including in consumers of vml_app.
-    target_compile_definitions(vml_app PUBLIC VML_NATIVE_PLAYBACK)
+    target_compile_definitions(vml_app PRIVATE VML_NATIVE_PLAYBACK)
 endfunction()
 
 if(WIN32 AND MSVC)

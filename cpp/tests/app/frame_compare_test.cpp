@@ -1380,14 +1380,12 @@ TEST_F(FramePanelTest, PlaybackGesturesSeparateClicksHoldsDragsAndWheelActions) 
         EXPECT_EQ(zoom(*panel).factor, 1.0);
     };
     check(mouse, "FFmpeg's surface");
-#ifdef VML_NATIVE_PLAYBACK
     // Made by the native pool as it starts (native_pool.cpp), over the view.
     auto* native = new PairedFrameWidget(&view);
     native->setGeometry(view.rect());
     native->show();
     native->raise();
     check({native}, "native playback's surface");
-#endif
     panel->cancel();
 }
 

@@ -221,7 +221,7 @@ std::optional<QString> NativePresentation::unavailable() {
 }
 
 void NativePresentation::prepare() {
-    // Pre-compile Metal shaders off the UI thread (NativePool::load).
+    // Pre-compile Metal shaders off the UI thread (native_backend::load).
     try {
         NSError* error = nil;
         native_metal_library((__bridge id<MTLDevice>)NativeDevice::shared()->metal(), &error);

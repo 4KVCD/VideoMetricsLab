@@ -9,17 +9,9 @@
 #include <mutex>
 #include <optional>
 
-#include "native_frame.h"
-#include "playback_status.h"
+#include "native_playback_parts.h"
 
 namespace vml::app {
-
-// What changed since the last poll: the way of decoding, an error, the video's end.
-struct NativeUpdate {
-    std::optional<playback::NativeDecoding> decoding;
-    std::optional<QString> error;
-    bool ended = false;
-};
 
 class DecoderMailbox {
 public:
