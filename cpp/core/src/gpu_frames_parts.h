@@ -189,9 +189,4 @@ void* open_decoder(const DecoderLibrary& library, const Params& params, const st
                    bool keeps_own_chroma, std::string& said);
 bool close_decoder(const DecoderLibrary& library, void* handle);
 
-// Bundled software-decoder shared libraries: LGPL libavutil/libavcodec (build_ffmpeg_decoders.*),
-// dav1d for AV1 (build_dav1d.*), and splot for AV2 (build_splot.*).
-// Without dav1d, FFmpeg handles software AV1; without splot, AV2 cannot be decoded.
-std::filesystem::path software_folder();
-
 }  // namespace vml::frames_parts

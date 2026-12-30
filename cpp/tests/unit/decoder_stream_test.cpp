@@ -7,7 +7,7 @@
 #include "private_home.h"
 #include "vml/gpu_decoders.h"
 #include "vml/gpu_frames.h"
-#include "vml/model_select.h"
+#include "vml/resources.h"
 #include "vml/size_changes.h"
 #include "vml/temp_files.h"
 

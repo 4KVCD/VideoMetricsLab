@@ -21,6 +21,7 @@
 #include "vml/packet_listing.h"
 #include "vml/platform/library.h"
 #include "vml/platform/system.h"
+#include "vml/resources.h"
 
 namespace vml {
 
@@ -40,9 +41,10 @@ const DecoderLibrary* keyframe_library(std::string& why) {
         try {
             const DecoderLibrary& library = load_decoder(software_decoder);
             // Re-opening already-loaded FFmpeg DLLs by path returns their existing module handles.
-            libraries.reserve(3);
+            const auto folder = ffmpeg_library_folder();
+            libraries.reserve(decoder_files::demuxing.size());
             for (const char* name : decoder_files::demuxing) {
-                libraries.emplace_back(software_folder() / name);
+                libraries.emplace_back(folder / name);
             }
             std::array<char, 512> said{};
             if (library.set_demuxer(libraries[0].native_handle(), libraries[1].native_handle(),

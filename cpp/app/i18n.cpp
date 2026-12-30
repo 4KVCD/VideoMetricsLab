@@ -19,9 +19,9 @@
 #include <span>
 #include <utility>
 
-#include "vml/model_select.h"
 #include "vml/number_format.h"
 #include "vml/platform/system.h"
+#include "vml/resources.h"
 
 namespace vml::app {
 

@@ -21,9 +21,9 @@
 #include "vml/gpu_decoders.h"
 #include "vml/hardware_decoding.h"
 #include "vml/isolated.h"
-#include "vml/model_select.h"
 #include "vml/platform/system.h"
 #include "vml/python_text.h"
+#include "vml/resources.h"
 #include "vship_builds.h"
 
 namespace vml {

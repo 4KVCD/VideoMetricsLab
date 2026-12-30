@@ -5,7 +5,7 @@
 # (Contents/MacOS/VideoMetricsLab-cli), Qt in Contents/Frameworks and
 # Contents/PlugIns, and the app's own files in Contents/Resources/resources
 # (the VMAF models, the translations, the bundled tools), where the programs
-# look for them (packaged_resource_folder() in cpp/core/src/model_select.cpp).
+# look for them (packaged_resource_folder() in cpp/core/src/resources.cpp).
 #
 #     scripts/build_release_macos.sh [--qt QT_FOLDER] [--allow-local-libvmaf] [--keep-tools] [--tests]
 #

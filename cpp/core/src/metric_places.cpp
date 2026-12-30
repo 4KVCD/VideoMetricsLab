@@ -22,12 +22,12 @@
 #include "vml/gpu_decoders.h"
 #include "vml/gpu_vmaf.h"
 #include "vml/hardware_decoding.h"
-#include "vml/libvmaf.h"
 #include "vml/metrics.h"
 #include "vml/options.h"
 #include "vml/platform/paths.h"
 #include "vml/platform/this_process.h"
 #include "vml/python_text.h"
+#include "vml/resources.h"
 #include "vml/run_checks.h"
 #include "vml/video.h"
 
@@ -38,7 +38,7 @@ using namespace run_parts;
 bool cpu_metrics_in_app() {
     std::error_code ignored;
     return ascii_lower(platform::environment_variable(cpu_metrics_variable).value_or("")) != "ffmpeg" &&
-           std::filesystem::is_regular_file(libvmaf_folder() / platform::shared_library_name("libvmaf"), ignored);
+           std::filesystem::is_regular_file(libvmaf_library_path(), ignored);
 }
 
 bool is_cpu_metric(std::string_view key) {

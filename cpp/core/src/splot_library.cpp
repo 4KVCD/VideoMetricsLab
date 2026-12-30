@@ -1,10 +1,10 @@
 #include "vml/splot_library.h"
+#include "vml/resources.h"
 
 #include <cstring>
 #include <mutex>
 
 #include "bundled_library.h"
-#include "vml/gpu_frames.h"
 
 namespace vml {
 

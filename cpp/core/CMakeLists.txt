@@ -127,6 +127,7 @@ add_library(vml_core
     src/metrics.cpp
     src/metric_places.cpp
     src/model_select.cpp
+    src/resources.cpp
     src/native_playback.cpp
     src/npz.cpp
     src/number_format.cpp

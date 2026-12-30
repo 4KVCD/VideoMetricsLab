@@ -3,7 +3,7 @@
 # Qt and Microsoft's C++ runtime beside them and the app's own files in
 # resources\ (the VMAF models, the translations, the bundled tools and the
 # native libraries), where the programs look for them (resource_folder() in
-# cpp/core/src/model_select.cpp).
+# cpp/core/src/resources.cpp).
 #
 #   ./scripts/build_release.ps1 [-QtPath C:\Qt\6.12.0\msvc2022_64]
 #

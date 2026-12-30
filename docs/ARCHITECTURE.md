@@ -31,6 +31,7 @@ The C++ codebase is divided into five CMake targets:
 **Enforced boundaries:**
 - Shared rules belong in `vml_application` or `vml_core`, never duplicated in front ends. `SourceRules.ProjectSources` (`cpp/tests/unit/source_rules_test.cpp`) checks the exact list of direct includes of six engine headers in top-level `app` and `cli` sources (`ffprobe.h`, `crop_detect.h`, `metric_cache.h`, `saved_index.h`, `job_runner.h`, `film_grain_detect.h`).
 - OS-specific code lives in `cpp/platform/*_{windows,posix,mac}.*` and vendor capabilities in `core/src/gpu_decoders.cpp`. `decoder_detection.cpp` probes the machine, and `hardware_decoding.cpp` chooses a route for each stream. Keep route names stable across platforms. `ffmpeg_decoder.cpp` translates routes into input options and the frame format used by the filter graph.
+- `resources.cpp` resolves the resource root and shared library paths. Discovery, capability checks and loading must use the same paths. FFmpeg command-line tools have an independent search order in `ffmpeg_tools.cpp`.
 - Native helper DLLs (`native/` → `resources/native/`, sharing `native/decoder_abi.h`) and bundled libraries (`resources/tools/`) are loaded lazily at runtime.
 
 ### Dependencies at the engine boundary
@@ -41,7 +42,7 @@ Task planning, job results and CLI descriptions exchange device capabilities thr
 
 | Concern | Main Files |
 | --- | --- |
-| Media metadata & geometry | `ffprobe.cpp`, `ffprobe_json.cpp`, `raw_probe.cpp`, `frame_counts.cpp`, `video.cpp`, `geometry.cpp`, `crop_detect.cpp`, `crop_sampling.cpp`, `crop_previews.cpp`, `crop_raw_previews.cpp`, `crop_keyframes.h`, `crop_placement.cpp`, `crop_boxes.cpp`, `model_select.cpp` |
+| Media metadata & geometry | `ffprobe.cpp`, `ffprobe_json.cpp`, `raw_probe.cpp`, `frame_counts.cpp`, `video.cpp`, `geometry.cpp`, `crop_detect.cpp`, `crop_sampling.cpp`, `crop_previews.cpp`, `crop_raw_previews.cpp`, `crop_keyframes.h`, `crop_placement.cpp`, `crop_boxes.cpp`, `model_select.cpp`, `resources.cpp` |
 | Metric requests & planning | `analysis_request.cpp`, `options.cpp`, `task_plan.cpp`, `planned_gpu_checks.cpp`, `metrics.cpp` |
 | Run execution | `job_runner.cpp` (`JobScheduler`), `job_run.cpp`, `job_result.cpp`, `yuv_scores.cpp`, `run_events.h` |
 | Video state & progress | `video_state.cpp`, `state_writer.cpp`, `video_progress.cpp`, `typical_speeds.cpp`, `speed_history.cpp`, `video_view.cpp`, `video_words.cpp`, `wording.cpp`, `app/video_lines.cpp` |

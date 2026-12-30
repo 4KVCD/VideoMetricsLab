@@ -2,9 +2,9 @@
 
 #include <array>
 #include <stdexcept>
-#include <utility>
 
 #include "vml/platform/system.h"
+#include "vml/resources.h"
 #include "vml/translatable.h"
 
 namespace vml {
@@ -72,57 +72,7 @@ bool is_uhd(int width, int height) { return width >= uhd_width_threshold || heig
 // Prefix identifying a file-based model= option.
 constexpr std::string_view model_file_prefix = "path=";
 
-// Expected resource directory for a packaged build (may not exist in dev builds).
-const std::filesystem::path& packaged_place() {
-#ifdef __APPLE__
-    static const std::filesystem::path place =
-        platform::executable_path().parent_path().parent_path() / "Resources" / "resources";
-#else
-    static const std::filesystem::path place = platform::executable_path().parent_path() / "resources";
-#endif
-    return place;
-}
-
 }  // namespace
-
-std::optional<std::filesystem::path> packaged_resource_folder() {
-    std::error_code error;
-    if (std::filesystem::is_directory(packaged_place() / "models", error)) {
-        return packaged_place();
-    }
-    return std::nullopt;
-}
-
-std::optional<std::filesystem::path> repository_resource_folder(std::filesystem::path folder) {
-    while (folder.is_absolute()) {  // Avoid searching relative to the current working directory.
-        std::error_code error;
-        // Require both markers so a broken install does not pick up an unrelated "resources" folder.
-        if (std::filesystem::is_regular_file(folder / "cpp" / "CMakeLists.txt", error) &&
-            std::filesystem::is_directory(folder / "resources" / "models", error)) {
-            return folder / "resources";
-        }
-        std::filesystem::path parent = folder.parent_path();
-        if (parent == folder) {  // Reached filesystem root.
-            break;
-        }
-        folder = std::move(parent);
-    }
-    return std::nullopt;
-}
-
-std::filesystem::path resource_folder() {
-    // Ignore empty VML_RESOURCES (e.g. unset via PowerShell 7 SetEnvironmentVariable($name, $null)).
-    if (const std::optional<std::string> named = platform::environment_variable("VML_RESOURCES");
-        named && !named->empty()) {
-        return platform::path_from_text(*named).make_preferred();
-    }
-    if (const std::optional<std::filesystem::path> packaged = packaged_resource_folder()) {
-        return *packaged;
-    }
-    static const std::optional<std::filesystem::path> repository =
-        repository_resource_folder(platform::executable_path().parent_path());
-    return repository ? *repository : packaged_place();  // Fall back to packaged path for missing-file error messages.
-}
 
 bool is_builtin_model_choice(std::string_view choice) {
     return choice.starts_with(builtin_prefix) && model_file(choice.substr(builtin_prefix.size())) != nullptr;

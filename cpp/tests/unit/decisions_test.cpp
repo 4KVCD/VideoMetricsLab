@@ -34,6 +34,7 @@
 #include "vml/direct_metrics.h"
 #include "vml/direct_builtin.h"
 #include "vml/platform/system.h"
+#include "vml/resources.h"
 #include "vml/vship.h"
 
 #ifdef _WIN32

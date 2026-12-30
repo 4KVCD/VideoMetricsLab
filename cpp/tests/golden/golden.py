@@ -343,7 +343,7 @@ def run_case(case: dict, out: Path, app: str, seeder: str, gpu_checks: str) -> C
 
 def has_resources(program: Path) -> bool:
     """Whether `program` finds the app's own files as resource_folder()
-    (model_select.cpp) looks for them: named, packaged, or the repository's."""
+    (resources.cpp) looks for them: named, packaged, or the repository's."""
     folder = program.resolve().parent
     return bool(os.environ.get("VML_RESOURCES")) or any(
         (place / "models").is_dir() for place in (folder / "resources", folder.parent / "Resources/resources")) or any(

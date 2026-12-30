@@ -12,6 +12,7 @@
 #include "vml/platform/system.h"
 
 #include "vml/app_log.h"
+#include "vml/resources.h"
 
 namespace vml {
 
@@ -257,11 +258,9 @@ Libvmaf::Libvmaf(const std::filesystem::path& path)
         library.find("vmaf_cuda_fetch_preallocated_picture"));
 }
 
-std::filesystem::path libvmaf_folder() { return resource_folder() / "tools" / "libvmaf"; }
-
 const Libvmaf& libvmaf() {
     try {
-        static const Libvmaf loaded(libvmaf_folder() / platform::shared_library_name("libvmaf"));
+        static const Libvmaf loaded(libvmaf_library_path());
         return loaded;
     } catch (const platform::LibraryError& error) {
         throw LibvmafError(error.what());

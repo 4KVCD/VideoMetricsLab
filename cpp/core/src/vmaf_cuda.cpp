@@ -17,6 +17,7 @@
 #include "vml/vmaf_vulkan.h"
 
 #include "vml/app_log.h"
+#include "vml/resources.h"
 
 namespace vml {
 
@@ -500,7 +501,7 @@ PairScores CudaScorer::finish() {
 
 CudaProbe probe_cuda() {
     std::error_code missing;
-    if (!std::filesystem::is_regular_file(libvmaf_folder() / platform::shared_library_name("libvmaf"), missing)) {
+    if (!std::filesystem::is_regular_file(libvmaf_library_path(), missing)) {
         return {false, "libvmaf with CUDA is not bundled"};
     }
     try {

@@ -9,9 +9,9 @@
 #include "vml/gpu_decoders.h"
 #include "vml/gpu_frames.h"
 #include "vml/libvmaf_cpu.h"
-#include "vml/model_select.h"
 #include "vml/platform/system.h"
 #include "vml/python_text.h"
+#include "vml/resources.h"
 #include "vml/sha256.h"
 
 namespace vml {
@@ -632,7 +632,7 @@ VulkanProbe probe_vulkan() {
     if (!std::filesystem::is_regular_file(vulkan_engine_path(), error)) {
         return {false, std::nullopt, platform::shared_library_name("vmaf_vulkan") + " is not bundled"};
     }
-    if (!std::filesystem::is_regular_file(libvmaf_folder() / platform::shared_library_name("libvmaf"), error)) {
+    if (!std::filesystem::is_regular_file(libvmaf_library_path(), error)) {
         return {false, std::nullopt, "libvmaf, which predicts the score, is not bundled"};
     }
     try {

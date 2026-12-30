@@ -9,15 +9,15 @@
 
 #include "ffmpeg_api.h"
 #include "native_presentation.h"
-#include "vml/model_select.h"
 #include "vml/native_playback.h"
+#include "vml/resources.h"
 
 namespace vml::app {
 
 namespace {
 
 std::optional<std::string> load_checked_ffmpeg() {
-    if (std::optional<std::string> problem = load_bundled_ffmpeg(resource_folder() / "tools" / "ffmpeg")) {
+    if (std::optional<std::string> problem = load_bundled_ffmpeg(ffmpeg_library_folder())) {
         return problem;
     }
     if (avutil_version() >> 16 != LIBAVUTIL_VERSION_MAJOR || avcodec_version() >> 16 != LIBAVCODEC_VERSION_MAJOR ||

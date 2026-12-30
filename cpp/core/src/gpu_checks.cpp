@@ -15,9 +15,8 @@
 #include "vml/app_log.h"
 #include "vml/build_info.h"
 #include "vml/isolated.h"
-#include "vml/libvmaf.h"
-#include "vml/model_select.h"
 #include "vml/platform/system.h"
+#include "vml/resources.h"
 #include "vml/settings.h"
 #include "vml/stored_file.h"
 #include "vml/temp_files.h"
@@ -90,7 +89,7 @@ nlohmann::json check_files() {
         files.push_back(stamp(*program));
     }
     files.push_back(stamp(vulkan_engine_path()));
-    files.push_back(stamp(libvmaf_folder() / platform::shared_library_name("libvmaf")));
+    files.push_back(stamp(libvmaf_library_path()));
     files.push_back(stamp(vship_library_path(VshipBuild::fast)));
     files.push_back(stamp(vship_library_path(VshipBuild::stock)));
     std::error_code error;

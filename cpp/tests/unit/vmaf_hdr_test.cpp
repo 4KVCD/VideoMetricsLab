@@ -16,6 +16,7 @@
 #include "vml/libvmaf.h"
 #include "vml/model_select.h"
 #include "vml/platform/system.h"
+#include "vml/resources.h"
 
 namespace vml {
 namespace {
@@ -195,7 +196,7 @@ void check_bt2100(unsigned scale) {
 }
 
 TEST(HdrVmaf, PicturesAreConvertedToBt2100sColours) {
-    if (!std::filesystem::exists(libvmaf_folder() / platform::shared_library_name("libvmaf"))) {
+    if (!std::filesystem::exists(libvmaf_library_path())) {
         GTEST_SKIP() << "the app ships no libvmaf-fast for this system yet";
     }
     ASSERT_NE(libvmaf().picture_convert, nullptr);

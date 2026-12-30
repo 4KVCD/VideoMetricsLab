@@ -10,9 +10,9 @@
 #include "native_device.h"
 #include "video_surround.h"
 #include "vml/app_log.h"
-#include "vml/model_select.h"
 #include "vml/platform/driver_threads.h"
 #include "vml/platform/library.h"
+#include "vml/resources.h"
 
 namespace vml::app {
 

@@ -14,18 +14,6 @@ namespace vml {
 inline constexpr std::string_view default_model = "version=vmaf_v0.6.1";
 inline constexpr std::string_view uhd_model = "version=vmaf_4k_v0.6.1";
 
-// Returns the resources folder for a packaged build (beside the executable,
-// or Contents/Resources/resources inside a macOS .app bundle), or std::nullopt.
-std::optional<std::filesystem::path> packaged_resource_folder();
-
-// Resolves the app's resources directory: VML_RESOURCES env var if set, else
-// packaged_resource_folder(), else repository_resource_folder() for dev builds.
-std::filesystem::path resource_folder();
-
-// Walks up from `folder` to find the first directory containing both
-// `cpp/CMakeLists.txt` and `resources/models`, returning its `resources` path.
-std::optional<std::filesystem::path> repository_resource_folder(std::filesystem::path folder);
-
 // Returns true if `choice` names a bundled model (`__builtin:<id>`).
 bool is_builtin_model_choice(std::string_view choice);
 // Resolves the file path for bundled model `model_id` (throws

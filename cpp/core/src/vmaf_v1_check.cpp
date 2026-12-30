@@ -27,6 +27,7 @@
 #include "vml/libvmaf.h"
 #include "vml/model_select.h"
 #include "vml/platform/paths.h"
+#include "vml/resources.h"
 #include "vml/vmaf_v1_features.h"
 #include "vml/vmaf_v1_gpu.h"
 #include "vml/vmaf_v1_model_options.h"

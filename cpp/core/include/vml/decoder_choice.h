@@ -2,7 +2,6 @@
 // backend selection for video pairs.
 #pragma once
 
-#include <filesystem>
 #include <future>
 #include <optional>
 #include <string>
@@ -80,13 +79,6 @@ bool hands_over_textures(std::string_view backend);
 std::pair<std::vector<std::string>, std::string> software_codecs();
 // Lists supported codecs (plus error reason) for any in-app decoder backend.
 std::pair<std::vector<std::string>, std::string> decoder_codecs(std::string_view backend);
-
-// Path to bundled dav1d library for software AV1 decoding and playback.
-std::filesystem::path dav1d_library_path();
-
-// Path to bundled splot library for AV2 decoding (beside dav1d). On Windows,
-// uses x86-64-v3 (AVX2/FMA/BMI2) when supported, else splot-x86-64-v2.dll.
-std::filesystem::path splot_library_path();
 
 // Checks whether `backend` on `device` supports `plan`'s codec, bit depth,
 // and dimensions, returning {ok, reason}.

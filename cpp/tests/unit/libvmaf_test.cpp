@@ -19,12 +19,12 @@
 #include "vml/chroma_vmaf.h"
 #include "vml/gpu_cpu_metrics.h"
 #include "vml/libvmaf_cpu.h"
-#include "vml/model_select.h"
 #include "vml/vmaf_v1_features.h"
 #include "vml/vmaf_v1_model_options.h"
 #include "vml/pair_scorer.h"
 #include "vml/platform/machine.h"
 #include "vml/platform/system.h"
+#include "vml/resources.h"
 
 namespace vml {
 namespace {
@@ -44,7 +44,7 @@ TEST(PackedFrame, LumaOnlyViewsDoNotExposeChroma) {
 
 class BundledLibvmaf : public ::testing::Test {
     void SetUp() override {
-        if (!std::filesystem::exists(libvmaf_folder() / platform::shared_library_name("libvmaf"))) {
+        if (!std::filesystem::exists(libvmaf_library_path())) {
             GTEST_SKIP() << "the app ships no libvmaf-fast for this system yet";
         }
     }

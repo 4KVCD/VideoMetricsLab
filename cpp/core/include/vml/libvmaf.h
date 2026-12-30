@@ -132,9 +132,6 @@ private:
 // Caller destroys with Libvmaf::model_destroy. Throws LibvmafError.
 VmafModel* load_vmaf_model(const Libvmaf& library, std::string_view model, const std::string& name);
 
-// Directory containing the bundled libvmaf library and build metadata.
-std::filesystem::path libvmaf_folder();
-
 // Lazily loads and validates the bundled libvmaf-fast singleton (verifies ABI
 // compatibility with the headers). Throws LibvmafError on failure.
 const Libvmaf& libvmaf();

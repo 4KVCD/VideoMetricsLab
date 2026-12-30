@@ -23,10 +23,10 @@
 #include "gpu_frames_parts.h"
 #include "vml/app_log.h"
 #include "vml/decode_errors.h"
-#include "vml/model_select.h"
 #include "vml/platform/library.h"
 #include "vml/platform/system.h"
 #include "vml/python_text.h"
+#include "vml/resources.h"
 
 namespace vml {
 
@@ -56,9 +56,6 @@ std::filesystem::path library_path(std::string_view backend) {
     }
     return resource_folder() / "native" / platform::shared_library_name(std::string(name));
 }
-
-// Folder containing the bundled FFmpeg/dav1d/splot DLLs for software decoding.
-std::filesystem::path software_folder() { return resource_folder() / "tools" / "ffmpeg"; }
 
 namespace {
 
@@ -156,8 +153,9 @@ const DecoderLibrary& load_decoder(std::string_view backend) {
         if (!software_handles) {
             software_libraries.reserve(4);  // keep addresses stable; decoder retains handles
             std::array<void*, 4> handles{};
-            const std::array<std::filesystem::path, 4> paths{software_folder() / decoder_files::util,
-                                                             software_folder() / decoder_files::codec,
+            const auto folder = ffmpeg_library_folder();
+            const std::array<std::filesystem::path, 4> paths{folder / decoder_files::util,
+                                                             folder / decoder_files::codec,
                                                              dav1d_library_path(), splot_library_path()};
             for (std::size_t i = 0; i < paths.size(); ++i) {
                 if (std::filesystem::is_regular_file(paths[i], ignored)) {

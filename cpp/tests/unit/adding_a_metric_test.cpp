@@ -28,6 +28,7 @@
 #include "vml/pair_scorer.h"
 #include "vml/platform/system.h"
 #include "vml/python_text.h"
+#include "vml/resources.h"
 #include "vml/score_identity.h"
 #include "vml/settings.h"
 #include "yuv_scores.h"
@@ -151,7 +152,7 @@ TEST(AddingAMetric, EveryMetricHasWhatItNeeds) {
 }
 
 TEST(AddingAMetric, LibvmafScoresThoseOfItsExtractors) {
-    if (!std::filesystem::exists(libvmaf_folder() / platform::shared_library_name("libvmaf"))) {
+    if (!std::filesystem::exists(libvmaf_library_path())) {
         GTEST_SKIP() << "the app ships no libvmaf-fast for this system yet";
     }
     Keys keys;

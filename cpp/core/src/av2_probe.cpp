@@ -14,9 +14,9 @@
 #include "vml/colour.h"
 #include "vml/ffprobe.h"
 #include "vml/film_grain_detect.h"
-#include "vml/gpu_frames.h"
 #include "vml/isolated.h"
 #include "vml/platform/system.h"
+#include "vml/resources.h"
 #include "vml/splot_library.h"
 
 namespace vml {

@@ -24,6 +24,7 @@
 #include "vml/film_grain_detect.h"
 #include "vml/gpu_decoders.h"
 #include "vml/platform/system.h"
+#include "vml/resources.h"
 #include "vml/vmaf_cuda.h"
 #include "vml/vmaf_vulkan.h"
 
@@ -46,8 +47,9 @@ bool software_decoder_bundled() {
     if (software_decode_off() || !std::filesystem::is_regular_file(library_path(software_decoder), ignored)) {
         return false;
     }
+    const auto folder = ffmpeg_library_folder();
     return std::all_of(decoder_files::decoding.begin(), decoder_files::decoding.end(), [&](const char* name) {
-        return std::filesystem::is_regular_file(software_folder() / name, ignored);
+        return std::filesystem::is_regular_file(folder / name, ignored);
     });
 }
 
@@ -131,23 +133,6 @@ std::pair<std::vector<std::string>, std::string> decoder_codecs(std::string_view
         }
     }
     return {decodes, decodes.empty() ? why : std::string()};
-}
-
-std::filesystem::path dav1d_library_path() {
-#ifdef __APPLE__
-    return software_folder() / "libdav1d.dylib";  // scripts/build_dav1d_macos.sh
-#else
-    return software_folder() / "dav1d.dll";
-#endif
-}
-
-std::filesystem::path splot_library_path() {
-#ifdef __APPLE__
-    return software_folder() / "libsplot.dylib";  // scripts/build_splot_macos.sh
-#else
-    static const bool v3 = platform::cpu_runs_x86_64_v3();
-    return software_folder() / (v3 ? "splot.dll" : "splot-x86-64-v2.dll");
-#endif
 }
 
 std::pair<bool, std::string> decoder_supports(int device, const DecodePlan& plan, std::string_view backend) {

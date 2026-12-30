@@ -11,10 +11,10 @@
 #include <string>
 #include <vector>
 
-#include "vml/model_select.h"
 #include "vml/platform/library.h"
 #include "vml/platform/paths.h"
 #include "vml/python_text.h"
+#include "vml/resources.h"
 #include "vml/video.h"
 
 namespace vml {
