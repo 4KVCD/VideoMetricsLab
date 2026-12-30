@@ -135,6 +135,10 @@ std::pair<VideoInfo, VideoInfo> with_shared_matrix(VideoInfo source, VideoInfo d
     return {std::move(source), std::move(distorted)};
 }
 
+std::string own_luma_filter(const VideoInfo& info) {
+    return is_rgb_format(info.pix_fmt) ? "" : "setparams=colorspace=unknown,";
+}
+
 bool matrix_shared(const VideoInfo& source, const VideoInfo& distorted) {
     const auto [source_read, distorted_read] = with_shared_matrix(source, distorted);
     const auto matrix = [](const VideoInfo& info) {

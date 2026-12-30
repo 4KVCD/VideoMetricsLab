@@ -182,13 +182,27 @@ bool unscaled_resolution_test_score(const MetricProvenance& provenance, bool res
            !provenance.parameters.contains(std::string(score_identity::cpu_resample_via));
 }
 
+// Returns true for 3-SSIM scores from FFmpeg's gray pictures when a video states a matrix other than gray's BT.601:
+// up to v3.4 those pictures were converted between the two (own_luma_filter in colour.h).
+bool converted_luma_score(const MetricProvenance& provenance, const std::vector<ColourTags>& infos) {
+    return provenance.implementation == "3ssim" &&
+           provenance.implementation_version == score_identity::structural_v2 &&
+           parameter(provenance, "intermediate") == nlohmann::json("gray16le") &&
+           std::any_of(infos.begin(), infos.end(), [](const ColourTags& info) {
+               const std::string matrix = ascii_lower(info.color_space);
+               return !is_rgb_format(info.pix_fmt) && !is_untagged_tag(matrix) && matrix != "smpte170m" &&
+                      matrix != "bt470bg";
+           });
+}
+
 }  // namespace
 
 // Returns true if a saved score is known to be invalid under current scoring rules
-// (FFmpeg >8-bit XPSNR, stale CPU color/resolution-test scores, or Vship color/siting/RGB fixes).
+// (FFmpeg >8-bit XPSNR, stale CPU color/resolution-test scores, 3-SSIM of a converted luma, or Vship
+// color/siting/RGB fixes).
 bool stale_score(const MetricProvenance& provenance, const std::vector<ColourTags>& infos, bool resolution_test) {
     if (unsure_ffmpeg_xpsnr(provenance, infos) || stale_cpu_score(provenance, infos) ||
-        unscaled_resolution_test_score(provenance, resolution_test)) {
+        unscaled_resolution_test_score(provenance, resolution_test) || converted_luma_score(provenance, infos)) {
         return true;
     }
     if (made_on_gpu(provenance) && score_identity::is_vship_fast_id(provenance.implementation_compatibility_id)) {

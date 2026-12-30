@@ -629,6 +629,26 @@ TEST(MetricCache, HdrScoresOfV34AnswerWhateverMadeThem) {
     }
 }
 
+// Up to v3.4, FFmpeg's gray pictures of a video that states a matrix other than BT.601 held a converted luma.
+TEST(MetricCache, A3SsimScoreOfAConvertedLumaIsNotUsed) {
+    const auto spec = metric_spec(VmafOptions{}, metric_definition("3ssim"), {});
+    const auto used = [&](const char* version, const char* intermediate, const char* matrix, const char* pix_fmt) {
+        const MetricProvenance saved{"3ssim", version, "gpu", spec.implementation_compatibility_id,
+                                     {{"intermediate", json(intermediate).dump()}}};
+        VideoInfo info;
+        info.pix_fmt = pix_fmt;
+        info.color_space = matrix;
+        return answers(spec, saved, colour_tags(info, VideoInfo{}), false);
+    };
+    EXPECT_FALSE(used("structural-v2", "gray16le", "bt709", "yuv420p"));
+    EXPECT_FALSE(used("structural-v2", "gray16le", "bt2020nc", "yuv420p10le"));
+    EXPECT_TRUE(used("structural-v3", "gray16le", "bt709", "yuv420p"));
+    EXPECT_TRUE(used("structural-v2", "Y", "bt709", "yuv420p"));
+    EXPECT_TRUE(used("structural-v2", "gray16le", "smpte170m", "yuv420p"));
+    EXPECT_TRUE(used("structural-v2", "gray16le", "", "yuv420p"));
+    EXPECT_TRUE(used("structural-v2", "gray16le", "gbr", "gbrp"));
+}
+
 TEST(MetricCache, A3SsimScoreOfEitherDeviceAnswersForBoth) {
     const auto request_on = [](bool gpu) {
         VmafOptions options;

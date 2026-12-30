@@ -18,6 +18,7 @@
 #include "test_data.h"
 #include "test_scopes.h"
 #include "vml/butteraugli.h"
+#include "vml/colour.h"
 #include "vml/ffmpeg_tools.h"
 #include "vml/film_grain_scoring.h"
 #include "vml/gpu_decoders.h"
@@ -159,10 +160,12 @@ TEST(PerceptualCpu, PipesKeepEachInputsFiltersAndRange) {
         const auto& args = gray[side];
         const auto filter = std::ranges::find(args, "-filter_complex");
         ASSERT_GE(args.end() - filter, 2);
-        EXPECT_TRUE(filter[1].ends_with(std::string("scale=flags=bicubic+accurate_rnd:in_range=") +
-                                        range + ":out_range=pc,format=gray16le[frames]"));
+        const std::string gray_scale = "setparams=colorspace=unknown,scale=flags=bicubic+accurate_rnd:in_range=";
+        EXPECT_TRUE(filter[1].ends_with(gray_scale + range + ":out_range=pc,format=gray16le[frames]"));
         EXPECT_EQ(args[args.size() - 2], "gray16le");
     }
+    distorted.pix_fmt = "gbrp10le";
+    EXPECT_EQ(own_luma_filter(distorted), "");
 }
 
 TEST(PerceptualCpu, RejectsUnsupportedInputsBeforeScoring) {
@@ -267,6 +270,7 @@ TEST(StructuralScheduling, KeepsAbsoluteTimestampsAndRecordsInputLayout) {
             EXPECT_EQ(parameters.at("coverage_step"), "3");
         };
         verify("3ssim", native ? "Y" : "gray16le", {.5f, .75f});
+        EXPECT_EQ(result.frame("3ssim")->provenance.implementation_version, native ? "structural-v2" : "structural-v3");
         verify("hdr_psnr", native ? "YUV420" : "rgb48le", {40, 41});
     };
     for (bool gpu : {false, true})

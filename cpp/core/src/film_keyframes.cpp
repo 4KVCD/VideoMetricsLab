@@ -19,6 +19,7 @@
 #include "crop_keyframes.h"
 #include "packet_reader.h"
 #include "small_reads.h"
+#include "vml/colour.h"
 #include "vml/ffmpeg_tools.h"
 #include "vml/keyframe_previews.h"
 #include "vml/platform/paths.h"
@@ -157,7 +158,7 @@ private:
             return;
         }
         const std::string filters = "showinfo," + (crop_ ? crop_->as_filter() + "," : std::string()) +
-                                    "scale=" + std::to_string(keyframe_print_width) + ":" +
+                                    own_luma_filter(film_) + "scale=" + std::to_string(keyframe_print_width) + ":" +
                                     std::to_string(keyframe_print_height) + ":flags=area,format=gray";
         std::vector<std::string> command = crop_parts::one_keyframe_command(ffmpeg_, input_path(film_.path),
                                                                             film_.input_options(), time, filters);

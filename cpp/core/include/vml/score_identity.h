@@ -36,6 +36,11 @@ inline bool is_vship51_gpu(std::string_view key, std::string_view id) {
 inline std::string structural(std::string_view key) {
     return std::string(key) + (key == "3ssim" ? "-structural-cpu-v2" : "-structural-cpu-v1");
 }
+// Their implementation versions. v3: 3-SSIM from FFmpeg's gray pictures of the video's own luma. Those of v2 could
+// hold a converted luma (stale_score).
+inline constexpr std::string_view structural_v1 = "structural-v1";
+inline constexpr std::string_view structural_v2 = "structural-v2";
+inline constexpr std::string_view structural_v3 = "structural-v3";
 inline std::string libjxl_cpu(std::string_view key) { return std::string(key) + "-libjxl-cpu-v1"; }
 inline constexpr std::string_view gpu_or_cpu_suffix = "-auto-or-libjxl-cpu-v1";
 inline std::string gpu_or_cpu(std::string_view key) { return std::string(key) + std::string(gpu_or_cpu_suffix); }

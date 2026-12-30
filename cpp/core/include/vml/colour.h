@@ -63,6 +63,11 @@ VideoColour video_colour(const VideoInfo& info, bool rgb, bool full_range_untagg
 // Returns true if an FFmpeg pixel format stores RGB rather than YUV.
 bool is_rgb_format(const std::string& pix_fmt);
 
+// Goes before an FFmpeg `scale` that ends in a gray format, so that the picture is the video's own luma. FFmpeg's
+// gray counts as BT.601: a video stating another matrix would be converted between the two, which mixes its colours
+// into the luma (up to 48 of 255 levels). Empty for RGB, whose luma has to be calculated.
+std::string own_luma_filter(const VideoInfo& info);
+
 // Resolves a video's colors, or returns std::nullopt if a tag is unsupported.
 std::optional<VideoColour> colour_of(const VideoInfo& info);
 

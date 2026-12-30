@@ -202,7 +202,8 @@ private:
         if (gray_) {
             const auto colour = colour_of(info);
             const auto range = colour && colour->full_range ? "pc" : "tv";
-            filters.push_back(std::string("scale=flags=bicubic+accurate_rnd:in_range=") + range + ":out_range=pc");
+            filters.push_back(own_luma_filter(info) + "scale=flags=bicubic+accurate_rnd:in_range=" + range +
+                              ":out_range=pc");
             filters.push_back("format=gray16le");
         } else {
             append(filters, to_rgb(info));
@@ -222,6 +223,16 @@ private:
     std::optional<Size> distorted_target_;  // scale target for distorted, if needed
     std::vector<std::string> sample_;       // select filter for subsampling (step > 1)
 };
+
+// The version of a 3-SSIM or HDR score made from the decoder's own planes (`native`) or from FFmpeg's pictures.
+std::string_view structural_version(std::string_view key, bool gpu, bool native) {
+    if (key == "3ssim") {
+        return native ? score_identity::structural_v2 : score_identity::structural_v3;
+    }
+    // GPU RGB48 now uses the same inverse PQ table as the CPU. Keep the
+    // native YUV and CPU provenance so those saved scores stay reusable.
+    return gpu && !native ? score_identity::structural_v2 : score_identity::structural_v1;
+}
 
 // Thread-safe collector for per-pair CPU metric scores, progress reporting, and first failure.
 class ScoreBook {
@@ -873,11 +884,8 @@ MetricResultSet DirectScores::take_results(int step, double fps, bool hdr, const
             const auto format = key == "3ssim" ? (native ? "Y" : "gray16le") : (native ? "YUV420" : "rgb48le");
             parameters["intermediate"] = nlohmann::json(format).dump();
         }
-        // GPU RGB48 now uses the same inverse PQ table as the CPU. Keep the
-        // native YUV and CPU provenance so those saved scores stay reusable.
-        const auto version = key == "3ssim" || (gpu && !native) ? "structural-v2" : "structural-v1";
         MetricProvenance provenance{key,
-                                    structural ? version : std::string(in_app_scoring_version),
+                                    std::string(structural ? structural_version(key, gpu, native) : in_app_scoring_version),
                                     gpu ? "gpu" : "cpu",
                                     structural ? score_identity::structural(key) : score_identity::libjxl_cpu(key),
                                     std::move(parameters),
