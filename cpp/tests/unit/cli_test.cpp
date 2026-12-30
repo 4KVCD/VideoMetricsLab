@@ -856,13 +856,7 @@ TEST(CommandLine, VideoPatternsRespectUnicodeAndProduceAbsolutePaths) {
     EXPECT_EQ(found_nothing(found[1]), "no file matches it");
 }
 
-TEST(CommandLine, BatchGroupsReferencesAndNamesEveryVariantFromItsOwnRow) {
-    const auto parsed = parse_arguments({"compare", "--batch", "list.csv", "--scores-csv", "scores.csv",
-                                         "--name", "{sequence}-{test}"});
-    EXPECT_EQ(parsed.compare.batch, "list.csv");
-    EXPECT_EQ(parsed.compare.scores_csv, "scores.csv");
-    EXPECT_FALSE(parsed.compare.reference);
-
+TEST(CommandLine, BatchGroupsReferencesAndReportsInvalidRows) {
     const Path folder = Path("C:") / "clips";
     const std::vector<BatchGroup> groups = read_batch_file("\xEF\xBB\xBFReference,Test,Sequence,Class\r\n"
                                                            "a/ref.mkv,a/crf20.mkv,A,\"film, dark\"\r\n"
@@ -890,23 +884,40 @@ TEST(CommandLine, BatchGroupsReferencesAndNamesEveryVariantFromItsOwnRow) {
     EXPECT_NE(blank.find("test"), std::string::npos) << blank;
     const auto header_only = refused("reference,test\n");
     EXPECT_NE(header_only.find("no rows"), std::string::npos) << header_only;
+}
 
-    // A row can produce two named videos but only one point for BD-rate. Batch
-    // metadata must not replace measured rates and scores, or expose hidden scores.
+TEST(CommandLine, BatchExportsOnlyRequestedScoresAndNamesEachVariant) {
+    const auto parsed = parse_arguments({"compare", "--batch", "list.csv", "--scores-csv", "scores.csv",
+                                         "--name", "{sequence}-{test}"});
+    EXPECT_EQ(parsed.compare.batch, "list.csv");
+    EXPECT_EQ(parsed.compare.scores_csv, "scores.csv");
+    EXPECT_FALSE(parsed.compare.reference);
+
+    // Extra batch columns must never supply a missing score or bitrate.
+    const auto groups = read_batch_file("reference,test,sequence,class,kbps,vmaf,psnr\r\n"
+                                        "ref.mkv,a.mkv,A,\"film, dark\",999,999,999\r\n"
+                                        "ref.mkv,b.mkv,,game,999,999,999\r\n"
+                                        "ref.mkv,c.mkv,C,animation,999,999,999\r\n",
+                                        {}, "list.csv");
+    ASSERT_EQ(groups.size(), 1U);
+    const auto& rows = groups.front().rows;
+    ASSERT_EQ(rows.size(), 3U);
+    for (const auto& row : rows) {
+        for (const auto* key : {"kbps", "vmaf", "psnr"}) EXPECT_EQ(row.text.at(key), "999") << key;
+    }
+
     const test::Folder files;
     ComparisonCase run(parsed.compare);
     run.args.scores_csv = path_text(files / "scores.csv");
-    auto first = groups[0].rows.front();
-    first.text["kbps"] = first.text["vmaf"] = "999";
     auto& videos = run.reset_plan().videos;
     auto scored = scored_video(true);
-    scored.batch_row = &first;
+    scored.batch_row = &rows[0];
     scored.result->distorted_info.bit_rate = 2000000;
     scored.metrics = {"vmaf"};
     videos = {scored, scored, scored_video(false)};
     videos[1].variant = " [without film grain]";
-    videos[2].path = "b.mkv";
-    videos[2].batch_row = &groups[1].rows.front();  // no sequence, no bitrate
+    videos[2].path = videos[2].result->distorted = "b.mkv";
+    videos[2].batch_row = &rows[1];  // no sequence, no bitrate
     auto& resized = videos.emplace_back(scored_video(false));
     resized.path = "ref [downscale-160w-upscale].mkv";  // no batch row
     resized.result->resample_target = ResampleTarget{160, "160w"};
@@ -921,6 +932,12 @@ TEST(CommandLine, BatchGroupsReferencesAndNamesEveryVariantFromItsOwnRow) {
     failed.path = "unreadable.mkv";
     failed.error = "failed to open the file";
     failed.error_code = codes::unreadable;
+
+    auto& last = videos.emplace_back(scored_video(true));
+    last.path = last.result->distorted = "c.mkv";
+    last.batch_row = &rows[2];
+    last.metrics = {"psnr"};
+    last.result->distorted_info.bit_rate = 1500000;
 
     auto& missing = *run.groups.emplace_back(std::make_unique<Comparison>());
     missing.reference = "gone.mkv";
@@ -947,7 +964,9 @@ TEST(CommandLine, BatchGroupsReferencesAndNamesEveryVariantFromItsOwnRow) {
     omitted(videos[3], RateRefusal::resolution_test);
     omitted(videos[4], RateRefusal::range);
     EXPECT_EQ(read_whole_file(files / "scores.csv"),
-              "sequence,kbps,vmaf,test,reference,class\r\nA,2000.0,80.0,a.mkv,ref.mkv,\"film, dark\"\r\n");
+              "sequence,kbps,vmaf,psnr,test,reference,class\r\n"
+              "A,2000.0,80.0,,a.mkv,ref.mkv,\"film, dark\"\r\n"
+              "C,1500.0,,41.0,c.mkv,ref.mkv,animation\r\n");
 }
 
 TEST(CommandLine, AdditionalCvvdpDisplaysReuseTheComparedRangeAndFailIndependently) {
