@@ -20,7 +20,6 @@
 
 #include <gtest/gtest.h>
 
-#include <optional>
 #include <utility>
 
 #include "options_panel.h"
@@ -225,25 +224,54 @@ TEST(OptionsPanel, ManualCropsAreShownAndReadBack) {
     panel.show_options(manual, {manual});
     EXPECT_TRUE(panel.manual_crop_box->isVisibleTo(&panel));
     EXPECT_EQ(panel.source_crop_spins[0]->value(), 22);
-    VmafOptions read = panel.read_options();
+    const VmafOptions read = panel.read_options();
     EXPECT_EQ(read.crop_mode, CropMode::manual);
     EXPECT_EQ(read.manual_source_crop, (CropEdges{22, 22, 0, 0}));
     EXPECT_EQ(read.manual_test_crop, CropEdges{});
-    std::optional<PanelField> edited;
-    QObject::connect(&panel, &OptionsPanel::field_edited, [&edited](PanelField field) { edited = field; });
-    panel.test_crop_spins[2]->setValue(3);  // left
-    read = panel.read_options();
-    EXPECT_EQ(read.manual_test_crop, (CropEdges{0, 0, 4, 0}));
-    // The box names itself: with several rows selected, only that edge is
-    // copied to each, whatever their other crops.
-    ASSERT_EQ(edited, PanelField::manual_test_left);
-    const std::optional<ManualCropBox> box = manual_crop_box_of(*edited);
-    ASSERT_TRUE(box.has_value());
+    QSignalSpy edited(&panel, &OptionsPanel::field_edited);
     VmafOptions other;
     other.manual_test_crop = {8, 8, 0, 0};
-    box->in(other) = box->in(read);
-    EXPECT_EQ(other.manual_test_crop, (CropEdges{8, 8, 4, 0}));
-    EXPECT_EQ(other.manual_source_crop, CropEdges{});
+    // The editor, its field and the edge it copies to a second row must agree.
+    const auto edit = [&](QSpinBox* spin, PanelField field, CropEdges VmafOptions::*video, int CropEdges::*edge,
+                          int rounded) {
+        SCOPED_TRACE(static_cast<int>(field));
+        panel.show_options(manual, {manual});
+        EXPECT_EQ(spin->value(), (manual.*video).*edge);
+        edited.clear();
+        spin->setValue(rounded - 1);
+        ASSERT_EQ(edited.size(), 1);
+        ASSERT_EQ(edited.front().front().value<PanelField>(), field);
+
+        auto expected = manual;
+        (expected.*video).*edge = rounded;
+        const auto options = panel.read_options();
+        EXPECT_EQ(options.manual_source_crop, expected.manual_source_crop);
+        EXPECT_EQ(options.manual_test_crop, expected.manual_test_crop);
+
+        auto target = other;
+        expected = other;
+        (expected.*video).*edge = rounded;
+        EXPECT_TRUE(apply_field(field, options, target, 24.0));
+        EXPECT_EQ(target.manual_source_crop, expected.manual_source_crop);
+        EXPECT_EQ(target.manual_test_crop, expected.manual_test_crop);
+        EXPECT_FALSE(apply_field(field, options, target, 24.0));
+    };
+    const auto& source = panel.source_crop_spins;
+    const auto& test = panel.test_crop_spins;
+    constexpr auto reference = &VmafOptions::manual_source_crop;
+    constexpr auto distorted = &VmafOptions::manual_test_crop;
+    edit(test[2], PanelField::manual_test_left, distorted, &CropEdges::left, 4);
+
+    manual.manual_source_crop = {2, 4, 6, 8};
+    manual.manual_test_crop = {10, 12, 14, 16};
+    edit(source[0], PanelField::manual_source_top, reference, &CropEdges::top, 20);
+    edit(source[1], PanelField::manual_source_bottom, reference, &CropEdges::bottom, 22);
+    edit(source[2], PanelField::manual_source_left, reference, &CropEdges::left, 24);
+    edit(source[3], PanelField::manual_source_right, reference, &CropEdges::right, 26);
+    edit(test[0], PanelField::manual_test_top, distorted, &CropEdges::top, 28);
+    edit(test[1], PanelField::manual_test_bottom, distorted, &CropEdges::bottom, 30);
+    edit(test[2], PanelField::manual_test_left, distorted, &CropEdges::left, 32);
+    edit(test[3], PanelField::manual_test_right, distorted, &CropEdges::right, 34);
 
     panel.show_options(VmafOptions{}, {VmafOptions{}});
     EXPECT_FALSE(panel.manual_crop_box->isVisibleTo(&panel));
