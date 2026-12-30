@@ -5,6 +5,7 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
+#include <QImage>
 #include <QTemporaryDir>
 #include <QThread>
 #include <gtest/gtest.h>
@@ -25,6 +26,7 @@
 #include "window_helpers.h"
 #include "file_writes.h"
 #include "test_session.h"
+#include "test_zip.h"
 #include "theme.h"
 #include "vml/results.h"
 #include "vml/settings.h"
@@ -320,7 +322,7 @@ TEST(Exports, TheAfterRunExportKeepsWhatItsGraphsLackUntilClicked) {
         ++prepared;
         return MakeFiles([&made_on_window] {
             made_on_window = QThread::currentThread() == QCoreApplication::instance()->thread();
-            return MadeFiles{{{"a - results.json", "{}"}}, {}};
+            return MadeFiles{{{"a - results.json", R"({"video":"a.mkv","frames":3})"}}, {}};
         });
     };
     queue.queue(std::move(bundle));
@@ -335,7 +337,28 @@ TEST(Exports, TheAfterRunExportKeepsWhatItsGraphsLackUntilClicked) {
     EXPECT_TRUE(test.indicator.accessibleName().contains("ref.mkv, a.mkv"))
         << test.indicator.accessibleName().toStdString();
     EXPECT_FALSE(test.indicator.text().contains("Saved"));  // quiet: no "Saved"
-    EXPECT_TRUE(QFile::exists(folder.filePath("a - VideoMetricsLab.zip")));
+    QFile archive(folder.filePath("a - VideoMetricsLab.zip"));
+    ASSERT_TRUE(archive.open(QIODevice::ReadOnly));
+    const auto files = test::read_zip(archive.readAll().toStdString());
+    ASSERT_EQ(files.size(), 2U);
+    EXPECT_EQ(files.at("a - results.json").bytes, R"({"video":"a.mkv","frames":3})");
+    const auto& png = files.at("a.mkv - PSNR.png").bytes;
+    const auto graph = QImage::fromData(QByteArray::fromStdString(png), "PNG");
+    ASSERT_FALSE(graph.isNull());
+    EXPECT_GE(graph.width(), 320);
+    EXPECT_GE(graph.height(), 120);
+    // Titles and margins depend on the active font. Reject a blank image at any scale.
+    const auto background = graph.pixelColor(0, 0);
+    const auto has_ink = [&] {
+        for (int y = 0; y < graph.height(); ++y) {
+            for (int x = 0; x < graph.width(); ++x) {
+                const auto color = graph.pixelColor(x, y);
+                if (color.alpha() && qAbs(qGray(color.rgb()) - qGray(background.rgb())) > 40) return true;
+            }
+        }
+        return false;
+    };
+    EXPECT_TRUE(has_ink());
     EXPECT_EQ(prepared, 1);
     EXPECT_FALSE(made_on_window);
     test.indicator.show_note("Settings saved.");

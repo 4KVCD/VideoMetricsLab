@@ -4,6 +4,10 @@ add_executable(vml_structural_bench EXCLUDE_FROM_ALL gbench.cpp)
 target_link_libraries(vml_structural_bench PRIVATE vml_core)
 target_compile_features(vml_structural_bench PRIVATE cxx_std_20)
 
+# Keep the ZIP reader and miniz headers out of the window tests' precompiled header.
+add_library(vml_test_zip STATIC unit/test_zip.cpp)
+target_link_libraries(vml_test_zip PRIVATE vml_compile_options vml_miniz)
+
 add_executable(vml_tests
     unit/main.cpp
     unit/frame_clock_limits.cpp
@@ -120,7 +124,7 @@ add_executable(vml_tests
     unit/saved_scores.cpp
     unit/test_scopes.cpp
 )
-target_link_libraries(vml_tests PRIVATE vml_metric_abi vml_decoder_contracts)
+target_link_libraries(vml_tests PRIVATE vml_metric_abi vml_decoder_contracts vml_test_zip)
 target_link_libraries(vml_tests PRIVATE vml_cli vml_core vml_compile_options vml_miniz vml_sqlite nlohmann_json gtest)  # its own main (unit/main.cpp)
 target_include_directories(vml_tests PRIVATE ../../native)  # the decoders' headers the app shares (av2/display_order.h, av2/splot_api.h, software/one_keyframe.h, amd/hevc_start.h)
 target_include_directories(vml_tests PRIVATE ../core/src)  # core's parts its tests reach (temp_files_parts.h)
@@ -305,7 +309,7 @@ if(TARGET vml_app)
         unit/test_scopes.cpp
     )
     target_include_directories(vml_app_tests PRIVATE unit)
-    target_link_libraries(vml_app_tests PRIVATE vml_app Qt6::Test vml_compile_options nlohmann_json gtest)
+    target_link_libraries(vml_app_tests PRIVATE vml_app vml_test_zip Qt6::Test vml_compile_options nlohmann_json gtest)
     vml_precompile_headers(vml_app_tests ${VML_STD_PCH_HEADERS} ${VML_QT_PCH_HEADERS} <QTest> <gtest/gtest.h> <nlohmann/json.hpp>)
     target_compile_definitions(vml_app_tests PRIVATE
         VML_SOURCE_DIR="${PROJECT_SOURCE_DIR}"  # the sources, for theme_colours_test.cpp

@@ -4,16 +4,14 @@
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
 
-#include <miniz.h>
-
 #include <filesystem>
-#include <map>
 #include <string>
 #include <thread>
 #include <vector>
 
 #include "reference.h"
 #include "test_scopes.h"
+#include "test_zip.h"
 #include "vml/platform/system.h"
 
 namespace vml {
@@ -56,22 +54,11 @@ TEST(AppLog, TheLogsAreExportedAsOneZip) {
               (std::vector<std::string>{"VideoMetricsLab.log", "VideoMetricsLab.log.1"}));
 
     const std::string zip = platform::read_file(target).value_or("");
-    mz_zip_archive archive{};
-    ASSERT_TRUE(mz_zip_reader_init_mem(&archive, zip.data(), zip.size(), 0));
-    std::map<std::string, std::string> entries;
-    for (mz_uint index = 0; index < mz_zip_reader_get_num_files(&archive); ++index) {
-        mz_zip_archive_file_stat stat{};
-        ASSERT_TRUE(mz_zip_reader_file_stat(&archive, index, &stat));
-        std::size_t size = 0;
-        void* bytes = mz_zip_reader_extract_to_heap(&archive, index, &size, 0);
-        ASSERT_NE(bytes, nullptr);
-        entries[stat.m_filename] = std::string(static_cast<const char*>(bytes), size);
-        EXPECT_EQ(stat.m_method, MZ_DEFLATED) << stat.m_filename;
-        mz_free(bytes);
-    }
-    mz_zip_reader_end(&archive);
-    EXPECT_EQ(entries, (std::map<std::string, std::string>{{"VideoMetricsLab.log", "today's session\n"},
-                                                           {"VideoMetricsLab.log.1", "an older session\n"}}));
+    const auto entries = test::read_zip(zip);
+    ASSERT_EQ(entries.size(), 2U);
+    EXPECT_EQ(entries.at("VideoMetricsLab.log").bytes, "today's session\n");
+    EXPECT_EQ(entries.at("VideoMetricsLab.log.1").bytes, "an older session\n");
+    for (const auto& [name, entry] : entries) EXPECT_TRUE(entry.deflated) << name;
 
     const test::Folder empty;
     EXPECT_TRUE(app_log::export_logs(empty / "none.zip", empty / "logs").empty());
