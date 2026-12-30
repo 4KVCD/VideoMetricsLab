@@ -484,17 +484,63 @@ TEST_F(KeyboardInWindow, AChangedKeyWorksAndTheOldOneNoLonger) {
     EXPECT_EQ(tabs_->currentIndex(), tabs_->count() - 1);  // still Settings
     EXPECT_FALSE(page->note().isEmpty());
     EXPECT_EQ(table->item(calculate, 1)->text(), "F5");
-    table->setCurrentCell(calculate, 1);
-    table->setFocus();
-    QTest::keyClick(table, Qt::Key_F2);
-    editor = visible_child<QKeySequenceEdit>(table);
-    ASSERT_NE(editor, nullptr);
-    editor->setFocus();
-    QTest::keyClick(editor, Qt::Key_NumLock);  // a lock key alone is no binding: still waiting
+    page->reset_all();
+}
+
+TEST(Keyboard, LockKeysKeepEditingAndEscapePreservesTheBinding) {
+    const auto restore = qScopeGuard([keys = key_bindings(), mouse = mouse_bindings()] { use_bindings(keys, mouse); });
+    use_bindings({}, {});
+    Settings settings;
+    ShortcutsPage page(settings, {}, nullptr);
+    page.resize(1200, 900);
+    page.show();
+    QApplication::processEvents();
+    auto* table = page.table_of("calculate");
+    ASSERT_NE(table, nullptr);
+    const int row = action_row(table, "calculate");
+    ASSERT_GE(row, 0);
+    const auto edit = [&]() -> QPointer<QKeySequenceEdit> {
+        table->setCurrentCell(row, 1);
+        table->setFocus();
+        QTest::keyClick(table, Qt::Key_F2);
+        return visible_child<QKeySequenceEdit>(table);
+    };
+    const auto check_key = [&](QKeySequence key) {
+        EXPECT_EQ(keys_for("calculate"), std::vector<QKeySequence>{key});
+        ASSERT_NE(table->item(row, 1), nullptr);
+        EXPECT_EQ(table->item(row, 1)->text(), key.toString(QKeySequence::NativeText));
+    };
+
+    auto editor = edit();
+    ASSERT_TRUE(editor);
+    for (auto lock : {Qt::Key_NumLock, Qt::Key_CapsLock, Qt::Key_ScrollLock}) {
+        SCOPED_TRACE(static_cast<int>(lock));
+        QTest::keyClick(editor, lock);
+        ASSERT_TRUE(editor && editor->isVisible());
+        EXPECT_TRUE(editor->keySequence().isEmpty());
+        EXPECT_EQ(keys_for("calculate"), std::vector<QKeySequence>{QKeySequence(Qt::Key_F5)});
+    }
+    const QKeySequence custom(Qt::CTRL | Qt::Key_R);
     QTest::keyClick(editor, Qt::Key_R, Qt::ControlModifier);
     QApplication::processEvents();
-    EXPECT_EQ(table->item(calculate, 1)->text(), QKeySequence(Qt::CTRL | Qt::Key_R).toString(QKeySequence::NativeText));
-    page->reset_all();
+    EXPECT_FALSE(editor && editor->isVisible());
+    check_key(custom);
+
+    editor = edit();
+    ASSERT_TRUE(editor);
+    QTest::keyClick(editor, Qt::Key_Escape);
+    EXPECT_FALSE(editor && editor->isVisible());
+    check_key(custom);
+
+    editor = edit();
+    ASSERT_TRUE(editor);
+    QTest::keyClick(editor, Qt::Key_Backspace);
+    EXPECT_FALSE(editor && editor->isVisible());
+    EXPECT_TRUE(keys_for("calculate").empty());
+    ASSERT_NE(table->item(row, 1), nullptr);
+    EXPECT_TRUE(table->item(row, 1)->text().isEmpty());
+    page.reset_all();
+    check_key(QKeySequence(Qt::Key_F5));
 }
 
 TEST_F(KeyboardInWindow, ResettingARowKeepsTheFocusAndAHeldDeleteRemovesOneKey) {
