@@ -13,6 +13,8 @@ TEST(Vship, DriverVersionsAreReadAsTheirMakersNumberThem) {
     EXPECT_EQ(driver_version_text(0x8086, (101u << 14) | 6130u, true), "101.6130");
     EXPECT_EQ(driver_version_text(0x8086, (24u << 22) | (1u << 12) | 3u, false), "24.1.3");  // Mesa's
     EXPECT_EQ(driver_version_text(0x1002, (2u << 22) | 302u, true), "2.0.302");
+    EXPECT_EQ(driver_version_text(0x106B, 10402, false, VK_DRIVER_ID_MOLTENVK), "1.4.2");
+    EXPECT_EQ(driver_version_text(0x106B, 41215, false, VK_DRIVER_ID_MOLTENVK), "4.12.15");
     constexpr auto mesa = VK_MAKE_API_VERSION(0, 26, 2, 4);
     EXPECT_EQ(driver_version_text(0x10DE, mesa, false, VK_DRIVER_ID_MESA_DOZEN), "26.2.4");
     EXPECT_EQ(driver_version_text(0x10DE, (617u << 22) | (24u << 14), false, VK_DRIVER_ID_NVIDIA_PROPRIETARY), "617.24");

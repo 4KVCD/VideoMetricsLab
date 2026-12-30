@@ -232,6 +232,9 @@ std::string driver_version_text(std::uint32_t vendor_id, std::uint32_t version, 
         std::snprintf(text, sizeof text, "%u.%02u", (version >> 22) & 0x3FFu, (version >> 14) & 0xFFu);
     } else if (driver == VK_DRIVER_ID_INTEL_PROPRIETARY_WINDOWS || (!driver && vendor_id == 0x8086 && windows)) {
         std::snprintf(text, sizeof text, "%u.%u", version >> 14, version & 0x3FFFu);
+    } else if (driver == VK_DRIVER_ID_MOLTENVK) {
+        // MVK_MAKE_VERSION uses two decimal digits each for minor and patch.
+        std::snprintf(text, sizeof text, "%u.%u.%u", version / 10000, (version / 100) % 100, version % 100);
     } else {
         std::snprintf(text, sizeof text, "%u.%u.%u", (version >> 22) & 0x7Fu, (version >> 12) & 0x3FFu,
                       version & 0xFFFu);
