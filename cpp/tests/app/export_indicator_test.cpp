@@ -5,10 +5,12 @@
 
 #include <QCoreApplication>
 #include <QDir>
+#include <QGraphicsOpacityEffect>
 #include <QLabel>
 #include <QPropertyAnimation>
 #include <QTest>
 #include <QThread>
+#include <QTimer>
 
 #include <gtest/gtest.h>
 
@@ -26,10 +28,29 @@ namespace {
 
 using Note = ExportIndicator::Note;
 
-void finish_fade(ExportIndicator& indicator) {
+QList<QTimer*> active_timers(ExportIndicator& indicator) {
+    auto timers = indicator.findChildren<QTimer*>(Qt::FindDirectChildrenOnly);
+    timers.removeIf([](const QTimer* timer) { return !timer->isActive(); });
+    return timers;
+}
+
+void start_fade(ExportIndicator& indicator) {
+    const auto active = active_timers(indicator);
+    ASSERT_EQ(active.size(), 1);
+    auto* timer = active.front();
+    ASSERT_GT(timer->interval(), 0);
+    // Deliver the timeout through Qt without waiting for real time to pass.
+    QTimerEvent timeout(timer->timerId());
+    QCoreApplication::sendEvent(timer, &timeout);
+    EXPECT_FALSE(timer->isActive());
     auto* fade = indicator.findChild<QPropertyAnimation*>();
     ASSERT_NE(fade, nullptr);
-    fade->start();
+    ASSERT_EQ(fade->state(), QAbstractAnimation::Running);
+}
+
+void finish_fade(ExportIndicator& indicator) {
+    ASSERT_NO_FATAL_FAILURE(start_fade(indicator));
+    auto* fade = indicator.findChild<QPropertyAnimation*>();
     fade->setCurrentTime(fade->duration());
 }
 
@@ -257,7 +278,20 @@ TEST(ExportIndicator, ExportsUnderWayTogetherAreEachSaid) {
     EXPECT_TRUE(indicator.text().contains("Saved b.zip"));
     EXPECT_FALSE(indicator.failed());
 
+    // A failure during the fade must become fully visible and stay visible.
+    ASSERT_NO_FATAL_FAILURE(start_fade(indicator));
+    auto* fade = indicator.findChild<QPropertyAnimation*>();
+    auto* opacity = qobject_cast<QGraphicsOpacityEffect*>(indicator.graphicsEffect());
+    ASSERT_NE(opacity, nullptr);
+    fade->setCurrentTime(fade->duration() / 2);
+    ASSERT_GT(opacity->opacity(), 0.0);
+    ASSERT_LT(opacity->opacity(), 1.0);
     indicator.show_outcome(failed, true);
+    EXPECT_EQ(fade->state(), QAbstractAnimation::Stopped);
+    EXPECT_EQ(opacity->opacity(), 1.0);
+    EXPECT_TRUE(active_timers(indicator).isEmpty());
+    EXPECT_TRUE(indicator.isVisible());
+    EXPECT_TRUE(indicator.text().contains(failed.error));
     indicator.show_outcome({{"Y:/out/stale.zip"}, {}, {}}, true);
     indicator.show_saving();
     EXPECT_TRUE(indicator.text().contains("Saving..."));
