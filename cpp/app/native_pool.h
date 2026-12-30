@@ -110,7 +110,7 @@ public:
     bool buffering() const { return buffering_; }
     // True if either the source or the currently selected test video has reached EOF at `frame_`.
     bool ended() const;
-    bool paired_on_selected() const { return pair_ && pair_index_ == selected_; }
+    bool paired_on_selected() const { return pair_.has_value(); }
     int decoders() const;
 
 private:
@@ -123,7 +123,7 @@ private:
         // True for unselected neighbor videos whose seek is deferred until the
         // visible pair finishes seeking (avoids contending for GPU decode).
         bool held_back = false;
-        // Retained across decoder restarts so shading/status stay valid when re-selected.
+        // Shading belongs to the video. Stream details belong to the current decoder.
         std::optional<std::array<float, 16>> shading;
         std::optional<playback::NativeDecoding> decoding;
     };
@@ -135,6 +135,7 @@ private:
     void keep_up(bool matched, long long target);
     void stop_sound_at_end();
     bool choose_pair(long long target);
+    void discard_pair();
     void present_selected();
     void seek_held_back();
     void seek_to_position(PlayedVideo& video);
@@ -164,7 +165,6 @@ private:
     std::vector<WantedVideo> desired_;  // Source first, then selected + neighbors.
     std::map<VideoKey, PlayedVideo> videos_;
     std::optional<std::pair<NativeFramePtr, NativeFramePtr>> pair_;
-    std::optional<int> pair_index_;
     PlaybackClock clock_;
     bool audio_running_ = false;
     // True if audio only failed due to preroll timeout (retried on next seek/Play).

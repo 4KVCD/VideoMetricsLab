@@ -41,6 +41,8 @@ public:
     // Queue `frame` for the next display refresh with optional HDR/tonemap `shading`.
     virtual void present(NativeFramePtr frame, const Placement& placement,
                          const std::optional<std::array<float, 16>>& shading) = 0;
+    // Drop frames still waiting for a display slot. The GPU may already be drawing one.
+    virtual void discard_pending() = 0;
     // Non-empty if presentation stopped due to an error.
     virtual std::optional<QString> error() const = 0;
 };
@@ -61,6 +63,7 @@ public:
 
     void present(NativeFramePtr frame, const Placement& placement,
                  const std::optional<std::array<float, 16>>& shading) override;
+    void discard_pending() override;
     std::optional<QString> error() const override;
     QString name() const override;
     // Diagnostics available even if the presenter could not be constructed.
@@ -86,7 +89,7 @@ private:
     mutable std::mutex mutex_;
     std::condition_variable due_ready_;
     std::deque<Due> due_;
-    std::int64_t handed_ns_ = 0;  // PTS of last handed-over frame.
+    std::optional<std::int64_t> handed_ns_;  // PTS of last handed-over frame.
     bool stopping_ = false;
     std::optional<QString> error_;
     // Release callbacks before destroying their queue and synchronization.

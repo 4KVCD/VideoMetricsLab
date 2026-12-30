@@ -41,7 +41,8 @@ public:
         queue.pop_front();
         return frame;
     }
-    NativeUpdate poll() override { return {}; }
+    NativeUpdate poll() override { return std::exchange(update, NativeUpdate{}); }
+    NativeUpdate update;
     std::optional<int> first_frame_ms() const override { return std::nullopt; }
     const std::optional<std::array<float, 16>>& shading() const override { return shading_; }
     void cancel() override { stopped_.release(); }
@@ -67,16 +68,19 @@ struct Presented {
 
 class FakeOutput : public NativeOutput {
 public:
-    explicit FakeOutput(std::vector<Presented>& presented) : presented_(presented) {}
+    FakeOutput(std::vector<Presented>& presented, std::size_t& first_pending)
+        : presented_(presented), first_pending_(first_pending) {}
     QString name() const override { return QStringLiteral("Test presenter"); }
     void present(NativeFramePtr frame, const Placement& placement,
                  const std::optional<std::array<float, 16>>& shading) override {
         presented_.push_back({std::move(frame), placement, shading});
     }
+    void discard_pending() override { first_pending_ = presented_.size(); }
     std::optional<QString> error() const override { return std::nullopt; }
 
 private:
     std::vector<Presented>& presented_;
+    std::size_t& first_pending_;
 };
 
 class FakeSound : public Soundtrack {
@@ -152,7 +156,7 @@ protected:
             return video;
         };
         parts.make_presentation = [this](PairedFrameWidget&) -> std::unique_ptr<NativeOutput> {
-            return std::make_unique<FakeOutput>(presented_);
+            return std::make_unique<FakeOutput>(presented_, first_pending_);
         };
         parts.make_soundtrack = [this](const FrameComparison&, int, bool) -> std::unique_ptr<Soundtrack> {
             auto sound = std::make_unique<FakeSound>();
@@ -172,6 +176,7 @@ protected:
     auto& source() { return pool_->source().frames; }
     NativePool* active() { return view_->native_pool_.get(); }
     void tick() { view_->native_tick(); }
+    const playback::Native& last_native() { return std::get<playback::Native>(*view_->last_status_); }
     bool ended() { return std::holds_alternative<playback::Ended>(view_->last_status_.value()); }
     void end_video(int index = 0) { pool_->videos_.at(index).ended = true; }
     void show_first_pair() {
@@ -210,6 +215,7 @@ protected:
     std::vector<FakeVideo*> videos_;
     std::vector<FrameSide> sides_;  // each decoder's, as they were made
     std::vector<Presented> presented_;
+    std::size_t first_pending_ = 0;
     FakeSound* sound_ = nullptr;
     std::optional<std::array<float, 16>> distorted_shading_;
     bool smaller_second_ = false;
@@ -336,6 +342,51 @@ TEST_F(NativePoolTest, SurfaceAppearsAfterPaintAndRedrawsOnReturn) {
         EXPECT_FALSE(shown->isVisible());
         ASSERT_EQ(active(), pool_);
     }
+}
+
+TEST_F(NativePoolTest, PausedSwitchReportsOnlyThePairReadyForThisSelection) {
+    ASSERT_NO_FATAL_FAILURE(make_pool(2));
+    ASSERT_NO_FATAL_FAILURE(show_first_pair());
+    tick();
+    ASSERT_TRUE(last_native().locked);
+    ASSERT_TRUE(view_->load(series_[1], 400, false, {}, series_, true));
+    ASSERT_EQ(active(), pool_);
+    EXPECT_FALSE(last_native().locked);
+    EXPECT_EQ(first_pending_, presented_.size());
+
+    // Change back before the second decoder supplies a frame.
+    ASSERT_TRUE(view_->load(series_[0], 400, false, {}, series_, true));
+    EXPECT_TRUE(last_native().locked);
+    ASSERT_GT(presented_.size(), first_pending_);
+    EXPECT_EQ(presented_.back().frame, frames(0).at(10));
+    ASSERT_TRUE(view_->load(series_[1], 400, false, {}, series_, true));
+    EXPECT_FALSE(last_native().locked);
+    frames(1)[10] = frame();
+    tick();
+    EXPECT_TRUE(last_native().locked);
+    ASSERT_FALSE(presented_.empty());
+    EXPECT_EQ(presented_.back().frame, frames(1).at(10));
+    pool_->show_source(true);
+    ASSERT_EQ(presented_.size(), first_pending_ + 1);
+    EXPECT_EQ(presented_.back().frame, source().at(10));
+    pool_->seek(400);  // Same frame, keep the requested redraw.
+    EXPECT_EQ(presented_.size(), first_pending_ + 1);
+    pool_->seek(800);
+    EXPECT_EQ(presented_.size(), first_pending_);
+}
+
+TEST_F(NativePoolTest, RetiredDecodersLeaveNoStreamDetailsWhenReselected) {
+    ASSERT_NO_FATAL_FAILURE(make_pool(2));
+    view_->set_decoded_videos(1);
+    ASSERT_NO_FATAL_FAILURE(show_first_pair());
+    for (auto* video : videos_) video->update.decoding.emplace().decoder = QStringLiteral("h264");
+    tick();
+    ASSERT_TRUE(last_native().test);
+    ASSERT_TRUE(view_->load(series_[1], 400, false, {}, series_, true));
+    ASSERT_TRUE(view_->load(series_[0], 400, false, {}, series_, true));
+    ASSERT_EQ(active(), pool_);
+    EXPECT_FALSE(last_native().test);
+    EXPECT_FALSE(last_native().locked);
 }
 
 TEST_F(NativePoolTest, CropSwitchAndRemovalKeepThePairAtTheSameFrame) {

@@ -141,9 +141,8 @@ void NativePresentation::present_paced() {
         Due due;
         {
             const std::lock_guard lock(mutex_);
-            if (stopping_ || due_.empty()) {
-                return;
-            }
+            if (stopping_) return;
+            if (due_.empty()) continue;  // The selection changed during the display wait.
             due = std::move(due_.front());
             due_.pop_front();
         }

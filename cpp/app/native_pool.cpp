@@ -217,7 +217,10 @@ void NativePool::retire_video(NativeVideo* video) {
 }
 
 void NativePool::sync(int selected) {
-    selected_ = selected;
+    if (selected != selected_) {
+        discard_pair();
+        selected_ = selected;
+    }
     auto recipe = source_playback_comparison(view_.series_[static_cast<std::size_t>(selected)], source_native_);
     recipe.fps = fps_;
     const auto size = source_scaled_size(recipe);
@@ -240,22 +243,15 @@ void NativePool::sync(int selected) {
         seek_to_position(chosen);
     }
     launch_missing();
-    choose_pair(frame_);
+    shown_ = choose_pair(frame_);
 }
 
 void NativePool::set_series(int selected, const std::vector<std::optional<int>>& previous) {
-    const VideoKey source_before = desired_.front().key;
+    // A reused index can now name another video or use a different crop.
+    // Keep decoded frames, but rebuild the visible pair and placement together.
+    discard_pair();
     renumber_test_videos(previous);
     sync(selected);
-    if (desired_.front().key != source_before) {
-        // Source decode geometry changed; wait for new source frames.
-        pair_.reset();
-        pair_index_.reset();
-        shown_ = false;
-        return;
-    }
-    // Redraw immediately when paused so updated crop rects become visible.
-    present_selected();
 }
 
 void NativePool::renumber_test_videos(const std::vector<std::optional<int>>& previous) {
@@ -278,17 +274,6 @@ void NativePool::renumber_test_videos(const std::vector<std::optional<int>>& pre
         }
     }
     videos_ = std::move(kept);
-    // Remap the currently displayed pair index, or clear if its test video was removed.
-    if (pair_index_) {
-        const auto place = std::find(previous.begin(), previous.end(), std::optional<int>(*pair_index_));
-        if (place != previous.end()) {
-            pair_index_ = static_cast<int>(place - previous.begin());
-        } else {
-            pair_.reset();
-            pair_index_.reset();
-            shown_ = false;
-        }
-    }
 }
 
 void NativePool::launch_missing() {
@@ -314,6 +299,15 @@ void NativePool::stop_video(PlayedVideo& video) {
     retire_video(std::exchange(video.decoder, nullptr));
     video.frames.clear();
     video.ended = video.held_back = false;
+    video.decoding.reset();
+}
+
+void NativePool::discard_pair() {
+    if (pair_) {
+        output_->discard_pending();
+        pair_.reset();
+    }
+    shown_ = false;
 }
 
 bool NativePool::choose_pair(long long target) {
@@ -328,7 +322,6 @@ bool NativePool::choose_pair(long long target) {
     frame_ = *frame;
     position_ = position_ms_of(*frame, fps_);
     pair_.emplace(reference, test);
-    pair_index_ = selected_;
     if (changed) present_selected();
     return true;
 }
@@ -347,8 +340,11 @@ void NativePool::place() {
 }
 
 void NativePool::show_source(bool showing) {
-    showing_source_ = showing;
-    present_selected();
+    if (showing_source_ != showing) {
+        showing_source_ = showing;
+        output_->discard_pending();
+        present_selected();
+    }
 }
 
 void NativePool::set_audio_enabled(bool enabled) { audio_->set_enabled(enabled); }
@@ -373,8 +369,7 @@ void NativePool::seek(int position_ms) {
     position_ = position;
     clock_ = {target, now};
     late_since_.reset();
-    pair_.reset();
-    pair_index_.reset();
+    discard_pair();
     // Seek the visible pair first and defer neighbor seeks until it arrives
     // (seek_held_back), avoiding GPU decoder contention during jumps.
     for (auto& [key, video] : videos_) {

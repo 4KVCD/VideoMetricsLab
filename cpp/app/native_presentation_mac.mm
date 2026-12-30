@@ -339,9 +339,8 @@ void NativePresentation::present_paced() {
             Due due;
             {
                 const std::lock_guard lock(mutex_);
-                if (stopping_ || due_.empty()) {
-                    return;
-                }
+                if (stopping_) return;
+                if (due_.empty()) continue;  // The selection changed during the display wait.
                 // Re-acquire drawable if a frame with a different colour space arrived while waiting.
                 if (spaces && space_of(*due_.front().frame, due_.front().shading) != presenter->asked) {
                     continue;

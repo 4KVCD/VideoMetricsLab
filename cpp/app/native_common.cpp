@@ -83,7 +83,7 @@ void NativePresentation::present(NativeFramePtr frame, const Placement& placemen
     follow_window();
     {
         const std::lock_guard lock(mutex_);
-        const std::int64_t step_ns = frame->time_ns - handed_ns_;
+        const std::int64_t step_ns = frame->time_ns - handed_ns_.value_or(frame->time_ns);
         handed_ns_ = frame->time_ns;
         due_.push_back({std::move(frame), placement, shading, step_ns, std::chrono::steady_clock::now()});
         // Cap pending queue at presenter_waiting_frames, dropping the oldest frame.
@@ -92,6 +92,12 @@ void NativePresentation::present(NativeFramePtr frame, const Placement& placemen
         }
     }
     due_ready_.notify_all();
+}
+
+void NativePresentation::discard_pending() {
+    const std::lock_guard lock(mutex_);
+    due_.clear();
+    handed_ns_.reset();
 }
 
 NativePresentation::~NativePresentation() {
