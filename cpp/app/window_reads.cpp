@@ -143,13 +143,16 @@ namespace {
 
 // One row's lookup (look_up_saved_scores). Each call posted holds a copy of
 // its answer: it runs once the task may have gone.
-void look_up_row(const SavedScoresLookup& lookup, const SavedScoresQuery& query, const LookupAnswers& answers,
-                 const BackgroundTasks::Post& post, const CancelToken& cancel) {
+void look_up_row(const SavedScoresLookup& lookup, const SavedScoresQuery& query, CustomModels& models,
+                 const LookupAnswers& answers, const BackgroundTasks::Post& post, const CancelToken& cancel) {
     const auto& path = query.path;
-    const AnalysisRequest& request = query.request;
     // The token first: a file replaced during a long read gives another,
     // and the window refuses the scores found under the old one.
-    std::string token = lookup_token(lookup.source, query.identity, request);
+    std::string token = lookup_token(lookup.source, query.identity, query.request);
+    AnalysisRequest request = query.request;
+    std::vector<MetricRequestSpec> supplemental = query.supplemental;
+    models.add_contents(request.metrics);
+    models.add_contents(supplemental);
     // A remux's stream read to know it by stops with the lookup; a whole one
     // is read only where this lookup is for that, and named: the row's test
     // video, or its reference.
@@ -166,7 +169,7 @@ void look_up_row(const SavedScoresLookup& lookup, const SavedScoresQuery& query,
             call(std::move(found));
         });
     };
-    if (auto others = lookup_with_displays(lookup.base, lookup.source, query.identity, request, query.supplemental,
+    if (auto others = lookup_with_displays(lookup.base, lookup.source, query.identity, request, supplemental,
                                            query.not_from_other_recipes, &stream_reads, deliver);
         others && answers.other_displays_found) {
         post([call = answers.other_displays_found,
@@ -184,12 +187,13 @@ void look_up_row(const SavedScoresLookup& lookup, const SavedScoresQuery& query,
 
 void look_up_saved_scores(const SavedScoresLookup& lookup, const LookupAnswers& answers,
                           const BackgroundTasks::Post& post, const CancelToken& cancel) {
+    CustomModels models;
     for (const auto& query : lookup.rows) {
         if (cancel.cancelled()) {
             return;
         }
         try {
-            look_up_row(lookup, query, answers, post, cancel);
+            look_up_row(lookup, query, models, answers, post, cancel);
         } catch (const std::exception&) {
             // A damaged saved file must not end the lookup, leaving the videos
             // after this one without their saved scores.

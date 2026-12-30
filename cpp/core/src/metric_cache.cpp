@@ -173,6 +173,14 @@ std::vector<FoundScore> vmaf_equivalents(const std::filesystem::path& directory,
     return matching_scores(directory, "vmaf", match, metric_path(directory, spec));
 }
 
+// The request as versions before v3.5 saved it: a custom model by its path, size and time, without its hash.
+std::optional<MetricRequestSpec> without_model_hash(const MetricRequestSpec& spec) {
+    if (!spec.parameters.contains("custom_model_sha256")) return std::nullopt;
+    MetricRequestSpec older = spec;
+    older.parameters.erase("custom_model_sha256");
+    return older;
+}
+
 bool is_v1_choice(const nlohmann::json& choice) {
     return choice.is_string() && !choice.get<std::string>().empty() && is_builtin_model_choice(choice.get<std::string>());
 }
@@ -309,6 +317,9 @@ std::optional<MetricResult> load_metric(const SavedFolder& folder, const MetricR
                 return v1;
             }
         }
+    }
+    if (!result) {
+        if (const auto older = without_model_hash(spec)) return load_metric(folder, *older, backend);
     }
     return result;
 }
@@ -644,12 +655,12 @@ int clear_metrics(const std::filesystem::path& base, const std::filesystem::path
             ++removed;
         }
     };
-    for (const MetricRequestSpec& spec : specs) {
+    const auto clear = [&](const MetricRequestSpec& spec) {
         if (is_auto_direct_metric(spec)) {
             for (const FoundScore& found : auto_direct_candidates(directory, spec)) {
                 remove(found.file);
             }
-            continue;
+            return;
         }
         // Clear both the shared plain-metric file and any legacy Y-plane file.
         const MetricRequestSpec saved = saved_spec(spec);
@@ -666,6 +677,10 @@ int clear_metrics(const std::filesystem::path& base, const std::filesystem::path
         if (saved.key != spec.key) {
             remove(own_metric_path(directory, spec));
         }
+    };
+    for (const MetricRequestSpec& spec : specs) {
+        clear(spec);
+        if (const auto older = without_model_hash(spec)) clear(*older);
     }
     drop_empty_folder(directory, edit);
     return removed;

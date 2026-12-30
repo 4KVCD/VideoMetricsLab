@@ -423,8 +423,11 @@ private:
 
     // ------------------------------------------------------------------ Saved scores
     std::filesystem::path cache_folder() const;
+    // The row's requested metrics, to look up or tell apart (a custom model by its stamp only).
     AnalysisRequest analysis_request_of(const RowData& row_data) const;
-    AnalysisRequest analysis_request_of(const RowData& row_data, const std::vector<std::string>& keys) const;
+    // `keys` as their scores' files record them.
+    AnalysisRequest analysis_request_of(const RowData& row_data, const std::vector<std::string>& keys,
+                                        ModelFile model_file = ModelFile::contents) const;
     void submit_lookup(SavedScoresLookup lookup);
     void start_cache_lookup(const std::vector<std::filesystem::path>& paths);
     void start_stream_check();

@@ -493,7 +493,7 @@ TEST(MetricCache, ClearsAsThePythonApp) {
     }
 }
 
-TEST(MetricCache, ReplacingAnEqualSizeCustomModelAtTheSameTimestampMisses) {
+TEST(MetricCache, CustomModelScoresFollowTheModelsContentsAndOlderOnesItsStamp) {
     Cache pair;
     const auto file = pair.folder / "model.json";
     touch(file, R"({"weight":1})");
@@ -501,15 +501,27 @@ TEST(MetricCache, ReplacingAnEqualSizeCustomModelAtTheSameTimestampMisses) {
     VmafOptions options;
     options.model_choice = string(custom_model_choice);
     options.custom_model_path = platform::path_text(file);
-    const auto request = [&] { return analysis_request(options, {"vmaf"}, {}, {}, {}, {}); };
-    pair.request = request();
-    pair.result.metric_results = only_metric(pair.frame("vmaf"));
+    const Strings keys{"vmaf", "vmaf_yuv_u"};
+    const auto request = [&](ModelFile model_file = ModelFile::contents) {
+        return analysis_request(options, keys, {}, {}, {}, {}, model_file);
+    };
+    auto plane = pair.frame("vmaf");
+    pair.result.metric_results = only_metric(plane);
+    plane.key = "vmaf_yuv_u";
+    pair.result.metric_results.add(plane);
     pair.result.model_choice = options.model_choice;
-    // Saving the old stamped-path identity exercises the equivalent-model lookup too.
-    pair.request.metrics.front().parameters.erase("custom_model_sha256");
+    // Versions before v3.5 saved the stamp alone. Their scores are found, and cleared with the request's own.
+    pair.request = request(ModelFile::stamp);
     pair.store();
     pair.request = request();
+    ASSERT_TRUE(pair.lookup());
+    EXPECT_EQ(pair.lookup()->first.metric_results.keys(), keys);
+    clear_metrics(pair.cache, pair.source, pair.distorted, pair.request.recipe, pair.request.metrics);
     EXPECT_FALSE(pair.lookup());
+    // The window's lookup adds the contents later, to the same identity.
+    auto stamped = request(ModelFile::stamp);
+    CustomModels().add_contents(stamped.metrics);
+    EXPECT_EQ(stamped.metrics.at(0).identity(), pair.request.metrics.at(0).identity());
     pair.store();
     pair.request = request();
     ASSERT_TRUE(pair.lookup());

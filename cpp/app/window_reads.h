@@ -97,7 +97,7 @@ private:
 struct SavedScoresQuery {
     std::filesystem::path path;  // Table row, including any synthetic variant suffix.
     std::filesystem::path identity;
-    AnalysisRequest request;
+    AnalysisRequest request;  // Both made with ModelFile::stamp. The lookup reads a custom model's file.
     std::vector<MetricRequestSpec> supplemental;
     std::set<std::string> not_from_other_recipes;
     CvvdpSettings cvvdp{};  // The display can be supplemental and therefore absent from the primary token.

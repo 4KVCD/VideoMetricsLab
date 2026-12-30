@@ -32,18 +32,18 @@ void MainWindow::use_saved_scores_settings() {
 }
 
 AnalysisRequest MainWindow::analysis_request_of(const RowData& row_data) const {
-    return analysis_request_of(row_data, metrics_.requested_metrics(row_data));
+    return analysis_request_of(row_data, metrics_.requested_metrics(row_data), ModelFile::stamp);
 }
 
-AnalysisRequest MainWindow::analysis_request_of(const RowData& row_data,
-                                                 const std::vector<std::string>& keys) const {
+AnalysisRequest MainWindow::analysis_request_of(const RowData& row_data, const std::vector<std::string>& keys,
+                                                ModelFile model_file) const {
     // Single source of truth for building a row's AnalysisRequest so cache
     // lookups and run saves always use identical recipes.
     const VideoInfo unknown;
     const auto& source = rows_.reference() ? *rows_.reference() : unknown;
     const auto& test = row_data.options.resample_test ? rows_.reference() : row_data.video_info;
     return analysis_request(row_data.options, keys, metric_backends_of(row_data.options.devices), row_data.cvvdp,
-                            source, test ? *test : unknown);
+                            source, test ? *test : unknown, model_file);
 }
 
 std::shared_ptr<const RunFacts> MainWindow::saved_facts(const RowData& row_data, const ComparisonResult& shown) const {
@@ -65,7 +65,7 @@ std::shared_ptr<const RunFacts> MainWindow::saved_facts(const RowData& row_data,
 
 SavedScoresQuery MainWindow::saved_scores_query(const RowData& row_data) const {
     SavedScoresQuery query{row_data.path, row_data.identity_path(), analysis_request_of(row_data), {}, {}, row_data.cvvdp};
-    query.supplemental = supplemental_metrics(row_data.options, query.cvvdp, query.request);
+    query.supplemental = supplemental_metrics(row_data.options, query.cvvdp, query.request, ModelFile::stamp);
     if (!row_data.forgotten_metrics.empty()) {
         const auto forgotten = row_data.forgotten_metrics.find(query.request.recipe.identity().dump());
         if (forgotten != row_data.forgotten_metrics.end()) {

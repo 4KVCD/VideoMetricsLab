@@ -129,8 +129,10 @@ std::string model_digest(const std::filesystem::path& path) {
     return input.eof() && !input.bad() ? hash.hexdigest() : std::string{};
 }
 
+constexpr const char* model_hash_name = "custom_model_sha256";
+
 MetricRequestSpec make_spec(const VmafOptions& options, const MetricDefinition& metric, const CvvdpSettings& cvvdp,
-                            std::optional<std::string>& model_hash) {
+                            ModelFile model_file, std::optional<std::string>& model_hash) {
     const auto key = metric.key;
     MetricRequestSpec spec;
     spec.key = key;
@@ -161,14 +163,14 @@ MetricRequestSpec make_spec(const VmafOptions& options, const MetricDefinition& 
         // Auto/custom models resolve at run time and are stored in score provenance instead.
         const std::string& choice = options.model_choice;
         const bool chosen_by_the_run = choice == auto_model_choice || choice == custom_model_choice;
-        const auto& path = options.custom_model_path;
+        const std::string path = model_file == ModelFile::unused ? std::string() : options.custom_model_path;
         spec.parameters = {{"model", chosen_by_the_run ? std::string() : choice},
                            {"model_choice", choice},
                            {"custom_model",
                             path.empty() ? std::string() : stamped_path(platform::path_from_text(path), "")}};
-        if (choice == custom_model_choice && !path.empty()) {
+        if (model_file == ModelFile::contents && choice == custom_model_choice && !path.empty()) {
             if (!model_hash) model_hash = model_digest(platform::path_from_text(path));
-            spec.parameters["custom_model_sha256"] = *model_hash;
+            spec.parameters[model_hash_name] = *model_hash;
         }
     } else if (key == "vmaf_v1" || key == "vmaf_hdr") {
         const std::string& choice = key == "vmaf_v1" ? options.model_choice_v1 : options.model_choice_hdr;
@@ -185,23 +187,37 @@ MetricRequestSpec make_spec(const VmafOptions& options, const MetricDefinition& 
 
 MetricRequestSpec metric_spec(const VmafOptions& options, const MetricDefinition& metric, const CvvdpSettings& cvvdp) {
     std::optional<std::string> model_hash;
-    return make_spec(options, metric, cvvdp, model_hash);
+    return make_spec(options, metric, cvvdp, ModelFile::contents, model_hash);
 }
 
 std::vector<MetricRequestSpec> metric_specs(const VmafOptions& options, const std::vector<std::string>& keys,
-                                            const CvvdpSettings& cvvdp) {
+                                            const CvvdpSettings& cvvdp, ModelFile model_file) {
     std::vector<MetricRequestSpec> specs;
     specs.reserve(keys.size());
     std::optional<std::string> model_hash;
     for (const auto& key : keys) {
-        specs.push_back(make_spec(options, metric_definition(key), cvvdp, model_hash));
+        specs.push_back(make_spec(options, metric_definition(key), cvvdp, model_file, model_hash));
     }
     return specs;
 }
 
+void CustomModels::add_contents(std::vector<MetricRequestSpec>& specs) {
+    for (MetricRequestSpec& spec : specs) {
+        nlohmann::json& parameters = spec.parameters;
+        const std::string model = parameters.value("custom_model", std::string());
+        if (model.empty() || parameters.value("model_choice", std::string()) != custom_model_choice) continue;
+        const auto [hash, first] = hashes_.try_emplace(model);
+        if (first) {
+            // A missing file has no stamp, and keeps the empty hash that no saved score answers.
+            if (const std::optional<IdentityParts> file = identity_parts(model)) hash->second = model_digest(file->file);
+        }
+        parameters[model_hash_name] = hash->second;
+    }
+}
+
 AnalysisRequest analysis_request(const VmafOptions& options, const std::vector<std::string>& metric_keys,
                                  MetricBackends metric_backends, const CvvdpSettings& cvvdp,
-                                 const VideoInfo& source, const VideoInfo& distorted) {
+                                 const VideoInfo& source, const VideoInfo& distorted, ModelFile model_file) {
     AnalysisRequest request;
     // Manual leads with no explicit range score the overlapping span (pair_setup),
     // so normalize the recipe range to match saved scores.
@@ -241,12 +257,12 @@ AnalysisRequest analysis_request(const VmafOptions& options, const std::vector<s
     if (metric_backends.size() < automatic_metric_backends.size())
         metric_backends.insert(automatic_metric_backends.begin(), automatic_metric_backends.end());
     request.metric_backends = std::move(metric_backends);
-    request.metrics = metric_specs(options, metric_keys, cvvdp);
+    request.metrics = metric_specs(options, metric_keys, cvvdp, model_file);
     return request;
 }
 
 std::vector<MetricRequestSpec> supplemental_metrics(const VmafOptions& options, const CvvdpSettings& cvvdp,
-                                                     const AnalysisRequest& requested) {
+                                                     const AnalysisRequest& requested, ModelFile model_file) {
     // The table lists frame-based FFmpeg scores first, then direct metrics, each in registry order.
     std::vector<MetricRequestSpec> specs;
     specs.reserve(metrics().size());
@@ -257,7 +273,7 @@ std::vector<MetricRequestSpec> supplemental_metrics(const VmafOptions& options, 
                 continue;
             }
             if (!requested.metric(metric.key)) {
-                specs.push_back(make_spec(options, metric, cvvdp, model_hash));
+                specs.push_back(make_spec(options, metric, cvvdp, model_file, model_hash));
             }
         }
     }

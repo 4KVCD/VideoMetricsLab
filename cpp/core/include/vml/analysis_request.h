@@ -6,6 +6,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <map>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -77,10 +78,26 @@ struct MetricRequestSpec {
 
 struct MetricDefinition;
 
+// How much a request says about the file of a custom VMAF model.
+enum class ModelFile {
+    contents,  // Path, size, time and a hash of the whole file: requests that load, save or clear scores.
+    stamp,     // Path, size and time: telling requests apart. CustomModels::add_contents() adds the hash.
+    unused,    // Nothing, and the file isn't looked for: checking scores that are already loaded.
+};
+
 // Individual score keys do not depend on the video pair or its comparison recipe.
 MetricRequestSpec metric_spec(const VmafOptions& options, const MetricDefinition& metric, const CvvdpSettings& cvvdp);
 std::vector<MetricRequestSpec> metric_specs(const VmafOptions& options, const std::vector<std::string>& keys,
-                                            const CvvdpSettings& cvvdp);
+                                            const CvvdpSettings& cvvdp, ModelFile model_file = ModelFile::contents);
+
+// Completes requests made with ModelFile::stamp, reading each model's file once however many requests name it.
+class CustomModels {
+public:
+    void add_contents(std::vector<MetricRequestSpec>& specs);
+
+private:
+    std::map<std::string, std::string> hashes_;  // By the model's path, size and time.
+};
 
 // Default perceptual backend preference (GPU, falling back to CPU when unavailable).
 // GPU and CPU scores differ due to YUV->RGB conversion, so CPU scores only count
@@ -112,11 +129,13 @@ struct AnalysisRequest {
 // active Vship build via vship_build_in_use(). Unknown metric keys throw std::out_of_range.
 AnalysisRequest analysis_request(const VmafOptions& options, const std::vector<std::string>& metric_keys,
                                  MetricBackends metric_backends, const CvvdpSettings& cvvdp,
-                                 const VideoInfo& source, const VideoInfo& distorted);
+                                 const VideoInfo& source, const VideoInfo& distorted,
+                                 ModelFile model_file = ModelFile::contents);
 
 // Remaining scores the window can display without having requested them.
 std::vector<MetricRequestSpec> supplemental_metrics(const VmafOptions& options, const CvvdpSettings& cvvdp,
-                                                     const AnalysisRequest& requested);
+                                                     const AnalysisRequest& requested,
+                                                     ModelFile model_file = ModelFile::contents);
 
 // Resolves `path` to an absolute path with existing symlink components resolved.
 std::filesystem::path identity_path(const std::filesystem::path& path);

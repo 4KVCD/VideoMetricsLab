@@ -128,7 +128,10 @@ struct RowScoreQuery {
 
 RowScoreQuery score_query(const RowData& row, const std::optional<VideoInfo>& source,
                           const std::vector<std::string>& requested) {
-    RowScoreQuery rule{metric_backends_of(row.options.devices), metric_specs(row.options, requested, row.cvvdp),
+    // Made for every row at each refresh, so a custom model's file is left alone. Whether a loaded score still
+    // answers depends on what calculated it, and a change of model clears the row's scores.
+    RowScoreQuery rule{metric_backends_of(row.options.devices),
+                       metric_specs(row.options, requested, row.cvvdp, ModelFile::unused),
                        gpu_availability(row.options.devices), {}};
     for (const std::optional<VideoInfo>* info : {&source, &row.video_info}) {
         if (*info) {
