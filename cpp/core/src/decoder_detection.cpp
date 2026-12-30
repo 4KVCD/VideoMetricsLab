@@ -67,13 +67,11 @@ void probe_video_toolbox([[maybe_unused]] DecodingCapabilities& capabilities) {
 
 const app_log::Logger logger("vml.hardware_decoding");
 
-// Per-vendor decoder probe result: supported non-4:2:0 formats and NVIDIA 10-bit H.264 support.
-struct DecoderAnswer {
-    std::set<std::string> other_chroma;
-    std::optional<bool> h264_10bit;
-};
-
-void log_answer(const std::string& decoder, const DecoderAnswer& answer) {
+void log_answer(const std::string& decoder, const DecoderProfile& answer) {
+    if (answer.codecs && answer.codecs->empty()) {
+        logger.info(decoder + " is unavailable because CUDA cannot see the selected GPU");
+        return;
+    }
     if (answer.h264_10bit) {
         logger.info(decoder + (*answer.h264_10bit
                                    ? " decodes H.264 at 10 bits (the RTX 50 series): it takes H.264 deeper than 8 bits "
@@ -87,11 +85,11 @@ void log_answer(const std::string& decoder, const DecoderAnswer& answer) {
 }
 
 // Runs a decoder's capability probe once per process in an isolated child; cancellations are not cached.
-DecoderAnswer ask_decoder(const GpuDecoder& decoder) {
+DecoderProfile ask_decoder(const GpuDecoder& decoder) {
     struct Asked {
         std::mutex mutex;  // Serializes concurrent callers waiting for the first probe.
         bool done = false;
-        DecoderAnswer answer;
+        DecoderProfile answer;
     };
     static std::mutex finding;
     static std::map<std::string_view, Asked> by_name;
@@ -108,10 +106,7 @@ DecoderAnswer ask_decoder(const GpuDecoder& decoder) {
         // Cached on disk alongside other GPU checks until the GPU or driver changes.
         const nlohmann::json said =
             run_gpu_check(decoder.probe, name + " probe", nlohmann::json::object(), gpu_probes_token());
-        DecoderAnswer answer{said.at("other_chroma").get<std::set<std::string>>(), std::nullopt};
-        if (said.contains("h264_10bit")) {
-            answer.h264_10bit = said["h264_10bit"].get<bool>();
-        }
+        DecoderProfile answer = read_decoder_profile(said);
         log_answer(name, answer);
         asked.answer = std::move(answer);
     } catch (const Cancelled&) {
@@ -173,7 +168,7 @@ DecodingCapabilities detect(const std::string& ffmpeg) {
     DecodingCapabilities capabilities;
     capabilities.vendors = detected_gpu_vendors();
     // Run decoder probes concurrently while FFmpeg enumerates -hwaccels.
-    std::map<std::string, std::future<DecoderAnswer>> asked;  // Keyed by route, even when two vendors share an FFmpeg method.
+    std::map<std::string, std::future<DecoderProfile>> asked;  // Keyed by route, even when two vendors share an FFmpeg method.
     for (const GpuDecoder& decoder : gpu_decoders()) {
         if (decoder.probe.empty() ||
             std::ranges::find(capabilities.vendors, decoder.vendor) == capabilities.vendors.end()) {
@@ -225,9 +220,10 @@ DecodingCapabilities detect(const std::string& ffmpeg) {
         }
     }
     for (auto& [route, answer] : asked) {
-        DecoderAnswer says = answer.get();
+        DecoderProfile says = answer.get();
         // OS codec availability and the decoder's exact format checks are independent.
         auto& profile = capabilities.profiles[route];
+        if (says.codecs) profile.codecs = std::move(says.codecs);
         profile.h264_10bit = says.h264_10bit;
         profile.other_chroma = std::move(says.other_chroma);
     }
@@ -244,6 +240,19 @@ DecoderCache& decoder_cache() {
 }
 
 }  // namespace
+
+DecoderProfile read_decoder_profile(const nlohmann::json& reply) {
+    DecoderProfile profile;
+    // A missing adapter rules out every codec. A failed format probe
+    // instead leaves ordinary 4:2:0 decoding eligible.
+    if (reply.value("device_missing", false)) {
+        profile.codecs.emplace();
+        return profile;
+    }
+    profile.other_chroma = reply.at("other_chroma").get<std::set<std::string>>();
+    if (reply.contains("h264_10bit")) profile.h264_10bit = reply.at("h264_10bit").get<bool>();
+    return profile;
+}
 
 void read_hwaccels(DecodingCapabilities& capabilities, const platform::ProcessOutput& output) {
     capabilities.hwaccels.clear();

@@ -1,6 +1,8 @@
 // Private to the decoder probes. An invalidation never waits for a running FFmpeg process.
 #pragma once
 
+#include <nlohmann/json.hpp>
+
 #include <functional>
 #include <map>
 #include <memory>
@@ -16,6 +18,7 @@ namespace platform {
 struct ProcessOutput;
 }
 
+DecoderProfile read_decoder_profile(const nlohmann::json& reply);
 void read_hwaccels(DecodingCapabilities& capabilities, const platform::ProcessOutput& output);
 
 class DecoderCache {

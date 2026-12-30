@@ -27,6 +27,7 @@ TEST(GpuChecks, OnlyAnswersThatLastAreSavedAndEachIsFoundOnlyUnderItsKey) {
     EXPECT_TRUE(gpu_check_lasts("nvdec-probe", {{"h264_10bit", true}}));
     EXPECT_TRUE(gpu_check_lasts("nvdec-probe", {{"h264_10bit", false}}));  // the decoder's own no
     EXPECT_FALSE(gpu_check_lasts("nvdec-probe", {{"h264_10bit", nullptr}}));
+    EXPECT_FALSE(gpu_check_lasts("nvdec-probe", {{"device_missing", true}}));
     EXPECT_TRUE(gpu_check_lasts("vpl-probe", {{"other_chroma", nlohmann::json::array()}}));  // none: also an answer
 
     const nlohmann::json key = {{"gpus", {"RTX 10DE:2B85 driver 32.0.15.9692"}}, {"check", "vulkan-probe"}};

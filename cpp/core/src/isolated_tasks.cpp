@@ -181,6 +181,9 @@ constexpr IsolatedTask app_tasks[] = {
      }},
     {"nvdec-probe",
      [](const nlohmann::json&, const std::filesystem::path&) -> nlohmann::json {
+         // Resolve visibility here in the worker so the parent can plan
+         // the input and filter graph together without loading CUDA.
+         if (!chosen_cuda_device()) return {{"device_missing", true}};
          return {{"h264_10bit", nvidia_decodes_10bit_h264()}, {"other_chroma", other_chroma_decoded(nvidia_decoder)}};
      }},
     {"vpl-probe",

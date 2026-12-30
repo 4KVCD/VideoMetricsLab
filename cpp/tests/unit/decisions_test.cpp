@@ -236,12 +236,18 @@ TEST(Decisions, OneAdaptersCodecListDoesNotChangeAnotherAdaptersFormats) {
     DecodingCapabilities pc;
     pc.hwaccels = {"cuda", "qsv"};
     pc.vendors = {nvidia, intel};
-    pc.profiles["cuda"].codecs.emplace();  // A successful query returned no supported codecs.
+    // An explicit card hidden from CUDA must not become FFmpeg's default card.
+    pc.profiles["cuda"] = read_decoder_profile({{"device_missing", true}});
     pc.profiles["qsv"].codecs = std::set<std::string>{"hevc"};
     const auto hevc = plain_video("hevc", "yuv420p10le");
-    EXPECT_FALSE(pick_decode(pc, nvidia, hevc));
+    const auto plan = plan_hardware_decoding(pc, nvidia, hevc, hevc);
+    EXPECT_FALSE(plan.uses_gpu());
+    EXPECT_TRUE(hwaccel_args(plan.source).empty());
+    const auto graph = build_filtergraph(hevc, hevc, VmafOptions{}, {}, {}, plan, "vmaf.json",
+                                         "version=vmaf_v0.6.1", "xpsnr.log", 8);
+    EXPECT_EQ(graph.find("hwdownload"), std::string::npos);
     EXPECT_EQ(pick_decode(pc, automatic, hevc), "qsv");
-    pc.profiles["cuda"].codecs.reset();  // Unknown support leaves the catalog in effect.
+    pc.profiles["cuda"] = read_decoder_profile({{"other_chroma", Json::array()}});  // Unknown codec support.
     EXPECT_EQ(pick_decode(pc, automatic, hevc), "cuda");
 }
 
