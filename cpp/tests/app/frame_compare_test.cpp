@@ -917,16 +917,28 @@ TEST_F(FramePanelTest, PlaybackSummaryAndAdvancedInfoTrackLiveAudioAndFallback) 
     EXPECT_TRUE(text->textInteractionFlags().testFlag(Qt::TextSelectableByKeyboard));
 
     status.playing = true;
+    status.source = playback::NativeDecoding{.width = 1920, .height = 1080, .memory = "D3D11Memory",
+                                             .gpu = "d3d11va", .decoder = "h264"};
+    status.test->width = 1280;
+    status.test->height = 720;
     status.test->pixel_format = QStringLiteral("P416_16LE");
-    playback_status(*panel, status);  // changed while open
-    EXPECT_TRUE(info->text().contains("P416_16LE"));
-    EXPECT_TRUE(info->text().startsWith("Playing\n")) << info->text().toStdString();
-    const QString kept = QApplication::clipboard()->text();  // the developer's, put back after
-    info->copy_button()->click();
-    const QString copied = QApplication::clipboard()->text();
-    QApplication::clipboard()->setText(kept);
-    EXPECT_EQ(copied, info->text());
-    info->close();
+    status.test->grain = playback::NativeDecoding::Grain::added;
+    status.test->shading = NativeShading::hdr;
+    EXPECT_EQ(playback_status(*panel, status), QStringLiteral("Playing · Source: GPU decode · Test: CPU decode"));
+    EXPECT_TRUE(info->text().startsWith("Playing\n"));
+    EXPECT_TRUE(info->text().contains("1920×1080 NV12\nmemory:D3D11Memory\nsource GPU: d3d11va h264"));
+    EXPECT_TRUE(info->text().contains("1280×720 P416_16LE"));
+    EXPECT_TRUE(info->text().contains("test software: libvvdec\nfilm grain added\nGPU colors → PQ BT.2020, HDR kept"))
+        << info->text().toStdString();
+
+    // Restoring only plain text would discard other formats on the desktop clipboard.
+    if (QApplication::platformName() == "offscreen") {
+        auto* clipboard = QApplication::clipboard();
+        const auto restore = qScopeGuard([clipboard, before = clipboard->text()] { clipboard->setText(before); });
+        clipboard->setText("Previous selection");
+        info->copy_button()->click();
+        EXPECT_EQ(clipboard->text(), info->text());
+    }
 
     {
         const auto bindings = save_bindings();
@@ -966,9 +978,19 @@ TEST_F(FramePanelTest, PlaybackSummaryAndAdvancedInfoTrackLiveAudioAndFallback) 
     played.test = playback::FfmpegDecoding{
         PlaybackProcessing::cpu, "[Vulkan @ 000001f0e85327c0] Instance creation failure: VK_ERROR_INCOMPATIBLE_DRIVER"};
     played.instead_of_native = true;
-    EXPECT_EQ(playback_status(*panel, played).toStdString(), "Paused");
-    EXPECT_TRUE(panel->advanced_info_text().contains("retry: [Vulkan @ 000001f0e85327c0] Instance creation failure"))
-        << panel->advanced_info_text().toStdString();
+    played.grain_not_shown = true;
+    played.no_sound = playback::no_audio_track();
+    EXPECT_EQ(playback_status(*panel, played), QStringLiteral("Paused · No audio track"));
+    ASSERT_TRUE(info->isVisible());
+    EXPECT_TRUE(info->text().contains("retry: [Vulkan @ 000001f0e85327c0] Instance creation failure"));
+    EXPECT_TRUE(info->text().contains("film grain not shown (FFmpeg playback)"));
+    EXPECT_TRUE(info->text().contains("audio unavailable"));
+    EXPECT_FALSE(info->text().contains("libvvdec"));
+    EXPECT_FALSE(info->text().contains("HDR kept"));
+    panel->audio_checkbox->setChecked(false);
+    EXPECT_EQ(playback_status(*panel).toStdString(), "Paused");
+    EXPECT_TRUE(info->text().contains("audio unavailable"));
+    info->close();
     const auto restore = qScopeGuard([before = language()] { set_language(before); });
     ASSERT_EQ(set_language("de").toStdString(), "de");
     EXPECT_EQ(playback_status(*panel, played).toStdString(), "Pausiert");
