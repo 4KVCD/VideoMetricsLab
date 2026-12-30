@@ -84,6 +84,27 @@ TEST(MetricCache, SharedEstimatesDoNotAgeOutAnObservedSoloPass) {
     EXPECT_FALSE(loaded.estimate(pass, 100, machine));
 }
 
+// A frame costs some time whatever its size: 2 s here, and 1 s for each 100 pixels.
+TEST(MetricCache, EstimatesForSizesNotMeasuredFollowTheLineThroughTwoMeasuredOnes) {
+    MachineFacts machine;
+    machine.cpu = "test";
+    const auto cpu = speed_machine(machine, Device::cpu);
+    SpeedHistory history;
+    const auto estimate = [&](long long pixels) {
+        return history.estimate_metric("psnr", Device::cpu, pixels, machine)->seconds_per_frame;
+    };
+    history.add("psnr", {Device::cpu, 400, 6, cpu});
+    EXPECT_DOUBLE_EQ(estimate(800), 12);  // One size: in proportion.
+    history.add("psnr", {Device::cpu, 390, 6.4, cpu});
+    EXPECT_DOUBLE_EQ(estimate(800), 12);  // Two sizes too alike to tell what a pixel costs.
+    history.add("psnr", {Device::cpu, 1600, 18, cpu});
+    EXPECT_DOUBLE_EQ(estimate(800), 10);
+    EXPECT_DOUBLE_EQ(estimate(1600), 18);
+    EXPECT_DOUBLE_EQ(estimate(3200), 34);
+    history.add("psnr", {Device::cpu, 6400, 17, cpu});  // Disturbed timings: a larger size took no longer.
+    EXPECT_DOUBLE_EQ(estimate(12800), 17);
+}
+
 TEST(MetricCache, WorkerNamesTheStructuralGpuBeforeTheNextLaunchHasProbedAnything) {
     MachineFacts mac;
     mac.cpu = "Apple M1 Pro";
@@ -222,7 +243,8 @@ TEST(MetricCache, SpeedsAreKeptFromRunsAndScaledToTheVideo) {
     sized.add("cvvdp", SpeedSample{Device::gpu, hd, 0.001, speed_machine(new_gpu, Device::gpu)});  // the 5090's, apart
     EXPECT_DOUBLE_EQ(sized.estimate_metric("cvvdp", Device::gpu, hd, pc).value().seconds_per_frame, 0.02);
     EXPECT_DOUBLE_EQ(sized.estimate_metric("cvvdp", Device::gpu, hd / 2, pc).value().seconds_per_frame, 0.01);  // 1080p's, halved
-    EXPECT_DOUBLE_EQ(sized.estimate_metric("cvvdp", Device::gpu, 3 * hd, pc).value().seconds_per_frame, 0.75);  // 4K's, at 3/4 of its pixels
+    EXPECT_DOUBLE_EQ(sized.estimate_metric("cvvdp", Device::gpu, 3 * hd, pc).value().seconds_per_frame,
+                     0.02 + 0.98 * 2 / 3);  // two thirds of the way from 1080p's to 4K's
     EXPECT_DOUBLE_EQ(sized.estimate_metric("cvvdp", Device::cpu, hd, pc).value().seconds_per_frame, 9.0);
     EXPECT_DOUBLE_EQ(sized.estimate_metric("cvvdp", Device::gpu, hd, new_gpu).value().seconds_per_frame, 0.001);
     EXPECT_DOUBLE_EQ(sized.estimate_metric("cvvdp", Device::cpu, hd, new_gpu).value().seconds_per_frame, 9.0);  // the same CPU's

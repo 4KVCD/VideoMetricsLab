@@ -1,10 +1,10 @@
 #include "vml/speed_history.h"
 
 #include <algorithm>
-#include <cmath>
 #include <exception>
 #include <filesystem>
-#include <limits>
+#include <map>
+#include <ranges>
 
 #include "vml/analysis_request.h"
 #include "vml/app_log.h"
@@ -29,34 +29,47 @@ double median(std::vector<double> values) {
     return values.size() % 2 == 1 ? values[middle] : (values[middle - 1] + values[middle]) / 2.0;
 }
 
-// Estimates seconds per frame for `pixels` by taking the median of samples at the
-// closest resolution (by pixel-count ratio) and scaling linearly with pixel count.
+// How many times one picture size's pixels are another's, 1 or more.
+double times_larger(long long a, long long b) {
+    return static_cast<double>(std::max(a, b)) / static_cast<double>(std::min(a, b));
+}
+
+// Estimates seconds per frame for `pixels` from the median at each size measured. A frame costs some time whatever
+// its size, so time grows more slowly than the pixels do: a line through two sizes says how much more slowly.
+// With one size only, time is taken to grow with the pixels.
 SpeedEstimate scaled_to(const std::vector<SpeedSample>& samples, long long pixels, SpeedBasis basis) {
-    // Compare resolutions in log space so 1080p is equidistant from 4K and 540p.
     // Prefer real measurements, falling back to equal shares only when necessary.
     const bool measured = std::ranges::any_of(samples, [](const auto& sample) { return !sample.inferred; });
-    long long nearest = 0;
-    double distance = std::numeric_limits<double>::infinity();
-    for (const SpeedSample& sample : samples) {
-        if (measured && sample.inferred) continue;
-        if (sample.pixels == pixels) {
-            nearest = pixels;
-            break;
-        }
-        const double apart = std::abs(std::log(static_cast<double>(sample.pixels) / static_cast<double>(pixels)));
-        if (apart < distance) {
-            distance = apart;
-            nearest = sample.pixels;
-        }
-    }
-    std::vector<double> at_nearest;
-    for (const SpeedSample& sample : samples) {
-        if (sample.pixels == nearest && (!measured || !sample.inferred)) {
-            at_nearest.push_back(sample.seconds_per_frame);
-        }
-    }
     if (!measured && basis == SpeedBasis::solo) basis = SpeedBasis::shared;
-    return {median(std::move(at_nearest)) * static_cast<double>(pixels) / static_cast<double>(nearest), basis};
+    std::map<long long, std::vector<double>> by_size;
+    for (const SpeedSample& sample : samples) {
+        if (!measured || !sample.inferred) by_size[sample.pixels].push_back(sample.seconds_per_frame);
+    }
+    // Ratios, so that 1080p is as near to 4K as to 540p.
+    const auto nearest_to = [](long long wanted, const auto& sizes) {
+        return *std::ranges::min_element(sizes, {}, [&](long long size) { return times_larger(size, wanted); });
+    };
+    const long long nearest = nearest_to(pixels, std::views::keys(by_size));
+    const double nearest_seconds = median(by_size.at(nearest));
+    const double in_proportion = nearest_seconds * static_cast<double>(pixels) / static_cast<double>(nearest);
+    if (nearest == pixels) return {nearest_seconds, basis};
+
+    // The line's other end, on the other side of `pixels` where there is one. Sizes closer together than this
+    // (1080p with and without black bars) differ by less than their timings scatter.
+    constexpr double least_apart = 1.5;
+    std::vector<long long> beyond, behind;
+    for (const long long size : std::views::keys(by_size)) {
+        if (times_larger(size, nearest) < least_apart) continue;
+        ((size > pixels) == (nearest < pixels) ? beyond : behind).push_back(size);
+    }
+    if (beyond.empty() && behind.empty()) return {in_proportion, basis};
+    const long long other = nearest_to(nearest, beyond.empty() ? behind : beyond);
+    const double per_pixel = (median(by_size.at(other)) - nearest_seconds) / static_cast<double>(other - nearest);
+    const double on_line = nearest_seconds + per_pixel * static_cast<double>(pixels - nearest);
+    if (!beyond.empty()) return {on_line, basis};
+    // Beyond what was measured, never below both or above both of the simple answers.
+    const auto [least, most] = std::minmax(nearest_seconds, in_proportion);
+    return {std::clamp(on_line, least, most), basis};
 }
 
 // Canonical pass identifier: sorted "metric:device" pairs (e.g., "psnr:cpu vmaf:gpu").
