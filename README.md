@@ -1,6 +1,6 @@
 # VideoMetricsLab
 
-**All 23 video quality metrics GPU-accelerated on NVIDIA, AMD, Intel, and Apple Silicon—plus 120 fps 4K HDR compare, worst-frame analysis, BD-rate, and a scriptable CLI.**
+**All 23 video quality metrics GPU-accelerated on NVIDIA, AMD, Intel, and Apple Silicon—plus 4K HDR video compare, worst-frame analysis, BD-rate, and a scriptable CLI.**
 
 [Download v3.4 (Windows & macOS)](https://github.com/4KVCD/VideoMetricsLab/releases/latest) · [Website](https://4kvcd.github.io/VideoMetricsLab/) · [User Guide](docs/USER_GUIDE.md) · [CLI Reference](docs/CLI.md) · [Changelog](CHANGELOG.md) · [Discussions](https://github.com/4KVCD/VideoMetricsLab/discussions)
 
