@@ -29,6 +29,7 @@
 
 #include "callout.h"
 #include "empty_tools.h"
+#include "export_indicator.h"
 #include "frame_compare_panel.h"
 #include "../device_groups.h"
 #include "vml/content_alignment.h"
@@ -206,6 +207,8 @@ protected:
     static QWidget* table() { return window_->videos_->table().viewport(); }
     static QComboBox* scale_combo() { return window_->options_panel_->scale_direction_combo; }
     static Dialogs& dialogs() { return window_->dialogs_; }
+    static QPushButton* remove_button() { return window_->remove_selected_button_; }
+    static ExportIndicator& notices() { return *window_->export_indicator_; }
     static QPushButton* cancel_button() { return window_->cancel_button_; }
     static WaitingNote* reads_note() { return window_->reads_note_; }
     static QPushButton* pause_button() { return window_->pause_button_; }
@@ -570,6 +573,33 @@ TEST_F(CantStartTest, CalculateCountsDownReadsAndKeepsThePathBeingTyped) {
     EXPECT_TRUE(run_started());
     EXPECT_EQ(run_videos(), 2U);
     EXPECT_FALSE(reads_note()->isVisible());
+}
+
+TEST_F(CantStartTest, RemovingAVideoDropsTheQueuedRunAndExplainsWhy) {
+    auto answers = pending_reads({first_path, second_path});
+    run_button()->click();
+    expect_waiting(true);
+    select_row(1);
+    ASSERT_TRUE(remove_button()->isEnabled());
+    remove_button()->click();
+    expect_waiting(false);
+    ASSERT_EQ(row_count(), 1);
+    EXPECT_EQ(data(0).path, first_path);
+    const auto reason = QStringLiteral("Calculate metrics was not started: the videos changed while it waited.");
+    EXPECT_TRUE(notices().isVisible());
+    EXPECT_EQ(notices().accessibleName(), reason);
+    EXPECT_FALSE(status_line().contains(reason));
+
+    // The discarded video's reply arrives last. Only an explicit retry may start the survivor.
+    answers.probed(read(first_path));
+    finish_read(answers, read(second_path));
+    expect_waiting(false);
+    ASSERT_EQ(row_count(), 1);
+    ASSERT_TRUE(data(0).video_info);
+    EXPECT_EQ(data(0).video_info->path, first_path);
+    run_button()->click();
+    EXPECT_TRUE(run_started());
+    EXPECT_EQ(run_videos(), 1U);
 }
 
 TEST_F(CantStartTest, CalculateWaitsForSavedScoresThenStartsOnAMiss) {
