@@ -368,7 +368,8 @@ struct StructuralGpu::State {
                 found.push_back(
                     {static_cast<int>(i), p.deviceName, p.vendorID, static_cast<U>(p.deviceType), f.shaderInt64 != 0});
             }
-            if (auto selected = chosen_vulkan_device(found))
+            const auto luid = [&](int i) { return instance.adapter_luid(devices[static_cast<U>(i)]); };
+            if (auto selected = chosen_vulkan_device(found, luid))
                 index = selected->index;
         }
         if (index < 0 || static_cast<U>(index) >= device_count)

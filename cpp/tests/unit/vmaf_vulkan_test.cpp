@@ -3,6 +3,7 @@
 
 #include <gtest/gtest.h>
 
+#include <array>
 #include <optional>
 #include <string>
 
@@ -51,7 +52,8 @@ std::optional<int> selected_index(const std::vector<VulkanDevice>& found, const 
     const test::ScopedVariable override_index("VML_VMAF_VULKAN_DEVICE", "");
     const test::ScopedVariable previous(gpu_variable, "previous selection");
     choose_gpu(name);
-    if (const auto device = chosen_vulkan_device(found)) return device->index;
+    const auto no_adapters = [] { return std::vector<platform::GpuAdapter>{}; };
+    if (const auto device = chosen_vulkan_device(found, [](int) { return 0; }, no_adapters)) return device->index;
     return std::nullopt;
 }
 
@@ -152,9 +154,38 @@ TEST(VmafVulkan, CudaFindsTheCardChosenByItsLuid) {
     EXPECT_EQ(chosen_cuda_device_among("NVIDIA GeForce RTX 3070 #2", same, unsaid), 1);
 }
 
+TEST(VmafVulkan, NumberedCardsKeepTheirIdentityWhenVulkanReordersThem) {
+    const test::ScopedVariable override_index("VML_VMAF_VULKAN_DEVICE", "");
+    const test::ScopedVariable choice(gpu_variable, "Radeon #2");
+    const auto settings = [] {
+        return std::vector<platform::GpuAdapter>{{0, 0x1002, "Radeon", 11}, {1, 0x1002, "Radeon", 22}};
+    };
+    std::vector<VulkanDevice> devices{{0, "Radeon", 0x1002, 2, true}, {1, "Radeon", 0x1002, 2, true}};
+    std::array<std::uint64_t, 2> ids{22, 11};
+    const auto selected = [&] {
+        const auto card = chosen_vulkan_device(devices, [&](int i) { return ids.at(static_cast<std::size_t>(i)); }, settings);
+        return card ? card->index : -1;
+    };
+    EXPECT_EQ(selected(), 0);
+    devices[0].usable = false;
+    EXPECT_EQ(selected(), -1);
+    devices[0].usable = true;
+    ids[0] = 0;  // The requested adapter is hidden, but another adapter reports an ID.
+    EXPECT_EQ(selected(), -1);
+    ids[1] = 0;  // No driver IDs. Preserve the existing ordinal fallback.
+    EXPECT_EQ(selected(), 1);
+    ids = {22, 11};
+    {
+        const test::ScopedVariable plain(gpu_variable, "Radeon");
+        EXPECT_EQ(selected(), 0);
+    }
+    const test::ScopedVariable forced("VML_VMAF_VULKAN_DEVICE", "1");
+    EXPECT_EQ(selected(), 1);
+}
+
 // Of two GPUs of one name (two RTX 3070s), the second can be chosen: the
-// choice saved is the name and its place among them, which every API matches
-// in its own list. A name alone is the first of that name, as it was.
+// choice saved is the name and its place among them. Without adapter IDs,
+// match the place in the local list. A name alone is the first of that name, as it was.
 TEST(VmafVulkan, TheSecondOfTwoGpusOfOneNameCanBeChosen) {
     const std::vector<std::string> directx{"NVIDIA GeForce RTX 3070", "AMD Radeon(TM) Graphics",
                                            "NVIDIA GeForce RTX 3070"};

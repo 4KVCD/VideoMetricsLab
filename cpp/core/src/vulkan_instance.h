@@ -53,6 +53,7 @@ public:
     const VulkanLibrary& runtime() const { return runtime_; }
     VkResult devices(std::vector<VkPhysicalDevice>& found) const;
     VkPhysicalDeviceProperties properties(VkPhysicalDevice device) const;
+    std::uint64_t adapter_luid(VkPhysicalDevice device) const;
     bool properties2(VkPhysicalDevice device, VkPhysicalDeviceProperties2& details) const;
 
 private:

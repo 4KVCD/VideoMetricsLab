@@ -18,6 +18,7 @@
 #include "vml/libvmaf.h"
 #include "vml/memory_fit.h"
 #include "vml/pair_scorer.h"
+#include "vml/platform/gpus.h"
 #include "vml/platform/library.h"
 #include "vml/threads.h"
 
@@ -164,6 +165,10 @@ std::optional<VulkanDevice> best_vulkan_device(const std::vector<VulkanDevice>& 
 // chosen GPU (gpu_choice.h; returns nullopt rather than falling back to another GPU
 // if the chosen one is unusable), else best_vulkan_device().
 std::optional<VulkanDevice> chosen_vulkan_device(const std::vector<VulkanDevice>& found);
+// Query IDs from the instance that supplied the ordinals, only for numbered selections.
+std::optional<VulkanDevice> chosen_vulkan_device(
+    const std::vector<VulkanDevice>& found, const std::function<std::uint64_t(int)>& device_luid,
+    const std::function<std::vector<platform::GpuAdapter>()>& adapters = platform::gpu_adapters);
 
 // Queries VK_EXT_memory_budget for `device` (never throws; nullopt if unavailable).
 std::optional<GpuMemory> vulkan_memory(int device);

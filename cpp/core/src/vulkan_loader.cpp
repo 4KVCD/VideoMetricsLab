@@ -94,6 +94,20 @@ VkPhysicalDeviceProperties VulkanInstance::properties(VkPhysicalDevice device) c
     return properties;
 }
 
+std::uint64_t VulkanInstance::adapter_luid(VkPhysicalDevice device) const {
+    VkPhysicalDeviceIDProperties id{};
+    id.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ID_PROPERTIES;
+    VkPhysicalDeviceProperties2 info{};
+    info.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
+    info.pNext = &id;
+    if (!properties2(device, info) || !id.deviceLUIDValid) return 0;
+
+    std::uint64_t luid;
+    static_assert(sizeof(luid) == sizeof(id.deviceLUID));
+    std::memcpy(&luid, id.deviceLUID, sizeof(luid));
+    return luid;
+}
+
 bool VulkanInstance::properties2(VkPhysicalDevice device, VkPhysicalDeviceProperties2& details) const {
     if (!properties2_) {
         return false;

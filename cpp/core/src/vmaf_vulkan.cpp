@@ -186,6 +186,12 @@ std::optional<VulkanDevice> best_vulkan_device(const std::vector<VulkanDevice>& 
 }
 
 std::optional<VulkanDevice> chosen_vulkan_device(const std::vector<VulkanDevice>& found) {
+    return chosen_vulkan_device(found, [](int index) { return vulkan_engine().device_luid(index); });
+}
+
+std::optional<VulkanDevice> chosen_vulkan_device(
+    const std::vector<VulkanDevice>& found, const std::function<std::uint64_t(int)>& device_luid,
+    const std::function<std::vector<platform::GpuAdapter>()>& adapters) {
     const std::string numbered(python_strip(platform::environment_variable(device_variable).value_or("")));
     if (!numbered.empty()) {
         const auto named = std::find_if(found.begin(), found.end(),
@@ -198,7 +204,9 @@ std::optional<VulkanDevice> chosen_vulkan_device(const std::vector<VulkanDevice>
         for (const VulkanDevice& device : found) {
             names.push_back(device.name);
         }
-        if (const std::optional<std::size_t> index = chosen_among(names, *chosen); index && found[*index].usable) {
+        const auto luid = numbered_adapter_luid(*chosen, adapters);
+        const auto id_at = [&](std::size_t i) { return device_luid(found[i].index); };
+        if (const auto index = chosen_device_among(names, *chosen, luid, id_at); index && found[*index].usable) {
             return found[*index];
         }
         // Fall back to CPU rather than picking a different GPU the user didn't choose.

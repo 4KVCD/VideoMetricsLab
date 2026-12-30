@@ -99,6 +99,28 @@ std::optional<std::size_t> chosen_among(const std::vector<std::string>& names, s
     return found.size() == 1 ? std::optional(found.front()) : std::nullopt;
 }
 
+std::uint64_t numbered_adapter_luid(const std::string& chosen,
+                                    const std::function<std::vector<platform::GpuAdapter>()>& adapters) {
+    if (!name_and_place(chosen)) return 0;
+    const auto system = adapters();
+    const auto index = chosen_among(adapter_names(system), chosen);
+    return index ? system[*index].luid : 0;
+}
+
+std::optional<std::size_t> chosen_device_among(const std::vector<std::string>& names, std::string_view chosen,
+                                               std::uint64_t luid, const std::function<std::uint64_t(std::size_t)>& id_at) {
+    if (luid != 0) {
+        bool has_ids = false;
+        for (std::size_t i = 0; i < names.size(); ++i) {
+            const auto id = id_at(i);
+            if (id == luid) return i;
+            if (id != 0) has_ids = true;
+        }
+        if (has_ids) return std::nullopt;
+    }
+    return chosen_among(names, chosen);
+}
+
 std::string scoring_gpu(const std::optional<std::string>& chosen, const std::vector<std::string>& names) {
     if (chosen) {
         if (names.empty()) {
@@ -147,17 +169,12 @@ std::optional<int> chosen_cuda_device_among(const std::optional<std::string>& ch
         luid = adapters[*index].luid;
     }
     const std::vector<CudaGpu> gpus = cuda_gpus();
-    if (luid != 0 && std::any_of(gpus.begin(), gpus.end(), [](const CudaGpu& gpu) { return gpu.luid != 0; })) {
-        // Match by adapter LUID; if absent from CUDA's list, the GPU is hidden from CUDA.
-        const auto same =
-            std::find_if(gpus.begin(), gpus.end(), [luid](const CudaGpu& gpu) { return gpu.luid == luid; });
-        return same != gpus.end() ? std::optional(static_cast<int>(same - gpus.begin())) : std::nullopt;
-    }
     std::vector<std::string> names;
     for (const CudaGpu& gpu : gpus) {
         names.push_back(gpu.name);
     }
-    if (const std::optional<std::size_t> found = chosen_among(names, *chosen)) {
+    const auto id_at = [&](std::size_t i) { return gpus[i].luid; };
+    if (const auto found = chosen_device_among(names, *chosen, luid, id_at)) {
         return static_cast<int>(*found);
     }
     return adapters.empty() ? std::optional(0) : std::nullopt;

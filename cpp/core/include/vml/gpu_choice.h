@@ -39,6 +39,13 @@ std::vector<std::size_t> gpus_named(const std::vector<std::string>& names, std::
 // zero or multiple GPUs match (avoids inconsistent picks across API orderings).
 std::optional<std::size_t> chosen_among(const std::vector<std::string>& names, std::string_view chosen);
 
+// Only numbered choices require consulting the system list for identical cards.
+std::uint64_t numbered_adapter_luid(const std::string& chosen,
+                                    const std::function<std::vector<platform::GpuAdapter>()>& adapters);
+// If the driver supplies any IDs, a missing match means the card is hidden.
+std::optional<std::size_t> chosen_device_among(const std::vector<std::string>& names, std::string_view chosen,
+                                               std::uint64_t luid, const std::function<std::uint64_t(std::size_t)>& id_at);
+
 // Returns a stable GPU identifier string for speed history (speed_history.h)
 // without running GPU probes: the matched GPU name, or all GPUs sorted and
 // joined with " + " in automatic mode; empty if none matches or none listed.
