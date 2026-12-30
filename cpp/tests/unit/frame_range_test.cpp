@@ -66,12 +66,17 @@ TEST(FrameRange, ScoreProvenancePreservesBoundariesAndPartialSeconds) {
 }
 
 TEST(FrameRange, DecodesTheFramesItsMetricsLookAt) {
-    EXPECT_TRUE(frame_range(0, 0, 24.0, 1, true).whole());
-    EXPECT_EQ(frame_range(0, 0, 24.0, 1, true), (FrameRange{0, std::nullopt, 0, std::nullopt}));
-    EXPECT_EQ(frame_range(0, 30, 24.0, 1, true), (FrameRange{0, 720, 0, 721}));
+    const auto entire = frame_range(0, 0, 24.0, 1, true);
+    const auto first = frame_range(0, 30, 24.0, 1, true);
+    const auto tail = frame_range(10, 0, 24.0, 1, true);
+    EXPECT_EQ(entire, (FrameRange{0, std::nullopt, 0, std::nullopt}));
+    EXPECT_EQ(first, (FrameRange{0, 720, 0, 721}));
+    EXPECT_EQ(tail, (FrameRange{240, std::nullopt, 216, std::nullopt}));
+    EXPECT_TRUE(entire.whole());
+    EXPECT_FALSE(first.whole());
+    EXPECT_FALSE(tail.whole());
     EXPECT_EQ(frame_range(10, 30, 24.0, 1, true), (FrameRange{240, 720, 216, 721}));
     EXPECT_EQ(frame_range(10, 30, 24.0, 1, false), (FrameRange{240, 720, 240, 720}));
-    EXPECT_EQ(frame_range(10, 0, 24.0, 1, true), (FrameRange{240, std::nullopt, 216, std::nullopt}));
     EXPECT_EQ(frame_range(10, 30, 3.0, 1, true), (FrameRange{30, 90, 26, 91}));
     EXPECT_EQ(frame_range(1, 2, 1.0, 1, true), (FrameRange{1, 2, 0, 3}));
     EXPECT_EQ(frame_range(10, 30, 24.0, 5, true), (FrameRange{240, 720, 215, 721}));
@@ -81,7 +86,13 @@ TEST(FrameRange, DecodesTheFramesItsMetricsLookAt) {
     EXPECT_EQ(frame_range(span, 50, 1, true), (FrameRange{100, 220, 50, 221}));
     EXPECT_EQ(frame_range(span, 50, 1, false), (FrameRange{100, 220, 100, 220}));
     EXPECT_EQ(frame_range({2500, 4250, milliseconds}, 24, 1, true), (FrameRange{60, 102, 36, 103}));
-    // Extend only the decode span when a second metric needs more context.
+    // Decoding the entire file must not turn either partial score into a whole-file result.
+    const auto score_first = union_of(first, tail);
+    const auto score_tail = union_of(tail, first);
+    EXPECT_EQ(score_first, (FrameRange{0, 720, 0, std::nullopt}));
+    EXPECT_EQ(score_tail, (FrameRange{240, std::nullopt, 0, std::nullopt}));
+    EXPECT_FALSE(score_first.whole());
+    EXPECT_FALSE(score_tail.whole());
     const FrameRange scored{100, 220, 50, 221};
     EXPECT_EQ(union_of(scored, {90, 240, 40, 241}), (FrameRange{100, 220, 40, 241}));
     EXPECT_EQ(union_of(scored, {120, {}, 70, {}}), (FrameRange{100, 220, 50, {}}));
