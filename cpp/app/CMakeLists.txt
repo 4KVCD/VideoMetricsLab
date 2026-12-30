@@ -194,15 +194,16 @@ if(WIN32 AND MSVC)
     # first), so that the window starts without them.
     set(vml_ffmpeg ${PROJECT_SOURCE_DIR}/../native/ffmpeg)
     set(vml_ffmpeg_imports)
-    foreach(library avcodec-63 avformat-63 avutil-61 swresample-7 swscale-10)
+    foreach(dll IN LISTS vml_ffmpeg_libraries)
+        get_filename_component(library "${dll}" NAME_WE)
         set(import ${CMAKE_CURRENT_BINARY_DIR}/ffmpeg/${library}.lib)
         add_custom_command(OUTPUT ${import}
-            COMMAND ${CMAKE_AR} /nologo /machine:x64 /def:${vml_ffmpeg}/lib/${library}.def /name:${library}.dll
+            COMMAND ${CMAKE_AR} /nologo /machine:x64 /def:${vml_ffmpeg}/lib/${library}.def /name:${dll}
                     /out:${import}
             DEPENDS ${vml_ffmpeg}/lib/${library}.def
             VERBATIM)
         list(APPEND vml_ffmpeg_imports ${import})
-        target_link_options(vml_app INTERFACE /DELAYLOAD:${library}.dll)
+        target_link_options(vml_app INTERFACE /DELAYLOAD:${dll})
     endforeach()
     add_custom_target(vml_ffmpeg_imports DEPENDS ${vml_ffmpeg_imports})
     add_dependencies(vml_app vml_ffmpeg_imports)
@@ -221,30 +222,30 @@ endif()
 # them (native_device_mac.mm then says they are missing), and finds them in
 # the bundle (Contents/Resources/resources/tools/ffmpeg) or, in a build run
 # from its folder, in the repository's.
-set(vml_ffmpeg_dylibs libavcodec.63 libavformat.63 libavutil.61 libswresample.7 libswscale.10)
-set(vml_ffmpeg_built ${PROJECT_SOURCE_DIR}/../resources/tools/ffmpeg)
-set(vml_ffmpeg_found TRUE)
-foreach(library ${vml_ffmpeg_dylibs})
-    if(NOT EXISTS ${vml_ffmpeg_built}/${library}.dylib)
-        set(vml_ffmpeg_found FALSE)
-    endif()
-endforeach()
-if(APPLE AND NOT vml_ffmpeg_found)
-    message(STATUS "FFmpeg's libraries are not built: Video Compare plays with FFmpeg's programs "
-                   "(scripts/build_ffmpeg_decoders_macos.sh builds them)")
-elseif(APPLE)
-    enable_language(OBJCXX)
-    vml_native_player(native_device_mac.mm native_surfaces_mac.cpp native_presentation_mac.mm sound_output_mac.cpp)
-    set_source_files_properties(native_device_mac.mm native_presentation_mac.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)
-    foreach(library ${vml_ffmpeg_dylibs})
-        target_link_options(vml_app INTERFACE "LINKER:-weak_library,${vml_ffmpeg_built}/${library}.dylib")
+if(APPLE)
+    set(vml_ffmpeg_built ${PROJECT_SOURCE_DIR}/../resources/tools/ffmpeg)
+    set(vml_ffmpeg_found TRUE)
+    foreach(library IN LISTS vml_ffmpeg_libraries)
+        if(NOT EXISTS ${vml_ffmpeg_built}/${library})
+            set(vml_ffmpeg_found FALSE)
+        endif()
     endforeach()
-    # The repository's copy, for a build run from its folder (the release
-    # script deletes this run path from the bundle's program).
-    target_link_options(vml_app INTERFACE "LINKER:-rpath,${vml_ffmpeg_built}")
-    target_link_libraries(vml_app PUBLIC "-framework AppKit" "-framework AudioToolbox" "-framework CoreAudio"
-                                         "-framework CoreMedia" "-framework CoreVideo" "-framework Metal"
-                                         "-framework QuartzCore" "-framework VideoToolbox")
+    if(NOT vml_ffmpeg_found)
+        message(STATUS "FFmpeg's libraries are not built: Video Compare plays with FFmpeg's programs "
+                       "(scripts/build_ffmpeg_decoders_macos.sh builds them)")
+    else()
+        vml_native_player(native_device_mac.mm native_surfaces_mac.cpp native_presentation_mac.mm sound_output_mac.cpp)
+        set_source_files_properties(native_device_mac.mm native_presentation_mac.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)
+        foreach(library IN LISTS vml_ffmpeg_libraries)
+            target_link_options(vml_app INTERFACE "LINKER:-weak_library,${vml_ffmpeg_built}/${library}")
+        endforeach()
+        # The repository's copy, for a build run from its folder (the release
+        # script deletes this run path from the bundle's program).
+        target_link_options(vml_app INTERFACE "LINKER:-rpath,${vml_ffmpeg_built}")
+        target_link_libraries(vml_app PUBLIC "-framework AppKit" "-framework AudioToolbox" "-framework CoreAudio"
+                                             "-framework CoreMedia" "-framework CoreVideo" "-framework Metal"
+                                             "-framework QuartzCore" "-framework VideoToolbox")
+    endif()
 endif()
 
 add_executable(VideoMetricsLab WIN32 MACOSX_BUNDLE main.cpp)

@@ -134,6 +134,7 @@ target_compile_definitions(vml_sqlite PRIVATE
     SQLITE_USE_ALLOCA)
 set_target_properties(vml_sqlite PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
+include(ffmpeg.cmake)
 add_subdirectory(platform)
 add_subdirectory(core)
 add_subdirectory(application)

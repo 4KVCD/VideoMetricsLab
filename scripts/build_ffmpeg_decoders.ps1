@@ -56,15 +56,13 @@ $projectDirectory = Split-Path $PSScriptRoot -Parent
 $output = Join-Path $projectDirectory 'resources/tools/ffmpeg'
 $headers = Join-Path $projectDirectory 'native/ffmpeg'
 $work = Join-Path $buildCache "ffmpeg-$version"
-$decoders = 'h264,hevc,vvc,libvvdec,vp9,av1,mpeg2video,ffv1,prores,dnxhd,' +
-    'aac,aac_latm,ac3,eac3,dca,truehd,mlp,flac,opus,vorbis,mp3float,mp2float,alac,wmav1,wmav2,wmapro,' +
-    'pcm_s16le,pcm_s24le,pcm_s32le,pcm_f32le,pcm_bluray,pcm_dvd'
-$parsers = 'h264,hevc,vvc,vp9,av1,mpegvideo,dnxhd,aac,aac_latm,ac3,dca,mlp,flac,opus,vorbis,mpegaudio'
-$demuxers = 'matroska,mov,mpegts,mpegps,avi,mxf,ogg,flv,asf,ivf,obu,h264,hevc,vvc,mpegvideo'
+$decoders = Get-Pin 'ffmpeg_decoders'
+$parsers = Get-Pin 'ffmpeg_parsers'
+$demuxers = Get-Pin 'ffmpeg_demuxers'
 # Both of each: a *_d3d11va2 decoder is built from the *_d3d11va one's file.
 $hwaccels = ((@('h264', 'hevc', 'vp9', 'av1', 'mpeg2') | ForEach-Object { "${_}_d3d11va,${_}_d3d11va2" }) +
     'prores_vulkan') -join ','
-$libraries = @('avcodec-63.dll', 'avformat-63.dll', 'avutil-61.dll', 'swresample-7.dll', 'swscale-10.dll')
+$libraries = (Get-Pin 'ffmpeg_abi').Split(' ') | ForEach-Object { $_.Replace(':', '-') + '.dll' }
 
 Assert-OnPath 'gcc', 'nasm', 'mingw32-make', 'pkgconf', 'cmake', 'git', 'glslc'
 $bash = (Get-Command bash -ErrorAction SilentlyContinue).Source

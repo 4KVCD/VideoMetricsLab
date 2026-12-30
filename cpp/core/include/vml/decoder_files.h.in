@@ -1,0 +1,19 @@
+// Shared FFmpeg ABI used by playback, packet reading and the in-process decoder.
+#pragma once
+
+#include <array>
+
+namespace vml::decoder_files {
+
+inline constexpr auto util = "@avutil@";
+inline constexpr auto resample = "@swresample@";
+inline constexpr auto codec = "@avcodec@";
+inline constexpr auto format = "@avformat@";
+inline constexpr auto scale = "@swscale@";
+
+// Load in dependency order.
+inline constexpr std::array decoding{util, codec};
+inline constexpr std::array demuxing{util, codec, format};
+inline constexpr std::array playback{util, resample, codec, format, scale};
+
+}  // namespace vml::decoder_files

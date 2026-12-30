@@ -324,7 +324,8 @@ target_include_directories(vml_core PRIVATE ../../native/scale)
 # The film grain rule the scoring decoder and Video Compare's decode by
 # (native/grain/grain_decoding.h, plain C++).
 add_library(vml_decoder_contracts INTERFACE)
-target_include_directories(vml_decoder_contracts INTERFACE decoder ../../native/grain ../../native/av2)
+target_include_directories(vml_decoder_contracts INTERFACE decoder ../../native/grain ../../native/av2
+                           "${PROJECT_BINARY_DIR}/generated")
 target_include_directories(vml_core PRIVATE ../../native)
 target_link_libraries(vml_core PRIVATE vml_decoder_contracts)
 set_property(SOURCE src/raw_packets.cpp APPEND PROPERTY INCLUDE_DIRECTORIES
