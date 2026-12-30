@@ -130,8 +130,10 @@ private:
     void launch_missing();
     void renumber_test_videos(const std::vector<std::optional<int>>& previous);
     long long shown_reach() const;
-    void take_frames(PlayedVideo& video, bool is_source, long long target, long long reach);
-    void keep_up(bool matched, long long target);
+    SoundSample poll_sound();
+    long long target_frame(const SoundSample& sound);
+    void take_frames(PlayedVideo& video, long long target, long long reach);
+    void keep_up(bool matched, long long target, const SoundSample& sound);
     void stop_sound_at_end();
     bool choose_pair(long long target);
     void discard_pair();

@@ -18,16 +18,21 @@ struct AVChannelLayout;
 
 namespace vml::app {
 
+// Read the clock and its validity together. A device can fail or finish
+// preroll between any two calls from the UI thread.
+enum class SoundState { prerolling, ready, failed };
+
+struct SoundSample {
+    SoundState state = SoundState::prerolling;
+    std::optional<double> position_ms;  // Interpolated time from the first picture.
+    std::optional<double> reading_ms;   // Raw time for detecting decoder lag.
+};
+
 // Abstract soundtrack interface consumed by NativePool.
 class Soundtrack {
 public:
     virtual ~Soundtrack() = default;
-    // Interpolated playback clock (ms from first frame), or nullopt if unavailable.
-    virtual std::optional<double> poll() = 0;
-    // Raw uninterpolated device clock reading (ms) for lag detection.
-    virtual std::optional<double> reading_ms() const = 0;
-    // True once prerolled for the latest seek.
-    virtual bool ready() const = 0;
+    virtual SoundSample poll() = 0;
     // Reason audio is unavailable, if failed.
     virtual std::optional<playback::NoSound> failed() const = 0;
     virtual void set_failed(const playback::NoSound& why) = 0;
@@ -50,9 +55,7 @@ public:
     FfmpegSoundtrack(const FfmpegSoundtrack&) = delete;
     FfmpegSoundtrack& operator=(const FfmpegSoundtrack&) = delete;
 
-    std::optional<double> poll() override;
-    std::optional<double> reading_ms() const override { return clock_.reading_ms(); }
-    bool ready() const override;
+    SoundSample poll() override;
     std::optional<playback::NoSound> failed() const override;
     void set_failed(const playback::NoSound& why) override;
     void clear_failed() override;

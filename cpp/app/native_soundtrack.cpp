@@ -73,11 +73,6 @@ FfmpegSoundtrack::~FfmpegSoundtrack() {
     thread_.join();
 }
 
-bool FfmpegSoundtrack::ready() const {
-    const std::lock_guard lock(mutex_);
-    return ready_;
-}
-
 std::optional<playback::NoSound> FfmpegSoundtrack::failed() const {
     const std::lock_guard lock(mutex_);
     return failed_;
@@ -95,6 +90,10 @@ void FfmpegSoundtrack::fail_locked(const playback::NoSound& why) {
 void FfmpegSoundtrack::set_failed(const playback::NoSound& why) {
     {
         const std::lock_guard lock(mutex_);
+        // A timeout decision may race a completed preroll or a fatal error.
+        if (why.kind == playback::NoSound::Kind::preroll_timed_out && (ready_ || failed_)) {
+            return;
+        }
         fail_locked(why);
         want_playing_ = false;
     }
@@ -104,7 +103,9 @@ void FfmpegSoundtrack::set_failed(const playback::NoSound& why) {
 
 void FfmpegSoundtrack::clear_failed() {
     const std::lock_guard lock(mutex_);
-    failed_.reset();
+    if (failed_ && failed_->kind == playback::NoSound::Kind::preroll_timed_out) {
+        failed_.reset();
+    }
 }
 
 void FfmpegSoundtrack::set_offset(int first_ms, int position_ms) {
@@ -142,13 +143,21 @@ void FfmpegSoundtrack::set_enabled(bool enabled) {
     enabled_ = enabled;
 }
 
-std::optional<double> FfmpegSoundtrack::poll() {
+SoundSample FfmpegSoundtrack::poll() {
+    SoundSample sample;
     std::optional<double> reading;
     {
         const std::lock_guard lock(mutex_);
-        reading = clock_ms_;
+        if (failed_) {
+            sample.state = SoundState::failed;
+        } else if (ready_) {
+            sample.state = SoundState::ready;
+            reading = clock_ms_;
+        }
     }
-    return clock_.poll(reading, seconds_now());
+    sample.position_ms = clock_.poll(reading, seconds_now());
+    sample.reading_ms = clock_.reading_ms();
+    return sample;
 }
 
 bool FfmpegSoundtrack::stopping() const {
@@ -334,8 +343,6 @@ void FfmpegSoundtrack::Player::play() {
         {
             const std::lock_guard lock(soundtrack_.mutex_);
             seek = std::exchange(soundtrack_.wanted_ms_, std::nullopt);
-            want_playing = soundtrack_.want_playing_ && !soundtrack_.failed_;
-            enabled = soundtrack_.enabled_;
         }
         if (seek) {
             make_seek(*seek);
@@ -343,10 +350,18 @@ void FfmpegSoundtrack::Player::play() {
         if (!fill_queue()) {
             return;
         }
-        if (!ready_ && (reader_.ended || queued_sound_ms() >= ready_ms)) {
-            ready_ = true;
+        const bool prepared = reader_.ended || queued_sound_ms() >= ready_ms;
+        {
+            // File I/O can outlast a seek, pause, mute or preroll timeout.
+            // Never start the old buffer with an earlier playback request.
             const std::lock_guard lock(soundtrack_.mutex_);
-            if (!soundtrack_.wanted_ms_) {
+            if (soundtrack_.stop_ || soundtrack_.wanted_ms_) {
+                continue;
+            }
+            want_playing = soundtrack_.want_playing_ && !soundtrack_.failed_;
+            enabled = soundtrack_.enabled_;
+            if (!ready_ && prepared && !soundtrack_.failed_) {
+                ready_ = true;
                 soundtrack_.ready_ = true;
                 soundtrack_.clock_ms_ = base_ms_;
             }
@@ -376,7 +391,7 @@ void FfmpegSoundtrack::Player::play() {
         }
         if (const auto elapsed = output_->elapsed_ms()) {
             const std::lock_guard lock(soundtrack_.mutex_);
-            if (!soundtrack_.wanted_ms_) {
+            if (!soundtrack_.wanted_ms_ && !soundtrack_.failed_) {
                 soundtrack_.clock_ms_ = base_ms_ + *elapsed;
             }
         }

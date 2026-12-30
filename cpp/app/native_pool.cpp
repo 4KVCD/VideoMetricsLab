@@ -432,44 +432,73 @@ void NativePool::set_playing(bool playing) {
     }
 }
 
+SoundSample NativePool::poll_sound() {
+    auto sound = audio_->poll();
+    clock_at_ = view_.clock();
+    if (sound.state == SoundState::prerolling && clock_at_ > audio_deadline_) {
+        audio_->set_failed({playback::NoSound::Kind::preroll_timed_out, QStringLiteral("Audio preroll timed out")});
+        sound = audio_->poll();
+        if (audio_timed_out()) {
+            log_sound("preroll timed out: tried again at the next seek or Play");
+        }
+    }
+    if (sound.state == SoundState::ready && !audio_running_ && sound_sought_) {
+        log_sound("prerolled, ready");
+    }
+    return sound;
+}
+
+long long NativePool::target_frame(const SoundSample& sound) {
+    if (audio_running_ && sound.state == SoundState::failed) {
+        // The wall clock may have drifted while audio drove playback. Anchor
+        // it once to the displayed pair, retaining any progress into it.
+        const double frame_ms = 1000.0 / fps_;
+        const double progress = clock_ms_.value_or(0) - static_cast<double>(frame_) * frame_ms;
+        const double elapsed = std::clamp(progress, 0.0, frame_ms / 2);
+        clock_ = {frame_, clock_at_ - elapsed / 1000};
+        audio_running_ = false;
+        late_since_.reset();
+    }
+    const bool advancing = playing_ && !buffering_;
+    clock_ms_ = advancing && audio_running_ ? sound.position_ms : std::nullopt;
+    if (!advancing) {
+        return frame_;
+    }
+    return clock_ms_ ? playback_frame_at_ms(*clock_ms_, fps_) : clock_.due(clock_at_, fps_);
+}
+
 int NativePool::poll() {
     if (const std::optional<QString> error = output_->error()) {
         throw std::runtime_error(error->toStdString());
     }
     launch_missing();
-    const auto audio_ms = audio_->poll();
-    clock_at_ = view_.clock();
-    if (!audio_->ready() && !audio_->failed() && clock_at_ > audio_deadline_) {
-        audio_->set_failed({playback::NoSound::Kind::preroll_timed_out, QStringLiteral("Audio preroll timed out")});
-        log_sound("preroll timed out: tried again at the next seek or Play");
-    } else if (audio_->ready() && !audio_running_ && sound_sought_) {
-        log_sound("prerolled, ready");
-    }
-    const bool advancing = playing_ && !buffering_;
-    clock_ms_ = advancing && audio_running_ ? audio_ms : std::nullopt;
-    long long target = frame_;
-    if (advancing) {
-        target = clock_ms_ ? playback_frame_at_ms(*clock_ms_, fps_) : clock_.due(view_.clock(), fps_);
-    }
+    auto sound = poll_sound();
+    long long target = target_frame(sound);
     const long long reach = shown_reach();
     for (auto& [key, video] : videos_) {
         if (video.decoder != nullptr && !video.held_back) {  // Skip held-back neighbors (frames are pre-seek).
-            take_frames(video, key == desired_.front().key, target, reach);
+            take_frames(video, target, reach);
         }
     }
-    // A slow decoder drain may have crossed the audio clock's next frame boundary.
-    if (advancing && audio_running_ && view_.clock() - clock_at_ > 0.002) {
-        if (const auto updated = audio_->poll()) {
-            clock_ms_ = updated;
-            clock_at_ = view_.clock();
-            target = playback_frame_at_ms(*updated, fps_);
+    if (!audio_running_ && source().decoder) {
+        // The decoder may have just supplied its first timestamp. A new
+        // offset starts another preroll and invalidates the earlier sample.
+        const auto first = source().decoder->first_frame_ms();
+        if (first && *first != audio_->offset_ms()) {
+            audio_->set_offset(*first, position_);
+            audio_deadline_ = view_.clock() + audio_preroll_seconds;
+            sound = poll_sound();
         }
+    } else if (playing_ && !buffering_ && audio_running_ && view_.clock() - clock_at_ > 0.002) {
+        // A slow decoder drain may have crossed a frame boundary.
+        sound = poll_sound();
+        target = target_frame(sound);
     }
     const bool matched = shown_ = choose_pair(target);
     if (matched) {
         seek_held_back();
     }
-    keep_up(matched, target);
+    keep_up(matched, target, sound);
     stop_sound_at_end();
     return position_;
 }
@@ -485,18 +514,11 @@ long long NativePool::shown_reach() const {
 
 // Poll status/metadata and pull available frames from `video`'s decoder up to
 // `pool_kept_frames`, evicting frames older than 2 before `min(max(frame_, target), newest, reach)`.
-void NativePool::take_frames(PlayedVideo& video, bool is_source, long long target, long long reach) {
+void NativePool::take_frames(PlayedVideo& video, long long target, long long reach) {
     NativeVideo& player = *video.decoder;
     const NativeUpdate update = player.poll();
     if (update.error) {
         throw std::runtime_error(update.error->toStdString());
-    }
-    if (is_source) {
-        // Sync soundtrack clock offset once the source's first-frame timestamp is known.
-        if (const std::optional<int> first_ms = player.first_frame_ms();
-            first_ms && *first_ms != audio_->offset_ms() && !audio_running_) {
-            audio_->set_offset(*first_ms, position_);
-        }
     }
     if (update.decoding) {
         video.decoding = update.decoding;
@@ -523,9 +545,9 @@ void NativePool::take_frames(PlayedVideo& video, bool is_source, long long targe
 }
 
 // Transition between playing and buffering based on pair availability and audio lag.
-void NativePool::keep_up(bool matched, long long target) {
+void NativePool::keep_up(bool matched, long long target, const SoundSample& sound) {
     // Measure lag against the raw audio clock reading (not the interpolated value).
-    const std::optional<double> reading = audio_running_ ? audio_->reading_ms() : std::nullopt;
+    const std::optional<double> reading = audio_running_ ? sound.reading_ms : std::nullopt;
     const long long due = reading ? playback_frame_at_ms(*reading, fps_) : target;
     bool behind = due - frame_ > 1 || (reading && *reading - position_ > 1000 / fps_);
     if (!behind) {
@@ -542,7 +564,7 @@ void NativePool::keep_up(bool matched, long long target) {
         if (!buffering_) {
             audio_->set_playing(false);
             audio_running_ = false;
-            if (!audio_->failed()) {
+            if (sound.state != SoundState::failed) {
                 audio_->seek(position_);
                 audio_deadline_ = view_.clock() + audio_preroll_seconds;
             }
@@ -551,12 +573,12 @@ void NativePool::keep_up(bool matched, long long target) {
                       true);
         }
         buffering_ = true;
-    } else if (playing_ && (audio_->ready() || audio_->failed())) {
+    } else if (playing_ && sound.state != SoundState::prerolling) {
         if (buffering_) {
             clock_ = {frame_, view_.clock()};
         }
         buffering_ = false;
-        if (!audio_running_ && !audio_->failed()) {
+        if (!audio_running_ && sound.state == SoundState::ready) {
             audio_->set_playing(true);
             audio_running_ = true;
             log_sound("playing");

@@ -43,7 +43,8 @@ public:
     }
     NativeUpdate poll() override { return std::exchange(update, NativeUpdate{}); }
     NativeUpdate update;
-    std::optional<int> first_frame_ms() const override { return std::nullopt; }
+    std::optional<int> first_ms;
+    std::optional<int> first_frame_ms() const override { return first_ms; }
     const std::optional<std::array<float, 16>>& shading() const override { return shading_; }
     void cancel() override { stopped_.release(); }
 
@@ -85,17 +86,20 @@ private:
 
 class FakeSound : public Soundtrack {
 public:
-    std::optional<double> poll() override {
-        reading = position;  // its clock's own reading: no carrying on here
-        return position;
+    SoundSample poll() override {
+        if (failure) return {SoundState::failed, {}, {}};
+        if (!is_ready) return {};
+        return {SoundState::ready, position, position};
     }
-    std::optional<double> reading_ms() const override { return reading; }
-    bool ready() const override { return is_ready; }
     std::optional<playback::NoSound> failed() const override { return failure; }
     void set_failed(const playback::NoSound& why) override { failure = why; }
     void clear_failed() override { failure.reset(); }
-    int offset_ms() const override { return 0; }
-    void set_offset(int /*first_ms*/, int /*position_ms*/) override {}
+    int offset = 0;
+    int offset_ms() const override { return offset; }
+    void set_offset(int first_ms, int position_ms) override {
+        offset = first_ms;
+        seek(position_ms);
+    }
     void set_playing(bool playing) override { calls.emplace_back("playing", playing ? 1 : 0); }
     void seek(int position_ms) override {
         calls.emplace_back("seek", position_ms);
@@ -105,7 +109,6 @@ public:
     void set_enabled(bool /*enabled*/) override {}
 
     double position = 520;
-    std::optional<double> reading;
     bool is_ready = true;
     std::optional<playback::NoSound> failure;
     std::vector<std::pair<std::string, int>> calls;
@@ -599,6 +602,59 @@ TEST_F(NativePoolTest, AStalledDecoderStopsTheSoundAndWaitsBeforePlayingOn) {
     for (FakeVideo* video : videos_) {
         EXPECT_EQ(video->pulls, 0);
     }
+}
+
+TEST_F(NativePoolTest, LosingTheAudioDeviceContinuesFromTheDisplayedFrame) {
+    ASSERT_NO_FATAL_FAILURE(make_pool(1, true));
+    play_on_the_clock(*pool_, now_);
+    for (int number = 10; number <= 16; ++number) {
+        source()[number] = frame();
+        frames(0)[number] = frame();
+    }
+    now_ += 0.21;  // The original wall clock is two frames ahead of the device.
+    sound_->position = 520;
+    ASSERT_EQ(pool_->poll(), 520);
+    sound_->failure = {playback::NoSound::Kind::other, QStringLiteral("no sound device")};
+    sound_->is_ready = false;
+    EXPECT_EQ(pool_->poll(), 520);
+    EXPECT_FALSE(audio_running());
+    EXPECT_TRUE(pool_->status().locked);
+    EXPECT_EQ(pool_->status().no_sound, sound_->failure);
+    now_ += 0.039;
+    EXPECT_EQ(pool_->poll(), 520);
+    now_ += 0.002;
+    EXPECT_EQ(pool_->poll(), 560);
+    EXPECT_TRUE(pool_->status().locked);
+}
+
+TEST_F(NativePoolTest, ANewSourceTimestampWaitsForFreshAudioBeforeStarting) {
+    ASSERT_NO_FATAL_FAILURE(make_pool(1));
+    show_first_pair();
+    videos_.front()->first_ms = 125;
+    pool_->set_playing(true);
+    pool_->poll();
+    EXPECT_FALSE(audio_running());
+    ASSERT_EQ(sound_->calls, (std::vector<std::pair<std::string, int>>{{"seek", 400}}));
+    sound_->is_ready = true;
+    pool_->poll();
+    EXPECT_TRUE(audio_running());
+    EXPECT_EQ(sound_->calls.back(), (std::pair<std::string, int>{"playing", 1}));
+}
+
+TEST_F(NativePoolTest, ALateSourceTimestampGetsOneNewPrerollDeadline) {
+    ASSERT_NO_FATAL_FAILURE(make_pool(1));
+    now_ += 16;  // The original sound is ready, but the video's timestamp arrived late.
+    videos_.front()->first_ms = 125;
+    pool_->poll();
+    ASSERT_FALSE(sound_->failure);
+    now_ += 14.99;
+    pool_->poll();
+    EXPECT_FALSE(sound_->failure);
+    now_ += 0.02;
+    pool_->poll();
+    ASSERT_TRUE(sound_->failure);
+    EXPECT_EQ(sound_->failure->kind, playback::NoSound::Kind::preroll_timed_out);
+    EXPECT_EQ(sound_->calls, (std::vector<std::pair<std::string, int>>{{"seek", 400}}));
 }
 
 TEST_F(NativePoolTest, ASoundWhosePrerollTimedOutIsTriedAgain) {
