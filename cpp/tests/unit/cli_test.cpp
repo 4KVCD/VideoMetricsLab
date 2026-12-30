@@ -244,11 +244,16 @@ struct ComparisonCase {
         return group.planner.emplace(args, settings, group.source, displays, defaults, true, saved, reads);
     }
 
-    Json write(const test::Folder& files, const NameFields& fields = {}) {
-        args.json_path = path_text(files / "results.json");
+    void write_outputs(const NameFields& fields = {}) {
         StillsFfmpeg stills(settings);
         outcome = {};
-        EXPECT_TRUE(write_results(args, settings, groups, outcome, RunRecord{}, {}, fields, stills, quiet));
+        outcome.written = write_results(args, settings, groups, outcome, RunRecord{}, {}, fields, stills, quiet);
+    }
+
+    Json write(const test::Folder& files, const NameFields& fields = {}) {
+        args.json_path = path_text(files / "results.json");
+        write_outputs(fields);
+        EXPECT_TRUE(outcome.written);
         return test::read_json(files / "results.json");
     }
 };
@@ -967,6 +972,48 @@ TEST(CommandLine, BatchExportsOnlyRequestedScoresAndNamesEachVariant) {
               "sequence,kbps,vmaf,psnr,test,reference,class\r\n"
               "A,2000.0,80.0,,a.mkv,ref.mkv,\"film, dark\"\r\n"
               "C,1500.0,,41.0,c.mkv,ref.mkv,animation\r\n");
+}
+
+TEST(CommandLine, OneFailedWriteKeepsTheOtherOutputsAndFailsTheCommand) {
+    const auto check = [](const std::string& blocked) {
+        SCOPED_TRACE(blocked);
+        const test::Folder files;
+        const auto marker = files.write(blocked, "keep");
+        ComparisonCase run;
+        run.args.csv = path_text(files / "frames");
+        run.args.scores_csv = path_text(files / "rates" / "scores.csv");
+        run.args.json_path = path_text(files / "report" / "results.json");
+        auto& video = run.reset_plan().videos.emplace_back();
+        video.path = "a.mkv";
+        video.metrics = {"vmaf"};
+        video.result = test::comparison(run.group.reference, video.path, {test::scores("vmaf", {87})});
+        video.result->distorted_info.bit_rate = 2000000;
+
+        run.write_outputs();
+        EXPECT_FALSE(run.outcome.written);
+        EXPECT_EQ(run.outcome.exit_code(), exit_failed);
+        EXPECT_EQ(read_whole_file(marker), "keep");
+        if (blocked != "frames") {
+            const auto frames = read_whole_file(files / "frames" / "a.csv");
+            EXPECT_TRUE(frames.starts_with("frame,time_s,vmaf,"));
+            EXPECT_NE(frames.find("\r\n0,0.000000,87.0,"), std::string::npos);
+        }
+        if (blocked != "rates") {
+            EXPECT_EQ(read_whole_file(files / "rates" / "scores.csv"),
+                      "sequence,kbps,vmaf,test,reference\r\nref,2000.0,87.0,a.mkv,ref.mkv\r\n");
+        }
+        if (blocked != "report") {
+            const auto document = test::read_json(files / "report" / "results.json");
+            const auto& entry = document.at("videos").at(0);
+            EXPECT_EQ(entry.at("metrics").at("vmaf").at("score"), 87.0);
+            if (blocked == "frames") {
+                EXPECT_FALSE(entry.contains("csv"));
+            } else {
+                EXPECT_EQ(entry.at("csv"), path_text(files / "frames" / "a.csv"));
+            }
+        }
+    };
+    for (const auto* folder : {"frames", "rates", "report"}) check(folder);
 }
 
 TEST(CommandLine, AdditionalCvvdpDisplaysReuseTheComparedRangeAndFailIndependently) {
