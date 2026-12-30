@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <atomic>
 #include <filesystem>
+#include <initializer_list>
 #include <map>
 #include <mutex>
 #include <optional>
@@ -1761,9 +1762,22 @@ TEST(JobRunner, AFallbackNoteNamesOnlyTheMetricsCalculated) {
 
 // A fresh metric supersedes its saved scores and model. Keep all other requested models and frame axes.
 TEST(JobRunner, PartialRunsBackfillOnlyTheRequestedMissingScoresAndModels) {
+    struct Pair {
+        const char* key;
+        float first, second;
+    };
+    const auto scored = [](std::initializer_list<Pair> pairs, const std::string& model = {}) {
+        ComparisonResult result;
+        result.model = model;
+        for (const auto& [key, first, second] : pairs) {
+            result.metric_results.add(FrameMetricResult{key, {0, 1}, {0.0, 1 / 24.0}, {first, second}, {}});
+        }
+        return result;
+    };
     VmafJob neg = job_of({{TaskKind::ffmpeg, {"vmaf_neg"}}});
     neg.metric_keys = {"vmaf", "vmaf_neg", "vmaf_v1", "vmaf_hdr"};
-    cache(neg, two_frames({"vmaf", "vmaf_v1", "vmaf_hdr", "ssim"}, "version=vmaf_4k_v0.6.1"));
+    cache(neg, scored({{"vmaf", 81, 82}, {"vmaf_v1", 83, 84}, {"vmaf_hdr", 85, 86}, {"ssim", 0.8F, 0.9F}},
+                      "version=vmaf_4k_v0.6.1"));
     neg.cached_result->model_v1 = "vmaf_v1_4k";
     neg.cached_result->model_choice_v1 = "4k";
     neg.cached_result->model_hdr = "hdr_vmaf_3d0h";
@@ -1775,18 +1789,16 @@ TEST(JobRunner, PartialRunsBackfillOnlyTheRequestedMissingScoresAndModels) {
 
     auto kept = job_of({{TaskKind::ffmpeg, {"psnr"}}});
     auto replaced = job_of({{TaskKind::ffmpeg, {"vmaf", "psnr"}}});
-    for (auto* job : {&kept, &replaced}) {
-        job->metric_keys = {"vmaf", "psnr", "ssimulacra2"};
-        cache(*job, two_frames({"vmaf", "ssimulacra2"}, "version=vmaf_4k_v0.6.1"));
-    }
+    kept.metric_keys = replaced.metric_keys = {"vmaf", "psnr", "ssimulacra2"};
+    cache(kept, scored({{"vmaf", 70, 71}, {"ssimulacra2", 61, 62}}, "version=vmaf_4k_v0.6.1"));
+    cache(replaced, scored({{"vmaf", 72, 73}, {"ssimulacra2", 63, 64}}, "version=vmaf_4k_v0.6.1"));
+
     Reported reported;
-    reported.run({neg, xpsnr, kept, replaced}, [](const auto&, const VmafOptions& options, const auto&...) {
-        if (options.switches.on("vmaf_neg")) return two_frames({"vmaf_neg"});
+    reported.run({neg, xpsnr, kept, replaced}, [scored](const auto&, const VmafOptions& options, const auto&...) {
+        if (options.switches.on("vmaf_neg")) return scored({{"vmaf_neg", 77, 78}});
         if (options.switches.on("xpsnr")) return result_with({{"xpsnr", {0, 1, 2, 3, 4}}});
-        if (!options.switches.on("vmaf")) return two_frames({"psnr"});
-        ComparisonResult result = result_with({{"psnr", {0, 1}}}, "version=vmaf_v0.6.1");
-        result.metric_results.add(FrameMetricResult{"vmaf", {0, 1}, {0.0, 1 / 24.0}, {80.0F, 90.0F}, {}});
-        return result;
+        if (!options.switches.on("vmaf")) return scored({{"psnr", 38, 39}});
+        return scored({{"psnr", 40, 41}, {"vmaf", 80, 90}}, "version=vmaf_v0.6.1");
     });
 
     ASSERT_EQ(reported.finished.size(), 4u);
@@ -1795,20 +1807,27 @@ TEST(JobRunner, PartialRunsBackfillOnlyTheRequestedMissingScoresAndModels) {
     EXPECT_EQ(with_neg.model_v1, "vmaf_v1_4k");
     EXPECT_EQ(with_neg.model_choice_v1, std::optional<std::string>("4k"));
     EXPECT_EQ(with_neg.model_hdr, "hdr_vmaf_3d0h");
-    EXPECT_EQ(with_neg.model_choice_hdr, neg.cached_result->model_choice_hdr);
+    EXPECT_EQ(with_neg.model_choice_hdr, std::optional<std::string>("hdr_vmaf_3d0h"));
     EXPECT_FALSE(with_neg.has_metric("ssim"));
-    for (const auto& key : neg.metric_keys) expect_values(with_neg, key, {0, 1});
+    expect_values(with_neg, "vmaf", {81, 82});
+    expect_values(with_neg, "vmaf_v1", {83, 84});
+    expect_values(with_neg, "vmaf_hdr", {85, 86});
+    expect_values(with_neg, "vmaf_neg", {77, 78});
     const ComparisonResult& with_xpsnr = reported.finished.at(1);
     expect_frames(with_xpsnr, "xpsnr", {0, 1, 2, 3, 4});
     expect_frames(with_xpsnr, "psnr", {0, 2, 4});
 
-    for (const std::size_t index : {2u, 3u}) {
-        SCOPED_TRACE(index);
-        const auto& result = reported.finished.at(index);
-        for (const auto& key : kept.metric_keys) EXPECT_TRUE(result.has_metric(key)) << key;
-        EXPECT_EQ(result.model, index == 2 ? "version=vmaf_4k_v0.6.1" : "version=vmaf_v0.6.1");
-        expect_values(result, "vmaf", index == 2 ? std::vector<float>{0, 1} : std::vector<float>{80, 90});
-    }
+    const auto& original = reported.finished.at(2);
+    EXPECT_EQ(original.model, "version=vmaf_4k_v0.6.1");
+    expect_values(original, "vmaf", {70, 71});
+    expect_values(original, "psnr", {38, 39});
+    expect_values(original, "ssimulacra2", {61, 62});
+
+    const auto& updated = reported.finished.at(3);
+    EXPECT_EQ(updated.model, "version=vmaf_v0.6.1");
+    expect_values(updated, "vmaf", {80, 90});
+    expect_values(updated, "psnr", {40, 41});
+    expect_values(updated, "ssimulacra2", {63, 64});
 }
 
 TEST(JobRunner, AVideoCancelledBeforeAnyScoreIsCancelledWhateverIsSaved) {
