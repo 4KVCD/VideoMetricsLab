@@ -13,9 +13,7 @@
 #include <system_error>
 #include <thread>
 #include "vml/platform/library.h"
-#include "vml/vulkan_loader.h"
-#define VK_NO_PROTOTYPES
-#include <vulkan/vulkan_core.h>
+#include "vulkan_instance.h"
 #include "vml/platform/vulkan_export.h"
 #include <algorithm>
 #include <array>
@@ -62,32 +60,18 @@ U blocks(U n) { return (n + 15) / 16; }
 struct Slice {
     U at = 0, n = 0;
 };
-struct StructuralInstance {
-    VulkanLibrary runtime = open_vulkan_library();
-    platform::DynamicLibrary& library = runtime.library;
-    PFN_vkCreateInstance CreateInstance = library.function<PFN_vkCreateInstance>("vkCreateInstance");
-    PFN_vkDestroyInstance DestroyInstance = library.function<PFN_vkDestroyInstance>("vkDestroyInstance");
-    VkInstance instance{};
-    StructuralInstance() {
+const VulkanInstance& structural_instance() {
+    // A failed initialization must throw during static construction so that
+    // scoring can retry after a failed background warm-up.
+    static const auto shared = [] {
         VkApplicationInfo app{};
         app.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
         app.apiVersion = VK_API_VERSION_1_1;
-        VkInstanceCreateInfo ic{};
-        ic.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
-        ic.pApplicationInfo = &app;
-        const char* portable = "VK_KHR_portability_enumeration";
-        if (runtime.portability) {
-            ic.flags = VK_INSTANCE_CREATE_ENUMERATE_PORTABILITY_BIT_KHR;
-            ic.enabledExtensionCount = 1;
-            ic.ppEnabledExtensionNames = &portable;
-        }
-        check(CreateInstance(&ic, nullptr, &instance));
-    }
-    ~StructuralInstance() { DestroyInstance(instance, nullptr); }
-};
-StructuralInstance& structural_instance() {
-    static StructuralInstance shared;
-    return shared;
+        auto instance = std::make_unique<VulkanInstance>(app);
+        check(instance->status());
+        return instance;
+    }();
+    return *shared;
 }
 }  // namespace
 
@@ -99,13 +83,8 @@ void warm_structural_gpu() {
 }
 
 struct StructuralGpu::State {
-    VulkanLibrary& runtime = structural_instance().runtime;
-    platform::DynamicLibrary& library = runtime.library;
-    VkInstance instance = structural_instance().instance;
-    PFN_vkEnumeratePhysicalDevices EnumeratePhysicalDevices =
-        library.function<PFN_vkEnumeratePhysicalDevices>("vkEnumeratePhysicalDevices");
-    PFN_vkGetPhysicalDeviceProperties GetPhysicalDeviceProperties =
-        library.function<PFN_vkGetPhysicalDeviceProperties>("vkGetPhysicalDeviceProperties");
+    const VulkanInstance& instance = structural_instance();
+    const platform::DynamicLibrary& library = instance.runtime().library;
     PFN_vkGetPhysicalDeviceQueueFamilyProperties GetPhysicalDeviceQueueFamilyProperties =
         library.function<PFN_vkGetPhysicalDeviceQueueFamilyProperties>("vkGetPhysicalDeviceQueueFamilyProperties");
     PFN_vkGetPhysicalDeviceMemoryProperties GetPhysicalDeviceMemoryProperties =
@@ -374,19 +353,17 @@ struct StructuralGpu::State {
         }
     }
     void init(int index, StructuralUpload upload, bool separate) {
-        U n = 0;
-        check(EnumeratePhysicalDevices(instance, &n, nullptr));
-        std::vector<VkPhysicalDevice> devices(n);
-        check(EnumeratePhysicalDevices(instance, &n, devices.data()));
+        std::vector<VkPhysicalDevice> devices;
+        check(instance.devices(devices));
+        const auto device_count = static_cast<U>(devices.size());
         std::vector<VulkanDevice> found;
         if (index == -1) {
             // Use the same ordinals, suitability and user selection as vv_device,
             // without loading a second engine and creating another instance.
             const auto features = library.function<PFN_vkGetPhysicalDeviceFeatures>("vkGetPhysicalDeviceFeatures");
-            for (U i = 0; i < n; ++i) {
-                VkPhysicalDeviceProperties p{};
+            for (U i = 0; i < device_count; ++i) {
+                const auto p = instance.properties(devices[i]);
                 VkPhysicalDeviceFeatures f{};
-                GetPhysicalDeviceProperties(devices[i], &p);
                 features(devices[i], &f);
                 found.push_back(
                     {static_cast<int>(i), p.deviceName, p.vendorID, static_cast<U>(p.deviceType), f.shaderInt64 != 0});
@@ -394,11 +371,10 @@ struct StructuralGpu::State {
             if (auto selected = chosen_vulkan_device(found))
                 index = selected->index;
         }
-        if (index < 0 || static_cast<U>(index) >= n)
+        if (index < 0 || static_cast<U>(index) >= device_count)
             throw std::runtime_error("No selected Vulkan device");
         physical = devices[static_cast<U>(index)];
-        VkPhysicalDeviceProperties props{};
-        GetPhysicalDeviceProperties(physical, &props);
+        const auto props = instance.properties(physical);
         GetPhysicalDeviceMemoryProperties(physical, &memory);
         VkDeviceSize capacity = 0;
         for (U i = 0; i < memory.memoryHeapCount; ++i)
@@ -408,11 +384,11 @@ struct StructuralGpu::State {
                               props.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU, capacity};
         name = adapter.model;
         selected_adapter.model = name;
-        selected_adapter.single = n == 1;
-        for (U i = 0; i < n; ++i) {
+        selected_adapter.single = device_count == 1;
+        for (U i = 0; i < device_count; ++i) {
             if (devices[i] == physical) continue;
             VkPhysicalDeviceProperties other{};
-            if (found.empty()) GetPhysicalDeviceProperties(devices[i], &other);
+            if (found.empty()) other = instance.properties(devices[i]);
             const std::string_view model = found.empty() ? std::string_view(other.deviceName) : found[i].name;
             if (ascii_lower(name) == ascii_lower(model))
                 selected_adapter.duplicate_name = true;
@@ -429,7 +405,9 @@ struct StructuralGpu::State {
             VkPhysicalDeviceProperties2 info{};
             info.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
             info.pNext = &sg;
-            library.function<PFN_vkGetPhysicalDeviceProperties2>("vkGetPhysicalDeviceProperties2")(physical, &info);
+            if (!instance.properties2(physical, info)) {
+                throw platform::LibraryError("Vulkan has no function vkGetPhysicalDeviceProperties2");
+            }
             if (std::ranges::any_of(id.deviceUUID, [](auto byte) { return byte != 0; })) {
                 constexpr char hex[] = "0123456789abcdef";
                 for (auto byte : id.deviceUUID) {
@@ -454,13 +432,14 @@ struct StructuralGpu::State {
             props.limits.maxComputeSharedMemorySize < 12064 || blocks(w) > props.limits.maxComputeWorkGroupCount[0] ||
             blocks(h) > props.limits.maxComputeWorkGroupCount[1])
             throw std::runtime_error("Picture or workgroup exceeds structural Vulkan limits");
-        GetPhysicalDeviceQueueFamilyProperties(physical, &n, nullptr);
-        std::vector<VkQueueFamilyProperties> fam(n);
-        GetPhysicalDeviceQueueFamilyProperties(physical, &n, fam.data());
+        U family_count = 0;
+        GetPhysicalDeviceQueueFamilyProperties(physical, &family_count, nullptr);
+        std::vector<VkQueueFamilyProperties> families(family_count);
+        GetPhysicalDeviceQueueFamilyProperties(physical, &family_count, families.data());
         U family = 0;
-        while (family < n && !(fam[family].queueFlags & VK_QUEUE_COMPUTE_BIT))
+        while (family < family_count && !(families[family].queueFlags & VK_QUEUE_COMPUTE_BIT))
             ++family;
-        if (family == n)
+        if (family == family_count)
             throw std::runtime_error("No Vulkan compute queue");
         float priority = 1;
         VkDeviceQueueCreateInfo qi{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO, nullptr, 0, family, 1, &priority};
@@ -469,7 +448,7 @@ struct StructuralGpu::State {
         dc.queueCreateInfoCount = 1;
         dc.pQueueCreateInfos = &qi;
         const char* subset = "VK_KHR_portability_subset";
-        if (runtime.portability) {
+        if (instance.runtime().portability) {
             dc.enabledExtensionCount = 1;
             dc.ppEnabledExtensionNames = &subset;
         }

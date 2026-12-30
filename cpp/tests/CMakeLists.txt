@@ -124,11 +124,14 @@ add_executable(vml_tests
     unit/vmaf_vulkan_test.cpp
     unit/vship_pass_test.cpp
     unit/vship_test.cpp
+    unit/vulkan_instance_test.cpp
     unit/submission_fence_test.cpp
     unit/write_queue_test.cpp
 )
 target_link_libraries(vml_tests PRIVATE vml_metric_abi vml_decoder_contracts vml_test_zip vml_test_support)
 target_link_libraries(vml_tests PRIVATE vml_cli vml_core vml_compile_options vml_miniz vml_sqlite nlohmann_json gtest)  # its own main (unit/main.cpp)
+set_source_files_properties(unit/vulkan_instance_test.cpp PROPERTIES
+    INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/../../native/vulkan")
 target_include_directories(vml_tests PRIVATE ../../native)  # the decoders' headers the app shares (av2/display_order.h, av2/splot_api.h, software/one_keyframe.h, amd/hevc_start.h)
 target_include_directories(vml_tests PRIVATE ../core/src)  # core's parts its tests reach (temp_files_parts.h)
 target_include_directories(vml_tests PRIVATE ../application/src)  # (sample_search.h)

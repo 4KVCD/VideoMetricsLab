@@ -1,6 +1,5 @@
 #include "vml/vulkan_loader.h"
 
-#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -16,6 +15,7 @@
 #include "vml/python_text.h"
 #include "vml/resources.h"
 #include "vml/video.h"
+#include "vulkan_instance.h"
 
 namespace vml {
 VulkanLibrary open_vulkan_library() {
@@ -40,56 +40,87 @@ VulkanLibrary open_vulkan_library() {
 #endif
 }
 
+VulkanInstance::VulkanInstance(const VkApplicationInfo& application) {
+    const auto& library = runtime_.library;
+    const auto create = library.function<PFN_vkCreateInstance>("vkCreateInstance");
+    const auto resolve = library.function<PFN_vkGetInstanceProcAddr>("vkGetInstanceProcAddr");
+    // Resolve destruction before acquiring the handle. The other commands
+    // are looked up for this instance and never shared with another loader.
+    destroy_ = library.function<PFN_vkDestroyInstance>("vkDestroyInstance");
+    VkInstanceCreateInfo info{};
+    info.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
+    info.pApplicationInfo = &application;
+    const char* portability = VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME;
+    if (runtime_.portability) {
+        info.flags = VK_INSTANCE_CREATE_ENUMERATE_PORTABILITY_BIT_KHR;
+        info.enabledExtensionCount = 1;
+        info.ppEnabledExtensionNames = &portability;
+    }
+    status_ = create(&info, nullptr, &instance_);
+    if (status_ != VK_SUCCESS) {
+        instance_ = VK_NULL_HANDLE;
+        return;
+    }
+    enumerate_ = reinterpret_cast<PFN_vkEnumeratePhysicalDevices>(resolve(instance_, "vkEnumeratePhysicalDevices"));
+    properties_ = reinterpret_cast<PFN_vkGetPhysicalDeviceProperties>(resolve(instance_, "vkGetPhysicalDeviceProperties"));
+    if (!enumerate_ || !properties_) {
+        status_ = VK_ERROR_INITIALIZATION_FAILED;
+        return;
+    }
+    if (application.apiVersion >= VK_API_VERSION_1_1) {
+        properties2_ = reinterpret_cast<PFN_vkGetPhysicalDeviceProperties2>(
+            resolve(instance_, "vkGetPhysicalDeviceProperties2"));
+    }
+}
+
+VulkanInstance::~VulkanInstance() {
+    if (instance_) {
+        destroy_(instance_, nullptr);
+    }
+}
+
+VkResult VulkanInstance::devices(std::vector<VkPhysicalDevice>& found) const {
+    if (status_ != VK_SUCCESS) {
+        found.clear();
+        return status_;
+    }
+    return enumerate_vulkan_devices(
+        [this](std::uint32_t* count, VkPhysicalDevice* devices) { return enumerate_(instance_, count, devices); }, found);
+}
+
+VkPhysicalDeviceProperties VulkanInstance::properties(VkPhysicalDevice device) const {
+    VkPhysicalDeviceProperties properties{};
+    properties_(device, &properties);
+    return properties;
+}
+
+bool VulkanInstance::properties2(VkPhysicalDevice device, VkPhysicalDeviceProperties2& details) const {
+    if (!properties2_) {
+        return false;
+    }
+    properties2_(device, &details);
+    return true;
+}
 
 namespace {
 
-// Minimal Vulkan C structs (matching vulkan_core.h) to probe the Vulkan loader before loading Vship.
-struct VkApplicationInfo {
-    int sType = 0;  // VK_STRUCTURE_TYPE_APPLICATION_INFO
-    const void* pNext = nullptr;
-    const char* pApplicationName = "VideoMetricsLab";
-    std::uint32_t applicationVersion = 1;
-    const char* pEngineName = nullptr;
-    std::uint32_t engineVersion = 0;
-    std::uint32_t apiVersion = 1u << 22;  // Vulkan 1.0
-};
-
-struct VkInstanceCreateInfo {
-    int sType = 1;  // VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO
-    const void* pNext = nullptr;
-    std::uint32_t flags = 0;
-    const VkApplicationInfo* pApplicationInfo = nullptr;
-    std::uint32_t enabledLayerCount = 0;
-    const char* const* ppEnabledLayerNames = nullptr;
-    std::uint32_t enabledExtensionCount = 0;
-    const char* const* ppEnabledExtensionNames = nullptr;
-};
-
-// Packed VK_MAKE_API_VERSION values.
-constexpr std::uint32_t vulkan_1_0 = 1u << 22;
-constexpr std::uint32_t vulkan_1_2 = (1u << 22) | (2u << 12);
-
-// Field byte offsets in VkPhysicalDeviceProperties (apiVersion, driverVersion, vendorID,
-// deviceID, deviceType, deviceName[256]) and VkPhysicalDeviceDriverProperties
-// (sType, pNext, driverID, driverName[256], driverInfo[256]).
-constexpr std::size_t driver_version_at = 4;
-constexpr std::size_t vendor_id_at = 8;
-constexpr std::size_t device_name_at = 20;
-constexpr std::size_t driver_name_at = 20;
-constexpr std::size_t driver_info_at = driver_name_at + 256;
-constexpr int physical_device_properties_2 = 1000059001;      // VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2
-constexpr int physical_device_driver_properties = 1000196000;  // VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES
-
-std::uint32_t read_u32(const unsigned char* bytes) {
-    std::uint32_t value = 0;
-    std::memcpy(&value, bytes, sizeof value);
-    return value;
+template <std::size_t N>
+std::string read_name(const char (&field)[N]) {
+    return replace_invalid_utf8(std::string(field, strnlen(field, N)));
 }
 
-// Reads a NUL-terminated Vulkan name field (max 256 bytes), sanitizing invalid UTF-8.
-std::string read_name(const unsigned char* bytes) {
-    const char* text = reinterpret_cast<const char*>(bytes);
-    return replace_invalid_utf8(std::string(text, strnlen(text, 256)));
+VkDriverId read_driver(const VulkanInstance& instance, VkPhysicalDevice device, VulkanGpu& gpu) {
+    VkPhysicalDeviceDriverProperties driver{};
+    driver.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES;
+    VkPhysicalDeviceProperties2 details{};
+    details.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
+    details.pNext = &driver;
+    if (instance.properties2(device, details)) {
+        gpu.driver_name = read_name(driver.driverName);
+        gpu.driver_info = read_name(driver.driverInfo);
+        return driver.driverID;
+    }
+    return {};
 }
 
 // Maps a PCI vendor ID to a display name (or "0xXXXX" hex fallback).
@@ -112,142 +143,66 @@ std::string gpu_maker_name(std::uint32_t vendor) {
     }
 }
 
-// Loads the Vulkan loader and creates a temporary VkInstance at `api_version`
-// (default 1.0 so every Vulkan driver responds).
-class VulkanLoader {
+// Keep each probe independent of the scorer and release its instance as
+// soon as the query returns. Older loaders may only accept Vulkan 1.0.
+class DriverProbe {
 public:
-    explicit VulkanLoader(std::uint32_t api_version = vulkan_1_0) {
+    explicit DriverProbe(std::uint32_t version = VK_API_VERSION_1_0) {
+        VkApplicationInfo app{};
+        app.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
+        app.pApplicationName = "VideoMetricsLab";
+        app.applicationVersion = 1;
+        app.apiVersion = version;
         try {
-            library_.emplace(open_vulkan_library().library);
+            instance_.emplace(app);
         } catch (const platform::LibraryError& error) {
-            problem_ = error.what();
+            problem = error.what();
             return;
         }
-        create_ = library_->function<int (*)(const VkInstanceCreateInfo*, const void*, void**)>("vkCreateInstance");
-        enumerate_ =
-            library_->function<int (*)(void*, std::uint32_t*, void**)>("vkEnumeratePhysicalDevices");
-        properties_ = library_->function<void (*)(void*, void*)>("vkGetPhysicalDeviceProperties");
-        destroy_ = library_->function<void (*)(void*, const void*)>("vkDestroyInstance");
-        if (api_version >= vulkan_1_2) {
-            // Core since Vulkan 1.1; absent on 1.0-only loaders (driver names omitted).
-            properties2_ = reinterpret_cast<void (*)(void*, void*)>(library_->find("vkGetPhysicalDeviceProperties2"));
-        }
-        VkApplicationInfo application;
-        application.apiVersion = api_version;
-        VkInstanceCreateInfo info;
-        info.pApplicationInfo = &application;
-#ifdef __APPLE__
-        // Enable portability enumeration so the loader exposes MoltenVK GPUs.
-        static const char* const portability = "VK_KHR_portability_enumeration";
-        info.flags = 0x00000001;  // VK_INSTANCE_CREATE_ENUMERATE_PORTABILITY_BIT_KHR
-        info.enabledExtensionCount = 1;
-        info.ppEnabledExtensionNames = &portability;
-#endif
-        const int result = create_(&info, nullptr, &instance_);
-        if (result != 0) {
-            instance_ = nullptr;
-            problem_ = "no Vulkan driver answered (VkResult " + std::to_string(result) + ")";
+        if (const auto result = instance_->status(); result != VK_SUCCESS) {
+            problem = "no Vulkan driver answered (VkResult " + std::to_string(result) + ")";
+        } else if (instance_->devices(devices_) != VK_SUCCESS || devices_.empty()) {
+            problem = "no GPU with a Vulkan driver was found";
         }
     }
 
-    ~VulkanLoader() {
-        if (instance_ != nullptr) {
-            destroy_(instance_, nullptr);
-        }
-    }
-
-    VulkanLoader(const VulkanLoader&) = delete;
-    VulkanLoader& operator=(const VulkanLoader&) = delete;
-
-    // Returns why no Vulkan GPU is available, or nullopt if at least one exists.
-    std::optional<std::string> unavailable() {
-        if (problem_) {
-            return problem_;
-        }
-        if (devices().empty()) {
-            return "no GPU with a Vulkan driver was found";
-        }
-        return std::nullopt;
-    }
-
-    // Returns the PCI vendor of the physical device matching `name`, or nullopt if not found.
-    std::optional<GpuVendor> vendor_of(const std::string& name) {
-        if (problem_) {
-            return std::nullopt;
-        }
-        for (void* device : devices()) {
-            std::array<unsigned char, 1024> properties{};  // VkPhysicalDeviceProperties, 824 bytes
-            properties_(device, properties.data());
-            if (read_name(properties.data() + device_name_at) == name) {
-                return vendor_of_pci_id(read_u32(properties.data() + vendor_id_at));
+    std::optional<GpuVendor> vendor_of(const std::string& name) const {
+        for (const auto device : devices_) {
+            const auto properties = instance_->properties(device);
+            if (read_name(properties.deviceName) == name) {
+                return vendor_of_pci_id(properties.vendorID);
             }
         }
         return std::nullopt;
     }
 
-    // Enumerates all Vulkan physical devices with their vendor and driver metadata.
-    std::vector<VulkanGpu> gpus() {
+    std::vector<VulkanGpu> gpus() const {
         std::vector<VulkanGpu> found;
-        if (problem_) {
-            return found;
-        }
-        for (void* device : devices()) {
-            std::array<unsigned char, 1024> properties{};
-            properties_(device, properties.data());
+        found.reserve(devices_.size());
+        for (const auto device : devices_) {
+            const auto properties = instance_->properties(device);
             VulkanGpu& gpu = found.emplace_back();
-            gpu.name = read_name(properties.data() + device_name_at);
-            const std::uint32_t vendor = read_u32(properties.data() + vendor_id_at);
-            gpu.vendor = gpu_maker_name(vendor);
-            gpu.driver_version_number = read_u32(properties.data() + driver_version_at);
+            gpu.name = read_name(properties.deviceName);
+            gpu.vendor = gpu_maker_name(properties.vendorID);
+            gpu.driver_version_number = properties.driverVersion;
 #ifdef _WIN32
             constexpr bool windows = true;
 #else
             constexpr bool windows = false;
 #endif
-            gpu.driver_version = driver_version_text(vendor, gpu.driver_version_number, windows);
-            if (read_u32(properties.data()) >= vulkan_1_2) {  // Check device apiVersion >= 1.2.
-                add_driver_names(device, gpu);
-            }
+            const VkDriverId driver = properties.apiVersion >= VK_API_VERSION_1_2
+                                          ? read_driver(*instance_, device, gpu)
+                                          : VkDriverId{};
+            gpu.driver_version = driver_version_text(properties.vendorID, properties.driverVersion, windows, driver);
         }
         return found;
     }
+
+    std::optional<std::string> problem;
 
 private:
-    // Queries VkPhysicalDeviceDriverProperties (Vulkan 1.2+) via VkPhysicalDeviceProperties2 pNext chain.
-    void add_driver_names(void* device, VulkanGpu& gpu) {
-        if (properties2_ == nullptr) {
-            return;
-        }
-        alignas(8) std::array<unsigned char, 1024> properties2{};  // 16 + 824 bytes
-        alignas(8) std::array<unsigned char, 600> driver{};        // 536 bytes
-        void* chained = driver.data();
-        std::memcpy(properties2.data(), &physical_device_properties_2, sizeof(int));
-        std::memcpy(properties2.data() + 8, &chained, sizeof chained);  // pNext
-        std::memcpy(driver.data(), &physical_device_driver_properties, sizeof(int));
-        properties2_(device, properties2.data());
-        gpu.driver_name = read_name(driver.data() + driver_name_at);
-        gpu.driver_info = read_name(driver.data() + driver_info_at);
-    }
-
-    std::vector<void*> devices() {
-        std::uint32_t count = 0;
-        if (enumerate_(instance_, &count, nullptr) != 0 || count == 0) {
-            return {};
-        }
-        std::vector<void*> found(count);
-        enumerate_(instance_, &count, found.data());
-        found.resize(count);
-        return found;
-    }
-
-    std::optional<platform::DynamicLibrary> library_;
-    std::optional<std::string> problem_;
-    int (*create_)(const VkInstanceCreateInfo*, const void*, void**) = nullptr;
-    int (*enumerate_)(void*, std::uint32_t*, void**) = nullptr;
-    void (*properties_)(void*, void*) = nullptr;
-    void (*properties2_)(void*, void*) = nullptr;  // Populated only for Vulkan 1.2+ instances
-    void (*destroy_)(void*, const void*) = nullptr;
-    void* instance_ = nullptr;
+    std::optional<VulkanInstance> instance_;
+    std::vector<VkPhysicalDevice> devices_;
 };
 
 // Directory containing bundled Vulkan/MoltenVK binaries (macOS).
@@ -270,11 +225,12 @@ void point_vulkan_at_bundled_moltenvk() {
 
 std::filesystem::path vulkan_library_path() { return vulkan_folder() / "libvulkan.1.dylib"; }
 
-std::string driver_version_text(std::uint32_t vendor_id, std::uint32_t version, bool windows) {
+std::string driver_version_text(std::uint32_t vendor_id, std::uint32_t version, bool windows,
+                                VkDriverId driver) {
     char text[32];
-    if (vendor_id == 0x10DE) {
+    if (driver == VK_DRIVER_ID_NVIDIA_PROPRIETARY || (!driver && vendor_id == 0x10DE)) {
         std::snprintf(text, sizeof text, "%u.%02u", (version >> 22) & 0x3FFu, (version >> 14) & 0xFFu);
-    } else if (vendor_id == 0x8086 && windows) {
+    } else if (driver == VK_DRIVER_ID_INTEL_PROPRIETARY_WINDOWS || (!driver && vendor_id == 0x8086 && windows)) {
         std::snprintf(text, sizeof text, "%u.%u", version >> 14, version & 0x3FFFu);
     } else {
         std::snprintf(text, sizeof text, "%u.%u.%u", (version >> 22) & 0x7Fu, (version >> 12) & 0x3FFu,
@@ -283,14 +239,14 @@ std::string driver_version_text(std::uint32_t vendor_id, std::uint32_t version, 
     return text;
 }
 
-std::optional<std::string> vulkan_unavailable() { return VulkanLoader().unavailable(); }
+std::optional<std::string> vulkan_unavailable() { return DriverProbe().problem; }
 
-std::optional<GpuVendor> vulkan_vendor_of(const std::string& name) { return VulkanLoader().vendor_of(name); }
+std::optional<GpuVendor> vulkan_vendor_of(const std::string& name) { return DriverProbe().vendor_of(name); }
 
 std::vector<VulkanGpu> vulkan_gpus() {
-    std::vector<VulkanGpu> found = VulkanLoader(vulkan_1_2).gpus();
+    std::vector<VulkanGpu> found = DriverProbe(VK_API_VERSION_1_2).gpus();
     if (found.empty()) {
-        found = VulkanLoader().gpus();  // Retry with Vulkan 1.0 if driver rejects 1.2 instance.
+        found = DriverProbe().gpus();  // Retry with Vulkan 1.0 if driver rejects 1.2 instance.
     }
     return found;
 }

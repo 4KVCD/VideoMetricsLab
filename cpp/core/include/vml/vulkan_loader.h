@@ -18,7 +18,6 @@ struct VulkanLibrary {
 };
 VulkanLibrary open_vulkan_library();
 
-
 // Path to the bundled Vulkan loader on macOS (tools/vulkan).
 std::filesystem::path vulkan_library_path();
 
@@ -32,15 +31,11 @@ struct VulkanGpu {
     std::string name;
     std::string vendor;                       // "NVIDIA", "AMD", "Intel", "Apple", or hex PCI vendor ID
     std::uint32_t driver_version_number = 0;  // raw VkPhysicalDeviceProperties::driverVersion
-    std::string driver_version;               // vendor-formatted version (driver_version_text())
+    std::string driver_version;               // display version in the driver's numbering scheme
     // Vulkan 1.2 driver properties (empty if unavailable).
     std::string driver_name{};
     std::string driver_info{};
 };
-
-// Decodes Vulkan `driverVersion` using vendor-specific bit layouts (NVIDIA
-// 10.8.8.6, Windows Intel 18.14, else standard major.minor.patch).
-std::string driver_version_text(std::uint32_t vendor_id, std::uint32_t version, bool windows);
 
 // Returns an explanation if no usable Vulkan GPU is available, or nullopt if one is.
 std::optional<std::string> vulkan_unavailable();
