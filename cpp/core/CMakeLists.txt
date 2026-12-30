@@ -101,6 +101,8 @@ add_library(vml_core
     src/grain_feed.cpp
     src/joining_thread.cpp
     src/keyframe_listing.cpp
+    src/decoder_detection.cpp
+    src/ffmpeg_decoder.cpp
     src/hardware_decoding.cpp
     src/host_frames.cpp
     src/isolated.cpp
@@ -336,6 +338,6 @@ target_link_libraries(vml_core PRIVATE vml_metric_abi)
 target_link_libraries(vml_core PUBLIC vml_platform nlohmann_json PRIVATE vml_compile_options vml_miniz vml_sqlite)
 if(APPLE)
     # Which codecs the Mac's GPU decodes, and VideoToolbox's set-up ahead of
-    # its first decoder (hardware_decoding.cpp).
+    # its first decoder (decoder_detection.cpp).
     target_link_libraries(vml_core PUBLIC "-framework VideoToolbox" "-framework CoreMedia" "-framework CoreFoundation")
 endif()

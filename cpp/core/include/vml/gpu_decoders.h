@@ -56,18 +56,24 @@ struct Gap {
     std::string_view why;
 };
 
+// A command-line method can be shared by multiple vendor routes. The route
+// identifies the decoder in a plan, while the method is what FFmpeg accepts.
+struct FfmpegAcceleration {
+    std::string_view method;
+    std::string_view output_format;
+    std::span<const std::string_view> codecs = {};
+    bool downloads = false;  // Returns CPU frames if no output format is requested.
+    bool supports(std::string_view codec) const;
+};
+
 // Static capability descriptor for a decoder backend. Callers query this table
 // rather than branching on decoder names so new vendor support is data-driven.
 struct GpuDecoder {
     std::string_view name;
 
-    // FFmpeg hardware-decoding parameters (empty for software/vvdec; `vulkan`'s
-    // hwaccel is a plan-only token never passed to FFmpeg).
-    GpuVendor vendor = GpuVendor::none;  // none for Apple too (macOS selects by hwaccel)
-    std::string_view hwaccel = {};
-    std::string_view output_format = {};                    // -hwaccel_output_format
-    std::span<const std::string_view> hwaccel_codecs = {};  // reliably supported codecs (queried on macOS)
-    bool ffmpeg_downloads = false;                          // FFmpeg outputs directly to system memory
+    GpuVendor vendor = GpuVendor::none;
+    std::string_view route = {};       // Stable identifier in plans and diagnostics.
+    FfmpegAcceleration ffmpeg = {};    // Empty for in-process-only decoders.
 
     // In-process decoder properties.
     std::string_view library = {};  // native library name (empty = FFmpeg pipes)
@@ -86,6 +92,8 @@ struct GpuDecoder {
 
     // Explicit rationale for every Capability this vendor decoder lacks.
     std::span<const Gap> gaps = {};
+
+    std::string_view label() const;
 };
 
 // Returns true if `decoder` implements `capability`.
@@ -97,9 +105,9 @@ std::span<const GpuDecoder> gpu_decoders();
 // Looks up a decoder row by name (returns an all-false sentinel row if unknown).
 const GpuDecoder& gpu_decoder(std::string_view name);
 
-// Looks up a decoder row by GpuVendor (excluding Apple) or FFmpeg hwaccel; nullptr if none.
+// Looks up a decoder row by GpuVendor (excluding Apple) or plan route; nullptr if none.
 const GpuDecoder* decoder_of_vendor(GpuVendor vendor);
-const GpuDecoder* decoder_of_hwaccel(std::string_view hwaccel);
+const GpuDecoder* decoder_for_route(std::string_view route);
 
 // Maps CLI `--gpu-decode` vendor tokens to GpuVendor and lists all valid tokens.
 std::optional<GpuVendor> gpu_vendor_named(std::string_view word);

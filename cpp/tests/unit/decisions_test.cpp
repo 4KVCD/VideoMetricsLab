@@ -12,6 +12,7 @@
 #include <utility>
 #include <vector>
 
+#include "ffmpeg_decoder.h"
 #include "reference.h"
 #include "test_data.h"
 #include "test_scopes.h"
@@ -909,6 +910,16 @@ TEST(Decisions, D3d11vaDecodesOnTheAdapterNamed) {
     EXPECT_EQ(d3d11va, (std::vector<std::string>{"-hwaccel", "d3d11va", "-hwaccel_output_format", "d3d11",
                                                 "-hwaccel_device", "1"}));
     EXPECT_EQ(cuda, (std::vector<std::string>{"-threads", "1", "-hwaccel", "cuda", "-hwaccel_output_format", "cuda"}));
+}
+
+TEST(Decisions, CudaPreviewUsesOneDeviceForDecodeAndVulkan) {
+    EXPECT_FALSE(cuda_preview(std::nullopt));
+    const auto preview = cuda_preview(2);
+    ASSERT_TRUE(preview);
+    EXPECT_EQ(preview->devices, (std::vector<std::string>{"-init_hw_device", "cuda=decode:2", "-init_hw_device",
+                                                         "vulkan=preview@decode", "-filter_hw_device", "preview"}));
+    EXPECT_EQ(preview->input, (std::vector<std::string>{"-threads", "1", "-hwaccel", "cuda", "-hwaccel_output_format",
+                                                       "cuda", "-hwaccel_device", "decode"}));
 }
 
 // The CPU warning counts only selected CPU metrics and ranges over ten minutes.

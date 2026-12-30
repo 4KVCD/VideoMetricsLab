@@ -39,10 +39,8 @@ constexpr std::array<Gap, 1> vulkan_gaps{{
 constexpr std::array<GpuDecoder, 7> decoders{{
     {.name = nvidia_decoder,
      .vendor = GpuVendor::nvidia,
-     .hwaccel = "cuda",
-     .output_format = "cuda",
-     .hwaccel_codecs = cuda_codecs,
-     .ffmpeg_downloads = true,
+     .route = "cuda",
+     .ffmpeg = {"cuda", "cuda", cuda_codecs, true},
      .library = "nvdec_frames",
      .app_codecs = makers_app_codecs,
      .hand_over = HandOver::always,
@@ -53,9 +51,8 @@ constexpr std::array<GpuDecoder, 7> decoders{{
      .probe = "nvdec-probe"},
     {.name = intel_decoder,
      .vendor = GpuVendor::intel,
-     .hwaccel = "qsv",
-     .output_format = "qsv",
-     .hwaccel_codecs = qsv_codecs,
+     .route = "qsv",
+     .ffmpeg = {"qsv", "qsv", qsv_codecs},
      .library = "vpl_frames",
      .app_codecs = makers_app_codecs,
      .feeds_two_libraries = true,
@@ -64,10 +61,8 @@ constexpr std::array<GpuDecoder, 7> decoders{{
      .gaps = intel_gaps},
     {.name = amd_decoder,
      .vendor = GpuVendor::amd,
-     .hwaccel = "d3d11va",
-     .output_format = "d3d11",
-     .hwaccel_codecs = d3d11va_codecs,
-     .ffmpeg_downloads = true,
+     .route = "d3d11va",
+     .ffmpeg = {"d3d11va", "d3d11", d3d11va_codecs, true},
      .library = "amf_frames",
      .app_codecs = makers_app_codecs,
      .hand_over = HandOver::when_unscaled,
@@ -76,9 +71,8 @@ constexpr std::array<GpuDecoder, 7> decoders{{
      .gaps = amd_gaps},
     // VideoToolbox's engine in the software decoder's library (native/videotoolbox_frames.h).
     {.name = apple_decoder,
-     .hwaccel = "videotoolbox",
-     .output_format = "videotoolbox_vld",
-     .ffmpeg_downloads = true,
+     .route = "videotoolbox",
+     .ffmpeg = {"videotoolbox", "videotoolbox_vld", {}, true},
      .library = "software_frames",
      .app_codecs = apples_app_codecs,
      .scales_in_two_steps = true,
@@ -87,8 +81,10 @@ constexpr std::array<GpuDecoder, 7> decoders{{
      .gaps = apple_gaps},
     // FFmpeg's Vulkan decoder of ProRes 422, in the same library (native/software/vulkan_pictures.h).
     {.name = vulkan_decoder,
-     .hwaccel = "vulkan",
-     .output_format = "vulkan",
+     .route = "vulkan",
+     // ProRes uses this route only in-app. Preserve explicit Vulkan arguments
+     // for command builders without advertising any auto-selectable codecs.
+     .ffmpeg = {"vulkan", "vulkan"},
      .library = "software_frames",
      .app_codecs = vulkan_app_codecs,
      .hand_over = HandOver::when_unscaled,
@@ -128,11 +124,27 @@ const GpuDecoder* decoder_of_vendor(GpuVendor vendor) {
     return find_decoder([vendor](const GpuDecoder& decoder) { return decoder.vendor == vendor; });
 }
 
-const GpuDecoder* decoder_of_hwaccel(std::string_view hwaccel) {
-    if (hwaccel.empty()) {
+const GpuDecoder* decoder_for_route(std::string_view route) {
+    if (route.empty()) {
         return nullptr;
     }
-    return find_decoder([hwaccel](const GpuDecoder& decoder) { return decoder.hwaccel == hwaccel; });
+    return find_decoder([route](const GpuDecoder& decoder) { return decoder.route == route; });
+}
+
+bool FfmpegAcceleration::supports(std::string_view codec) const {
+    return std::ranges::find(codecs, codec) != codecs.end();
+}
+
+std::string_view GpuDecoder::label() const {
+    switch (vendor) {
+    case GpuVendor::nvidia: return "NVIDIA GPU";
+    case GpuVendor::intel: return "Intel GPU";
+    case GpuVendor::amd: return "AMD GPU";
+    default:
+        if (name == apple_decoder) return "Apple GPU";
+        if (name == vulkan_decoder) return "GPU (Vulkan)";
+        return route;
+    }
 }
 
 std::optional<GpuVendor> gpu_vendor_named(std::string_view word) {

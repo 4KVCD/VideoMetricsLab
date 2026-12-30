@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <stdexcept>
 
+#include "ffmpeg_decoder.h"
 #include "vml/append.h"
 #include "vml/colour.h"
 #include "vml/ffmpeg_tools.h"
@@ -10,6 +11,7 @@
 #include "vml/number_format.h"
 #include "vml/platform/system.h"
 #include "vml/python_text.h"
+#include "vml/vmaf_cuda.h"
 
 namespace vml {
 
@@ -125,18 +127,22 @@ std::vector<std::string> build_playback_command(const std::string& ffmpeg, const
     start_frame = std::max(0LL, video_frame(comparison, side, start_frame));
     const Size size = playback_dimensions(comparison, maximum);
     const bool gpu = processing != PlaybackProcessing::cpu;
-    const bool interop = processing == PlaybackProcessing::interop;
-    std::vector<std::string> command = ffmpeg_command_start(ffmpeg, {"-loglevel", "error"});
-    if (interop) {
-        // Pass NVDEC CUDA surfaces directly to a Vulkan device derived from the CUDA context.
-        command.insert(command.end(), {"-init_hw_device", "cuda=decode", "-init_hw_device", "vulkan=preview@decode",
-                                       "-filter_hw_device", "preview"});
-    } else if (gpu) {
-        command.insert(command.end(), {"-init_hw_device", "vulkan=preview", "-filter_hw_device", "preview"});
-    }
     std::optional<std::string> accel = side == FrameSide::source ? plan.source : plan.distorted;
     if (processing == PlaybackProcessing::software || processing == PlaybackProcessing::cpu) {
         accel.reset();
+    }
+    std::optional<CudaPreview> interop;
+    if (processing == PlaybackProcessing::interop) {
+        interop = cuda_preview(chosen_cuda_device());
+        if (!interop) {
+            accel.reset();  // CUDA cannot see the selected adapter. Upload software frames instead.
+        }
+    }
+    std::vector<std::string> command = ffmpeg_command_start(ffmpeg, {"-loglevel", "error"});
+    if (interop) {
+        append(command, interop->devices);
+    } else if (gpu) {
+        command.insert(command.end(), {"-init_hw_device", "vulkan=preview", "-filter_hw_device", "preview"});
     }
     const VideoInfo& info = frame_video_info(comparison, side);
     const SeekPoint start = seek_point(seek_seconds(info, start_frame, fps, timing.first_picture), timing.lead,
@@ -150,10 +156,11 @@ std::vector<std::string> build_playback_command(const std::string& ffmpeg, const
     } else if (!counted) {
         command.insert(command.end(), {"-ss", format_fixed(start.seek, 9)});
     }
-    const std::vector<std::string> accel_args = hwaccel_args(accel);
-    append(command, accel_args);
     if (interop && accel == "cuda") {
-        command.insert(command.end(), {"-hwaccel_device", "decode"});  // Match the CUDA device Vulkan was derived from.
+        append(command, interop->input);
+    } else {
+        const auto decode = hwaccel_args(accel);
+        append(command, decode);
     }
     const std::vector<std::string> grain = picture_grain_options(info);
     append(command, grain);

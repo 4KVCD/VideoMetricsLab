@@ -53,7 +53,7 @@ namespace {
 
 bool ffmpeg_decodes(const HardwareDecoding& decoding) {
     const auto external = [](const std::optional<std::string>& hwaccel) {
-        const GpuDecoder* decoder = hwaccel ? decoder_of_hwaccel(*hwaccel) : nullptr;
+        const GpuDecoder* decoder = hwaccel ? decoder_for_route(*hwaccel) : nullptr;
         return decoder && decoder->library.empty();
     };
     return external(decoding.source) || external(decoding.distorted);

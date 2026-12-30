@@ -630,7 +630,7 @@ TEST(GpuFrames, SupportedCodecAndDecoderCombinations) {
 TEST(GpuDecoders, EveryMakerSaysWhyItLacksWhatItLacks) {
     int makers = 0;
     for (const GpuDecoder& row : gpu_decoders()) {
-        if (row.hwaccel.empty()) {
+        if (row.route.empty()) {
             EXPECT_TRUE(row.gaps.empty()) << row.name;  // the app's own decoders are no maker's
             continue;
         }

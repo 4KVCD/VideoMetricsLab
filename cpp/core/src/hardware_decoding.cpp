@@ -1,93 +1,41 @@
-#include "vml/pixel_layout.h"
+// Decide which decoder can produce the required pictures from already-probed facts.
 #include "vml/hardware_decoding.h"
 
 #include <algorithm>
 #include <array>
-#include <chrono>
-#include <cstddef>
-#include <cstdint>
-#include <functional>
-#include <future>
-#include <map>
-#include <mutex>
 #include <regex>
-#include <system_error>
 #include <utility>
 
-#include "vml/app_log.h"
+#include "vml/decoding_trust.h"
 #include "vml/film_grain_detect.h"
 #include "vml/film_grain_scoring.h"
 #include "vml/geometry.h"
-#include "vml/gpu_checks.h"
 #include "vml/gpu_decoders.h"
-#include "vml/isolated.h"
-#include "vml/platform/process.h"
-#include "vml/append.h"
-#include "vml/decoding_trust.h"
-#include "vml/gpu_choice.h"
-#include "vml/platform/system.h"
+#include "vml/pixel_layout.h"
 #include "vml/python_text.h"
 #include "vml/size_changes.h"
-#include "vml/vmaf_cuda.h"
-
-#ifdef __APPLE__
-#include <VideoToolbox/VideoToolbox.h>
-#endif
 
 namespace vml {
-
 namespace {
 
-std::optional<std::string> preferred_hwaccel(GpuVendor vendor) {
+// Resolve the vendor before consulting FFmpeg. Two adapters can expose the
+// same method but still have different codec profiles and in-app decoders.
+std::optional<std::string> vendor_route(const DecodingCapabilities& capabilities, GpuVendor vendor,
+                                        const std::string& codec) {
     const GpuDecoder* decoder = decoder_of_vendor(vendor);
-    return decoder ? std::optional(std::string(decoder->hwaccel)) : std::nullopt;
+    if (!decoder || !decoder->ffmpeg.supports(codec)) {
+        return std::nullopt;
+    }
+    const auto method = decoder->ffmpeg.method;
+    if (!capabilities.hwaccels.contains(std::string(method))) {
+        return std::nullopt;
+    }
+    if (method == "d3d11va" && capabilities.d3d11va_codecs && !capabilities.d3d11va_codecs->contains(codec)) {
+        return std::nullopt;
+    }
+    return std::string(decoder->route);
 }
 
-// Record the codecs and ProRes profiles supported by VideoToolbox on this Mac.
-// Registers supplemental VP9/AV1 decoders first (matching libavcodec and NativeDevice::gpu_decoders).
-void probe_video_toolbox([[maybe_unused]] DecodingCapabilities& capabilities) {
-#ifdef __APPLE__
-    auto& codecs = capabilities.videotoolbox_codecs;
-    VTRegisterSupplementalVideoDecoderIfAvailable(kCMVideoCodecType_VP9);
-    VTRegisterSupplementalVideoDecoderIfAvailable(kCMVideoCodecType_AV1);
-    const std::array<std::pair<CMVideoCodecType, const char*>, 5> known{{
-        {kCMVideoCodecType_H264, "h264"},
-        {kCMVideoCodecType_HEVC, "hevc"},
-        {kCMVideoCodecType_VP9, "vp9"},
-        {kCMVideoCodecType_AV1, "av1"},
-        {kCMVideoCodecType_MPEG2Video, "mpeg2video"},
-    }};
-    for (const auto& [type, name] : known) {
-        if (VTIsHardwareDecodeSupported(type)) {
-            codecs.insert(name);
-        }
-    }
-    const std::array<CMVideoCodecType, 4> prores{
-        kCMVideoCodecType_AppleProRes422Proxy, kCMVideoCodecType_AppleProRes422LT, kCMVideoCodecType_AppleProRes422,
-        kCMVideoCodecType_AppleProRes422HQ};
-    if (std::all_of(prores.begin(), prores.end(), VTIsHardwareDecodeSupported)) {
-        codecs.insert("prores");
-    }
-    capabilities.videotoolbox_prores_4444 = VTIsHardwareDecodeSupported(kCMVideoCodecType_AppleProRes4444);
-    capabilities.videotoolbox_prores_xq = VTIsHardwareDecodeSupported(kCMVideoCodecType_AppleProRes4444XQ);
-#endif
-}
-
-// True if FFmpeg supports `hwaccel` for `codec` (also checking queried D3D11VA profiles when available).
-bool decodes(const DecodingCapabilities& capabilities, const std::optional<std::string>& hwaccel,
-             const std::string& codec) {
-    if (!hwaccel || !capabilities.hwaccels.contains(*hwaccel)) {
-        return false;
-    }
-    if (*hwaccel == "d3d11va" && capabilities.d3d11va_codecs && !capabilities.d3d11va_codecs->contains(codec)) {
-        return false;
-    }
-    const GpuDecoder* decoder = decoder_of_hwaccel(*hwaccel);
-    return decoder && std::find(decoder->hwaccel_codecs.begin(), decoder->hwaccel_codecs.end(), codec) !=
-                          decoder->hwaccel_codecs.end();
-}
-
-// Selects an FFmpeg -hwaccel for `codec_name` on `vendor` (or nullopt for software decoding).
 std::optional<std::string> pick_hwaccel(const DecodingCapabilities& capabilities, GpuVendor vendor,
                                         const std::string& codec_name, MacGpuDecoding mac) {
     const std::string codec = ascii_lower(codec_name);
@@ -100,15 +48,13 @@ std::optional<std::string> pick_hwaccel(const DecodingCapabilities& capabilities
     }
     if (vendor == GpuVendor::automatic) {
         for (const GpuVendor found : capabilities.vendors) {
-            if (const std::optional<std::string> candidate = preferred_hwaccel(found);
-                decodes(capabilities, candidate, codec)) {
+            if (auto candidate = vendor_route(capabilities, found, codec)) {
                 return candidate;
             }
         }
         return std::nullopt;
     }
-    const std::optional<std::string> candidate = preferred_hwaccel(vendor);
-    return decodes(capabilities, candidate, codec) ? candidate : std::nullopt;
+    return vendor_route(capabilities, vendor, codec);
 }
 
 // Both backends require an even-sized tagged stream. Only 4444 needs progressive pictures.
@@ -176,22 +122,8 @@ std::string decoder_label(const std::optional<std::string>& hwaccel) {
     if (!hwaccel) {
         return "CPU";
     }
-    const GpuDecoder* decoder = decoder_of_hwaccel(*hwaccel);
-    if (decoder == nullptr) {
-        return *hwaccel;
-    }
-    switch (decoder->vendor) {
-    case GpuVendor::nvidia:
-        return "NVIDIA GPU";
-    case GpuVendor::intel:
-        return "Intel GPU";
-    case GpuVendor::amd:
-        return "AMD GPU";
-    default:  // Apple and Vulkan entries have no PCI GpuVendor (gpu_decoders.h).
-        return decoder->name == apple_decoder    ? "Apple GPU"
-               : decoder->name == vulkan_decoder ? "GPU (Vulkan)"
-                                                 : *hwaccel;
-    }
+    const GpuDecoder* decoder = decoder_for_route(*hwaccel);
+    return decoder ? std::string(decoder->label()) : *hwaccel;
 }
 
 }  // namespace
@@ -201,274 +133,6 @@ std::string HardwareDecoding::describe() const {
         return "off";
     }
     return "source " + decoder_label(source) + ", test " + decoder_label(distorted);
-}
-
-namespace {
-
-const app_log::Logger logger("vml.hardware_decoding");
-
-// Per-vendor decoder probe result: supported non-4:2:0 formats and NVIDIA 10-bit H.264 support.
-struct DecoderAnswer {
-    std::set<std::string> other_chroma;
-    std::optional<bool> h264_10bit;
-};
-
-void log_answer(const std::string& decoder, const DecoderAnswer& answer) {
-    if (answer.h264_10bit) {
-        logger.info(decoder + (*answer.h264_10bit
-                                   ? " decodes H.264 at 10 bits (the RTX 50 series): it takes H.264 deeper than 8 bits "
-                                     "and in a lossless 4:4:4 profile too"
-                                   : " does not decode H.264 at 10 bits (an RTX 50 series' does): any H.264 deeper than "
-                                     "8 bits or in a lossless 4:4:4 profile is decoded in software, other H.264 on it"));
-    }
-    logger.info(decoder + (answer.other_chroma.empty()
-                               ? " takes 4:2:0 video alone: the CPU decodes 4:2:2 and 4:4:4"
-                               : " takes 4:2:2 or 4:4:4 video too: " + join(answer.other_chroma, ", ")));
-}
-
-// Runs a decoder's capability probe once per process in an isolated child; cancellations are not cached.
-DecoderAnswer ask_decoder(const GpuDecoder& decoder) {
-    struct Asked {
-        std::mutex mutex;  // Serializes concurrent callers waiting for the first probe.
-        bool done = false;
-        DecoderAnswer answer;
-    };
-    static std::mutex finding;
-    static std::map<std::string_view, Asked> by_name;
-    Asked& asked = [&]() -> Asked& {
-        const std::lock_guard lock(finding);
-        return by_name[decoder.name];
-    }();
-    const std::lock_guard lock(asked.mutex);
-    if (asked.done || !isolation_program()) {
-        return asked.answer;
-    }
-    const std::string name = "The " + decoder_label(std::string(decoder.hwaccel)) + "'s decoder";
-    try {
-        // Cached on disk alongside other GPU checks until the GPU or driver changes.
-        const nlohmann::json said =
-            run_gpu_check(decoder.probe, name + " probe", nlohmann::json::object(), gpu_probes_token());
-        DecoderAnswer answer{said.at("other_chroma").get<std::set<std::string>>(), std::nullopt};
-        if (said.contains("h264_10bit")) {
-            answer.h264_10bit = said["h264_10bit"].get<bool>();
-        }
-        log_answer(name, answer);
-        asked.answer = std::move(answer);
-    } catch (const Cancelled&) {
-        return {};
-    } catch (const std::exception& error) {
-        logger.info(name + " could not be asked what it takes (" + error.what() +
-                    "): the CPU decodes 4:2:2 and 4:4:4, and any other video only some of this maker's GPUs take");
-    }
-    asked.done = true;
-    return asked.answer;
-}
-
-// Probes whether FFmpeg's Vulkan ProRes decoder is available on this GPU (cached once per process).
-bool ask_vulkan_decodes_prores() {
-    static std::mutex mutex;
-    static bool asked = false;
-    static bool answer = false;
-    const std::lock_guard lock(mutex);
-    if (asked || !isolation_program()) {
-        return answer;
-    }
-    try {
-        answer = run_gpu_check("vulkan-prores-probe", "the GPU's ProRes decoder probe", nlohmann::json::object(),
-                               gpu_probes_token())
-                     .at("decodes")
-                     .get<bool>();
-        logger.info(answer ? "ProRes 422 is decoded on the GPU (FFmpeg's Vulkan decoder)"
-                           : "ProRes is decoded on the CPU: its GPU decoder is used on graphics cards whose Vulkan runs it");
-    } catch (const Cancelled&) {
-        return false;
-    } catch (const std::exception& error) {
-        logger.info(std::string("ProRes is decoded on the CPU: the GPU could not be asked whether it decodes it (") +
-                    error.what() + ")");
-    }
-    asked = true;
-    return answer;
-}
-
-}  // namespace
-
-namespace {
-
-// Adapter override set by use_d3d11va_adapter() before worker threads start.
-std::optional<unsigned> d3d11va_device;
-
-bool is_amd(unsigned vendor_id) {
-    return std::find(std::begin(platform::amd_pci_vendors), std::end(platform::amd_pci_vendors), vendor_id) !=
-           std::end(platform::amd_pci_vendors);
-}
-
-// Returns the DirectX adapter matching the user's chosen GPU, if any.
-std::optional<platform::GpuAdapter> chosen_adapter(const std::vector<platform::GpuAdapter>& adapters) {
-    const std::optional<std::string> chosen = chosen_gpu();
-    if (!chosen) {
-        return std::nullopt;
-    }
-    const auto names = adapter_names(adapters);
-    const std::optional<std::size_t> found = chosen_among(names, *chosen);
-    return found ? std::optional(adapters[*found]) : std::nullopt;
-}
-
-}  // namespace
-
-DecodingCapabilities DecodingCapabilities::detect(const std::string& ffmpeg) {
-    DecodingCapabilities capabilities;
-    capabilities.vendors = detected_gpu_vendors();
-    // Run decoder probes concurrently while FFmpeg enumerates -hwaccels.
-    std::map<std::string, std::future<DecoderAnswer>> asked;  // Keyed by -hwaccel name.
-    for (const GpuDecoder& decoder : gpu_decoders()) {
-        if (decoder.probe.empty() ||
-            std::ranges::find(capabilities.vendors, decoder.vendor) == capabilities.vendors.end()) {
-            continue;
-        }
-        try {
-            asked.emplace(decoder.hwaccel, std::async(std::launch::async, ask_decoder, std::cref(decoder)));
-        } catch (const std::system_error&) {
-            // Thread creation failed; leave capabilities unknown.
-        }
-    }
-    // Also probe Vulkan ProRes decoding when any GPU is present.
-    std::future<bool> vulkan_prores;
-    if (std::ranges::any_of(capabilities.vendors, [](GpuVendor vendor) { return vendor != GpuVendor::none; })) {
-        try {
-            vulkan_prores = std::async(std::launch::async, ask_vulkan_decodes_prores);
-        } catch (const std::system_error&) {
-            // Thread creation failed; leave ProRes on CPU.
-        }
-    }
-    // Query D3D11VA codec profiles concurrently when an AMD GPU is present (overlaps with slower FFmpeg -hwaccels).
-    std::future<std::optional<std::set<std::string>>> d3d11va;
-    if (std::find(capabilities.vendors.begin(), capabilities.vendors.end(), GpuVendor::amd) !=
-        capabilities.vendors.end()) {
-        try {
-            d3d11va = std::async(std::launch::async, [] { return platform::d3d11va_codecs(d3d11va_device); });
-        } catch (const std::system_error&) {
-            // Thread creation failed; leave D3D11VA profiles unknown.
-        }
-    }
-    try {
-        const platform::ProcessOutput output =
-            platform::run_program({ffmpeg, "-hide_banner", "-hwaccels"}, std::chrono::seconds(30));
-        if (output.timed_out) {
-            logger.warning("FFmpeg took too long to name its hardware decoders: this run decodes on the CPU");
-            capabilities.hwaccels_said = false;
-        }
-        // Parse method names listed one per line after "Hardware acceleration methods:".
-        bool listing = false;
-        for (const std::string_view listed : python_splitlines(output.standard_output)) {
-            const std::string line(python_strip(listed));
-            if (ascii_lower(line).starts_with("hardware acceleration methods")) {
-                listing = true;
-            } else if (listing && !line.empty()) {
-                capabilities.hwaccels.insert(line);
-            }
-        }
-    } catch (const platform::ProcessError&) {
-        // FFmpeg could not run; assume no hardware decoding.
-    }
-    if (d3d11va.valid()) {
-        std::optional<std::set<std::string>> codecs;
-        try {
-            codecs = d3d11va.get();
-        } catch (const std::exception&) {
-            // Query failed; leave profiles unknown.
-        }
-        if (capabilities.hwaccels.contains("d3d11va")) {
-            capabilities.d3d11va_codecs = std::move(codecs);
-        }
-    }
-    for (auto& [hwaccel, answer] : asked) {
-        DecoderAnswer says = answer.get();
-        if (says.h264_10bit) {
-            capabilities.nvidia_decodes_10bit_h264 = says.h264_10bit;
-        }
-        if (!says.other_chroma.empty()) {
-            capabilities.other_chroma[hwaccel] = std::move(says.other_chroma);
-        }
-    }
-    if (vulkan_prores.valid()) {
-        capabilities.vulkan_prores = vulkan_prores.get();
-    }
-    probe_video_toolbox(capabilities);
-    if (capabilities.videotoolbox_codecs.contains("hevc")) {
-        // All Apple Silicon GPUs (M1+) support 8/10-bit 4:2:2 and 4:4:4 HEVC; VideoToolbox falls back to CPU if not.
-        capabilities.other_chroma["videotoolbox"] = {"hevc yuv422p", "hevc yuv422p10le", "hevc yuv444p",
-                                                     "hevc yuv444p10le"};
-    }
-    return capabilities;
-}
-
-namespace {
-
-// Cache for DecodingCapabilities::remembered(). Uses two mutexes so forget_remembered() on the UI thread
-// never blocks on FFmpeg; `forgotten` prevents a stale in-flight detect() from repopulating the cache.
-std::mutex asking;
-std::mutex kept_mutex;
-std::map<std::string, DecodingCapabilities> kept;
-std::uint64_t forgotten = 0;
-
-}  // namespace
-
-DecodingCapabilities DecodingCapabilities::remembered(const std::string& ffmpeg) {
-    // Serialize detection so concurrent callers share one probe instead of spawning duplicate FFmpeg processes.
-    const std::lock_guard ask(asking);
-    std::uint64_t asked_after = 0;
-    {
-        const std::lock_guard lock(kept_mutex);
-        if (const auto found = kept.find(ffmpeg); found != kept.end()) {
-            return found->second;
-        }
-        asked_after = forgotten;
-    }
-    DecodingCapabilities capabilities = detect(ffmpeg);
-    if (capabilities.hwaccels_said) {  // Do not cache if FFmpeg timed out.
-        const std::lock_guard lock(kept_mutex);
-        if (forgotten == asked_after) {
-            kept.try_emplace(ffmpeg, capabilities);
-        }
-    }
-    return capabilities;
-}
-
-void DecodingCapabilities::forget_remembered() {
-    const std::lock_guard lock(kept_mutex);
-    kept.clear();
-    ++forgotten;
-}
-
-std::vector<GpuVendor> detected_gpu_vendors() {
-    const auto adapters = platform::gpu_adapters();
-    std::vector<GpuVendor> vendors;
-    for (const GpuVendor vendor : {GpuVendor::nvidia, GpuVendor::intel, GpuVendor::amd}) {
-        if (std::ranges::any_of(adapters, [vendor](const auto& gpu) { return vendor_of_pci_id(gpu.vendor_id) == vendor; }))
-            vendors.push_back(vendor);
-    }
-    if (const auto chosen = chosen_adapter(adapters)) {
-        const auto found = std::find(vendors.begin(), vendors.end(), vendor_of_pci_id(chosen->vendor_id));
-        if (found != vendors.end()) {
-            std::rotate(vendors.begin(), found, found + 1);
-        }
-    }
-    return vendors;
-}
-
-std::optional<unsigned> d3d11va_adapter() {
-    const std::vector<platform::GpuAdapter> adapters = platform::gpu_adapters();
-    // Also honor an explicitly chosen Intel GPU so seek_safe_decoder() does not land on another vendor's adapter.
-    if (const std::optional<platform::GpuAdapter> chosen = chosen_adapter(adapters);
-        chosen && (is_amd(chosen->vendor_id) || vendor_of_pci_id(chosen->vendor_id) == GpuVendor::intel)) {
-        return chosen->index;
-    }
-    for (const platform::GpuAdapter& adapter : adapters) {
-        if (is_amd(adapter.vendor_id)) {
-            return adapter.index;
-        }
-    }
-    return std::nullopt;
 }
 
 bool downloads_from_gpu(const std::string& pix_fmt, int width, int height) {
@@ -490,39 +154,6 @@ bool gpu_decodes_exactly(const std::string& codec) {
     // Newer codecs use exact integer transforms.
     const std::string name = ascii_lower(codec);
     return name != "mpeg2video" && name != "mpeg4";
-}
-
-void warm_video_toolbox() {
-#ifdef __APPLE__
-    static std::once_flag once;
-    std::call_once(once, [] {
-        // Minimal 64x64 constrained-baseline H.264 SPS/PPS to trigger hardware VideoToolbox initialization.
-        static constexpr std::array<std::uint8_t, 7> sps{0x67, 0x42, 0x40, 0x1e, 0xda, 0x10, 0x99};
-        static constexpr std::array<std::uint8_t, 4> pps{0x68, 0xce, 0x3c, 0x80};
-        const std::array<const std::uint8_t*, 2> sets{sps.data(), pps.data()};
-        const std::array<std::size_t, 2> sizes{sps.size(), pps.size()};
-        CMVideoFormatDescriptionRef format = nullptr;
-        if (CMVideoFormatDescriptionCreateFromH264ParameterSets(kCFAllocatorDefault, sets.size(), sets.data(),
-                                                                sizes.data(), 4, &format) != noErr) {
-            return;
-        }
-        CFMutableDictionaryRef specification = CFDictionaryCreateMutable(
-            kCFAllocatorDefault, 1, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
-        if (specification != nullptr) {
-            // Require the hardware decoder so we warm up the actual hardware path.
-            CFDictionarySetValue(specification, kVTVideoDecoderSpecification_RequireHardwareAcceleratedVideoDecoder,
-                                 kCFBooleanTrue);
-            VTDecompressionSessionRef session = nullptr;
-            if (VTDecompressionSessionCreate(kCFAllocatorDefault, format, specification, nullptr, nullptr,
-                                             &session) == noErr) {
-                VTDecompressionSessionInvalidate(session);
-                CFRelease(session);
-            }
-            CFRelease(specification);
-        }
-        CFRelease(format);
-    });
-#endif
 }
 
 bool h264_444_profile(const VideoInfo& video) {
@@ -789,45 +420,11 @@ std::optional<std::string> seek_safe_decoder(const std::optional<std::string>& g
     if (gpu_decoder != "qsv" || !downloads_from_gpu(video.pix_fmt, video.width, video.height)) {
         return ffmpeg_hwaccel(gpu_decoder, video);
     }
-    const GpuDecoder* d3d11va = decoder_of_hwaccel("d3d11va");
-    const std::string codec = ascii_lower(video.codec_name);
-    const bool decodes =
-        d3d11va != nullptr && std::ranges::find(d3d11va->hwaccel_codecs, codec) != d3d11va->hwaccel_codecs.end();
-    return decodes ? std::optional<std::string>("d3d11va") : std::nullopt;
-}
-
-std::vector<std::string> hwaccel_args(const std::optional<std::string>& hwaccel) {
-    if (!hwaccel) {
-        return {};
+    const GpuDecoder* d3d11va = decoder_for_route("d3d11va");
+    if (d3d11va && d3d11va->ffmpeg.supports(ascii_lower(video.codec_name))) {
+        return std::string(d3d11va->route);
     }
-    std::vector<std::string> args;
-    if (*hwaccel == "cuda") {
-        // CUDA decode does not benefit from FFmpeg frame threads, which waste ~260 MB at 4K.
-        args = {"-threads", "1"};
-    }
-    // Keep frames in GPU memory so the filter graph can download them.
-    const GpuDecoder* decoder = decoder_of_hwaccel(*hwaccel);
-    const std::string output_format = decoder ? std::string(decoder->output_format) : *hwaccel;
-    args.insert(args.end(), {"-hwaccel", *hwaccel, "-hwaccel_output_format", output_format});
-    append(args, hwaccel_device_args(*hwaccel));
-    return args;
-}
-
-void use_d3d11va_adapter(std::optional<unsigned> adapter) { d3d11va_device = adapter; }
-
-std::optional<unsigned> d3d11va_adapter_used() { return d3d11va_device; }
-
-std::vector<std::string> hwaccel_device_args(const std::string& hwaccel) {
-    if (hwaccel == "cuda") {
-        // Match the user's chosen CUDA device (chosen_cuda_device).
-        const std::optional<int> device = chosen_cuda_device();
-        return device && *device > 0 ? std::vector<std::string>{"-hwaccel_device", std::to_string(*device)}
-                                     : std::vector<std::string>{};
-    }
-    if (hwaccel != "d3d11va" || !d3d11va_device) {
-        return {};
-    }
-    return {"-hwaccel_device", std::to_string(*d3d11va_device)};
+    return std::nullopt;
 }
 
 }  // namespace vml

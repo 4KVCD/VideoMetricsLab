@@ -5,12 +5,12 @@
 #include <sstream>
 #include <tuple>
 
+#include "ffmpeg_decoder.h"
 #include "ffmpeg_run_parts.h"
 #include "vml/append.h"
 #include "vml/ffmpeg_tools.h"
 #include "vml/frame_sync.h"
 #include "vml/geometry.h"
-#include "vml/gpu_decoders.h"
 #include "vml/model_select.h"
 #include "vml/platform/system.h"
 #include "vml/python_text.h"
@@ -93,24 +93,6 @@ std::string libvmaf_stage(const VmafOptions& options, const std::string& log_nam
     return join(chains, ";");
 }
 
-// Returns true if `hwaccel` downloads frames to system memory automatically
-// when no -hwaccel_output_format is passed (QSV still outputs HW surfaces).
-bool decoder_downloads(const std::optional<std::string>& hwaccel) {
-    const GpuDecoder* decoder = hwaccel ? decoder_of_hwaccel(*hwaccel) : nullptr;
-    return decoder && decoder->ffmpeg_downloads;
-}
-
-// Builds -hwaccel args for split-graph runs: omit -hwaccel_output_format when
-// the decoder can download once to system memory for all graphs to share.
-std::vector<std::string> split_hwaccel_args(const std::optional<std::string>& hwaccel) {
-    if (decoder_downloads(hwaccel)) {
-        std::vector<std::string> args{"-hwaccel", *hwaccel};
-        append(args, hwaccel_device_args(*hwaccel));
-        return args;
-    }
-    return hwaccel_args(hwaccel);
-}
-
 // Builds post-input FFmpeg arguments (-filter_complex/-lavfi, progress, null outputs).
 std::vector<std::string> output_args(const std::string& filtergraph) {
     std::vector<std::string> graphs;
@@ -169,7 +151,7 @@ VideoChains video_chains(const VideoInfo& source, const VideoInfo& distorted, co
         chains.source.push_back(*trim);
     }
 
-    if (decoding.distorted && !(split && decoder_downloads(decoding.distorted))) {
+    if (ffmpeg_decoder(decoding.distorted, split).hardware_frames()) {
         // Bring GPU surfaces back to system memory before software filters.
         chains.test.emplace_back("hwdownload");
         chains.test.push_back("format=" + hw_native_format(distorted.pix_fmt));
@@ -198,7 +180,7 @@ VideoChains video_chains(const VideoInfo& source, const VideoInfo& distorted, co
     append(chains.test, numbering);
 
     // Crop before format conversion so black-bar pixels don't bleed into chroma filtering.
-    if (decoding.source && !(split && decoder_downloads(decoding.source))) {
+    if (ffmpeg_decoder(decoding.source, split).hardware_frames()) {
         chains.source.emplace_back("hwdownload");
         chains.source.push_back("format=" + hw_native_format(source.pix_fmt));
     }
@@ -271,9 +253,6 @@ std::vector<std::string> build_ffmpeg_command(const std::string& ffmpeg, const s
                                               const std::filesystem::path& source, const std::string& filtergraph,
                                               const HardwareDecoding& decoding, const InputOptions& inputs) {
     const bool several_graphs = filtergraph.find(graph_separator) != std::string::npos;
-    const auto decode = [several_graphs](const std::optional<std::string>& hwaccel) {
-        return several_graphs ? split_hwaccel_args(hwaccel) : hwaccel_args(hwaccel);
-    };
     std::vector<std::string> command = ffmpeg_command_start(ffmpeg, {"-y"});
     for (const auto& [hwaccel, path, own, fed] :
          {std::tuple{decoding.distorted, distorted, &inputs.distorted, &inputs.distorted_fed},
@@ -282,7 +261,7 @@ std::vector<std::string> build_ffmpeg_command(const std::string& ffmpeg, const s
             command.insert(command.end(), (*fed)->begin(), (*fed)->end());
             continue;
         }
-        const std::vector<std::string> options = decode(hwaccel);
+        const auto options = ffmpeg_decoder(hwaccel, several_graphs).arguments();
         append(command, options);
         command.insert(command.end(), own->begin(), own->end());
         command.insert(command.end(), {as_stored, "-i", input_path(path)});

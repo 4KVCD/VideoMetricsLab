@@ -287,7 +287,7 @@ std::optional<std::string> decoder_here(const std::optional<std::string>& hwacce
     if (!hwaccel || (*hwaccel == vulkan_prores_hwaccel && vulkan_prores_turned_off())) {
         return software_decoder_bundled() ? std::optional(std::string(software_decoder)) : std::nullopt;
     }
-    const GpuDecoder* decoder = decoder_of_hwaccel(*hwaccel);
+    const GpuDecoder* decoder = decoder_for_route(*hwaccel);
     return decoder && !decoder->library.empty() ? std::optional(std::string(decoder->name)) : std::nullopt;
 }
 
@@ -300,7 +300,7 @@ std::future<void> warm_apple_decoder(std::string_view decoder) {
 
 std::future<void> warm_apple_decoder(const HardwareDecoding& decoding) {
     const auto& apple = gpu_decoder(apple_decoder);
-    if (apple.library.empty() || (decoding.source != apple.hwaccel && decoding.distorted != apple.hwaccel)) {
+    if (apple.library.empty() || (decoding.source != apple.route && decoding.distorted != apple.route)) {
         return {};
     }
     return warm_apple_decoder(apple_decoder);

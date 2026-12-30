@@ -26,7 +26,9 @@ std::string analysis_pix_fmt(const std::vector<std::string>& pix_fmts);
 // Host download format for GPU decoder surfaces (NV12, P010 or VideoToolbox P416).
 std::string hw_native_format(const std::string& pix_fmt);
 
-// Selected FFmpeg `-hwaccel` per video (std::nullopt = software decoding).
+// Selected decoder route per video (nullopt = software). The route stays
+// stable through planning and retry. Only the command builder translates
+// it to a concrete FFmpeg method and device.
 struct HardwareDecoding {
     std::optional<std::string> source;
     std::optional<std::string> distorted;
@@ -52,7 +54,7 @@ struct DecodingCapabilities {
     // True on RTX 50-series GPUs that decode 10-bit and lossless 4:4:4 H.264
     // bit-accurately (earlier GPUs corrupt lossless 4:4:4 silently); std::nullopt if unknown.
     std::optional<bool> nvidia_decodes_10bit_h264;
-    // Supported 4:2:2 / 4:4:4 "<codec> <pix_fmt>" pairs per hwaccel (probed per GPU).
+    // Supported 4:2:2 / 4:4:4 "<codec> <pix_fmt>" pairs per route (probed per GPU).
     std::map<std::string, std::set<std::string>> other_chroma;
     // True if FFmpeg's Vulkan compute decoder supports ProRes 422 on this GPU.
     bool vulkan_prores = false;
@@ -144,10 +146,8 @@ std::optional<std::string> ffmpeg_hwaccel(const std::optional<std::string>& hwac
 std::optional<std::string> seek_safe_decoder(const std::optional<std::string>& gpu_decoder, const VideoInfo& video);
 
 // Builds FFmpeg pre-input `-hwaccel` flags for one video (single-threaded CUDA,
-// GPU surfaces, and device selection via hwaccel_device_args()).
+// GPU surfaces and the selected device).
 std::vector<std::string> hwaccel_args(const std::optional<std::string>& hwaccel);
-// Returns `-hwaccel_device` flags for D3D11VA or non-default CUDA GPUs.
-std::vector<std::string> hwaccel_device_args(const std::string& hwaccel);
 // Sets/queries the process-wide D3D11VA adapter index used by FFmpeg and AMD decoders.
 void use_d3d11va_adapter(std::optional<unsigned> adapter);
 std::optional<unsigned> d3d11va_adapter_used();

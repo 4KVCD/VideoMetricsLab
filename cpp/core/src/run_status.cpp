@@ -84,7 +84,7 @@ std::string fallback_note(const std::string& status_text) {
 std::optional<std::string> opened_decoder(std::string_view backend) {
     if (backend == software_decoder) return std::nullopt;
     if (backend == vvdec_decoder) return std::string(vvdec_decoder);
-    return std::string(gpu_decoder(backend).hwaccel);
+    return std::string(gpu_decoder(backend).route);
 }
 
 RunStatus vvdec_opening_status() {
