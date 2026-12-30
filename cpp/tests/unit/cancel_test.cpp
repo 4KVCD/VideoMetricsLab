@@ -137,19 +137,18 @@ TEST(CancelToken, CountsTheTimeSpentPaused) {
 // seconds) answers Cancel: it throws, leaving the lock to its holder.
 TEST(CancelToken, AWaitForALockEndsWhenTheRunIsCancelled) {
     std::timed_mutex mutex;
-    std::promise<void> locked;
-    std::promise<void> release;
-    std::thread holder([&] {
-        const std::lock_guard lock(mutex);
-        locked.set_value();
-        release.get_future().wait();
-    });
-    locked.get_future().wait();
     CancelToken token;
     token.cancel();
-    EXPECT_THROW(lock_unless_cancelled(mutex, token), Cancelled);
-    release.set_value();
-    holder.join();
+    std::unique_lock holder(mutex);
+    auto waiter = std::async(std::launch::async, [&] {
+        // Any unexpected acquisition must also be released on this thread.
+        lock_unless_cancelled(mutex, token);
+    });
+    // Only a deadlock guard. Release even if cancellation was ignored.
+    const auto status = waiter.wait_for(std::chrono::seconds(5));
+    holder.unlock();
+    EXPECT_EQ(status, std::future_status::ready);
+    EXPECT_THROW(waiter.get(), Cancelled);
     // Free, it is taken whatever the run's state.
     EXPECT_TRUE(lock_unless_cancelled(mutex, token).owns_lock());
 }
