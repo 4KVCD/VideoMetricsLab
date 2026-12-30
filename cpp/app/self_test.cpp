@@ -28,6 +28,7 @@
 #include "ffmpeg_api.h"
 #include "native_dav1d.h"
 #include "native_codec.h"
+#include "ffmpeg_runtime.h"
 #include "native_device.h"
 #include "native_presentation.h"
 #endif

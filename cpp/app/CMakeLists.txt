@@ -179,7 +179,7 @@ function(vml_native_player)
         ${PROJECT_SOURCE_DIR}/../native)
     target_link_libraries(vml_app PRIVATE vml_playback_headers)
     target_sources(vml_app PRIVATE
-        container_keyframes.cpp native_backend.cpp native_common.cpp native_dav1d.cpp
+        container_keyframes.cpp ffmpeg_runtime.cpp native_backend.cpp native_common.cpp native_dav1d.cpp
         native_decoder.cpp native_surfaces.cpp native_probe.cpp native_soundtrack.cpp
         seek_skipping.cpp sound_converter.cpp sound_queue.cpp yuv_upload.cpp ${ARGN})
     target_compile_definitions(vml_app PRIVATE VML_NATIVE_PLAYBACK)
@@ -190,7 +190,7 @@ if(WIN32 AND MSVC)
     # ffmpeg, built by scripts/build_ffmpeg_decoders.ps1, which vendors their
     # headers and exports into native/ffmpeg) and Direct3D 11. They are
     # linked through import libraries made from their exports, and loaded
-    # only when first called (native_device.cpp loads them by their paths
+    # only when first called (ffmpeg_runtime.cpp loads them by their paths
     # first), so that the window starts without them.
     set(vml_ffmpeg ${PROJECT_SOURCE_DIR}/../native/ffmpeg)
     set(vml_ffmpeg_imports)
@@ -219,7 +219,7 @@ endif()
 # committed), Metal to draw and CoreAudio for the soundtrack. Built where
 # FFmpeg's libraries have been built; else the window plays with FFmpeg's
 # programs. They are linked weakly, by @rpath: the window starts without
-# them (native_device_mac.mm then says they are missing), and finds them in
+# them (ffmpeg_runtime.cpp then says they are missing), and finds them in
 # the bundle (Contents/Resources/resources/tools/ffmpeg) or, in a build run
 # from its folder, in the repository's.
 if(APPLE)

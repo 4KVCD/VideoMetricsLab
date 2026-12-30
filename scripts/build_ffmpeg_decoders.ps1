@@ -171,13 +171,13 @@ foreach ($library in $libraries) {
 }
 
 # The headers software_frames.cpp and the C++ app's playback (cpp/app/
-# ffmpeg_api.h) include, as the compiler finds them.
+# ffmpeg_d3d11.h) include, as the compiler finds them.
 $include = (Resolve-Path (Join-Path $install 'include')).Path.Replace('\', '/')
 $native = (Join-Path $projectDirectory 'native').Replace('\', '/')
-$playback = (Join-Path $projectDirectory 'cpp/app/ffmpeg_api.h').Replace('\', '/')
+$playback = (Join-Path $projectDirectory 'cpp/app/ffmpeg_d3d11.h').Replace('\', '/')
 # Forward slashes throughout: the list's lines end in " \", the separator.
 $listed = & g++ -std=c++17 -MM -I $native -I "$native/vulkan" -I $include "$native/software_frames.cpp" -x c++-header $playback
-if ($LASTEXITCODE -ne 0) { throw 'finding the headers software_frames.cpp and ffmpeg_api.h include failed' }
+if ($LASTEXITCODE -ne 0) { throw 'finding the headers software_frames.cpp and ffmpeg_d3d11.h include failed' }
 $used = @(($listed -join ' ') -split '\s+' | Where-Object { $_.StartsWith("$include/") } |
     ForEach-Object { $_.Substring($include.Length + 1) } | Sort-Object -Unique)
 if (-not $used) { throw 'software_frames.cpp includes no header of FFmpeg''s' }

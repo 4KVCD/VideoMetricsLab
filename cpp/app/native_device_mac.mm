@@ -1,9 +1,7 @@
-// macOS native playback backend (native_device.h): bundled FFmpeg loader,
+// macOS native playback backend (native_device.h):
 // Metal + VideoToolbox device, CVPixelBuffer pools, GPU area-filter scaler,
 // and Metal presentation/scaling shaders (native_metal.h).
 #include "native_device.h"
-
-#include "native_common.h"
 
 #import <CoreMedia/CoreMedia.h>
 #import <CoreVideo/CoreVideo.h>
@@ -15,16 +13,14 @@
 #include <chrono>
 #include <cmath>
 #include <map>
+#include <optional>
 #include <stdexcept>
 #include <tuple>
 #include <utility>
 
 #include "ffmpeg_api.h"
 #include "native_metal.h"
-#include "vml/decoder_files.h"
 #include "vml/app_log.h"
-#include "vml/model_select.h"
-#include "vml/platform/system.h"
 
 namespace vml::app {
 
@@ -146,21 +142,6 @@ fragment float4 scale_fragment(float4 at [[position]], constant Scale& scale [[b
 const char* reason(NSError* error) { return error != nil ? error.localizedDescription.UTF8String : "no reason given"; }
 
 }  // namespace
-
-std::optional<std::string> load_bundled_ffmpeg(const std::filesystem::path& folder) {
-    // Weakly linked via @rpath (cpp/app/CMakeLists.txt); symbols are null if missing.
-    for (const char* name : decoder_files::playback) {
-        std::error_code ignored;
-        if (!std::filesystem::is_regular_file(folder / name, ignored)) {
-            return std::string("FFmpeg's libraries are not bundled (") + name + " is missing)";
-        }
-    }
-    if (&avutil_version == nullptr || &avcodec_version == nullptr || &avformat_version == nullptr ||
-        &swscale_version == nullptr || &swresample_version == nullptr || &swr_alloc == nullptr) {
-        return "FFmpeg's libraries did not load as the app started";
-    }
-    return std::nullopt;
-}
 
 std::optional<std::pair<MTLPixelFormat, MTLPixelFormat>> plane_formats(CVPixelBufferRef buffer) {
     switch (CVPixelBufferGetPixelFormatType(buffer)) {

@@ -9,7 +9,7 @@
 #include <cstdint>
 #include <vector>
 
-#include "native_device.h"
+#include "ffmpeg_runtime.h"
 #include "sound_converter.h"
 
 namespace vml::app {

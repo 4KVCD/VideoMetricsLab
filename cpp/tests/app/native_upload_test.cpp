@@ -6,7 +6,7 @@
 #include <cstring>
 #include <vector>
 
-#include "native_device.h"
+#include "ffmpeg_runtime.h"
 #include "yuv_upload.h"
 
 namespace {

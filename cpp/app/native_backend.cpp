@@ -8,6 +8,7 @@
 
 #include "native_codec.h"
 #include "native_decoder.h"
+#include "ffmpeg_runtime.h"
 #include "native_device.h"
 #include "native_presentation.h"
 #include "native_soundtrack.h"

@@ -9,7 +9,7 @@
 
 #ifdef VML_NATIVE_PLAYBACK
 #include "ffmpeg_api.h"
-#include "native_device.h"
+#include "ffmpeg_runtime.h"
 #include "native_probe.h"
 #include "vml/app_log.h"
 #include "vml/platform/system.h"

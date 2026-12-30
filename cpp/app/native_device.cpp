@@ -1,35 +1,17 @@
 #include "native_device.h"
 
-#include "native_common.h"
-
 #include <algorithm>
 #include <array>
+#include <optional>
 #include <stdexcept>
 #include <vector>
 
-#include "ffmpeg_api.h"
-#include "vml/decoder_files.h"
-#include "vml/model_select.h"
-#include "vml/platform/library.h"
+#include "ffmpeg_d3d11.h"
 #include "vml/platform/system.h"
 
 using Microsoft::WRL::ComPtr;
 
 namespace vml::app {
-
-std::optional<std::string> load_bundled_ffmpeg(const std::filesystem::path& folder) {
-    static std::vector<platform::DynamicLibrary> loaded;
-    // Load in dependency order so each DLL resolves its imports from already-loaded DLLs.
-    try {
-        for (const char* name : decoder_files::playback) {
-            loaded.emplace_back(folder / name);
-        }
-    } catch (const std::exception& error) {
-        loaded.clear();
-        return std::string("FFmpeg's libraries are not bundled (") + error.what() + ")";
-    }
-    return std::nullopt;
-}
 
 std::shared_ptr<NativeDevice> NativeDevice::create() {
     const std::optional<unsigned> adapter = platform::first_gpu_adapter();

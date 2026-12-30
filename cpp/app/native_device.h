@@ -1,4 +1,4 @@
-// Shared GPU device and bundled FFmpeg library loader for Video Compare's
+// Shared GPU device for Video Compare's
 // native playback (D3D11 on Windows, Metal + VideoToolbox on macOS). Decoding
 // and presenting synchronize via `lock()`, never held across display waits.
 #pragma once
@@ -11,7 +11,6 @@
 #include <array>  // IWYU pragma: keep (used by the macOS NativeDevice)
 #include <memory>
 #include <mutex>
-#include <optional>
 #include <string>
 #include <vector>
 
@@ -21,10 +20,6 @@ struct __CVBuffer;
 #endif
 
 namespace vml::app {
-
-// Load bundled FFmpeg libraries from tools/ffmpeg once per process so delay-
-// loaded calls resolve them. Returns an error message on failure, or nullopt.
-std::optional<std::string> load_ffmpeg_libraries();
 
 #ifdef __APPLE__
 // CoreVideo pixel buffer (CVPixelBufferRef) backed by an IOSurface (NV12 or P010).

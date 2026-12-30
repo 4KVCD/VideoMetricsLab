@@ -14,7 +14,7 @@
 
 #include "ffmpeg_api.h"
 #include "native_dav1d.h"
-#include "native_device.h"
+#include "ffmpeg_runtime.h"
 
 namespace vml::app {
 

@@ -7,7 +7,7 @@
 #include <string>
 #include <vector>
 
-#include "native_device.h"
+#include "ffmpeg_runtime.h"
 
 namespace vml::app {
 namespace {
