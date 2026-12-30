@@ -3,14 +3,13 @@
 #include <algorithm>
 #include <chrono>
 #include <cstddef>
-#include <cmath>
 #include <exception>
 #include <memory>
 #include <utility>
-#include <vector>
 
 #include "ffmpeg_api.h"
 #include "native_probe.h"
+#include "sound_converter.h"
 #include "sound_output.h"
 #include "sound_queue.h"
 #include "vml/app_log.h"
@@ -40,13 +39,12 @@ void log_failure(const std::filesystem::path& reference, const QString& why) {
 constexpr double queued_ms = 300;
 constexpr double ready_ms = 100;
 
-// Demuxer, decoder, and resampler state for the soundtrack stream.
+// Demuxer and decoder state for the soundtrack stream.
 struct Reader {
     OwnedInput format;
     OwnedCodec codec;
     OwnedPacket packet;
     OwnedFrame frame;
-    OwnedResampler resampler;
     int stream = -1;
     // Video stream index used for fast cue-based seeking (mkvmerge indexes video only).
     int video = -1;
@@ -190,15 +188,14 @@ public:
 private:
     bool open_file();
     bool open_device();
-    double queued_sound_ms() const { return static_cast<double>(queue_.frames()) * 1000.0 / rate_; }
-    // Convert `ms` to audio frames, clamped to avoid overflow on corrupt timestamps.
-    std::size_t frames_in(double ms) const {
-        return static_cast<std::size_t>(std::llround(std::clamp(ms * rate_ / 1000, 0.0, 1e15)));
-    }
-    void make_seek(double position_ms);
+    double queued_sound_ms() const { return static_cast<double>(queue_.frames()) * 1000.0 / output_->rate(); }
+    bool make_seek(double position_ms);
     bool fill_queue();
     bool decode_some();
-    void take_sound();
+    bool submit_packet();
+    bool decoder_result(int result);
+    int take_sound();
+    bool audio_error(int result);  // Report a fatal audio error and return false.
     bool reopen_device();
 
     FfmpegSoundtrack& soundtrack_;
@@ -206,17 +203,12 @@ private:
     bool damaged_said_ = false;  // Log damaged-frame skip once.
 
     std::unique_ptr<SoundOutput> output_;
-    int rate_ = 0;
-    std::size_t frame_bytes_ = 0;
-
     SoundQueue queue_;
-    // Timeline anchor after last seek (`base_ms_`), next decoded timestamp, and seek target.
-    double base_ms_ = 0;
-    std::optional<double> next_ms_;
-    double target_ms_ = 0;
+    std::optional<SoundConverter> converter_;
+    double target_ms_ = 0;  // First device sample on the file timeline after the last seek.
+    bool anchored_ = false;
     bool started_ = false;
     bool ready_ = false;
-    std::vector<std::uint8_t> converted_;
 };
 
 void FfmpegSoundtrack::run() {
@@ -279,7 +271,7 @@ bool FfmpegSoundtrack::Player::open_file() {
     return true;
 }
 
-// Open the OS audio output device and initialize the SwrContext resampler.
+// Negotiate the device format. The decoded frames supply the input format.
 bool FfmpegSoundtrack::Player::open_device() {
     output_ = make_sound_output();
     AVChannelLayout out_layout{};
@@ -291,35 +283,16 @@ bool FfmpegSoundtrack::Player::open_device() {
     }
     const int channels = out_layout.nb_channels;
     const AVSampleFormat sample_format = output_->floating_point() ? AV_SAMPLE_FMT_FLT : AV_SAMPLE_FMT_S16;
-    rate_ = output_->rate();
-    frame_bytes_ = output_->frame_bytes();
-    queue_.reset(frame_bytes_);
-    AVChannelLayout in_layout{};
-    if (reader_.codec->ch_layout.order == AV_CHANNEL_ORDER_UNSPEC) {
-        av_channel_layout_default(&in_layout, reader_.codec->ch_layout.nb_channels);
-    } else {
-        av_channel_layout_copy(&in_layout, &reader_.codec->ch_layout);
-    }
-    SwrContext* resampler = nullptr;
-    const int result = swr_alloc_set_opts2(&resampler, &out_layout, sample_format, rate_, &in_layout,
-                                           reader_.codec->sample_fmt, reader_.codec->sample_rate, 0, nullptr);
-    reader_.resampler.reset(resampler);
-    av_channel_layout_uninit(&in_layout);
-    av_channel_layout_uninit(&out_layout);
-    if (result < 0 || swr_init(reader_.resampler.get()) < 0) {
-        fail(QStringLiteral("the sound device can't play"));
-        return false;
-    }
+    converter_.emplace(queue_, std::move(out_layout), sample_format, output_->rate());
     app_log::write(app_log::Level::info, "vml.playback",
                    "Video Compare's sound (native): the sound device opened, " + std::to_string(channels) +
-                       " channels, " + std::to_string(rate_) + " Hz");
+                       " channels, " + std::to_string(output_->rate()) + " Hz");
     return true;
 }
 
 bool FfmpegSoundtrack::Player::reopen_device() {
     output_.reset();
     started_ = false;
-    reader_.resampler.reset();
     if (!open_device()) {
         return false;
     }
@@ -344,9 +317,7 @@ void FfmpegSoundtrack::Player::play() {
             const std::lock_guard lock(soundtrack_.mutex_);
             seek = std::exchange(soundtrack_.wanted_ms_, std::nullopt);
         }
-        if (seek) {
-            make_seek(*seek);
-        }
+        if (seek && !make_seek(*seek)) return;
         if (!fill_queue()) {
             return;
         }
@@ -363,7 +334,7 @@ void FfmpegSoundtrack::Player::play() {
             if (!ready_ && prepared && !soundtrack_.failed_) {
                 ready_ = true;
                 soundtrack_.ready_ = true;
-                soundtrack_.clock_ms_ = base_ms_;
+                soundtrack_.clock_ms_ = target_ms_;
             }
         }
         if (want_playing && ready_ && !started_) {
@@ -392,7 +363,7 @@ void FfmpegSoundtrack::Player::play() {
         if (const auto elapsed = output_->elapsed_ms()) {
             const std::lock_guard lock(soundtrack_.mutex_);
             if (!soundtrack_.wanted_ms_ && !soundtrack_.failed_) {
-                soundtrack_.clock_ms_ = base_ms_ + *elapsed;
+                soundtrack_.clock_ms_ = target_ms_ + *elapsed;
             }
         }
     }
@@ -402,18 +373,15 @@ void FfmpegSoundtrack::Player::play() {
 }
 
 // Reset device/queue/decoder and seek to `position_ms` on the file timeline.
-void FfmpegSoundtrack::Player::make_seek(double position_ms) {
+bool FfmpegSoundtrack::Player::make_seek(double position_ms) {
     output_->reset(started_);
     started_ = false;
-    queue_.clear();
+    converter_->reset();
     reader_.draining = false;
     reader_.ended = false;
     avcodec_flush_buffers(reader_.codec.get());
-    swr_close(reader_.resampler.get());
-    swr_init(reader_.resampler.get());
     target_ms_ = position_ms;
-    base_ms_ = position_ms;
-    next_ms_.reset();
+    anchored_ = false;
     ready_ = false;
     // Seek via the video stream when present: mkvmerge writes cues for video only,
     // so audio-only seeks linearly scan the file and time out preroll (#204).
@@ -425,12 +393,11 @@ void FfmpegSoundtrack::Player::make_seek(double position_ms) {
         const auto stamp = static_cast<std::int64_t>(seconds * AV_TIME_BASE);
         const int sought = avformat_seek_file(reader_.format.get(), -1, INT64_MIN, stamp, stamp, 0);
         video->discard = AVDISCARD_ALL;
-        if (sought >= 0) {
-            return;
-        }
+        if (sought >= 0) return true;
     }
-    av_seek_frame(reader_.format.get(), reader_.stream, static_cast<std::int64_t>(seconds / av_q2d(reader_.time_base)),
-                  AVSEEK_FLAG_BACKWARD);
+    const auto stamp = static_cast<std::int64_t>(seconds / av_q2d(reader_.time_base));
+    const int result = av_seek_frame(reader_.format.get(), reader_.stream, stamp, AVSEEK_FLAG_BACKWARD);
+    return result >= 0 || audio_error(result);
 }
 
 // Decode until `queued_ms` is buffered, EOF is reached, or a new seek arrives.
@@ -447,82 +414,74 @@ bool FfmpegSoundtrack::Player::fill_queue() {
     return true;
 }
 
-// Read and decode one packet into `queue_`; returns false on fatal read/decode error.
-bool FfmpegSoundtrack::Player::decode_some() {
-    if (!reader_.draining) {
-        const int result = av_read_frame(reader_.format.get(), reader_.packet.get());
-        if (result == AVERROR_EOF) {
-            reader_.draining = true;
-            avcodec_send_packet(reader_.codec.get(), nullptr);
-        } else if (result < 0) {
-            if (!soundtrack_.stopping()) {
-                fail(QStringLiteral("the reference's audio could not be read: %1").arg(av_error_text(result)));
-            }
-            return false;
-        } else {
-            if (reader_.packet->stream_index == reader_.stream) {
-                avcodec_send_packet(reader_.codec.get(), reader_.packet.get());
-            }
-            av_packet_unref(reader_.packet.get());
-        }
+bool FfmpegSoundtrack::Player::audio_error(int result) {
+    if (!soundtrack_.stopping()) {
+        fail(QStringLiteral("the reference's audio could not be read: %1").arg(av_error_text(result)));
     }
-    while (true) {
-        const int result = avcodec_receive_frame(reader_.codec.get(), reader_.frame.get());
-        if (result == AVERROR(EAGAIN)) {
-            return true;
-        }
-        if (result == AVERROR_EOF) {
-            reader_.ended = true;
-            return true;
-        }
-        if (result == AVERROR_INVALIDDATA) {
-            // Skip corrupt audio frames rather than aborting (logged once).
-            if (!damaged_said_) {
-                damaged_said_ = true;
-                app_log::write(app_log::Level::info, "vml.playback",
-                               "Video Compare's sound (native): a damaged frame of the reference's audio passed over");
-            }
-            continue;
-        }
-        if (result < 0) {
-            // Report fatal decode error rather than treating it as EOF (#204).
-            if (!soundtrack_.stopping()) {
-                fail(QStringLiteral("the reference's audio could not be read: %1").arg(av_error_text(result)));
-            }
-            return false;
-        }
-        take_sound();
-    }
+    return false;
 }
 
-// Resample `reader_.frame` into `queue_`, padding leading silence if audio starts
-// after `target_ms_` and trimming samples before `target_ms_`.
-void FfmpegSoundtrack::Player::take_sound() {
-    std::int64_t stamp = reader_.frame->best_effort_timestamp;
-    if (stamp == AV_NOPTS_VALUE) {
-        stamp = reader_.frame->pts;
+// Only read a packet after receive_frame has requested input. FFmpeg guarantees
+// send_packet cannot then return EAGAIN, so no pending packet is lost on a seek.
+bool FfmpegSoundtrack::Player::submit_packet() {
+    const int read = av_read_frame(reader_.format.get(), reader_.packet.get());
+    if (read == AVERROR_EOF) {
+        reader_.draining = true;
+        const int sent = avcodec_send_packet(reader_.codec.get(), nullptr);
+        return sent >= 0 || audio_error(sent);
     }
-    if (!next_ms_ && stamp != AV_NOPTS_VALUE) {
-        next_ms_ = av_q2d(reader_.time_base) * static_cast<double>(stamp) * 1000 - reader_.file_start_ms;
-        queue_.add_silence(frames_in(*next_ms_ - target_ms_));  // No-op if audio precedes target.
+    if (read < 0) return audio_error(read);
+    int result = 0;
+    if (reader_.packet->stream_index == reader_.stream) {
+        result = avcodec_send_packet(reader_.codec.get(), reader_.packet.get());
     }
-    if (!next_ms_) {
-        next_ms_ = target_ms_;
+    av_packet_unref(reader_.packet.get());
+    return decoder_result(result);
+}
+
+bool FfmpegSoundtrack::Player::decode_some() {
+    const int result = avcodec_receive_frame(reader_.codec.get(), reader_.frame.get());
+    if (result == AVERROR_EOF) {
+        // First exhaust the codec, then the resampler. Only then can the
+        // device safely treat the last queued samples as the end of the track.
+        const int flushed = converter_->finish();
+        if (flushed < 0) return audio_error(flushed);
+        reader_.ended = true;
+        return true;
     }
-    const int most = swr_get_out_samples(reader_.resampler.get(), reader_.frame->nb_samples);
-    converted_.resize(static_cast<std::size_t>(std::max(most, 0)) * frame_bytes_);
-    std::uint8_t* out = converted_.data();
-    const int made_frames =
-        swr_convert(reader_.resampler.get(), &out, most, reader_.frame->extended_data, reader_.frame->nb_samples);
-    av_frame_unref(reader_.frame.get());
-    if (made_frames <= 0) {
-        return;
+    if (result >= 0) {
+        const int made = take_sound();
+        av_frame_unref(reader_.frame.get());
+        return made >= 0 || audio_error(made);
     }
-    // Drop resampled frames preceding `target_ms_`.
-    const auto made = static_cast<std::size_t>(made_frames);
-    const std::size_t skip = std::min(made, frames_in(target_ms_ - *next_ms_));
-    queue_.add(converted_.data() + skip * frame_bytes_, made - skip);
-    *next_ms_ += made_frames * 1000.0 / rate_;
+    if (result == AVERROR(EAGAIN) && !reader_.draining) return submit_packet();
+    return decoder_result(result);
+}
+
+bool FfmpegSoundtrack::Player::decoder_result(int result) {
+    if (result >= 0) return true;
+    if (result == AVERROR_INVALIDDATA) {
+        if (!damaged_said_) {
+            damaged_said_ = true;
+            app_log::write(app_log::Level::info, "vml.playback",
+                           "Video Compare's sound (native): a damaged frame of the reference's audio passed over");
+        }
+        return true;
+    }
+    return audio_error(result);
+}
+
+int FfmpegSoundtrack::Player::take_sound() {
+    const auto& frame = *reader_.frame;
+    if (!anchored_) {
+        const auto stamp = frame.best_effort_timestamp == AV_NOPTS_VALUE ? frame.pts : frame.best_effort_timestamp;
+        if (stamp != AV_NOPTS_VALUE) {
+            const double first_ms = av_q2d(reader_.time_base) * static_cast<double>(stamp) * 1000 - reader_.file_start_ms;
+            converter_->start_at(first_ms - target_ms_);
+        }
+        anchored_ = true;
+    }
+    return converter_->append(frame);
 }
 
 }  // namespace vml::app

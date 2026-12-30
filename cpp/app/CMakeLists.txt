@@ -180,7 +180,7 @@ function(vml_native_player)
     target_sources(vml_app PRIVATE
         container_keyframes.cpp decoder_mailbox.cpp native_common.cpp native_dav1d.cpp
         native_decoder.cpp native_surfaces.cpp native_pool.cpp native_probe.cpp native_soundtrack.cpp
-        seek_skipping.cpp sound_queue.cpp yuv_upload.cpp ${ARGN})
+        seek_skipping.cpp sound_converter.cpp sound_queue.cpp yuv_upload.cpp ${ARGN})
     # The view's members depend on this definition, including in consumers of vml_app.
     target_compile_definitions(vml_app PUBLIC VML_NATIVE_PLAYBACK)
 endfunction()
