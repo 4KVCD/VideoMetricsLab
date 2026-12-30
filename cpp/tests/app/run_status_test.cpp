@@ -1,25 +1,104 @@
 // The lines of the videos in progress as the window draws them (run_status.h).
 #include "run_status.h"
 
+#include <QCoreApplication>
+#include <QFutureWatcher>
 #include <QLabel>
+#include <QPushButton>
+#include <QSignalSpy>
 
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cstddef>
 #include <functional>
+#include <future>
 #include <memory>
 #include <optional>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
+#include "label_widgets.h"
+#include "run_waits.h"
 #include "title_buttons.h"
+#include "waiting_note.h"
 #include "video_lines.h"
 #include "window_run.h"
 
 namespace vml::app {
 namespace {
+
+TEST(RunWaits, ACancelledGpuCheckCannotRestartTheRetryOrReplaceItsStatus) {
+    QWidget host;
+    QPushButton run, cancel;
+    WaitingNote note;
+    ElidedLabel status;
+    const auto show = [&](const QString& text) { status.set_text(text); };
+    int starts = 0;
+    RunWaits waits({.window = host,
+                    .run = run,
+                    .cancel = cancel,
+                    .note = note,
+                    .status = status,
+                    .status_to_restore = [&] { return status.full_text(); },
+                    .show_status = show,
+                    .restore_status = show,
+                    .start_again = [&] { ++starts; },
+                    .notify_info = [](const QString&) { ADD_FAILURE(); }});
+
+    // Wait for the worker itself before joining. An immediate waitForFinished()
+    // can run the queued work on the calling thread.
+    const auto launch = [&] {
+        auto entered = std::make_shared<std::promise<std::thread::id>>();
+        auto thread = entered->get_future();
+        waits.wait_for_gpu_checks([entered] { entered->set_value(std::this_thread::get_id()); });
+        ASSERT_EQ(thread.wait_for(std::chrono::seconds(5)), std::future_status::ready);
+        EXPECT_NE(thread.get(), std::this_thread::get_id());
+        EXPECT_FALSE(run.isEnabled());
+        EXPECT_TRUE(cancel.isEnabled());
+        EXPECT_EQ(status.full_text(), QStringLiteral("Checking the GPU before the run\u2026"));
+    };
+    show(QStringLiteral("Previous run"));
+    ASSERT_NO_FATAL_FAILURE(launch());
+    auto* old = host.findChild<QFutureWatcherBase*>();
+    ASSERT_NE(old, nullptr);
+    QSignalSpy cancelled(old, &QFutureWatcherBase::finished);
+    ASSERT_TRUE(waits.cancel());
+    EXPECT_EQ(status.full_text(), QStringLiteral("Previous run"));
+    EXPECT_TRUE(run.isEnabled());
+    EXPECT_FALSE(cancel.isEnabled());
+
+    ASSERT_NO_FATAL_FAILURE(launch());
+    waits.wait_for_gpu_checks([] { ADD_FAILURE() << "Duplicate check"; });
+    auto active = host.findChildren<QFutureWatcherBase*>();
+    active.removeAll(old);
+    ASSERT_EQ(active.size(), 1);
+    auto* current = active.front();
+    QSignalSpy finished(current, &QFutureWatcherBase::finished);
+
+    // Deliver the old completion before Qt can delete the detached watcher.
+    old->waitForFinished();
+    QCoreApplication::sendPostedEvents(old, QEvent::FutureCallOut);
+    ASSERT_EQ(cancelled.size(), 1);
+    EXPECT_EQ(starts, 0);
+    EXPECT_TRUE(waits.showing_status());
+    EXPECT_FALSE(run.isEnabled());
+    EXPECT_TRUE(cancel.isEnabled());
+    EXPECT_EQ(status.full_text(), QStringLiteral("Checking the GPU before the run\u2026"));
+
+    show(QStringLiteral("Newer notice"));
+    current->waitForFinished();
+    QCoreApplication::sendPostedEvents(current, QEvent::FutureCallOut);
+    ASSERT_EQ(finished.size(), 1);
+    EXPECT_EQ(starts, 1);
+    EXPECT_FALSE(waits.showing_status());
+    EXPECT_EQ(status.full_text(), QStringLiteral("Newer notice"));
+    EXPECT_TRUE(run.isEnabled());
+    EXPECT_FALSE(cancel.isEnabled());
+}
 
 VideoState state_of(const std::vector<std::string>& keys, PassPhase phase) {
     VideoState state;
