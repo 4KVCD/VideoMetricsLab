@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <stdexcept>
 
 #include "reference.h"
 #include "vml/file_fingerprint.h"
@@ -33,11 +34,12 @@ VmafOptions options_from(const nlohmann::json& fields) {
     options.n_subsample = fields.at("n_subsample").get<int>();
     options.model_choice = fields.at("model_choice").get<std::string>();
     options.model_choice_v1 = fields.at("model_choice_v1").get<std::string>();
-    options.crop_mode = fields.at("crop_mode") == "none"     ? CropMode::none
-                        : fields.at("crop_mode") == "source" ? CropMode::source_only
-                                                             : CropMode::automatic;
-    options.scale_direction = fields.at("scale_direction") == "distorted_to_source" ? ScaleDirection::distorted_to_source
-                                                                                    : ScaleDirection::source_to_distorted;
+    const auto& mode = fields.at("crop_mode");
+    if (mode == "none") options.crop_mode = CropMode::none;
+    else if (mode == "source") options.crop_mode = CropMode::source_only;
+    else if (mode == "auto") options.crop_mode = CropMode::automatic;
+    else throw std::runtime_error("Unknown reference crop_mode: " + mode.dump());
+    options.scale_direction = reference_direction(fields.at("scale_direction"));
     options.scale_algorithm = fields.at("scale_algorithm").get<std::string>();
     options.range_end = static_cast<long long>(reference_number(fields.at("duration_limit")));
     if (const nlohmann::json& target = fields.at("resample_test"); !target.is_null()) {

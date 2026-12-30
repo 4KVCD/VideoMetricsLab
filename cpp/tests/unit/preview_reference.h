@@ -47,9 +47,7 @@ inline FrameComparison preview_comparison(const nlohmann::json& data, Preview fi
 
     pair.source_crop = crop_from(data.at("source_crop"));
     pair.distorted_crop = crop_from(data.at("distorted_crop"));
-    pair.scale_direction = data.at("scale_direction") == "distorted_to_source"
-                               ? ScaleDirection::distorted_to_source
-                               : ScaleDirection::source_to_distorted;
+    pair.scale_direction = reference_direction(data.at("scale_direction"));
     pair.scale_algorithm = data.at("scale_algorithm");
     if (file == Preview::extraction && !data.at("resample_width").is_null()) {
         pair.resample_target = ResampleTarget{data.at("resample_width").get<int>(), "test"};

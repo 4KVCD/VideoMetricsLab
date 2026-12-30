@@ -72,6 +72,8 @@ bool same_number(double expected, double actual);
 // float.hex().
 ComparisonResult result_from(const nlohmann::json& data);
 
+ScaleDirection reference_direction(const nlohmann::json& value);
+
 // A crop box as it was written, [width, height, x, y]; null is none.
 std::optional<CropBox> crop_from(const nlohmann::json& data);
 

@@ -182,9 +182,22 @@ MetricProvenance provenance_from(const nlohmann::json& data) {
     return provenance;
 }
 
+ScaleDirection reference_direction(const Json& value) {
+    if (value == "source_to_distorted") return ScaleDirection::source_to_distorted;
+    if (value == "distorted_to_source") return ScaleDirection::distorted_to_source;
+    throw std::runtime_error("Unknown reference scale_direction: " + value.dump());
+}
+
 std::optional<CropBox> crop_from(const nlohmann::json& data) {
     if (data.is_null()) {
         return std::nullopt;
+    }
+    const auto fits = [](const Json& value) {
+        if (value.is_number_unsigned()) return std::in_range<int>(value.get<Json::number_unsigned_t>());
+        return value.is_number_integer() && std::in_range<int>(value.get<Json::number_integer_t>());
+    };
+    if (!data.is_array() || data.size() != 4 || !std::ranges::all_of(data, fits)) {
+        throw std::runtime_error("Expected four integers in reference crop box: " + data.dump());
     }
     return CropBox{data[0], data[1], data[2], data[3]};
 }
@@ -199,8 +212,7 @@ ComparisonResult result_from(const nlohmann::json& data) {
     result.distorted_crop = crop_from(data.at("distorted_crop"));
     result.source_info = video_from(data.at("source_info"));
     result.distorted_info = video_from(data.at("distorted_info"));
-    result.scale_direction = data.at("scale_direction") == "distorted_to_source" ? ScaleDirection::distorted_to_source
-                                                                                 : ScaleDirection::source_to_distorted;
+    result.scale_direction = reference_direction(data.at("scale_direction"));
     result.scale_algorithm = data.at("scale_algorithm");
     result.compared_frame_count = data.at("compared_frame_count");
     result.model_choice = optional_text(data.at("model_choice"));
