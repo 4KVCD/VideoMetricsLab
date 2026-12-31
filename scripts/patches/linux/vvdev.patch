@@ -1,6 +1,23 @@
-From 241b48b0cd0d9363c222c149f7407e3f88fe9c6e on top of 818369fe155488990acbcb8bdcda999d0209bfb5
+From a50334fa23fe1f6d9094a2ff1ccd5dd707d7f8c6 on top of 818369fe155488990acbcb8bdcda999d0209bfb5
+diff --git a/include/vvdec/vvdec.h.in b/include/vvdec/vvdec.h.in
+index b6d1179..d19d06d 100644
+--- a/include/vvdec/vvdec.h.in
++++ b/include/vvdec/vvdec.h.in
+@@ -750,6 +750,12 @@ VVDEC_DECL void* vvdec_handover_timeline( vvdecDecoder * );
+ VVDEC_DECL void* vvdec_handover_import( vvdecDecoder *, void* handle, uint64_t bytes, uint32_t memoryType,
+                                         const uint8_t deviceUuid[16], const uint8_t driverUuid[16] );
+
++#ifdef __linux__
++// Linear display planes share one non-dedicated allocation with the packed output.
++VVDEC_DECL void* vvdec_handover_import_planes( vvdecDecoder *, void* handle, uint64_t bytes, uint32_t memoryType,
++                                        const uint8_t deviceUuid[16], const uint8_t driverUuid[16] );
++#endif
++
+ /* vvdec_handover_import_host
+  Imports `bytes` of host memory at `host` (it stays the caller's; another device's mapped memory may be imported):
+  both multiples of the device's minImportedHostPointerAlignment (4 KiB on the GPUs tried; 64 KiB is always enough).
 diff --git a/source/Lib/VulkanLib/GpuContext.cpp b/source/Lib/VulkanLib/GpuContext.cpp
-index 3de4ceb..d1d1664 100644
+index 3de4ceb..5efd7f2 100644
 --- a/source/Lib/VulkanLib/GpuContext.cpp
 +++ b/source/Lib/VulkanLib/GpuContext.cpp
 @@ -88,11 +88,23 @@ static constexpr uint32_t kVendorIntel      = 0x8086;
@@ -149,7 +166,8 @@ index 3de4ceb..d1d1664 100644
  }
 
  bool Context::importBuffer( void* handle, uint64_t bytes, uint32_t memoryType, const uint8_t deviceUuid[VK_UUID_SIZE],
-                             const uint8_t driverUuid[VK_UUID_SIZE], Buffer& imported )
+-                            const uint8_t driverUuid[VK_UUID_SIZE], Buffer& imported )
++                            const uint8_t driverUuid[VK_UUID_SIZE], Buffer& imported, bool dedicatedAllocation )
  {
 -#ifdef _WIN32
 +#if defined(_WIN32) || defined(__linux__)
@@ -176,9 +194,12 @@ index 3de4ceb..d1d1664 100644
    if( m_api.vkCreateBuffer( m_device, &info, nullptr, &buf.buffer ) != VK_SUCCESS )
    {
      msg( WARNING, "Vulkan: vkCreateBuffer failed for an imported buffer\n" );
-@@ -2385,18 +2443,35 @@ bool Context::importBuffer( void* handle, uint64_t bytes, uint32_t memoryType, c
+@@ -2383,20 +2441,37 @@ bool Context::importBuffer( void* handle, uint64_t bytes, uint32_t memoryType, c
+   VkMemoryDedicatedAllocateInfo dedicated{ VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO };
+   dedicated.buffer = buf.buffer;
    VkMemoryAllocateFlagsInfo flags{ VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_FLAGS_INFO };
-   flags.pNext = &dedicated;
+-  flags.pNext = &dedicated;
++  flags.pNext = dedicatedAllocation ? &dedicated : nullptr;
    flags.flags = VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT;
 +#ifdef __linux__
 +  VkImportMemoryFdInfoKHR import{ VK_STRUCTURE_TYPE_IMPORT_MEMORY_FD_INFO_KHR };
@@ -249,7 +270,7 @@ index 3de4ceb..d1d1664 100644
      return nullptr;
    }
 diff --git a/source/Lib/VulkanLib/GpuContext.h b/source/Lib/VulkanLib/GpuContext.h
-index 1996c4c..4af14d4 100644
+index 1996c4c..d864092 100644
 --- a/source/Lib/VulkanLib/GpuContext.h
 +++ b/source/Lib/VulkanLib/GpuContext.h
 @@ -130,6 +130,7 @@ struct Buffer
@@ -269,7 +290,7 @@ index 1996c4c..4af14d4 100644
    static void     release();
 
    const Api&     api() const { return m_api; }
-@@ -305,13 +308,12 @@ public:
+@@ -305,17 +308,16 @@ public:
 
    // --- The hand-over: pictures copied into another Vulkan device's buffers on this GPU ---
    // (VideoMetricsLab's VMAF engine: its buffers are imported here, and the copies into them signal a timeline
@@ -286,6 +307,11 @@ index 1996c4c..4af14d4 100644
    // `memoryType` of a device with these UUIDs) as a buffer the shaders reach by its device address. False, with a
    // warning, when this device cannot: another GPU or driver, or no hand-over. The caller still closes the handle.
    bool importBuffer( void* handle, uint64_t bytes, uint32_t memoryType, const uint8_t deviceUuid[VK_UUID_SIZE],
+-                     const uint8_t driverUuid[VK_UUID_SIZE], Buffer& imported );
++                     const uint8_t driverUuid[VK_UUID_SIZE], Buffer& imported, bool dedicatedAllocation );
+   // Imports `bytes` of host memory at `host` (another device's mapped memory, such as Vship's frame buffers) as a
+   // buffer the shaders write by its device address (VK_EXT_external_memory_host). Both must be multiples of
+   // hostImportAlignment(), which is 0 where this device cannot import host memory. False, with a warning, else.
 @@ -341,6 +343,7 @@ public:
    void    addTime( const char* label, double milliseconds );
 
@@ -359,3 +385,60 @@ index 1383935..9b86213 100644
    vk.vkEndCommandBuffer( copy.cmd );
    vk.vkResetFences( m_ctx->device(), 1, &copy.fence );
    copy.waitedMs  = -1;
+diff --git a/source/Lib/vvdec/vvdec.cpp b/source/Lib/vvdec/vvdec.cpp
+index 33e20b3..c5f17b7 100644
+--- a/source/Lib/vvdec/vvdec.cpp
++++ b/source/Lib/vvdec/vvdec.cpp
+@@ -362,9 +362,19 @@ VVDEC_DECL void* vvdec_handover_import( vvdecDecoder *dec, void* handle, uint64_
+                                         const uint8_t deviceUuid[16], const uint8_t driverUuid[16] )
+ {
+   auto d = (vvdec::VVDecImpl*)dec;
+-  return d ? d->catchExceptions( &vvdec::VVDecImpl::handOverImport, handle, bytes, memoryType, deviceUuid, driverUuid ) : nullptr;
++  return d ? d->catchExceptions( &vvdec::VVDecImpl::handOverImport, handle, bytes, memoryType, deviceUuid, driverUuid, true ) : nullptr;
+ }
+
++#ifdef __linux__
++// Linear display planes share one non-dedicated allocation with the packed output.
++VVDEC_DECL void* vvdec_handover_import_planes( vvdecDecoder *dec, void* handle, uint64_t bytes, uint32_t memoryType,
++                                        const uint8_t deviceUuid[16], const uint8_t driverUuid[16] )
++{
++  auto d = (vvdec::VVDecImpl*)dec;
++  return d ? d->catchExceptions( &vvdec::VVDecImpl::handOverImport, handle, bytes, memoryType, deviceUuid, driverUuid, false ) : nullptr;
++}
++#endif
++
+ VVDEC_DECL void* vvdec_handover_import_host( vvdecDecoder *dec, void* host, uint64_t bytes )
+ {
+   auto d = (vvdec::VVDecImpl*)dec;
+diff --git a/source/Lib/vvdec/vvdecimpl.cpp b/source/Lib/vvdec/vvdecimpl.cpp
+index efbdd6c..4e7066d 100644
+--- a/source/Lib/vvdec/vvdecimpl.cpp
++++ b/source/Lib/vvdec/vvdecimpl.cpp
+@@ -752,12 +752,12 @@ void* VVDecImpl::handOverTimeline()
+   return nullptr;
+ }
+
+-void* VVDecImpl::handOverImport( void* handle, uint64_t bytes, uint32_t memoryType, const uint8_t* deviceUuid, const uint8_t* driverUuid )
++void* VVDecImpl::handOverImport( void* handle, uint64_t bytes, uint32_t memoryType, const uint8_t* deviceUuid, const uint8_t* driverUuid, bool dedicated )
+ {
+   if( !m_bInitialized ){ return nullptr; }
+ #if VVDEC_VULKAN
+   gpu::Buffer imported;
+-  if( m_cDecLib->handOver() && m_cDecLib->gpu()->importBuffer( handle, bytes, memoryType, deviceUuid, driverUuid, imported ) )
++  if( m_cDecLib->handOver() && m_cDecLib->gpu()->importBuffer( handle, bytes, memoryType, deviceUuid, driverUuid, imported, dedicated ) )
+   {
+     m_handOverImports.push_back( imported );
+     return &m_handOverImports.back();
+diff --git a/source/Lib/vvdec/vvdecimpl.h b/source/Lib/vvdec/vvdecimpl.h
+index 2062ad4..f61768a 100644
+--- a/source/Lib/vvdec/vvdecimpl.h
++++ b/source/Lib/vvdec/vvdecimpl.h
+@@ -202,7 +202,7 @@ public:
+   int   handOverEnable();
+   int   handOverDevice( uint8_t* deviceUuid, uint8_t* driverUuid );
+   void* handOverTimeline();
+-  void* handOverImport( void* handle, uint64_t bytes, uint32_t memoryType, const uint8_t* deviceUuid, const uint8_t* driverUuid );
++  void* handOverImport( void* handle, uint64_t bytes, uint32_t memoryType, const uint8_t* deviceUuid, const uint8_t* driverUuid, bool dedicated );
+   int   handOverRelease( void* imported );
+   int   handOverWait();
+   int   handOverWaitValue( uint64_t value, uint64_t timeoutNs ) noexcept;   // touches no error message

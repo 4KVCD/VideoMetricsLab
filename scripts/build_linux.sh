@@ -129,6 +129,7 @@ tr -d '\r' < "$project/scripts/patches/ffmpeg/prores-vulkan-clip.patch" |
     git -c gc.auto=0 -c maintenance.auto=false apply -
 # The Vulkan decoder writes coefficients to the frame images before IDCT.
 # Retain full edge blocks and match the two 10-bit software rounding steps.
+git -c gc.auto=0 -c maintenance.auto=false apply "$project/scripts/patches/ffmpeg/vulkan-frame-free.patch"
 for patch in edge int; do
     git -c gc.auto=0 -c maintenance.auto=false apply "$project/scripts/patches/ffmpeg/prores-vulkan-$patch.patch"
 done
@@ -146,5 +147,10 @@ cmake --preset linux-desktop -DVML_LINUX_MEDIA_ROOT="$prefix" -DVML_LINUX_FFMPEG
     -DVML_LINUX_SPLOT="$root/rust/release/libsplot_capi.so" -DVML_LINUX_DAV1D="$root/dav-build/src/libdav1d.so" \
     -DVML_LINUX_VVDEC_ROOT="$root" -DVML_LINUX_METRICS_DIR="$root/runtime"
 cmake --build --preset linux-desktop-release --parallel
-ctest --preset linux-desktop-release
+# A bare build tree has no native modules or scoring libraries. Test
+# against the installed layout so those cases cannot silently disappear.
+cmake --install build/linux-desktop --config Release --prefix "$root/stage"
+app="$root/stage/lib/videometricslab"
+VML_RESOURCES="$app/resources" PATH="$app/tools:$PATH" LD_LIBRARY_PATH="$app/resources/tools/ffmpeg" \
+    ctest --preset linux-desktop-release
 (cd build/linux-desktop && cpack -C Release -G DEB)

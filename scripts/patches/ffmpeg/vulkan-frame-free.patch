@@ -1,0 +1,42 @@
+--- a/libavutil/hwcontext_vulkan.c
++++ b/libavutil/hwcontext_vulkan.c
+@@ -935,6 +935,13 @@
+         tstr = optional_exts[i].name;
+         found = 0;
+
++#ifdef VK_KHR_internally_synchronized_queues
++        /* A libplacebo 7 consumer imports ordinary queues with vkGetDeviceQueue. */
++        if (dev && optional_exts[i].flag == FF_VK_EXT_INTERNAL_QUEUE_SYNC &&
++            av_dict_get(opts, "external_queue_lock", NULL, 0))
++            continue;
++#endif
++
+         /* Check if the device has ReBAR for host image copies */
+         if (!strcmp(tstr, VK_EXT_HOST_IMAGE_COPY_EXTENSION_NAME) &&
+             !vulkan_device_has_rebar(ctx))
+@@ -2409,6 +2416,13 @@
+     av_free(f);
+ }
+
++// Counterpart of av_vk_frame_alloc for an external application pool.
++// The frame owns each image and semaphore, and each memory object once.
++void av_vk_frame_free(AVHWFramesContext *fc, AVVkFrame *frame)
++{
++    vulkan_frame_free(fc, frame);
++}
++
+ static void vulkan_frame_free_cb(void *opaque, uint8_t *data)
+ {
+     vulkan_frame_free(opaque, (AVVkFrame*)data);
+--- a/libavutil/hwcontext_vulkan.h
++++ b/libavutil/hwcontext_vulkan.h
+@@ -331,6 +331,9 @@
+  */
+ AVVkFrame *av_vk_frame_alloc(void);
+
++/** Release a frame allocated by av_vk_frame_alloc and its Vulkan resources. */
++void av_vk_frame_free(AVHWFramesContext *fc, AVVkFrame *frame);
++
+ /**
+  * Returns the optimal per-plane Vulkan format for a given sw_format,
+  * one for each plane.

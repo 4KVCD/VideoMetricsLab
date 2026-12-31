@@ -19,6 +19,7 @@
 #include "linux_graphics.h"
 #ifdef VML_TEST_HDR
 #include "hdr_renderer_linux.h"
+#include "vulkan_playback_linux.h"
 #endif
 #endif
 #include "test_scopes.h"
@@ -30,6 +31,34 @@ namespace {
 
 #ifdef __linux__
 #ifdef VML_TEST_HDR
+TEST(LinuxDisplay, DirectVulkanNeedsThreeSampleablePlanesOfTheExpectedDepth) {
+    AVVulkanFramesContext images{};
+    AVHWDeviceContext device{};
+    AVHWFramesContext frames{};
+    frames.hwctx = &images;
+    frames.device_ctx = &device;
+    AVBufferRef reference{};
+    reference.data = reinterpret_cast<uint8_t*>(&frames);
+    AVFrame frame{};
+    frame.format = AV_PIX_FMT_VULKAN;
+    EXPECT_FALSE(planar_vulkan(frame));
+    frame.hw_frames_ctx = &reference;
+    frames.sw_format = AV_PIX_FMT_YUV422P10LE;
+    images.format[0] = images.format[1] = images.format[2] = VK_FORMAT_R16_UNORM;
+    EXPECT_FALSE(planar_vulkan(frame));
+    images.usage = VK_IMAGE_USAGE_SAMPLED_BIT;
+    EXPECT_TRUE(planar_vulkan(frame));
+    frames.sw_format = AV_PIX_FMT_YUV420P10LE;
+    EXPECT_TRUE(planar_vulkan(frame));
+    images.format[2] = VK_FORMAT_UNDEFINED;
+    EXPECT_FALSE(planar_vulkan(frame));
+    frames.sw_format = AV_PIX_FMT_YUV420P;
+    images.format[0] = images.format[1] = images.format[2] = VK_FORMAT_R8_UNORM;
+    EXPECT_TRUE(planar_vulkan(frame));
+    frame.format = AV_PIX_FMT_VAAPI;
+    EXPECT_FALSE(planar_vulkan(frame));
+}
+
 TEST(LinuxDisplay, HdrRequiresPqBt2020AndTenBitsInEveryChannel) {
     pl_fmt_t format{};
     format.num_components = 3;

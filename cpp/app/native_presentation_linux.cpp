@@ -12,6 +12,7 @@
 #include <QPointer>
 #include "dma_textures_linux.h"
 #include "hdr_linux.h"
+#include "vulkan_playback_linux.h"
 #include "cuda_textures_linux.h"
 #include "native_device.h"
 #include "native_common.h"
@@ -105,7 +106,7 @@ struct PresentationState final : QOpenGLWidget, protected QOpenGLFunctions_3_3_C
 
     std::shared_ptr<NativeDevice> device;
     std::unique_ptr<CudaTextures> cuda;
-    std::unique_ptr<HdrOutput> hdr;
+    std::unique_ptr<VulkanOutput> output;
     std::unique_ptr<DmaTextures> dma;
     bool external = false;
     bool accepts_cuda = false;
@@ -119,23 +120,43 @@ struct PresentationState final : QOpenGLWidget, protected QOpenGLFunctions_3_3_C
     }
     bool display_aware = false;
     QPointer<QScreen> attempted;
-    bool hdr_visible = false;
+    bool vulkan_visible = false;
+    bool hdr_signal = false;
+    AVHWDeviceContext* attempted_device = nullptr;
+    bool requested_hdr = false;
     QString software;
 
-    bool present_hdr(const Picture& picture) {
-        if (!display_aware || !picture.frame || !picture.shading[0] ||
+    bool present_vulkan(const Picture& picture) {
+        auto* context = picture.frame && picture.frame->surface && picture.frame->surface->planes ?
+            picture_device(*picture.frame->surface->planes) : nullptr;
+        const bool source_hdr = picture.shading[0] || (display_aware && picture.frame && picture.frame->hdr10);
+        const bool want_hdr = display_aware && source_hdr;
+        if (!picture.frame || (!want_hdr && !context) ||
             picture.placement.target[2] <= 0 || picture.placement.target[3] <= 0) {
-            if (hdr_visible && hdr) hdr->hide();
+            if (vulkan_visible && output) output->hide();
             return false;
         }
-        if (attempted != screen()) {
-            hdr.reset();
+        if (attempted != screen() || attempted_device != context || want_hdr != requested_hdr) {
+            attempted_device = context;
+            requested_hdr = want_hdr;
+            hdr_signal = want_hdr;
+            output.reset();
             attempted = screen();
-            hdr = HdrOutput::open(*parentWidget());
+            output = VulkanOutput::open(*parentWidget(), context, want_hdr);
         }
-        if (!hdr) return false;
-        if (hdr->show(picture.frame, picture.placement, picture.shading[1] == 2.f)) return true;
-        hdr.reset();
+        const auto draw = [&] {
+            return output && output->show(picture.frame, picture.placement, source_hdr, picture.shading[1] == 2.f);
+        };
+        if (draw()) return true;
+        // A Vulkan decoder can stay on-device on an SDR monitor. Remember
+        // a declined HDR swapchain until the screen or requested mode changes.
+        if (context && hdr_signal) {
+            output.reset();
+            hdr_signal = false;
+            output = VulkanOutput::open(*parentWidget(), context, false);
+            if (draw()) return true;
+        }
+        output.reset();
         return false;
     }
 
@@ -224,6 +245,11 @@ struct PresentationState final : QOpenGLWidget, protected QOpenGLFunctions_3_3_C
         glActiveTexture(GL_TEXTURE0);
         if (!changed) return glGetError() == GL_NO_ERROR;
         OwnedFrame fallback;
+        if (source->format == AV_PIX_FMT_VULKAN) {
+            fallback = download_picture(*source, frame->ten_bit);
+            if (!fallback) return false;
+            source = fallback.get();
+        }
         if (source->format == AV_PIX_FMT_CUDA || source->format == AV_PIX_FMT_VAAPI) {
             if (source->format == AV_PIX_FMT_CUDA && cuda && cuda->copy(*source, textures, frame->ten_bit)) {
                 uploaded = frame;
@@ -235,7 +261,7 @@ struct PresentationState final : QOpenGLWidget, protected QOpenGLFunctions_3_3_C
             // New frames will be transferred on the decoder thread.
             if (source->format == AV_PIX_FMT_CUDA) {
                 cuda.reset();
-                advertise(hdr_visible, accepts_va);
+                advertise(vulkan_visible, accepts_va);
             }
             fallback.reset(av_frame_alloc());
             if (!fallback || av_hwframe_transfer_data(fallback.get(), source, 0) < 0 ||
@@ -315,29 +341,34 @@ NativePresentation::~NativePresentation() = default;
 const char* NativePresentation::backend() { return "OpenGL"; }
 const char* NativePresentation::module() { return "Qt OpenGL"; }
 QString NativePresentation::name() const {
-    return state_->hdr_visible ? QStringLiteral("Vulkan HDR10") : QString::fromLatin1(backend());
+    if (!state_->vulkan_visible) return QString::fromLatin1(backend());
+    return state_->hdr_signal ? QStringLiteral("Vulkan HDR10") : QStringLiteral("Vulkan");
 }
 void NativePresentation::describe(playback::Native& status, bool source) const {
     status.presenter = name();
-    status.software_output = !state_->hdr_visible && !state_->software.isEmpty();
+    status.software_output = !state_->vulkan_visible && !state_->software.isEmpty();
     if (status.software_output) status.presenter += QStringLiteral(" / ") + state_->software;
     auto& active = source ? status.source : status.test;
-    if (!state_->hdr_visible && active && active->memory == QStringLiteral("VA-API"))
+    if (!state_->vulkan_visible && active && active->memory == QStringLiteral("VA-API"))
         active->memory = state_->external ? QStringLiteral("DMA-BUF / EGL") : QStringLiteral("VA-API");
+    if (!state_->vulkan_visible && active && active->memory == QStringLiteral("Vulkan"))
+        active->memory = QStringLiteral("Vulkan / OpenGL upload");
     // During a seek the previous surface can still cover the new
     // selection. Do not describe the new decoder as already presenting.
-    if (state_->hdr_visible && !status.locked) {
+    if (state_->vulkan_visible && !status.locked) {
         if (status.source) status.source->shading = NativeShading::none;
         if (status.test) status.test->shading = NativeShading::none;
-    } else if (state_->hdr_visible) {
+    } else if (state_->vulkan_visible) {
         auto& current = source ? status.source : status.test;
         if (current) {
-            switch (state_->hdr->input()) {
-            case HdrOutput::Input::upload: current->memory = QStringLiteral("Vulkan upload"); break;
-            case HdrOutput::Input::cuda: current->memory = QStringLiteral("CUDA / Vulkan"); break;
-            case HdrOutput::Input::dma: current->memory = QStringLiteral("DMA-BUF / Vulkan"); break;
+            switch (state_->output->input()) {
+            case VulkanOutput::Input::vulkan: current->memory = QStringLiteral("Vulkan images"); break;
+            case VulkanOutput::Input::upload: current->memory = QStringLiteral("Vulkan upload"); break;
+            case VulkanOutput::Input::cuda: current->memory = QStringLiteral("CUDA / Vulkan"); break;
+            case VulkanOutput::Input::dma: current->memory = QStringLiteral("DMA-BUF / Vulkan"); break;
             }
-            current->shading = NativeShading::hdr;
+            if (state_->hdr_signal) current->shading = NativeShading::hdr;
+            else if (current->shading == NativeShading::hdr) current->shading = NativeShading::sdr;
         }
         auto& hidden = source ? status.test : status.source;
         if (hidden) hidden->shading = NativeShading::none;
@@ -353,9 +384,9 @@ void NativePresentation::present(NativeFramePtr frame, const Placement& placemen
     // which consumes pending. Keep this picture local until negotiation ends.
     PresentationState::Picture picture{std::move(frame), placement, shading.value_or(std::array<float, 16>{})};
     state_->pending = {};
-    state_->hdr_visible = state_->present_hdr(picture);
-    state_->advertise(state_->cuda || state_->hdr_visible, state_->dma || state_->hdr_visible);
-    if (state_->hdr_visible) {
+    state_->vulkan_visible = state_->present_vulkan(picture);
+    state_->advertise(state_->cuda || state_->vulkan_visible, state_->dma || state_->vulkan_visible);
+    if (state_->vulkan_visible) {
         state_->visible = {};
     } else {
         state_->pending = std::move(picture);

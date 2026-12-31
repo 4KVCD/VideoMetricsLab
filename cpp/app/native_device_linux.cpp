@@ -46,8 +46,8 @@ NativeDevice::NativeDevice() {
     av_hwdevice_ctx_create(&hardware_, AV_HWDEVICE_TYPE_VAAPI, node ? node->c_str() : nullptr, nullptr, 0);
 }
 
-AVBufferRef* NativeDevice::prores_device() {
-    std::call_once(tried_prores_, [this] {
+AVBufferRef* NativeDevice::playback_vulkan() {
+    std::call_once(tried_vulkan_, [this] {
         if (std::getenv("WSL_DISTRO_NAME")) return;
         const auto adapters = adapter_names(vulkan_adapters());
         if (adapters.empty()) return;
@@ -57,13 +57,20 @@ AVBufferRef* NativeDevice::prores_device() {
         const auto index = chosen_among(names, chosen.value_or(adapters.front()));
         if (!index) return;
         const auto ordinal = std::to_string(*index);
-        av_hwdevice_ctx_create(&prores_, AV_HWDEVICE_TYPE_VULKAN, ordinal.c_str(), nullptr, 0);
+        AVDictionary* options = nullptr;
+        av_dict_set(&options, "instance_extensions",
+                    "VK_KHR_surface+VK_KHR_wayland_surface+VK_KHR_xcb_surface+VK_EXT_swapchain_colorspace", 0);
+        av_dict_set(&options, "external_queue_lock", "1", 0);
+        av_dict_set(&options, "device_extensions", "VK_KHR_swapchain", 0);
+        if (av_hwdevice_ctx_create(&vulkan_, AV_HWDEVICE_TYPE_VULKAN, ordinal.c_str(), options, 0) < 0)
+            av_hwdevice_ctx_create(&vulkan_, AV_HWDEVICE_TYPE_VULKAN, ordinal.c_str(), nullptr, 0);
+        av_dict_free(&options);
     });
-    return prores_;
+    return vulkan_;
 }
 
 NativeDevice::~NativeDevice() {
-    av_buffer_unref(&prores_);
+    av_buffer_unref(&vulkan_);
     av_buffer_unref(&hardware_);
 }
 

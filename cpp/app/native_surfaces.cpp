@@ -33,6 +33,18 @@ bool supported_prores(AVPixelFormat format) {
 bool NativeSurfaces::prepare(NativeDevice& device, const AVFrame& source, NativeFrame& frame,
                              const std::optional<CropBox>& crop, const std::optional<Size>& target) {
 #ifdef __linux__
+    // A cloned AVVkFrame holds the image pool lease through pause and redraw.
+    if (source.format == AV_PIX_FMT_VULKAN && source.hw_frames_ctx &&
+        !source.crop_top && !source.crop_bottom && !source.crop_left && !source.crop_right) {
+        const auto* fc = reinterpret_cast<const AVHWFramesContext*>(source.hw_frames_ctx->data);
+        frame.width = source.width;
+        frame.height = source.height;
+        frame.ten_bit = fc->sw_format != AV_PIX_FMT_YUV420P;
+        const auto colour = upload_colour(source);
+        frame.matrix = colour.matrix;
+        frame.full_range = colour.full_range;
+        return upload(device, &source, frame);
+    }
     // Transfer on the decoder thread. Preserve metadata that transfer_data
     // does not copy, then use the same range, depth and conversion as CPU video.
     const bool direct = (source.format == AV_PIX_FMT_VAAPI && device.va_presenters.load() > 0) ||

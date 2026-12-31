@@ -1125,7 +1125,8 @@ TEST_F(FramePanelTest, LoopBoundsTrackThePlayheadAndRestartOnlyOnceAtTheEnd) {
 TEST_F(FramePanelTest, TheLoopRowKeepsItsWidthInAFontWithUnevenDigits) {
     // The offscreen platform needs the actual font for fractional widths.
     int id = -1;
-    for (const char* path : {"C:/Windows/Fonts/georgia.ttf", "/System/Library/Fonts/Supplemental/Georgia.ttf"}) {
+    for (const char* path : {"C:/Windows/Fonts/georgia.ttf", "/System/Library/Fonts/Supplemental/Georgia.ttf",
+                             "/usr/share/fonts/truetype/msttcorefonts/Georgia.ttf", "/mnt/c/Windows/Fonts/georgia.ttf"}) {
         id = QFontDatabase::addApplicationFont(QString::fromUtf8(path));
         if (id >= 0) break;
     }

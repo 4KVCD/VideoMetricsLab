@@ -288,12 +288,13 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         pkg_check_modules(PULSE REQUIRED IMPORTED_TARGET libpulse)
         pkg_check_modules(PLACEBO REQUIRED IMPORTED_TARGET libplacebo>=7.351)
         pkg_check_modules(EGL REQUIRED IMPORTED_TARGET egl)
-        vml_native_player(cuda_upload_linux.cpp dma_linux.cpp dma_textures_linux.cpp vvc_linux.cpp hdr_linux.cpp
+        find_package(Vulkan REQUIRED)
+        vml_native_player(vulkan_playback_linux.cpp vvc_planes_linux.cpp cuda_upload_linux.cpp dma_linux.cpp dma_textures_linux.cpp vvc_linux.cpp hdr_linux.cpp
                           native_device_linux.cpp native_surfaces_linux.cpp native_presentation_linux.cpp
                           sound_output_linux.cpp cuda_textures_linux.cpp)
-        set_source_files_properties(cuda_upload_linux.cpp dma_linux.cpp vvc_linux.cpp cuda_textures_linux.cpp PROPERTIES INCLUDE_DIRECTORIES
+        set_source_files_properties(vvc_planes_linux.cpp vulkan_playback_linux.cpp cuda_upload_linux.cpp dma_linux.cpp vvc_linux.cpp cuda_textures_linux.cpp PROPERTIES INCLUDE_DIRECTORIES
             "${PROJECT_SOURCE_DIR}/../native;${VML_LINUX_MEDIA_ROOT}/include")
-        target_link_libraries(vml_app PRIVATE Qt6::OpenGLWidgets PkgConfig::PULSE PkgConfig::PLACEBO PkgConfig::EGL)
+        target_link_libraries(vml_app PRIVATE Vulkan::Vulkan Qt6::OpenGLWidgets PkgConfig::PULSE PkgConfig::PLACEBO PkgConfig::EGL)
         foreach(library IN LISTS vml_ffmpeg_libraries)
             set(path "${VML_LINUX_MEDIA_ROOT}/lib/${library}")
             if(NOT EXISTS "${path}")

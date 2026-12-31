@@ -1,4 +1,5 @@
 #include "hdr_linux.h"
+#include "vulkan_playback_linux.h"
 #include "cuda_upload_linux.h"
 
 #include <algorithm>
@@ -20,19 +21,26 @@
 namespace vml::app {
 namespace {
 
-class VulkanOutput final : public QObject, public HdrOutput {
+class VulkanWindow final : public QObject, public VulkanOutput {
 public:
-    ~VulkanOutput() override {
+    ~VulkanWindow() override {
         release();
         delete container_.data();  // Qt destroys the VkSurface before the instance.
     }
 
-    bool create(QWidget& host) {
+    bool create(QWidget& host, AVHWDeviceContext* device, bool hdr) {
+        hdr_ = hdr;
         const QByteArray extension("VK_EXT_swapchain_colorspace");
-        if (!instance_.supportedExtensions().contains(extension)) return false;
-        instance_.setApiVersion(QVersionNumber(1, 2));
-        instance_.setExtensions({extension});
-        if (!instance_.create() || !instance_.extensions().contains(extension)) return false;
+        if (device) {
+            const auto instance = playback_instance(*device, hdr);
+            if (!instance) return false;
+            instance_.setVkInstance(instance);
+        } else {
+            if (!instance_.supportedExtensions().contains(extension)) return false;
+            instance_.setApiVersion(QVersionNumber(1, 2));
+            instance_.setExtensions({extension});
+        }
+        if (!instance_.create() || (!device && !instance_.extensions().contains(extension))) return false;
 
         window_ = new QWindow;
         window_->setSurfaceType(QSurface::VulkanSurface);
@@ -56,7 +64,7 @@ public:
         params.device_name = selected && !selected->empty() ? selected->c_str() : nullptr;
         params.get_proc_addr = reinterpret_cast<PFN_vkGetInstanceProcAddr>(
             instance_.getInstanceProcAddr("vkGetInstanceProcAddr"));
-        vk_ = pl_vulkan_create(nullptr, &params);
+        vk_ = device ? share_vulkan(*device, surface) : pl_vulkan_create(nullptr, &params);
         if (!vk_) return false;
         // libplacebo otherwise silently substitutes FIFO.
         if (QGuiApplication::platformName() == "wayland" && !has_mailbox(surface)) return false;
@@ -65,11 +73,11 @@ public:
         // FIFO on Wayland may wait for a frame callback that cannot
         // arrive while this child is hidden behind the other video.
         options.present_mode = VK_PRESENT_MODE_MAILBOX_KHR;
-        options.color_bits = 10;
+        options.color_bits = hdr ? 10 : 8;
         options.swapchain_depth = 3;
         chain_ = pl_vulkan_create_swapchain(vk_, &options);
         if (!chain_) return false;
-        pl_swapchain_colorspace_hint(chain_, &pl_color_space_hdr10);
+        pl_swapchain_colorspace_hint(chain_, hdr ? &pl_color_space_hdr10 : &pl_color_space_srgb);
         return true;
     }
 
@@ -79,7 +87,7 @@ public:
         if (container_) container_->hide();
     }
 
-    bool show(const NativeFramePtr& frame, const NativeOutput::Placement& placement, bool hlg) override {
+    bool show(const NativeFramePtr& frame, const NativeOutput::Placement& placement, bool source_hdr, bool hlg) override {
         if (!container_ || !chain_) return false;
         container_->setGeometry(container_->parentWidget()->rect());
         if (!container_->isVisible()) {
@@ -98,7 +106,8 @@ public:
         pl_frame_from_swapchain(&target, &buffer);
         const float black[3]{};
         pl_frame_clear(vk_->gpu, &target, black);
-        const bool drawn = hdr_target(buffer) && draw(*frame, placement, hlg, target);
+        const bool matched = hdr_ ? hdr_target(buffer) : !pl_color_space_is_hdr(&buffer.color_space);
+        const bool drawn = matched && draw(*frame, placement, source_hdr, hlg, target);
         // Complete every acquisition, even when the compositor gave us SDR.
         if (!pl_swapchain_submit_frame(chain_)) return false;
         if (!drawn) return false;
@@ -131,11 +140,20 @@ private:
         if (vk_) pl_vulkan_destroy(&vk_);
     }
 
-    bool draw(const NativeFrame& frame, const NativeOutput::Placement& placement, bool hlg, pl_frame& target) {
+    bool draw(const NativeFrame& frame, const NativeOutput::Placement& placement,
+              bool source_hdr, bool hlg, pl_frame& target) {
         if (!renderer_) renderer_ = std::make_unique<HdrRenderer>(vk_->gpu);
         const auto* src = frame.surface->planes.get();
         OwnedFrame downloaded;
         input_ = Input::upload;
+        if (src->format == AV_PIX_FMT_VULKAN) {
+            VulkanPlanes guard;
+            if (!guard.acquire(vk_, *src)) return false;
+            input_ = Input::vulkan;
+            const bool drawn = renderer_->draw(frame, placement, hlg, nullptr, nullptr, 0, 0, target,
+                                                guard.planes, nullptr, true, !source_hdr);
+            return guard.finish() && drawn;
+        }
         if (src->format == AV_PIX_FMT_VAAPI && renderer_->draw_import(frame, placement, hlg, *src, target)) {
             input_ = Input::dma;
             return true;
@@ -175,6 +193,7 @@ private:
     }
 
     std::unique_ptr<CudaUpload> upload_;
+    bool hdr_ = true;
     bool cuda_failed_ = false;
     Input input_ = Input::upload;
     QVulkanInstance instance_;
@@ -188,11 +207,11 @@ private:
 
 }  // namespace
 
-std::unique_ptr<HdrOutput> HdrOutput::open(QWidget& host) {
+std::unique_ptr<VulkanOutput> VulkanOutput::open(QWidget& host, AVHWDeviceContext* device, bool hdr) {
     if (qEnvironmentVariableIsSet("WSL_DISTRO_NAME") || qEnvironmentVariableIsSet("LIBGL_ALWAYS_SOFTWARE") ||
         (QGuiApplication::platformName() != "wayland" && QGuiApplication::platformName() != "xcb")) return {};
-    auto output = std::make_unique<VulkanOutput>();
-    if (!output->create(host)) return {};
+    auto output = std::make_unique<VulkanWindow>();
+    if (!output->create(host, device, hdr)) return {};
     return output;
 }
 

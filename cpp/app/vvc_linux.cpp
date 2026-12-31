@@ -1,4 +1,5 @@
 #include "vvc_linux.h"
+#include "vvc_planes_linux.h"
 
 #include <cstdlib>
 #include <limits>
@@ -42,9 +43,12 @@ class VulkanVideo final : public SoftwareVideo {
     void* decoder_ = nullptr;
     int held_ = -1;
     bool draining_ = false;
+    AVBufferRef* device_ = nullptr; // NativeDevice outlives the decoder.
+    std::unique_ptr<VvcPlanes> pool_;
 
 public:
-    bool initialize(const DecodePlan& plan, const AVStream& stream) {
+    bool initialize(const DecodePlan& plan, const AVStream& stream, AVBufferRef* device) {
+        device_ = device;
         if (!packet_ || library_.function<decltype(&nvf_params_version)>("nvf_params_version")() != NVF_PARAMS_VERSION)
             return false;
         const auto* filter = av_bsf_get_by_name("vvc_mp4toannexb");
@@ -70,12 +74,14 @@ public:
         params_.film_grain = plan.film_grain;
         params_.film_grain_kinds = plan.film_grain_kinds;
         params_.pool = 2;
+        params_.handover = device_ != nullptr;
         flush();
         return decoder_ != nullptr;
     }
 
     ~VulkanVideo() override {
         release();
+        pool_.reset();
         if (decoder_) close_(decoder_);
     }
 
@@ -85,12 +91,24 @@ public:
 
     void flush() override {
         release();
+        pool_.reset();
         if (decoder_) close_(decoder_);
         av_bsf_flush(filter_.get());
         av_packet_unref(packet_.get());
         draining_ = false;
         char error[512]{};
         decoder_ = open_(&params_, error, sizeof error);
+        if (params_.handover) {
+            if (decoder_) {
+                pool_ = VvcPlanes::open(device_, params_, decoder_,
+                    library_.function<decltype(&nvf_import_vulkan)>("nvf_import_planes"),
+                    library_.function<decltype(&nvf_copy_planes)>("nvf_copy_planes"));
+                if (pool_) return;
+                close_(decoder_);
+            }
+            params_.handover = 0;
+            decoder_ = open_(&params_, error, sizeof error);
+        }
     }
 
     int send(const AVPacket* packet) override {
@@ -132,17 +150,23 @@ public:
         }
         const void* planes[3]{};
         long long pitches[3]{};
-        if (planes_(decoder_, held_, planes, pitches)) return AVERROR_EXTERNAL;
         av_frame_unref(frame);
-        frame->width = params_.width;
-        frame->height = params_.height;
-        frame->format = params_.bit_depth == 10 ? AV_PIX_FMT_YUV420P10LE : AV_PIX_FMT_YUV420P;
+        if (pool_) {
+            if (!pool_->pack(held_, *frame)) return AVERROR_EXTERNAL;
+            release();
+        } else {
+            if (planes_(decoder_, held_, planes, pitches)) return AVERROR_EXTERNAL;
+            frame->width = params_.width;
+            frame->height = params_.height;
+            frame->format = params_.bit_depth == 10 ? AV_PIX_FMT_YUV420P10LE : AV_PIX_FMT_YUV420P;
+        }
         frame->pts = frame->best_effort_timestamp = stamp;
         const auto& info = *filter_->par_out;
         frame->colorspace = info.color_space;
         frame->color_range = info.color_range;
         frame->color_primaries = info.color_primaries;
         frame->color_trc = info.color_trc;
+        if (pool_) return 0;
         for (int i = 0; i < 3; ++i) {
             if (pitches[i] > std::numeric_limits<int>::max()) return AVERROR_EXTERNAL;
             frame->data[i] = const_cast<uint8_t*>(static_cast<const uint8_t*>(planes[i]));
@@ -154,13 +178,13 @@ public:
 
 }  // namespace
 
-std::unique_ptr<SoftwareVideo> vulkan_video(const VideoInfo& info, const AVStream& stream) {
+std::unique_ptr<SoftwareVideo> vulkan_video(const VideoInfo& info, const AVStream& stream, AVBufferRef* device) {
     if (info.codec_name != "vvc" || std::getenv("WSL_DISTRO_NAME")) return {};
     try {
         const auto plan = plan_decode(info, {}, 6);
         if (!vvdec_takes(plan) || plan.chroma != ChromaLayout::yuv420) return {};
         auto video = std::make_unique<VulkanVideo>();
-        if (video->initialize(plan, stream)) return video;
+        if (video->initialize(plan, stream, device)) return video;
     } catch (const std::exception&) {
         // A missing module or unsupported stream keeps the CPU decoder.
     }

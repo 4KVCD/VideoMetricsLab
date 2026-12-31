@@ -56,7 +56,7 @@ public:
     // back to host upload must not disable imports for the others.
     std::atomic<int> cuda_presenters{0};
     std::atomic<int> va_presenters{0};
-    AVBufferRef* prores_device();
+    AVBufferRef* playback_vulkan();
 #endif
     std::vector<std::string> gpu_decoders() const;
 
@@ -80,8 +80,8 @@ private:
     std::recursive_mutex mutex_;
     AVBufferRef* hardware_ = nullptr;
 #ifdef __linux__
-    std::once_flag tried_prores_;
-    AVBufferRef* prores_ = nullptr;
+    std::once_flag tried_vulkan_;
+    AVBufferRef* vulkan_ = nullptr;
 #endif
 #ifdef _WIN32
     Microsoft::WRL::ComPtr<ID3D11Device> device_;

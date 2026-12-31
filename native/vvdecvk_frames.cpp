@@ -513,7 +513,7 @@ NVF_API int nvf_timeline(void *handle, void **win32) {
 // Imports external Vulkan memory (matching device/driver UUIDs) for GPU handover copies.
 // Outputs a synthetic base address for nvf_copy_* and an opaque handle for nvf_unimport.
 // Returns 0 on success, -4 on GPU/driver mismatch, or -3 on import failure.
-NVF_API int nvf_import_vulkan(void *handle, void *win32_handle, unsigned long long bytes, unsigned memory_type,
+static int import_vulkan(bool planes, void *handle, void *win32_handle, unsigned long long bytes, unsigned memory_type,
                               const unsigned char *device_uuid, const unsigned char *driver_uuid,
                               unsigned long long *address, void **memory) {
     Decoder *d = static_cast<Decoder *>(handle);
@@ -525,7 +525,14 @@ NVF_API int nvf_import_vulkan(void *handle, void *win32_handle, unsigned long lo
             || memcmp(own_driver, driver_uuid, 16)) {
             return -4;
         }
-        buffer = vvdec_handover_import(d->dec, win32_handle, bytes, memory_type, device_uuid, driver_uuid);
+#ifdef __linux__
+        if (planes)
+            buffer = vvdec_handover_import_planes(d->dec, win32_handle, bytes, memory_type, device_uuid, driver_uuid);
+        else
+#else
+        (void)planes;
+#endif
+            buffer = vvdec_handover_import(d->dec, win32_handle, bytes, memory_type, device_uuid, driver_uuid);
     }
     if (!buffer) return -3;
     std::lock_guard<std::mutex> guard(d->mutex);
@@ -535,6 +542,20 @@ NVF_API int nvf_import_vulkan(void *handle, void *win32_handle, unsigned long lo
     *memory = buffer;
     return 0;
 }
+
+NVF_API int nvf_import_vulkan(void *handle, void *fd, unsigned long long bytes, unsigned type,
+                              const unsigned char *device, const unsigned char *driver,
+                              unsigned long long *address, void **memory) {
+    return import_vulkan(false, handle, fd, bytes, type, device, driver, address, memory);
+}
+
+#ifdef __linux__
+NVF_API int nvf_import_planes(void *handle, void *fd, unsigned long long bytes, unsigned type,
+                              const unsigned char *device, const unsigned char *driver,
+                              unsigned long long *address, void **memory) {
+    return import_vulkan(true, handle, fd, bytes, type, device, driver, address, memory);
+}
+#endif
 
 NVF_API void nvf_unimport(void *handle, void *memory) {
     Decoder *d = static_cast<Decoder *>(handle);

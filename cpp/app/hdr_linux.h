@@ -3,17 +3,18 @@
 #include "native_playback_parts.h"
 
 class QWidget;
+struct AVHWDeviceContext;
 
 namespace vml::app {
 
 // An HDR child surface must never change the encoding of Qt's SDR window.
-class HdrOutput {
+class VulkanOutput {
 public:
-    virtual ~HdrOutput() = default;
-    static std::unique_ptr<HdrOutput> open(QWidget& host);
-    virtual bool show(const NativeFramePtr&, const NativeOutput::Placement&, bool hlg) = 0;
+    virtual ~VulkanOutput() = default;
+    static std::unique_ptr<VulkanOutput> open(QWidget& host, AVHWDeviceContext* device, bool hdr);
+    virtual bool show(const NativeFramePtr&, const NativeOutput::Placement&, bool source_hdr, bool hlg) = 0;
     virtual void hide() = 0;
-    enum class Input { upload, dma, cuda };
+    enum class Input { upload, dma, cuda, vulkan };
     virtual Input input() const = 0;
 };
 

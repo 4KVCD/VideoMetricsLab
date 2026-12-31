@@ -19,8 +19,8 @@ inline bool hdr_target(const pl_swapchain_frame& frame) {
            fmt->component_depth[1] >= 10 && fmt->component_depth[2] >= 10;
 }
 
-// Does not link against the distribution's FFmpeg ABI. Picture data is
-// consumed synchronously by pl_upload_plane and textures are reused.
+// Imported planes remain leased through rendering. Only host uploads and
+// CUDA buffers need the two reusable upload textures.
 class HdrRenderer {
 public:
     explicit HdrRenderer(pl_gpu gpu) : gpu_(gpu), renderer_(pl_renderer_create(nullptr, gpu)) {}
@@ -67,13 +67,13 @@ public:
 
     bool draw(const NativeFrame& frame, const NativeOutput::Placement& placement, bool hlg,
               const uint8_t* y, const uint8_t* uv, size_t y_stride, size_t uv_stride, pl_frame& target,
-              const pl_tex* imported = nullptr, pl_buf buffer = nullptr) {
+              const pl_tex* imported = nullptr, pl_buf buffer = nullptr, bool planar = false, bool sdr = false) {
         if (!renderer_) return false;
         pl_frame image{};
-        image.num_planes = 2;
-        image.color = pl_color_space_hdr10;
+        image.num_planes = planar ? 3 : 2;
+        image.color = sdr ? pl_color_space_srgb : pl_color_space_hdr10;
         if (hlg) image.color.transfer = PL_COLOR_TRC_HLG;
-        if (frame.primaries == NativeFrame::Primaries::p3) image.color.primaries = PL_COLOR_PRIM_DISPLAY_P3;
+        if (!sdr && frame.primaries == NativeFrame::Primaries::p3) image.color.primaries = PL_COLOR_PRIM_DISPLAY_P3;
         if (frame.primaries == NativeFrame::Primaries::bt709) image.color.primaries = PL_COLOR_PRIM_BT_709;
         switch (frame.matrix) {
             case YuvMatrix::bt2020: image.repr.sys = PL_COLOR_SYSTEM_BT_2020_NC; break;
@@ -85,14 +85,14 @@ public:
         const int depth = frame.ten_bit ? 16 : 8;
         image.repr.bits.sample_depth = depth;
         image.repr.bits.color_depth = frame.ten_bit ? 10 : 8;
-        image.repr.bits.bit_shift = frame.ten_bit ? 6 : 0;
-        for (int i = 0; i < 2; ++i) {
+        image.repr.bits.bit_shift = frame.ten_bit && !planar ? 6 : 0;
+        for (int i = 0; i < image.num_planes; ++i) {
             if (imported) {
                 auto& plane = image.planes[i];
                 plane.texture = imported[i];
-                plane.components = i + 1;
+                plane.components = planar ? 1 : i + 1;
                 plane.component_mapping[0] = i;
-                if (i) plane.component_mapping[1] = 2;
+                if (i && !planar) plane.component_mapping[1] = 2;
                 continue;
             }
             pl_plane_data plane{};
@@ -120,7 +120,16 @@ public:
         };
         image.crop = rect(placement.source);
         target.crop = rect(placement.target);
-        return pl_render_image(renderer_, &image, &target, &pl_render_fast_params);
+        auto params = pl_render_fast_params;
+        auto mapping = pl_color_map_default_params;
+        if (!sdr && !pl_color_space_is_hdr(&target.color)) {
+            // Match the fixed input peak and SDR white reported by Video Compare.
+            image.color.hdr.max_luma = 1000.f;
+            target.color.hdr.max_luma = 100.f;
+            mapping.tone_mapping_function = &pl_tone_map_reinhard;
+            params.color_map_params = &mapping;
+        }
+        return pl_render_image(renderer_, &image, &target, &params);
     }
 
 private:

@@ -348,7 +348,7 @@ std::unique_ptr<FfmpegNativeVideo::Decoding> open_av2(const std::filesystem::pat
 std::unique_ptr<FfmpegNativeVideo::Decoding> open_video(const VideoInfo& info, AVBufferRef* hardware,
                                                          const AVIOInterruptCB& interrupt,
                                                          QString& error, const GrainDecoding& grain,
-                                                         bool& vvdec_missing, [[maybe_unused]] bool try_vvc = false) {
+                                                         bool& vvdec_missing, [[maybe_unused]] NativeDevice* try_vvc = nullptr) {
     const auto& path = info.path;
     if (av2::container_of(path)) {
         return open_av2(path, hardware != nullptr, info, error, grain);  // FFmpeg lacks an AV2 demuxer.
@@ -403,7 +403,7 @@ std::unique_ptr<FfmpegNativeVideo::Decoding> open_video(const VideoInfo& info, A
     }
 #ifdef __linux__
     if (try_vvc && codec->id == AV_CODEC_ID_VVC) {
-        decoding->software = vulkan_video(info, *stream);
+        decoding->software = vulkan_video(info, *stream, try_vvc->playback_vulkan());
         if (decoding->software) {
             decoding->vulkan_vvc = true;
             decoding->codec_name = "vvdec-vulkan";
@@ -669,14 +669,14 @@ bool FfmpegNativeVideo::Session::open() {
     auto* hardware = video_.device_->hardware();
 #ifdef __linux__
     if (info_.codec_name == "prores" && info_.pix_fmt == "yuv422p10le")
-        hardware = video_.device_->prores_device();
+        hardware = video_.device_->playback_vulkan();
 #endif
     const bool grain_on_gpu = hardware && !grain_needs_software_decoding(info_, native_codec(*hardware).name);
     if (grain_on_gpu && !info_.monochrome_h264) {
         decoding_ = open_video(info_, hardware, interrupt_, why_, grain_, vvdec_missing_);
     }
     if (!decoding_) {
-        decoding_ = open_video(info_, nullptr, interrupt_, why_, grain_, vvdec_missing_, true);
+        decoding_ = open_video(info_, nullptr, interrupt_, why_, grain_, vvdec_missing_, video_.device_.get());
     }
     if (!decoding_ && !mailbox_.cancelled()) {
         mailbox_.fail(why_);
@@ -770,7 +770,8 @@ bool FfmpegNativeVideo::Session::make_seek() {
             // Already positioned at the target keyframe.
         } else if (from_start) {
             AVBufferRef* hardware = decoding_->hardware ? decoding_->codec->hw_device_ctx : nullptr;
-            auto again = open_video(info_, hardware, interrupt_, why_, grain_, vvdec_missing_, decoding_->vulkan_vvc);
+            auto again = open_video(info_, hardware, interrupt_, why_, grain_, vvdec_missing_,
+                                    decoding_->vulkan_vvc ? video_.device_.get() : nullptr);
             sought = again != nullptr;
             if (again) {
                 decoding_ = std::move(again);
