@@ -31,6 +31,9 @@ struct FilmGrainScoring {
 // present and supported, unless the user chose without).
 FilmGrainScoring effective_film_grain(const VideoInfo& info);
 
+// Display names for the FilmGrainKind flags set in `kinds`.
+std::vector<std::string> film_grain_names(unsigned kinds);
+
 // Returns true if the user can toggle film grain on/off for `info`.
 bool film_grain_choosable(const VideoInfo& info);
 

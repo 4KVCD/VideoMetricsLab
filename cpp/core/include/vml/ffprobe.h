@@ -15,12 +15,6 @@
 
 namespace vml {
 
-// Thrown when ffprobe fails to inspect a file; what() explains why.
-class ProbeError : public std::runtime_error {
-public:
-    using std::runtime_error::runtime_error;
-};
-
 // Builds the standard ffprobe command prefix. Passes `-export_side_data film_grain`
 // to prevent FFmpeg 9.0's VVC decoder from crashing when synthesizing chroma grain
 // onto a 4:0:0 frame during initial stream probing.
@@ -117,13 +111,6 @@ VideoInfo raw_stream_as_found(VideoInfo info, const std::string& ffprobe, const 
 VideoInfo timed_raw_stream(VideoInfo info, double fps, const std::string& ffprobe,
                            const CancelToken& cancel = CancelToken(), std::string* prefix = nullptr);
 
-// Parses a user-entered frame rate as an exact integer fraction ("24000/1001",
-// numerator/denominator < 2^53) or decimal ("23.976"), or std::nullopt.
-std::optional<double> typed_frame_rate(const std::string& text);
-// Bounds for user-entered frame rates to reject typos before passing to FFmpeg.
-inline constexpr double lowest_typed_frame_rate = 0.001;
-inline constexpr double highest_typed_frame_rate = 10000;
-
 // Returns the container-stated frame count (stream metadata or Matroska
 // NUMBER_OF_FRAMES, which may be stale after stream copies), or std::nullopt.
 std::optional<long long> stated_frame_count(const std::filesystem::path& path, const std::string& ffprobe,
@@ -175,9 +162,6 @@ long long shown_video_packets_in(std::string_view listed);
 // Counts all deliverable video packets in `path` without decoding.
 long long count_shown_video_packets(const std::filesystem::path& path, const std::string& ffprobe,
                                     const CancelToken& cancel);
-
-// Returns true if `path` is a raw `.yuv` file requiring explicit size, pix_fmt, and fps.
-bool is_raw_yuv(const std::filesystem::path& path);
 
 // Probes a raw `.yuv` file (FFmpeg rawvideo) using explicit `size` ("1920x1080"),
 // `pix_fmt`, and `fps`, deriving frame count, duration, and bitrate. Throws

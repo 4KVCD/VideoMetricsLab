@@ -14,7 +14,7 @@
 #include "app_dialog.h"
 #include "i18n.h"
 #include "theme.h"
-#include "vml/ffprobe.h"
+#include "vml/video.h"
 #include "vml/option_values.h"
 #include "vml/platform/blocking_calls.h"
 #include "vml/platform/system.h"

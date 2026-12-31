@@ -13,7 +13,7 @@
 #include "vml/cancel.h"
 #include "vml/export_csv.h"
 #include "vml/ffmpeg_tools.h"
-#include "vml/ffprobe.h"
+#include "vml/media_probe.h"
 #include "vml/geometry.h"
 #include "vml/metric_cache.h"
 #include "vml/number_format.h"
@@ -58,11 +58,11 @@ std::optional<std::vector<BitrateVideo>> read_videos(const std::vector<std::file
             continue;
         }
         try {
-            VideoInfo info = probe_video(path, ffprobe);
+            VideoInfo info = media_probe::probe(path, ffprobe);
             if (info.is_raw_stream()) {
                 any_raw = true;
                 const std::optional<double> fps =
-                    arguments.fps ? arguments.fps : frame_rate_in_stream(info, ffprobe, CancelToken());
+                    arguments.fps ? arguments.fps : media_probe::frame_rate_in_stream(info, ffprobe, CancelToken());
                 if (!fps) {
                     print_error(raw_stream_needs_fps(name_of(path), info));
                     return std::nullopt;

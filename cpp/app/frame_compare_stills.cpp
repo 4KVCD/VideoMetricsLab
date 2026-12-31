@@ -18,7 +18,7 @@
 #include "video_compare_view.h"
 #include "window_helpers.h"
 #include "vml/app_log.h"
-#include "vml/crop_detect.h"
+#include "vml/black_bars.h"
 #include "vml/number_format.h"
 
 // Use app::tr() explicitly because inside a Q_OBJECT class, bare tr() resolves to Qt's QObject::tr().
@@ -31,20 +31,20 @@ namespace {
 CropMode crop_mode(bool test_full_frame) { return test_full_frame ? CropMode::source_only : CropMode::automatic; }
 
 // Resolves the compared crop boxes from each file's detected black bars.
-// Pass ffmpeg (on a worker thread) when crops_need_pictures() is true; omit it
+// Pass ffmpeg (on a worker thread) when black_bars::crops_need_pictures() is true; omit it
 // to compute from geometry alone.
 DetectedCrops compared_crops(const VideoInfo& source, const VideoInfo& distorted, const DetectedCrops& files,
                              bool test_full_frame, const std::string* ffmpeg = nullptr,
                              const CancelToken* cancel = nullptr) {
     const auto [source_crop, distorted_crop] =
-        crops_of_files(crop_mode(test_full_frame), source, distorted, files.source, files.distorted, ffmpeg, cancel);
+        black_bars::crops_of_files(crop_mode(test_full_frame), source, distorted, files.source, files.distorted, ffmpeg, cancel);
     return {source_crop, distorted_crop};
 }
 
 // Detects black bars for a single file, or returns nullopt if none/unreadable.
 std::optional<CropBox> detect_bars(const std::string& ffmpeg, const VideoInfo& info, const CancelToken& cancel) {
     try {
-        return detect_crop(ffmpeg, info, cancel, std::nullopt, "");  // No scaler needed: never scaled_to here.
+        return black_bars::detect(ffmpeg, info, cancel, std::nullopt, "");  // No scaler needed: never scaled_to here.
     } catch (const Cancelled&) {
         throw;
     } catch (const std::exception&) {
@@ -290,7 +290,7 @@ void FrameComparePanel::ensure_auto_crop(const FrameComparisonEntry* entry) {
     // Both per-file crops are cached: resolve compared crops synchronously unless
     // picture decoding is required (in which case run on the worker pool).
     if (source_crop && distorted_crop &&
-        !crops_need_pictures(crop_mode(key.test_full_frame), source, distorted, *source_crop, *distorted_crop)) {
+        !black_bars::crops_need_pictures(crop_mode(key.test_full_frame), source, distorted, *source_crop, *distorted_crop)) {
         black_bars_.set_compared(
             key, compared_crops(source, distorted, {*source_crop, *distorted_crop}, key.test_full_frame));
         for (FrameComparisonEntry& current : entries_) {

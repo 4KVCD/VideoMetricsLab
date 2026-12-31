@@ -30,7 +30,6 @@
 #include "vml/cancel.h"
 #include "vml/comparison_list.h"
 #include "vml/comparison_list_file.h"
-#include "vml/ffprobe.h"
 #include "vml/metric_cache.h"
 #include "vml/metrics.h"
 #include "vml/model_select.h"

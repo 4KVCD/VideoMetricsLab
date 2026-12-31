@@ -49,10 +49,10 @@
 #include "settings_panel_parts.h"
 #include "theme.h"
 #include "vml/app_log.h"
-#include "vml/crop_detect.h"
+#include "vml/black_bars.h"
 #include "vml/metric_cache.h"
 #include "vml/platform/system.h"
-#include "vml/saved_index.h"
+#include "vml/saved_scores.h"
 #include "vml/saved_results.h"
 #include "window_helpers.h"
 
@@ -394,7 +394,7 @@ void SettingsPanel::ask_and_delete(std::vector<SavedComparison> chosen) {
     if (everything) {
         file_writes_.submit(app::tr("delete saved results"), [directory, cleared = cleared_] {
             // Also remove cached black-bar crop detections when clearing the whole cache.
-            forget_crop_answers();
+            black_bars::forget_answers();
             std::error_code error;
             const std::filesystem::path black_bars = directory / black_bars_file;
             std::filesystem::remove(black_bars, error);
@@ -423,7 +423,7 @@ void SettingsPanel::rebuild_index() {
     }
     rebuild_index_note->setText(app::tr("Reading the saved results' folders..."));
     rebuilding_->setFuture(QtConcurrent::run([folder = cache_folder(), cancel = rebuilding_cancel_] {
-        return vml::saved_index::rebuild(folder, [&cancel] { return cancel.cancelled(); });
+        return vml::rebuild_saved_index(folder, [&cancel] { return cancel.cancelled(); });
     }));
 }
 

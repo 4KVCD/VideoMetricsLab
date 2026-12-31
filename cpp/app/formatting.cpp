@@ -7,7 +7,6 @@
 
 #include "i18n.h"
 #include "window_helpers.h"
-#include "vml/film_grain_detect.h"
 #include "vml/film_grain_scoring.h"
 #include "vml/number_format.h"
 #include "vml/time_format.h"

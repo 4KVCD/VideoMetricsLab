@@ -28,9 +28,8 @@
 #include "vml/metric_cache.h"
 #include "vml/metrics.h"
 #include "vml/colour.h"
-#include "vml/crop_detect.h"
+#include "vml/black_bars.h"
 #include "vml/cvvdp.h"
-#include "vml/ffprobe.h"
 #include "vml/pair_alignment.h"
 #include "vml/film_grain_scoring.h"
 #include "vml/frame_range.h"
@@ -154,7 +153,7 @@ std::optional<std::string> shifted_crop_note(const TestVideo& video) {
     }
     const ComparisonResult& result = *video.result;
     const std::optional<PictureShift> shift =
-        compared_picture_shift(video.options.crop_mode, result.source_info, result.distorted_info, result.source_crop,
+        black_bars::compared_picture_shift(video.options.crop_mode, result.source_info, result.distorted_info, result.source_crop,
                                result.distorted_crop);
     if (!shift) {
         return std::nullopt;

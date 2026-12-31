@@ -30,7 +30,7 @@
 #include "label_widgets.h"
 #include "vml/analysis_request.h"
 #include "vml/app_log.h"
-#include "vml/ffprobe.h"
+#include "vml/media_probe.h"
 #include "vml/file_fingerprint.h"
 #include "vml/platform/system.h"
 #include "window_helpers.h"
@@ -95,10 +95,10 @@ void BitratePanel::scan(const std::string& ffprobe, const std::vector<BitrateJob
                 continue;
             }
             // If cached without frame types (e.g. saved by vml-cli), reuse packets and read types only.
-            VideoInfo info = known ? *known : saved ? saved->info : probe_video(path, ffprobe, cancel);
+            VideoInfo info = known ? *known : saved ? saved->info : media_probe::probe(path, ffprobe, cancel);
             info.path = path;
             if (!known && !saved && info.is_raw_stream()) {
-                info = raw_stream_as_found(std::move(info), ffprobe, cancel);
+                info = media_probe::raw_stream_as_found(std::move(info), ffprobe, cancel);
             }
             if (cancel.cancelled()) {
                 return;

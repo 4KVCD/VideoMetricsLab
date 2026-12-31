@@ -6,7 +6,7 @@
 #include "codes.h"
 #include "compare.h"
 #include "vml/ffmpeg_tools.h"
-#include "vml/ffprobe.h"
+#include "vml/media_probe.h"
 #include "vml/gpu_frames.h"
 #include "vml/number_format.h"
 #include "vml/platform/system.h"
@@ -158,7 +158,7 @@ int inspect(const InspectArguments& arguments, const ChosenSettings& chosen) {
             continue;
         }
         try {
-            video.info = probe_video(path, tools->ffprobe.path);
+            video.info = media_probe::probe(path, tools->ffprobe.path);
         } catch (const std::exception& error) {
             video.error = error.what();
             video.error_code = codes::unreadable;

@@ -5,7 +5,7 @@
 #include "compare.h"
 #include "vml/cancel.h"
 #include "vml/ffmpeg_tools.h"
-#include "vml/ffprobe.h"
+#include "vml/media_probe.h"
 #include "vml/geometry.h"
 #include "vml/number_format.h"
 #include "vml/option_values.h"
@@ -185,11 +185,11 @@ int align(const AlignArguments& arguments, const ChosenSettings& chosen) {
     VideoInfo reference;
     VideoInfo test;
     try {
-        reference = probe_video(reference_path, tools->ffprobe.path);
-        test = probe_video(test_path, tools->ffprobe.path);
+        reference = media_probe::probe(reference_path, tools->ffprobe.path);
+        test = media_probe::probe(test_path, tools->ffprobe.path);
         for (VideoInfo* input : {&reference, &test}) {
             if (input->is_raw_stream()) {
-                *input = raw_stream_as_found(std::move(*input), tools->ffprobe.path, CancelToken{});
+                *input = media_probe::raw_stream_as_found(std::move(*input), tools->ffprobe.path, CancelToken{});
             }
         }
         reference.path = reference_path;

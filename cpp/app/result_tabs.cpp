@@ -12,7 +12,7 @@
 #include "series_colors.h"
 #include "window_helpers.h"
 #include "worst_frames_tab.h"
-#include "vml/crop_detect.h"
+#include "vml/crop_edges.h"
 #include "vml/options.h"
 #include "vml/still_pairs.h"
 

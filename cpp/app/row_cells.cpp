@@ -10,7 +10,7 @@
 #include "i18n.h"
 #include "row_metrics.h"
 #include "theme.h"
-#include "vml/crop_detect.h"
+#include "vml/black_bars.h"
 #include "vml/geometry.h"
 #include "vml/metrics.h"
 #include "vml/picture_placement.h"
@@ -335,7 +335,7 @@ ScalingNote resize_mismatch(const RowData& row_data, const std::optional<VideoIn
         // Warn if the encode was cropped a few lines off the reference's picture (cached on CompletedRun).
         if (run != nullptr && !run->partial && !row_data.options.resample_test) {
             if (!run->picture_shift) {
-                run->picture_shift = compared_picture_shift(row_data.options.crop_mode, source, distorted,
+                run->picture_shift = black_bars::compared_picture_shift(row_data.options.crop_mode, source, distorted,
                                                             source_crop, test_crop);
             }
             if (*run->picture_shift && source_crop) {

@@ -16,7 +16,7 @@
 #include "compare_parts.h"
 #include "path_arguments.h"
 #include "vml/ffmpeg_tools.h"
-#include "vml/ffprobe.h"
+#include "vml/video.h"
 #include "vml/platform/system.h"
 #include "vml/settings.h"
 #include "vml/video_reader.h"

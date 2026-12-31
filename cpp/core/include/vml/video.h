@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <map>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -204,5 +205,21 @@ struct VideoInfo {
     bool is_variable_frame_rate() const;
     bool operator==(const VideoInfo&) const = default;
 };
+
+// Thrown when ffprobe fails to inspect a file; what() explains why.
+class ProbeError : public std::runtime_error {
+public:
+    using std::runtime_error::runtime_error;
+};
+
+// Returns true if `path` is a raw `.yuv` file requiring explicit size, pix_fmt, and fps.
+bool is_raw_yuv(const std::filesystem::path& path);
+
+// Parses a user-entered frame rate as an exact integer fraction ("24000/1001",
+// numerator/denominator < 2^53) or decimal ("23.976"), or std::nullopt.
+std::optional<double> typed_frame_rate(const std::string& text);
+// Bounds for user-entered frame rates to reject typos before passing to FFmpeg.
+inline constexpr double lowest_typed_frame_rate = 0.001;
+inline constexpr double highest_typed_frame_rate = 10000;
 
 }  // namespace vml

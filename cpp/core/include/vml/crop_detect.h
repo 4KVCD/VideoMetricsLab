@@ -19,6 +19,7 @@
 
 #include "vml/black_bars_rule.h"
 #include "vml/cancel.h"
+#include "vml/crop_edges.h"
 #include "vml/picture_placement.h"
 #include "vml/video.h"
 
@@ -35,9 +36,6 @@ public:
 // an empty callback keeps results in memory only. Set `writes = false` to read
 // cached entries without writing (used by CLI --no-save).
 void set_crop_store(std::function<std::filesystem::path()> store, bool writes = true);
-
-// Cache filename stored beside the saved scores.
-inline constexpr std::string_view black_bars_file = "black_bars.json";
 
 // Clears the in-process cache so the next lookup reloads from disk (called
 // when clearing saved results).
@@ -110,33 +108,11 @@ std::pair<std::optional<CropBox>, std::optional<CropBox>> common_picture(const V
 // trimmed so it matches the even-sized source crop without 1-pixel stretching.
 std::optional<CropBox> test_crop_beside_source_box(const CropBox& source_box, const VideoInfo& test);
 
-// Converts manual `edges` into a CropBox for `video` (using scaled_to if set),
-// returning std::nullopt if nothing is cropped. Dimensions are rounded down to
-// even (so 0:0:0:0 still trims an odd trailing line). Throws CropEntryError
-// naming `which` (e.g., "the source") if any edge is negative or odd (to avoid
-// silent 4:2:0 chroma shifts) or if the remaining picture is smaller than 16x16.
-std::optional<CropBox> box_from_edges(const CropEdges& edges, const VideoInfo& video, std::string_view which);
-
-// Converts a CropBox back into per-edge margins (rounded down to even) for `video`.
-CropEdges edges_of_box(const CropBox& box, const VideoInfo& video);
-
-// Parses CLI crop syntax "top:bottom:left:right" (HandBrake order) into
-// non-negative integers, or std::nullopt if invalid.
-std::optional<CropEdges> parse_crop_edges(std::string_view text);
-
-// Formats CropEdges as "top:bottom:left:right" (e.g., "22:22:0:0").
-std::string crop_edges_text(const CropEdges& edges);
-
 // Resolves the source video's crop for a resolution test: manual edges if set,
 // detected box for Auto/Source-only, or std::nullopt for None.
 std::optional<CropBox> source_own_crop(const CropChoice& choice, const std::string& ffmpeg, const VideoInfo& source,
                                        const CancelToken& cancel, const std::optional<std::string>& hwaccel,
                                        const std::string& scale_algorithm);
-
-// Thrown when a user-supplied crop cannot be applied to a video (box_from_edges).
-struct CropEntryError : std::invalid_argument {
-    using std::invalid_argument::invalid_argument;
-};
 
 // Resolves source and distorted crops according to `choice`:
 // - none: neither cropped.

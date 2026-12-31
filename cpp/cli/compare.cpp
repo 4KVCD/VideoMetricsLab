@@ -38,7 +38,6 @@
 #include "vml/comparison_run.h"
 #include "vml/ffmpeg_run.h"
 #include "vml/ffmpeg_tools.h"
-#include "vml/ffprobe.h"
 #include "vml/frame_pairing.h"
 #include "vml/gpu_checks.h"
 #include "vml/gpu_choice.h"

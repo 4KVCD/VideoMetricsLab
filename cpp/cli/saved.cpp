@@ -18,7 +18,7 @@
 #include "weak_report.h"
 #include "vml/isolated.h"
 #include "vml/metric_cache.h"
-#include "vml/saved_index.h"
+#include "vml/saved_scores.h"
 #include "vml/saved_relocation.h"
 #include "vml/metrics.h"
 #include "vml/number_format.h"
@@ -502,7 +502,7 @@ std::optional<std::string> saved_outputs_refusal(const SavedArguments& arguments
 namespace {
 
 int saved_rebuild(const std::filesystem::path& folder) {
-    const std::optional<int> read = saved_index::rebuild(folder);
+    const std::optional<int> read = rebuild_saved_index(folder);
     if (!read) {
         print_error("The index could not be made in " + platform::path_text(folder) +
                     "; the saved comparisons are read from their folders.");

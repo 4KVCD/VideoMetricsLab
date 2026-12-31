@@ -29,7 +29,7 @@
 #include "window_helpers.h"
 #include "vml/comparison_list.h"
 #include "vml/cvvdp.h"
-#include "vml/crop_detect.h"
+#include "vml/crop_edges.h"
 #include "vml/film_grain_scoring.h"
 #include "vml/frame_range.h"
 #include "vml/isolated.h"
