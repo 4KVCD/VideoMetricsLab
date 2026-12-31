@@ -459,6 +459,14 @@ public:
           hdr10_(video.shaded_ == NativeShading::none &&
                  hdr_kind(frame_video_info(video.comparison_, video.side_)) == "HDR10 / PQ"),
           info_(frame_video_info(video.comparison_, video.side_)),
+#ifdef __linux__
+          primaries_([&] {
+              const auto name = hdr_primaries(info_.color_primaries);
+              if (name == "bt709") return NativeFrame::Primaries::bt709;
+              if (name == "smpte432") return NativeFrame::Primaries::p3;
+              return NativeFrame::Primaries::bt2020;
+          }()),
+#endif
           grain_(video_grain_decoding(info_)),
           always_counted_(!info_.is_raw_stream() && timestamps_repeat_known(path_).value_or(false)) {}
 
@@ -508,6 +516,9 @@ private:
     std::unique_ptr<Decoding> decoding_;
     const bool hdr10_;
     const VideoInfo info_;
+#ifdef __linux__
+    const NativeFrame::Primaries primaries_;
+#endif
     const GrainDecoding grain_;
     bool vvdec_missing_ = false;
 
@@ -1113,6 +1124,9 @@ bool FfmpegNativeVideo::Session::give(const AVFrame* frame, std::int64_t time_ns
     auto made = std::make_shared<NativeFrame>();
     made->time_ns = time_ns;
     made->hdr10 = hdr10_;
+#ifdef __linux__
+    made->primaries = primaries_;
+#endif
     if (!decoding_->surfaces.prepare(*video_.device_, *frame, *made, video_.comparison_.source_crop, video_.scale_to_)) {
         return false;
     }

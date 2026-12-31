@@ -314,6 +314,12 @@ if(TARGET vml_app)
         app/wrapping_label_test.cpp
     )
     target_include_directories(vml_app_tests PRIVATE unit)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND VML_LINUX_MEDIA_ROOT)
+        find_package(PkgConfig REQUIRED)
+        pkg_check_modules(HDR_TEST REQUIRED IMPORTED_TARGET libplacebo>=7.351)
+        target_link_libraries(vml_app_tests PRIVATE PkgConfig::HDR_TEST)
+        target_compile_definitions(vml_app_tests PRIVATE VML_TEST_HDR)
+    endif()
     target_link_libraries(vml_app_tests PRIVATE vml_app vml_test_zip vml_test_support Qt6::Test vml_compile_options nlohmann_json gtest)
     vml_precompile_headers(vml_app_tests ${VML_STD_PCH_HEADERS} ${VML_QT_PCH_HEADERS} <QTest> <gtest/gtest.h> <nlohmann/json.hpp>)
     target_compile_definitions(vml_app_tests PRIVATE

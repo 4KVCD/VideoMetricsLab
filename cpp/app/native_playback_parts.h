@@ -53,6 +53,9 @@ public:
 
     virtual ~NativeOutput() = default;
     virtual QString name() const = 0;
+    // Decoder metadata precedes output negotiation. Update the displayed
+    // copy only, leaving both decoders ready for a change of surface.
+    virtual void describe(playback::Native& status, bool) const { status.presenter = name(); }
     // Queue `frame` for the next display refresh with optional HDR/tonemap `shading`.
     virtual void present(NativeFramePtr frame, const Placement& placement,
                          const std::optional<std::array<float, 16>>& shading) = 0;

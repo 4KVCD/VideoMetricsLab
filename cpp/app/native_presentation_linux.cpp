@@ -8,6 +8,9 @@
 #include <utility>
 #include <vector>
 
+#include <QScreen>
+#include <QPointer>
+#include "hdr_linux.h"
 #include "cuda_textures_linux.h"
 #include "native_device.h"
 #include "native_common.h"
@@ -101,6 +104,28 @@ struct PresentationState final : QOpenGLWidget, protected QOpenGLFunctions_3_3_C
 
     std::shared_ptr<NativeDevice> device;
     std::unique_ptr<CudaTextures> cuda;
+    std::unique_ptr<HdrOutput> hdr;
+    bool display_aware = false;
+    QPointer<QScreen> attempted;
+    bool hdr_visible = false;
+    QString software;
+
+    bool present_hdr(const Picture& picture) {
+        if (!display_aware || !picture.frame || !picture.shading[0] ||
+            picture.placement.target[2] <= 0 || picture.placement.target[3] <= 0) {
+            if (hdr_visible && hdr) hdr->hide();
+            return false;
+        }
+        if (attempted != screen()) {
+            hdr.reset();
+            attempted = screen();
+            hdr = HdrOutput::open(*parentWidget());
+        }
+        if (!hdr) return false;
+        if (hdr->show(picture.frame, picture.placement, picture.shading[1] == 2.f)) return true;
+        hdr.reset();
+        return false;
+    }
 
     PresentationState(QWidget& host, std::shared_ptr<NativeDevice> gpu)
         : QOpenGLWidget(&host), device(std::move(gpu)) {
@@ -135,6 +160,11 @@ struct PresentationState final : QOpenGLWidget, protected QOpenGLFunctions_3_3_C
         if (!initializeOpenGLFunctions()) {
             problem = QStringLiteral("OpenGL 3.3 is unavailable");
             return;
+        }
+        const QByteArray renderer(reinterpret_cast<const char*>(glGetString(GL_RENDERER)));
+        software.clear();
+        for (const auto* driver : {"llvmpipe", "softpipe", "swrast", "SwiftShader"}) {
+            if (renderer.contains(driver)) software = QString::fromLatin1(driver);
         }
         cleanup = connect(context(), &QOpenGLContext::aboutToBeDestroyed, this, &PresentationState::release);
         cuda = CudaTextures::open(device->hardware());
@@ -253,20 +283,53 @@ struct PresentationState final : QOpenGLWidget, protected QOpenGLFunctions_3_3_C
     }
 };
 
-NativePresentation::NativePresentation(std::shared_ptr<NativeDevice> device, QWidget& host, bool)
-    : state_(new PresentationState(host, std::move(device))) {}
+NativePresentation::NativePresentation(std::shared_ptr<NativeDevice> device, QWidget& host, bool hdr_display)
+    : state_(new PresentationState(host, std::move(device))) {
+    state_->display_aware = hdr_display;
+}
 
 NativePresentation::~NativePresentation() = default;
 const char* NativePresentation::backend() { return "OpenGL"; }
 const char* NativePresentation::module() { return "Qt OpenGL"; }
-QString NativePresentation::name() const { return QString::fromLatin1(backend()); }
+QString NativePresentation::name() const {
+    return state_->hdr_visible ? QStringLiteral("Vulkan HDR10") : QString::fromLatin1(backend());
+}
+void NativePresentation::describe(playback::Native& status, bool source) const {
+    status.presenter = name();
+    status.software_output = !state_->hdr_visible && !state_->software.isEmpty();
+    if (status.software_output) status.presenter += QStringLiteral(" / ") + state_->software;
+    // During a seek the previous surface can still cover the new
+    // selection. Do not describe the new decoder as already presenting.
+    if (state_->hdr_visible && !status.locked) {
+        if (status.source) status.source->shading = NativeShading::none;
+        if (status.test) status.test->shading = NativeShading::none;
+    } else if (state_->hdr_visible) {
+        auto& current = source ? status.source : status.test;
+        if (current) {
+            current->memory = QStringLiteral("Vulkan upload");
+            current->shading = NativeShading::hdr;
+        }
+        auto& hidden = source ? status.test : status.source;
+        if (hidden) hidden->shading = NativeShading::none;
+    }
+}
+
 void NativePresentation::prepare() {}
 std::optional<QString> NativePresentation::unavailable() { return std::nullopt; }
 
 void NativePresentation::present(NativeFramePtr frame, const Placement& placement,
                                  const std::optional<std::array<float, 16>>& shading) {
-    state_->pending = {std::move(frame), placement, shading.value_or(std::array<float, 16>{})};
-    state_->update();
+    // Embedding a native window can synchronously repaint the GL widget,
+    // which consumes pending. Keep this picture local until negotiation ends.
+    PresentationState::Picture picture{std::move(frame), placement, shading.value_or(std::array<float, 16>{})};
+    state_->pending = {};
+    state_->hdr_visible = state_->present_hdr(picture);
+    if (state_->hdr_visible) {
+        state_->visible = {};
+    } else {
+        state_->pending = std::move(picture);
+        state_->update();
+    }
 }
 
 void NativePresentation::discard_pending() { state_->pending = {}; }

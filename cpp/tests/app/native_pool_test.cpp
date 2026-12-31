@@ -17,6 +17,9 @@
 
 #ifdef __linux__
 #include "linux_graphics.h"
+#ifdef VML_TEST_HDR
+#include "hdr_renderer_linux.h"
+#endif
 #endif
 #include "test_scopes.h"
 #include "video_compare_view.h"
@@ -26,6 +29,40 @@ namespace vml::app {
 namespace {
 
 #ifdef __linux__
+#ifdef VML_TEST_HDR
+TEST(LinuxDisplay, HdrRequiresPqBt2020AndTenBitsInEveryChannel) {
+    pl_fmt_t format{};
+    format.num_components = 3;
+    format.component_depth[0] = format.component_depth[1] = format.component_depth[2] = 10;
+    pl_tex_t texture{};
+    texture.params.format = &format;
+    pl_swapchain_frame buffer{};
+    buffer.fbo = &texture;
+    buffer.color_space = pl_color_space_hdr10;
+    EXPECT_TRUE(hdr_target(buffer));
+    format.component_depth[2] = 8;
+    EXPECT_FALSE(hdr_target(buffer));
+    format.component_depth[2] = 10;
+    buffer.color_space.primaries = PL_COLOR_PRIM_BT_709;
+    EXPECT_FALSE(hdr_target(buffer));
+    buffer.color_space.primaries = PL_COLOR_PRIM_BT_2020;
+    buffer.color_space.transfer = PL_COLOR_TRC_SRGB;
+    EXPECT_FALSE(hdr_target(buffer));
+}
+#endif
+
+TEST(LinuxDisplay, SoftwarePresentationDoesNotClaimGpuProcessing) {
+    playback::Native status;
+    status.software_output = true;
+    status.presenter = QStringLiteral("OpenGL / llvmpipe");
+    status.locked = true;
+    status.source.emplace().shading = NativeShading::sdr;
+    const auto details = playback_details(status).join(' ');
+    EXPECT_TRUE(details.contains(status.presenter));
+    EXPECT_TRUE(details.contains("Reinhard"));
+    EXPECT_FALSE(details.contains("GPU"));
+}
+
 TEST(LinuxDisplay, WslDoesNotDefaultToIntelOrSubstituteAnotherAdapter) {
     EXPECT_TRUE(wsl_display_adapter("Intel(R) Graphics", true).isEmpty());
     EXPECT_TRUE(wsl_display_adapter({}, false).isEmpty());

@@ -663,6 +663,9 @@ void VideoCompareView::show_source(bool showing) {
     showing_source_ = showing;
     if (native_pool_) {
         native_pool_->show_source(showing);
+#ifdef __linux__
+        native_status();  // The other side may use a different output surface.
+#endif
     }
     if (pool_active_) {
         StreamSurface* surface = showing ? source_surface_ : distorted_surface_;

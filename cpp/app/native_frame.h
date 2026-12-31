@@ -46,6 +46,10 @@ struct NativeFrame {
     bool full_range = false;
     // True when presenting PQ/BT.2020 directly to an HDR10 swapchain.
     bool hdr10 = false;
+#ifdef __linux__
+    enum class Primaries { bt2020, bt709, p3 };
+    Primaries primaries = Primaries::bt2020;
+#endif
     // True if already cropped and downscaled to target display size.
     bool prepared = false;
 };
