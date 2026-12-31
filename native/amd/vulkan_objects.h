@@ -107,6 +107,7 @@ inline bool make_buffer(Buffer &out, VkDeviceSize size, bool host_visible) {
     return true;
 }
 
+#ifdef _WIN32
 // Imports a D3D11 shared texture `handle` (`type`, `width` x `height`, `format`) into `out` for `usage`.
 inline bool import_texture(Image &out, HANDLE handle, VkExternalMemoryHandleTypeFlagBits type, uint32_t width,
                            uint32_t height, VkFormat format, VkImageCreateFlags flags, VkImageUsageFlags usage) {
@@ -143,6 +144,8 @@ inline bool import_texture(Image &out, HANDLE handle, VkExternalMemoryHandleType
     return memory >= 0 && g.vkAllocateMemory(g.device, &allocate, nullptr, out.memory.put()) == VK_SUCCESS
            && g.vkBindImageMemory(g.device, out.image.get(), out.memory.get(), 0) == VK_SUCCESS;
 }
+
+#endif
 
 // Single-command-buffer batch with a fence. Does not wait in its destructor: call `Slots::finish_copies()`
 // before teardown if async submissions may be in flight.

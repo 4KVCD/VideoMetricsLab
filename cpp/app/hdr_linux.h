@@ -13,6 +13,8 @@ public:
     static std::unique_ptr<HdrOutput> open(QWidget& host);
     virtual bool show(const NativeFramePtr&, const NativeOutput::Placement&, bool hlg) = 0;
     virtual void hide() = 0;
+    enum class Input { upload, dma, cuda };
+    virtual Input input() const = 0;
 };
 
 }  // namespace vml::app

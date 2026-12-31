@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build private x86-64 Linux engines in a fresh directory outside the checkout.
 # Requires the desktop build dependencies plus Ninja, Meson, NASM, autotools,
-# patchelf, zimg, Vulkan, libplacebo 7, VA-API, ffnvcodec and SDL2 development files, slangc
+# patchelf, zimg, Vulkan, glslc, EGL, libdrm, libplacebo 7, VA-API, ffnvcodec and SDL2 development files, slangc
 # and Rust. CUDA 13 on PATH adds NVIDIA engines. ROCm 7 adds a HIP package.
 # Source directories are pinned even when using local git mirrors.
 set -euo pipefail
@@ -27,6 +27,15 @@ source_at "$(pin splot_url)" "$(pin splot_commit)" splot
 source_at "$(pin macos_zimg_url)" "$(pin macos_zimg_commit)" zimg
 source_at https://github.com/4KVCD/vvdec-vulkan.git "$(pin vvdec_vulkan_commit)" vvdev
 source_at "$(pin vvdec_url)" "$(pin vvdec_commit)" vvdec
+# Carry the exact Linux commits from both forks until their public pins
+# include external fd support. Refuse to apply either to a different base.
+for fork in vvdev vmaf; do
+    patch="$project/scripts/patches/linux/$fork.patch"
+    read -r _ revision _ _ _ parent < "$patch"
+    test "$(git -C "$fork" rev-parse HEAD)" = "$parent"
+    git -c gc.auto=0 -c maintenance.auto=false -C "$fork" apply --index "$patch"
+    if [[ $fork == vmaf ]]; then vulkan_commit=$revision; fi
+done
 fetch "$(pin dav1d_url)" "$(pin dav1d_sha256)" dav1d.tar.xz
 fetch "$(pin ffmpeg_url)" "$(pin ffmpeg_sha256)" ffmpeg.tar.xz
 
@@ -64,7 +73,7 @@ PKG_CONFIG_PATH="$root/zimg-install/lib/pkgconfig" meson setup vmaf-build vmaf/l
 ninja -C vmaf-build
 cp -L vmaf-build/src/libvmaf.so runtime/libvmaf/
 python3 vmaf/fast/scripts/build_vmaf_vulkan_shaders.py --cache "$root/spv" "$(command -v slangc)" "$root/engine"
-cmake -G Ninja -S "$project/scripts/linux_engines" -B engine-build -Droot="$root" -Dcommit="$commit" -DCMAKE_BUILD_TYPE=Release
+cmake -G Ninja -S "$project/scripts/linux_engines" -B engine-build -Droot="$root" -Dcommit="$vulkan_commit" -DCMAKE_BUILD_TYPE=Release
 cmake --build engine-build --parallel
 
 # Keep the v2 baseline and runtime AVX2 dispatch used by the compatible Windows build.
@@ -112,8 +121,23 @@ if [[ ! -f libavcodec/libvvdec.c ]];then
   tr -d '\r' < "$project/scripts/patches/ffmpeg/libvvdec.patch" | git -c gc.auto=0 -c maintenance.auto=false apply -
   cp "$project/scripts/patches/ffmpeg/libvvdec.c" libavcodec/
 fi
+# FFmpeg 9.0.3 uses RET() on the line following the matrix copy.
+# Keep the same upstream fix as the Windows build, omitting that context line.
+tr -d '\r' < "$project/scripts/patches/ffmpeg/prores-vulkan-quant-matrix.patch" |
+    sed '/^     err = ff_vk_exec_start/d' | git -c gc.auto=0 -c maintenance.auto=false apply --recount -
+tr -d '\r' < "$project/scripts/patches/ffmpeg/prores-vulkan-clip.patch" |
+    git -c gc.auto=0 -c maintenance.auto=false apply -
+# The Vulkan decoder writes coefficients to the frame images before IDCT.
+# Retain full edge blocks and match the two 10-bit software rounding steps.
+for patch in edge int; do
+    git -c gc.auto=0 -c maintenance.auto=false apply "$project/scripts/patches/ffmpeg/prores-vulkan-$patch.patch"
+done
 printf '#define LIBVVDEC_BUILD "VVdeC %s"\n' "$(git -C "$root/vvdec" rev-parse --short HEAD)" >libavcodec/libvvdec_build.h
 ./configure --prefix="$prefix" --disable-doc --disable-debug --disable-static --enable-shared --enable-pic --enable-libvvdec --enable-libdav1d --enable-libzimg --enable-libplacebo --enable-vaapi --enable-nvdec --enable-ffnvcodec --enable-vulkan --enable-sdl2 --extra-libs="-lstdc++ -lm -pthread"
+grep -q '^#define CONFIG_PRORES_VULKAN_HWACCEL 1' config_components.h || {
+    echo "The build requires FFmpeg's Vulkan ProRes decoder. Install glslc." >&2
+    exit 1
+}
 make -j"$(nproc)" install
 
 cd "$project/cpp"

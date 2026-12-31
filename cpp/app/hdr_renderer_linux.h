@@ -4,6 +4,9 @@
 #include <libplacebo/swapchain.h>
 #include <libplacebo/utils/upload.h>
 
+#include <deque>
+
+#include "dma_linux.h"
 #include "native_playback_parts.h"
 
 namespace vml::app {
@@ -24,12 +27,47 @@ public:
     HdrRenderer(const HdrRenderer&) = delete;
     HdrRenderer& operator=(const HdrRenderer&) = delete;
     ~HdrRenderer() {
+        retire(true);
         for (auto& texture : textures_) pl_tex_destroy(gpu_, &texture);
         pl_renderer_destroy(&renderer_);
     }
 
+    bool draw_import(const NativeFrame& frame, const NativeOutput::Placement& placement, bool hlg,
+                     const AVFrame& source, pl_frame& target) {
+        if (!(gpu_->import_caps.tex & PL_HANDLE_DMA_BUF)) return false;
+        retire(false);
+        auto mapping = map_va_picture(source, frame.ten_bit);
+        if (!mapping) return false;
+        auto& current = imports_.emplace_back();
+        current.picture = std::move(*mapping);
+        for (int i = 0; i < 2; ++i) {
+            const auto& plane = current.picture.planes[i];
+            pl_tex_params params{};
+            params.w = plane.width;
+            params.h = plane.height;
+            params.format = pl_find_fourcc(gpu_, plane.format);
+            if (!params.format || !pl_fmt_has_modifier(params.format, plane.modifier)) break;
+            params.sampleable = true;
+            params.import_handle = PL_HANDLE_DMA_BUF;
+            params.shared_mem.handle.fd = plane.fd;
+            params.shared_mem.size = plane.size;
+            params.shared_mem.offset = size_t(plane.offset);
+            params.shared_mem.drm_format_mod = plane.modifier;
+            params.shared_mem.stride_w = size_t(plane.pitch);
+            current.textures[i] = pl_tex_create(gpu_, &params);
+            if (!current.textures[i]) break;
+        }
+        if (!current.textures[1]) {
+            for (auto& texture : current.textures) pl_tex_destroy(gpu_, &texture);
+            imports_.pop_back();
+            return false;
+        }
+        return draw(frame, placement, hlg, nullptr, nullptr, 0, 0, target, current.textures);
+    }
+
     bool draw(const NativeFrame& frame, const NativeOutput::Placement& placement, bool hlg,
-              const uint8_t* y, const uint8_t* uv, size_t y_stride, size_t uv_stride, pl_frame& target) {
+              const uint8_t* y, const uint8_t* uv, size_t y_stride, size_t uv_stride, pl_frame& target,
+              const pl_tex* imported = nullptr, pl_buf buffer = nullptr) {
         if (!renderer_) return false;
         pl_frame image{};
         image.num_planes = 2;
@@ -49,6 +87,14 @@ public:
         image.repr.bits.color_depth = frame.ten_bit ? 10 : 8;
         image.repr.bits.bit_shift = frame.ten_bit ? 6 : 0;
         for (int i = 0; i < 2; ++i) {
+            if (imported) {
+                auto& plane = image.planes[i];
+                plane.texture = imported[i];
+                plane.components = i + 1;
+                plane.component_mapping[0] = i;
+                if (i) plane.component_mapping[1] = 2;
+                continue;
+            }
             pl_plane_data plane{};
             plane.type = PL_FMT_UNORM;
             plane.width = ((frame.width + 1) & ~1) >> i;
@@ -61,7 +107,12 @@ public:
             }
             plane.pixel_stride = static_cast<size_t>((depth / 8) << i);
             plane.row_stride = i ? uv_stride : y_stride;
-            plane.pixels = i ? uv : y;
+            if (buffer) {
+                plane.buf = buffer;
+                plane.buf_offset = i ? y_stride * size_t(frame.height) : 0;
+            } else {
+                plane.pixels = i ? uv : y;
+            }
             if (!pl_upload_plane(gpu_, &image.planes[i], &textures_[i], &plane)) return false;
         }
         const auto rect = [](const std::array<int, 4>& a) -> pl_rect2df {
@@ -73,6 +124,24 @@ public:
     }
 
 private:
+    struct Imported {
+        DmaPicture picture;
+        pl_tex textures[2]{};
+    };
+    std::deque<Imported> imports_;
+
+    void retire(bool all) {
+        while (!imports_.empty()) {
+            auto& pair = imports_.front();
+            if (pl_tex_poll(gpu_, pair.textures[0], 0) || pl_tex_poll(gpu_, pair.textures[1], 0)) {
+                if (!all && imports_.size() < 2) break;
+                pl_gpu_finish(gpu_);
+            }
+            for (auto& texture : pair.textures) pl_tex_destroy(gpu_, &texture);
+            imports_.pop_front();
+        }
+    }
+
     pl_gpu gpu_;
     pl_renderer renderer_;
     pl_tex textures_[2]{};

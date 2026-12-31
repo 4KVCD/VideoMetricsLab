@@ -13,6 +13,8 @@ bool NativeSurfaces::upload(NativeDevice&, const AVFrame* picture, NativeFrame& 
 }
 
 SurfaceFormat surface_format(const NativeFrame& frame) {
+    if (frame.surface && frame.surface->planes && frame.surface->planes->format == AV_PIX_FMT_VAAPI)
+        return {frame.ten_bit ? QStringLiteral("P010_10LE") : QStringLiteral("NV12"), QStringLiteral("VA-API")};
     const bool cuda = frame.surface && frame.surface->planes && frame.surface->planes->format == AV_PIX_FMT_CUDA;
     return {frame.ten_bit ? QStringLiteral("P010_10LE") : QStringLiteral("NV12"),
             cuda ? QStringLiteral("CUDA / OpenGL") : QStringLiteral("OpenGL upload")};

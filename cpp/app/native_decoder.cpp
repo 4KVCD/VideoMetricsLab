@@ -18,6 +18,9 @@
 #include "ffmpeg_api.h"
 #include "grain_decoding.h"
 #include "native_dav1d.h"
+#ifdef __linux__
+#include "vvc_linux.h"
+#endif
 #include "native_codec.h"
 #include "native_device.h"
 #include "native_probe.h"
@@ -56,6 +59,10 @@ OwnedCodec make_decoder(const AVCodec* codec, const AVStream& stream, AVBufferRe
         }
         made->get_format = native_codec(*gpu).choose;
         made->extra_hw_frames = held_frames;
+#ifdef __linux__
+        // Both presenters can hold two in-flight surfaces during an HDR switch.
+        if (native_codec(*gpu).format == AV_PIX_FMT_VAAPI) made->extra_hw_frames += 2;
+#endif
     } else {
         made->thread_count = 0;  // Auto thread count.
     }
@@ -68,7 +75,8 @@ OwnedCodec make_decoder(const AVCodec* codec, const AVStream& stream, AVBufferRe
 struct FfmpegNativeVideo::Decoding {
     OwnedInput format;
     OwnedCodec codec;
-    // Software AV1 (dav1d) or AV2 (splot) decoder, used in place of `codec`.
+    // Packet decoder used in place of avcodec (dav1d, splot or Vulkan VVC).
+    bool vulkan_vvc = false;
     std::unique_ptr<SoftwareVideo> software;
     // Built-in AV2 reader and closed-loop keyframe list (FFmpeg cannot demux AV2).
     std::optional<av2::Reader> av2_reader;
@@ -155,6 +163,21 @@ struct FfmpegNativeVideo::Decoding {
         } else if (given != nullptr && shown_before_start(*given)) {
             return 0;
         }
+#ifdef __linux__
+        if (given && hardware && hardware->format == AV_PIX_FMT_VULKAN && codec->codec_id == AV_CODEC_ID_PRORES) {
+            // Match the trailing space used by software_frames for the ProRes shader's read-ahead.
+            constexpr int spare = 256 << 10;
+            if (given->size > std::numeric_limits<int>::max() - spare) return AVERROR(ENOMEM);
+            OwnedPacket padded(av_packet_alloc());
+            if (!padded || av_new_packet(padded.get(), given->size + spare) < 0 ||
+                av_packet_copy_props(padded.get(), given) < 0) return AVERROR(ENOMEM);
+            std::memcpy(padded->data, given->data, size_t(given->size));
+            std::memset(padded->data + given->size, 0, spare);
+            padded->size = given->size;
+            codec->skip_frame = discard;
+            return avcodec_send_packet(codec.get(), padded.get());
+        }
+#endif
         codec->skip_frame = discard;
         return avcodec_send_packet(codec.get(), given);
     }
@@ -325,7 +348,7 @@ std::unique_ptr<FfmpegNativeVideo::Decoding> open_av2(const std::filesystem::pat
 std::unique_ptr<FfmpegNativeVideo::Decoding> open_video(const VideoInfo& info, AVBufferRef* hardware,
                                                          const AVIOInterruptCB& interrupt,
                                                          QString& error, const GrainDecoding& grain,
-                                                         bool& vvdec_missing) {
+                                                         bool& vvdec_missing, [[maybe_unused]] bool try_vvc = false) {
     const auto& path = info.path;
     if (av2::container_of(path)) {
         return open_av2(path, hardware != nullptr, info, error, grain);  // FFmpeg lacks an AV2 demuxer.
@@ -378,6 +401,16 @@ std::unique_ptr<FfmpegNativeVideo::Decoding> open_video(const VideoInfo& info, A
         error = QStringLiteral("Out of memory");
         return nullptr;
     }
+#ifdef __linux__
+    if (try_vvc && codec->id == AV_CODEC_ID_VVC) {
+        decoding->software = vulkan_video(info, *stream);
+        if (decoding->software) {
+            decoding->vulkan_vvc = true;
+            decoding->codec_name = "vvdec-vulkan";
+            return decoding;
+        }
+    }
+#endif
     if (!hardware && codec->id == AV_CODEC_ID_AV1) {
         // FFmpeg's built-in AV1 decoder is hardware-only; use dav1d in software.
         try {
@@ -620,7 +653,7 @@ void FfmpegNativeVideo::Session::run() {
         if (failure.isEmpty()) {
             continue;
         }
-        if (!decoding_->hardware) {
+        if (!decoding_->hardware && !decoding_->vulkan_vvc) {
             mailbox_.fail(failure);
             return;
         }
@@ -634,12 +667,16 @@ void FfmpegNativeVideo::Session::run() {
 bool FfmpegNativeVideo::Session::open() {
     // Skip hardware decode if film-grain handling or monochrome H.264 requires software.
     auto* hardware = video_.device_->hardware();
+#ifdef __linux__
+    if (info_.codec_name == "prores" && info_.pix_fmt == "yuv422p10le")
+        hardware = video_.device_->prores_device();
+#endif
     const bool grain_on_gpu = hardware && !grain_needs_software_decoding(info_, native_codec(*hardware).name);
     if (grain_on_gpu && !info_.monochrome_h264) {
         decoding_ = open_video(info_, hardware, interrupt_, why_, grain_, vvdec_missing_);
     }
     if (!decoding_) {
-        decoding_ = open_video(info_, nullptr, interrupt_, why_, grain_, vvdec_missing_);
+        decoding_ = open_video(info_, nullptr, interrupt_, why_, grain_, vvdec_missing_, true);
     }
     if (!decoding_ && !mailbox_.cancelled()) {
         mailbox_.fail(why_);
@@ -732,8 +769,8 @@ bool FfmpegNativeVideo::Session::make_seek() {
         } else if (placed && !from_start) {
             // Already positioned at the target keyframe.
         } else if (from_start) {
-            AVBufferRef* hardware = decoding_->hardware ? video_.device_->hardware() : nullptr;
-            auto again = open_video(info_, hardware, interrupt_, why_, grain_, vvdec_missing_);
+            AVBufferRef* hardware = decoding_->hardware ? decoding_->codec->hw_device_ctx : nullptr;
+            auto again = open_video(info_, hardware, interrupt_, why_, grain_, vvdec_missing_, decoding_->vulkan_vvc);
             sought = again != nullptr;
             if (again) {
                 decoding_ = std::move(again);
@@ -1147,7 +1184,9 @@ void FfmpegNativeVideo::Session::report(const NativeFrame& made) {
     reported_ = true;
     const auto format = surface_format(made);
     std::optional<QString> gpu;
-    if (decoding_->hardware) {
+    if (decoding_->vulkan_vvc) {
+        gpu = QStringLiteral("Vulkan");
+    } else if (decoding_->hardware) {
         gpu = QString::fromLatin1(decoding_->hardware->name);
     }
     mailbox_.report_decoder_info({.width = made.width,

@@ -5,6 +5,7 @@
 #include <array>
 #include <chrono>
 #include <cstdint>
+#include <cstdlib>
 #include <functional>
 #include <future>
 #include <map>
@@ -186,11 +187,14 @@ DecodingCapabilities detect(const std::string& ffmpeg) {
     // These routes require the Win32 interop extensions.
 #ifdef __linux__
     constexpr bool windows_routes = false;
+    const bool prores_route = !std::getenv("WSL_DISTRO_NAME");
 #else
     constexpr bool windows_routes = true;
+    constexpr bool prores_route = true;
 #endif
     std::future<bool> vulkan_prores;
-    if (windows_routes && std::ranges::any_of(capabilities.vendors, [](GpuVendor vendor) { return vendor != GpuVendor::none; })) {
+    if (prores_route &&
+        std::ranges::any_of(capabilities.vendors, [](GpuVendor vendor) { return vendor != GpuVendor::none; })) {
         try {
             vulkan_prores = std::async(std::launch::async, ask_vulkan_decodes_prores);
         } catch (const std::system_error&) {

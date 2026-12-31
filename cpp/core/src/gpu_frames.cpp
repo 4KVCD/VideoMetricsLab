@@ -250,9 +250,9 @@ GpuFrameStream::GpuFrameStream(const VideoInfo& info, const DecodePlan& plan, in
         state.reader_started = true;
         state.configuration = configuration(ffprobe, info.path, plan.codec);
     }
-    // A host picture decoder never exports Vulkan memory.
-    state.handover = !plan.raised_to_12 && (backend == vvdec_decoder ? !vvdec_host_pictures :
-                     backend == nvidia_decoder || (handover && can_hand_over(plan, backend)));
+    // Windows VVdeC always hands over. Linux can instead return readable planes.
+    const bool required = backend == nvidia_decoder || (backend == vvdec_decoder && !vvdec_host_pictures);
+    state.handover = !plan.raised_to_12 && (required || (handover && can_hand_over(plan, backend)));
     std::string said;
     if (state.handover && backend == amd_decoder) {
         // Prefer Media Foundation (native/mf_frames.cpp) on AMD: same hardware as AMF, faster with less CPU.
@@ -277,7 +277,7 @@ GpuFrameStream::GpuFrameStream(const VideoInfo& info, const DecodePlan& plan, in
     }
     if (state.handover && backend != nvidia_decoder && state.handle == nullptr) {
         state.handle = state.open(*state.library, native_params(plan, rounding, device, pool, state.configuration, true), said);
-        if (state.handle == nullptr && backend == vvdec_decoder) {
+        if (state.handle == nullptr && backend == vvdec_decoder && !vvdec_host_pictures) {
             // vvdec-vulkan has no system-memory fallback; propagate its open error directly.
             throw GpuDecodeUnavailableError(said.empty() ? state.decoder + " could not start" : said);
         }
@@ -286,6 +286,7 @@ GpuFrameStream::GpuFrameStream(const VideoInfo& info, const DecodePlan& plan, in
             state.handover = false;
         }
     }
+    if (state.handover) state.lends_planes = false;
     if (state.handle == nullptr) {
         state.handle = state.open(*state.library, native_params(plan, rounding, device, pool, state.configuration), said);
     }
@@ -523,7 +524,7 @@ std::uint8_t* GpuFrameStream::importable_buffer() {
             (state.frame_bytes + host_import_alignment - 1) / host_import_alignment * host_import_alignment;
         auto* const buffer =
             static_cast<std::uint8_t*>(::operator new(bytes, std::align_val_t{host_import_alignment}));
-        if (!vvdec_host_pictures && !pin(buffer, bytes)) {
+        if (state.handover && !pin(buffer, bytes)) {
             ::operator delete(buffer, std::align_val_t{host_import_alignment});  // Import failed; free immediately.
             throw GpuDecodeUnavailableError("vvdec-vulkan's GPU cannot import host memory to copy its pictures into",
                                             std::string(vvdec_decoder));
@@ -685,12 +686,12 @@ std::optional<std::pair<std::uint64_t, void*>> GpuFrameStream::import_memory(voi
     unsigned long long address = 0;
     void* memory = nullptr;
     int result = -1;
-    if (state.library->import_memory != nullptr) {  // NVIDIA CUDA import.
-        result = state.library->import_memory(state.handle, handle, size, 1, &address, &memory);
-    } else if (state.library->import_vulkan != nullptr && exporter != nullptr) {  // AMD Vulkan import.
+    if (state.library->import_vulkan != nullptr && exporter != nullptr) {
         result = state.library->import_vulkan(state.handle, handle, size, exporter->memory_type,
                                               exporter->device_uuid.data(), exporter->driver_uuid.data(), &address,
                                               &memory);
+    } else if (state.library->import_memory != nullptr) {
+        result = state.library->import_memory(state.handle, handle, size, 1, &address, &memory);
     }
     if (result != 0) {
         return std::nullopt;

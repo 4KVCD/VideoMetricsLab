@@ -52,8 +52,11 @@ public:
     std::recursive_mutex& lock() { return mutex_; }
     bool lost() const;
 #ifdef __linux__
-    // Presenters opt in only after verifying GL and decoding use the same GPU.
-    std::atomic<bool> cuda_textures{false};
+    // A shared device can serve several presenters. One closing or falling
+    // back to host upload must not disable imports for the others.
+    std::atomic<int> cuda_presenters{0};
+    std::atomic<int> va_presenters{0};
+    AVBufferRef* prores_device();
 #endif
     std::vector<std::string> gpu_decoders() const;
 
@@ -76,6 +79,10 @@ private:
     static std::shared_ptr<NativeDevice> create();
     std::recursive_mutex mutex_;
     AVBufferRef* hardware_ = nullptr;
+#ifdef __linux__
+    std::once_flag tried_prores_;
+    AVBufferRef* prores_ = nullptr;
+#endif
 #ifdef _WIN32
     Microsoft::WRL::ComPtr<ID3D11Device> device_;
     Microsoft::WRL::ComPtr<ID3D11DeviceContext> context_;

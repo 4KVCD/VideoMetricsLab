@@ -23,7 +23,7 @@ inline constexpr std::string_view software_decoder = "software";
 // GPU VVC decoder (vvdec-vulkan): hands frames directly to Vulkan VMAF or
 // copies into imported host memory for Vship and CPU scorers.
 inline constexpr std::string_view vvdec_decoder = "vvdec";
-// The pinned VVdeC external-memory interface requires Win32 handles.
+// Linux can also return ordinary VVdeC planes to CPU consumers.
 #ifdef __linux__
 inline constexpr bool vvdec_host_pictures = true;
 #else

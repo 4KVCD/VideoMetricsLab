@@ -10,6 +10,7 @@
 
 #include <QScreen>
 #include <QPointer>
+#include "dma_textures_linux.h"
 #include "hdr_linux.h"
 #include "cuda_textures_linux.h"
 #include "native_device.h"
@@ -105,6 +106,17 @@ struct PresentationState final : QOpenGLWidget, protected QOpenGLFunctions_3_3_C
     std::shared_ptr<NativeDevice> device;
     std::unique_ptr<CudaTextures> cuda;
     std::unique_ptr<HdrOutput> hdr;
+    std::unique_ptr<DmaTextures> dma;
+    bool external = false;
+    bool accepts_cuda = false;
+    bool accepts_va = false;
+
+    void advertise(bool cuda_input, bool va_input) {
+        if (cuda_input != accepts_cuda) device->cuda_presenters.fetch_add(cuda_input ? 1 : -1);
+        if (va_input != accepts_va) device->va_presenters.fetch_add(va_input ? 1 : -1);
+        accepts_cuda = cuda_input;
+        accepts_va = va_input;
+    }
     bool display_aware = false;
     QPointer<QScreen> attempted;
     bool hdr_visible = false;
@@ -143,9 +155,11 @@ struct PresentationState final : QOpenGLWidget, protected QOpenGLFunctions_3_3_C
     ~PresentationState() override { release(); }
 
     void release() {
+        advertise(false, false);
         disconnect(cleanup);
         if (!array) return;
         makeCurrent();
+        dma.reset();
         cuda.reset();
         program.reset();
         glDeleteTextures(2, textures);
@@ -167,8 +181,9 @@ struct PresentationState final : QOpenGLWidget, protected QOpenGLFunctions_3_3_C
             if (renderer.contains(driver)) software = QString::fromLatin1(driver);
         }
         cleanup = connect(context(), &QOpenGLContext::aboutToBeDestroyed, this, &PresentationState::release);
+        dma = DmaTextures::open(*this);
         cuda = CudaTextures::open(device->hardware());
-        device->cuda_textures.store(cuda != nullptr);
+        advertise(cuda != nullptr, dma != nullptr);
         glGenVertexArrays(1, &array);
         glGenTextures(2, textures);
         program = std::make_unique<QOpenGLShaderProgram>();
@@ -191,6 +206,11 @@ struct PresentationState final : QOpenGLWidget, protected QOpenGLFunctions_3_3_C
 
     bool bind_planes(const NativeFramePtr& frame, int w, int h) {
         const auto* source = frame->surface->planes.get();
+        external = false;
+        if (source->format == AV_PIX_FMT_VAAPI && dma && dma->bind(*source, frame->ten_bit)) {
+            external = true;
+            return true;
+        }
         const bool changed = uploaded.lock() != frame;
         const bool resize = allocation != QSize(w, h) || deep != frame->ten_bit;
         const auto pitch = static_cast<size_t>(w) * (frame->ten_bit ? 2U : 1U);
@@ -204,8 +224,8 @@ struct PresentationState final : QOpenGLWidget, protected QOpenGLFunctions_3_3_C
         glActiveTexture(GL_TEXTURE0);
         if (!changed) return glGetError() == GL_NO_ERROR;
         OwnedFrame fallback;
-        if (source->format == AV_PIX_FMT_CUDA) {
-            if (cuda && cuda->copy(*source, textures, frame->ten_bit)) {
+        if (source->format == AV_PIX_FMT_CUDA || source->format == AV_PIX_FMT_VAAPI) {
+            if (source->format == AV_PIX_FMT_CUDA && cuda && cuda->copy(*source, textures, frame->ten_bit)) {
                 uploaded = frame;
                 allocation = QSize(w, h);
                 deep = frame->ten_bit;
@@ -213,8 +233,10 @@ struct PresentationState final : QOpenGLWidget, protected QOpenGLFunctions_3_3_C
             }
             // Continue with this picture and any already queued GPU pictures.
             // New frames will be transferred on the decoder thread.
-            cuda.reset();
-            device->cuda_textures.store(false);
+            if (source->format == AV_PIX_FMT_CUDA) {
+                cuda.reset();
+                advertise(hdr_visible, accepts_va);
+            }
             fallback.reset(av_frame_alloc());
             if (!fallback || av_hwframe_transfer_data(fallback.get(), source, 0) < 0 ||
                 fallback->hw_frames_ctx) return false;
@@ -277,6 +299,7 @@ struct PresentationState final : QOpenGLWidget, protected QOpenGLFunctions_3_3_C
         glUniform2i(program->uniformLocation("taps"), std::clamp(qCeil(sx), 1, 8), std::clamp(qCeil(sy), 1, 8));
         glBindVertexArray(array);
         glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+        if (external) dma->submitted();
         glBindVertexArray(0);
         program->release();
         if (glGetError() != GL_NO_ERROR) problem = QStringLiteral("OpenGL video presentation failed");
@@ -298,6 +321,9 @@ void NativePresentation::describe(playback::Native& status, bool source) const {
     status.presenter = name();
     status.software_output = !state_->hdr_visible && !state_->software.isEmpty();
     if (status.software_output) status.presenter += QStringLiteral(" / ") + state_->software;
+    auto& active = source ? status.source : status.test;
+    if (!state_->hdr_visible && active && active->memory == QStringLiteral("VA-API"))
+        active->memory = state_->external ? QStringLiteral("DMA-BUF / EGL") : QStringLiteral("VA-API");
     // During a seek the previous surface can still cover the new
     // selection. Do not describe the new decoder as already presenting.
     if (state_->hdr_visible && !status.locked) {
@@ -306,7 +332,11 @@ void NativePresentation::describe(playback::Native& status, bool source) const {
     } else if (state_->hdr_visible) {
         auto& current = source ? status.source : status.test;
         if (current) {
-            current->memory = QStringLiteral("Vulkan upload");
+            switch (state_->hdr->input()) {
+            case HdrOutput::Input::upload: current->memory = QStringLiteral("Vulkan upload"); break;
+            case HdrOutput::Input::cuda: current->memory = QStringLiteral("CUDA / Vulkan"); break;
+            case HdrOutput::Input::dma: current->memory = QStringLiteral("DMA-BUF / Vulkan"); break;
+            }
             current->shading = NativeShading::hdr;
         }
         auto& hidden = source ? status.test : status.source;
@@ -324,6 +354,7 @@ void NativePresentation::present(NativeFramePtr frame, const Placement& placemen
     PresentationState::Picture picture{std::move(frame), placement, shading.value_or(std::array<float, 16>{})};
     state_->pending = {};
     state_->hdr_visible = state_->present_hdr(picture);
+    state_->advertise(state_->cuda || state_->hdr_visible, state_->dma || state_->hdr_visible);
     if (state_->hdr_visible) {
         state_->visible = {};
     } else {

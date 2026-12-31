@@ -1,0 +1,65 @@
+--- a/libavcodec/vulkan/prores_idct.comp.glsl
++++ b/libavcodec/vulkan/prores_idct.comp.glsl
+@@ -63,6 +63,34 @@
+     imageStore(dst[nonuniformEXT(tex_idx)], pos, uvec4(v));
+ }
+
++// Use the 10-bit software decoder's two rounding steps. The shared tile
++// is also used by the floating-point 12-bit path. Every signed 16-bit
++// intermediate is exactly representable there.
++void integer_idct(uint block, uint start, uint step, int bias, int shift)
++{
++    int c[8];
++    [[unroll]] for (uint k = 0; k < 8; k++)
++        c[k] = int(blocks[block][start + step * k]);
++
++    // Fixed-point cosines, scaled by 2^14 as in simple_idct_template.c.
++    int dc = (c[0] + bias) * 16384;
++    int mid = c[4] * 16384;
++    int p = 21407 * c[2] + 8867 * c[6];
++    int q = 8867 * c[2] - 21407 * c[6];
++    ivec4 even = ivec4(dc + mid + p, dc - mid + q, dc - mid - q, dc + mid - p);
++    ivec4 odd = c[1] * ivec4(22725, 19265, 12873, 4520)
++              + c[3] * ivec4(19265, -4520, -22725, -12873)
++              + c[5] * ivec4(12873, -22725, 4520, 19265)
++              + c[7] * ivec4(4520, -12873, 19265, -22725);
++
++    ivec4 lo = clamp((even + odd) >> shift, -32768, 32767);
++    ivec4 hi = clamp((even - odd) >> shift, -32768, 32767);
++    [[unroll]] for (uint k = 0; k < 4; k++) {
++        blocks[block][start + step * k] = float(lo[k]);
++        blocks[block][start + step * (7 - k)] = float(hi[k]);
++    }
++}
++
+ void main(void)
+ {
+     uvec3 gid = gl_GlobalInvocationID, lid = gl_LocalInvocationID;
+@@ -85,9 +113,25 @@
+         [[unroll]] for (uint i = 0; i < 8; ++i) {
+             uint cidx = (i << 3) + idx;
+             int   c = sign_extend(int(get_px(comp, ivec2(gid.x, (gid.y << 3) + i))), 16);
+-            float v = float(c * qscale * int(qmat[mat + cidx])) * norm;
+-            blocks[block][i * 9 + idx] = v * idct_scale[cidx];
++            int product = c * qscale * int(qmat[mat + cidx]);
++            blocks[block][i * 9 + idx] = depth == 10 ? float(sign_extend(product, 16))
++                                                      : float(product) * norm * idct_scale[cidx];
++        }
++    }
++
++    if (depth == 10) {
++        barrier();
++        if (act)
++            integer_idct(block, idx * 9, 1, 1, 15);
++        barrier();
++        if (act) {
++            integer_idct(block, idx, 9, 8192 + 8, 18);
++            [[unroll]] for (uint i = 0; i < 8; ++i) {
++                int sample_value = int(blocks[block][i * 9 + idx]);
++                put_px(comp, ivec2(gid.x, (gid.y << 3) + i), uint(clamp(sample_value, 4, 1019)));
++            }
+         }
++        return;
+     }
+
+     /* Column-wise iDCT */

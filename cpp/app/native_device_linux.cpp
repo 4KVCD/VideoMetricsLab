@@ -24,7 +24,11 @@ const NativeCodec& native_codec(const AVBufferRef& hardware) {
                                       "FFmpeg", choose<AV_PIX_FMT_CUDA>};
     static constexpr NativeCodec vaapi{AV_HWDEVICE_TYPE_VAAPI, AV_PIX_FMT_VAAPI, "vaapi", "VA-API",
                                        "FFmpeg", choose<AV_PIX_FMT_VAAPI>};
-    return reinterpret_cast<const AVHWDeviceContext*>(hardware.data)->type == AV_HWDEVICE_TYPE_CUDA ? cuda : vaapi;
+    static constexpr NativeCodec vulkan{AV_HWDEVICE_TYPE_VULKAN, AV_PIX_FMT_VULKAN, "vulkan", "Vulkan",
+                                        "FFmpeg", choose<AV_PIX_FMT_VULKAN>};
+    const auto type = reinterpret_cast<const AVHWDeviceContext*>(hardware.data)->type;
+    if (type == AV_HWDEVICE_TYPE_VULKAN) return vulkan;
+    return type == AV_HWDEVICE_TYPE_CUDA ? cuda : vaapi;
 }
 
 NativeDevice::NativeDevice() {
@@ -42,7 +46,26 @@ NativeDevice::NativeDevice() {
     av_hwdevice_ctx_create(&hardware_, AV_HWDEVICE_TYPE_VAAPI, node ? node->c_str() : nullptr, nullptr, 0);
 }
 
-NativeDevice::~NativeDevice() { av_buffer_unref(&hardware_); }
+AVBufferRef* NativeDevice::prores_device() {
+    std::call_once(tried_prores_, [this] {
+        if (std::getenv("WSL_DISTRO_NAME")) return;
+        const auto adapters = adapter_names(vulkan_adapters());
+        if (adapters.empty()) return;
+        const auto chosen = chosen_gpu();
+        std::vector<std::string> names;
+        for (const auto& gpu : vulkan_gpus()) names.push_back(gpu.name);
+        const auto index = chosen_among(names, chosen.value_or(adapters.front()));
+        if (!index) return;
+        const auto ordinal = std::to_string(*index);
+        av_hwdevice_ctx_create(&prores_, AV_HWDEVICE_TYPE_VULKAN, ordinal.c_str(), nullptr, 0);
+    });
+    return prores_;
+}
+
+NativeDevice::~NativeDevice() {
+    av_buffer_unref(&prores_);
+    av_buffer_unref(&hardware_);
+}
 
 std::shared_ptr<NativeDevice> NativeDevice::create() { return std::make_shared<NativeDevice>(); }
 

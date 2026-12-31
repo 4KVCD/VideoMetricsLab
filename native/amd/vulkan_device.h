@@ -7,7 +7,11 @@
 
 #pragma once
 
+#ifdef _WIN32
 #define VK_USE_PLATFORM_WIN32_KHR
+#else
+#include <unistd.h>
+#endif
 #define VK_NO_PROTOTYPES
 #include "vulkan/vulkan.h"
 
@@ -18,7 +22,9 @@
 #include <string>
 #include <vector>
 
+#ifdef _WIN32
 #include "amf_handover_spv.h"
+#endif
 
 // Vulkan structs are zero-initialized using `{VK_STRUCTURE_TYPE_...}`.
 #pragma GCC diagnostic push
@@ -31,6 +37,12 @@ namespace handover {
     X(vkGetPhysicalDeviceMemoryProperties) X(vkGetPhysicalDeviceFeatures2) X(vkGetPhysicalDeviceProperties2)          \
     X(vkEnumerateDeviceExtensionProperties) X(vkCreateDevice) X(vkGetDeviceProcAddr)
 
+#ifdef _WIN32
+#define HANDOVER_PLATFORM_FUNCTIONS(X) X(vkGetMemoryWin32HandlePropertiesKHR)
+#else
+#define HANDOVER_PLATFORM_FUNCTIONS(X)
+#endif
+
 #define HANDOVER_DEVICE_FUNCTIONS(X)                                                                                  \
     X(vkGetDeviceQueue) X(vkQueueSubmit) X(vkCreateBuffer) X(vkDestroyBuffer) X(vkGetBufferMemoryRequirements)        \
     X(vkAllocateMemory) X(vkFreeMemory) X(vkBindBufferMemory) X(vkMapMemory) X(vkCreateCommandPool)                    \
@@ -41,14 +53,19 @@ namespace handover {
     X(vkCreateDescriptorSetLayout) X(vkCreatePipelineLayout) X(vkCreateComputePipelines) X(vkCreateDescriptorPool)    \
     X(vkDestroyDescriptorPool) X(vkAllocateDescriptorSets) X(vkUpdateDescriptorSets)                                  \
     X(vkGetMemoryHostPointerPropertiesEXT) X(vkCreateImage) X(vkDestroyImage) X(vkGetImageMemoryRequirements)      \
-    X(vkBindImageMemory) X(vkGetMemoryWin32HandlePropertiesKHR) X(vkCreateImageView) X(vkDestroyImageView)
+    X(vkBindImageMemory) HANDOVER_PLATFORM_FUNCTIONS(X) X(vkCreateImageView) X(vkDestroyImageView)
 
 // Per-DLL Vulkan device singleton, initialized once by `shared()`.
 struct Device {
     std::mutex mutex;  // Guards initialization, timeline handle export, and `vkQueueSubmit` ordering.
     bool tried = false, ready = false;  // `ready` is true once initialization fully succeeded.
     std::string error;  // Initialization error reason if `!ready`.
+#ifdef _WIN32
     HMODULE library = nullptr;
+#else
+    bool external_fd = false;
+    PFN_vkGetSemaphoreFdKHR get_semaphore_fd = nullptr;
+#endif
     PFN_vkGetInstanceProcAddr getInstanceProc = nullptr;
     VkInstance instance = VK_NULL_HANDLE;
     VkPhysicalDevice physical = VK_NULL_HANDLE;
@@ -77,10 +94,12 @@ struct Device {
     uint64_t timeline_value = 0;
     // Set if a GPU batch ever timed out, meaning the GPU may still be accessing submitted resources.
     std::atomic<bool> stuck{false};
+#ifdef _WIN32
     // Cached Win32 NT handle for `timeline` (guarded by `mutex`): Vulkan only allows one NT export per
     // semaphore, so each `nvf_timeline` call duplicates this handle.
     HANDLE timeline_handle = nullptr;
     PFN_vkGetSemaphoreWin32HandleKHR vkGetSemaphoreWin32HandleKHR = nullptr;
+#endif
     PFN_vkGetSemaphoreCounterValue vkGetSemaphoreCounterValue = nullptr;
     PFN_vkCreateSemaphore vkCreateSemaphore = nullptr;
     PFN_vkDestroySemaphore vkDestroySemaphore = nullptr;
@@ -98,6 +117,7 @@ inline int memory_type(uint32_t bits, VkMemoryPropertyFlags wanted) {
     return -1;
 }
 
+#ifdef _WIN32
 inline bool has_extension(const std::vector<VkExtensionProperties> &listed, const char *name) {
     for (const VkExtensionProperties &extension : listed)
         if (!strcmp(extension.extensionName, name)) return true;
@@ -158,17 +178,29 @@ inline void make_direct(Device &g) {
     g.direct_pipelines[1] = made[1];
 }
 
-// Creates the exportable Win32 timeline semaphore, leaving `g.timeline` null if unavailable (synchronous fallback).
+#endif
+
+// Creates the exportable timeline semaphore, leaving `g.timeline` null if unavailable (synchronous fallback).
 inline void make_timeline(Device &g) {
     g.vkCreateSemaphore = reinterpret_cast<PFN_vkCreateSemaphore>(g.vkGetDeviceProcAddr(g.device, "vkCreateSemaphore"));
     g.vkDestroySemaphore = reinterpret_cast<PFN_vkDestroySemaphore>(g.vkGetDeviceProcAddr(g.device, "vkDestroySemaphore"));
+#ifndef _WIN32
+    g.get_semaphore_fd = reinterpret_cast<PFN_vkGetSemaphoreFdKHR>(g.vkGetDeviceProcAddr(g.device, "vkGetSemaphoreFdKHR"));
+#else
     g.vkGetSemaphoreWin32HandleKHR = reinterpret_cast<PFN_vkGetSemaphoreWin32HandleKHR>(
         g.vkGetDeviceProcAddr(g.device, "vkGetSemaphoreWin32HandleKHR"));
+#endif
     g.vkGetSemaphoreCounterValue = reinterpret_cast<PFN_vkGetSemaphoreCounterValue>(
         g.vkGetDeviceProcAddr(g.device, "vkGetSemaphoreCounterValue"));
+#ifndef _WIN32
+    if (!g.vkCreateSemaphore || !g.get_semaphore_fd || !g.vkGetSemaphoreCounterValue) return;
+    VkExportSemaphoreCreateInfo exported{VK_STRUCTURE_TYPE_EXPORT_SEMAPHORE_CREATE_INFO};
+    exported.handleTypes = VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_OPAQUE_FD_BIT;
+#else
     if (!g.vkCreateSemaphore || !g.vkGetSemaphoreWin32HandleKHR || !g.vkGetSemaphoreCounterValue) return;
     VkExportSemaphoreCreateInfo exported{VK_STRUCTURE_TYPE_EXPORT_SEMAPHORE_CREATE_INFO};
     exported.handleTypes = VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_OPAQUE_WIN32_BIT;
+#endif
     VkSemaphoreTypeCreateInfo type{VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO};
     type.pNext = &exported;
     type.semaphoreType = VK_SEMAPHORE_TYPE_TIMELINE;
@@ -218,6 +250,23 @@ inline bool copies_ended() {
     return !g.stuck;
 }
 
+#ifndef _WIN32
+inline int export_timeline(void **handle) {
+    Device &g = g_device;
+    VkSemaphoreGetFdInfoKHR info{VK_STRUCTURE_TYPE_SEMAPHORE_GET_FD_INFO_KHR};
+    info.semaphore = g.timeline;
+    info.handleType = VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_OPAQUE_FD_BIT;
+    int fd = -1;
+    if (!g.get_semaphore_fd || g.get_semaphore_fd(g.device, &info, &fd) != VK_SUCCESS) return -1;
+    if (!fd) {
+        fd = dup(0);
+        close(0);
+        if (fd < 0) return -1;
+    }
+    *handle = reinterpret_cast<void *>(static_cast<intptr_t>(fd));
+    return 0;
+}
+#else
 // Returns a duplicated opaque Win32 handle for the timeline semaphore (exporting once on first call, since
 // Vulkan only allows one NT export per semaphore). Caller owns and closes `*win32`. Returns 0 or -1 on error.
 inline int export_timeline(void **win32) {
@@ -441,6 +490,8 @@ inline Device *shared(const uint8_t *luid) {
     g.ready = true;
     return &g;
 }
+
+#endif
 
 }  // namespace handover
 

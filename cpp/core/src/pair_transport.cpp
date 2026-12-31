@@ -39,13 +39,14 @@ StreamChoice vulkan_streams(const StreamFacts& facts, const std::vector<DecodePl
     const std::string source_library = vvdec.reference ? std::string(vvdec_decoder) : source_backend;
     // Hand over on the GPU when supported by both decoders and compatible with side metrics
     // (allowed beside VMAF YUV U/V and HDR VMAF, but not beside CPU metrics or host-copied vvdec-vulkan).
-    const bool hand_over = facts.may_hand_over_beside && (vvdec.mixed || !vvdec.any()) &&
+    const bool hand_over = facts.may_hand_over_beside && (facts.external_vvdec || vvdec.mixed || !vvdec.any()) &&
                            can_hand_over(plans[0], test_library) && can_hand_over(plans[1], source_library);
     // One GPU decoder + one software decoder with no side metrics: GPU side hands over, CPU writes the other.
     if (!vvdec.any() && !facts.beside) {
         choice.cpu_side = gpu_beside_cpu(plans[0], test_library, plans[1], source_library);
     }
-    choice.test_hands_over = hand_over || choice.cpu_side == HostSide::reference;
+    choice.test_hands_over = hand_over || choice.cpu_side == HostSide::reference ||
+                             (facts.external_vvdec && vvdec.mixed);
     choice.reference_hands_over = hand_over || choice.cpu_side == HostSide::distorted;
     // Match vvdec-vulkan to the scorer's Vulkan device so frames can land in scorer memory
     // (in an isolated child process, vvdecvk_frames pins the device on first open).
@@ -223,7 +224,10 @@ StreamFacts stream_facts_for(PairEngine engine, const GpuPlan& plan, const PassR
             .raises_to_12 = std::ranges::any_of(plans, &DecodePlan::raised_to_12),
             .may_hand_over_beside = requirements.may_hand_over,
             .vship_beside = engine == PairEngine::vulkan && requirements.has_attached_side,
-            .host_vvdec = vvdec_host_pictures,
+            .host_vvdec = vvdec_host_pictures && (requirements.has_beside || !requirements.may_hand_over ||
+                                                  engine == PairEngine::v1_cuda),
+            .external_vvdec = vvdec_host_pictures && !requirements.has_beside && requirements.may_hand_over &&
+                              engine != PairEngine::v1_cuda,
             .test_vvdec = vvdec_chosen(plans[0], want_vvdec),
             .reference_vvdec = vvdec_chosen(plans[1], want_vvdec),
             .v1_model = v1_model,

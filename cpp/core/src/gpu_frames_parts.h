@@ -76,10 +76,13 @@ struct DecoderLibrary {
                 import_vulkan = library.function<decltype(import_vulkan)>("nvf_import_vulkan");
             } else {
                 import_memory = library.function<decltype(import_memory)>("nvf_import");
+#ifdef __linux__
+                import_vulkan = library.function<decltype(import_vulkan)>("nvf_import_vulkan");
+#endif
                 open_slots = optional_function<decltype(open_slots)>(library, "nvf_open_slots");
                 output_slots = optional_function<decltype(output_slots)>(library, "nvf_output_slots");
             }
-        } else if (decodes_with_vulkan(backend) && !(vvdec_host_pictures && backend == vvdec_decoder)) {
+        } else if (decodes_with_vulkan(backend)) {
             // Vulkan decoders copy luma into Vulkan VMAF memory and full frames into pinned Vship memory;
             // copy_planes is optional (absent in FFmpeg Vulkan and older vvdec-vulkan builds).
             unimport = library.function<decltype(unimport)>("nvf_unimport");

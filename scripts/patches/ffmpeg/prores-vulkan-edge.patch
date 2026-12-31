@@ -1,0 +1,16 @@
+--- a/libavcodec/vulkan_decode.c
++++ b/libavcodec/vulkan_decode.c
+@@ -1174,6 +1174,13 @@
+     frames_ctx->sw_format = avctx->sw_pix_fmt;
+     frames_ctx->width  = avctx->coded_width;
+     frames_ctx->height = avctx->coded_height;
++    /* The ProRes entropy pass stores coefficients directly in the output
++     * images before the IDCT. Keep complete edge macroblocks, including
++     * both fields. AVFrame still carries the visible dimensions. */
++    if (avctx->codec_id == AV_CODEC_ID_PRORES) {
++        frames_ctx->width  = FFALIGN(frames_ctx->width, 16);
++        frames_ctx->height = FFALIGN(frames_ctx->height, 32);
++    }
+
+     if (!DECODER_IS_SDR(avctx->codec_id)) {
+         prof = av_mallocz(sizeof(FFVulkanDecodeProfileData));

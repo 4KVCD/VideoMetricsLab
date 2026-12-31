@@ -24,6 +24,7 @@
 #include <windows.h>
 #else
 #include <dlfcn.h>
+#include <unistd.h>
 #endif
 
 #include <algorithm>
@@ -98,6 +99,7 @@ struct Driver {
     tcuvidParseVideoData *cuvidParseVideoData;
     tcuvidDestroyVideoParser *cuvidDestroyVideoParser;
     // Optional zero-copy handover APIs (nvf_pin, nvf_import); nullptr if unsupported by driver.
+    tcuDeviceGetUuid *cuDeviceGetUuid = nullptr;
     tcuImportExternalMemory *cuImportExternalMemory = nullptr;
     tcuDestroyExternalMemory *cuDestroyExternalMemory = nullptr;
     tcuExternalMemoryGetMappedBuffer *cuExternalMemoryGetMappedBuffer = nullptr;
@@ -172,6 +174,7 @@ bool load_driver() {
         && load_symbol(d.cuvid, d.cuvidDestroyVideoParser, "cuvidDestroyVideoParser");
     if (!ok) return false;
     auto optional = [&](const char *name) { return driver_symbol(d.cuda, name); };
+    d.cuDeviceGetUuid = reinterpret_cast<tcuDeviceGetUuid *>(optional("cuDeviceGetUuid"));
     d.cuImportExternalMemory = reinterpret_cast<tcuImportExternalMemory *>(optional("cuImportExternalMemory"));
     d.cuDestroyExternalMemory = reinterpret_cast<tcuDestroyExternalMemory *>(optional("cuDestroyExternalMemory"));
     d.cuExternalMemoryGetMappedBuffer =
@@ -1238,11 +1241,6 @@ struct Imported {
 // Imports external GPU memory (e.g. exported Vulkan Win32 handle) as a CUDA device pointer for
 // nvf_copy_*. Outputs the device pointer in *device and an opaque release handle in *memory.
 // Returns 0 on success, -1 if unsupported, or a CUDA error code.
-#ifndef _WIN32
-// No Win32 handles on Linux. Host pinning and CUDA device copies remain
-// independent of importing an allocation exported by Vulkan.
-NVF_API int nvf_import(void *, void *, unsigned long long, int, unsigned long long *, void **) { return -1; }
-#else
 NVF_API int nvf_import(void *handle, void *win32_handle, unsigned long long bytes, int dedicated,
                        unsigned long long *device, void **memory) {
     Decoder *d = static_cast<Decoder *>(handle);
@@ -1250,12 +1248,22 @@ NVF_API int nvf_import(void *handle, void *win32_handle, unsigned long long byte
     if (!cu.cuImportExternalMemory || !cu.cuExternalMemoryGetMappedBuffer || !cu.cuDestroyExternalMemory) return -1;
     ContextScope scope(d);
     CUDA_EXTERNAL_MEMORY_HANDLE_DESC description{};
+#ifndef _WIN32
+    // CUDA owns a successful import. The scorer closes the original.
+    description.type = CU_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD;
+    description.handle.fd = dup(static_cast<int>(reinterpret_cast<intptr_t>(win32_handle)));
+    if (description.handle.fd < 0) return -1;
+#else
     description.type = CU_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_WIN32;
     description.handle.win32.handle = win32_handle;
+#endif
     description.size = bytes;
     description.flags = dedicated ? 1u : 0u;  // CUDA_EXTERNAL_MEMORY_DEDICATED
     CUexternalMemory imported = nullptr;
     CUresult result = cu.cuImportExternalMemory(&imported, &description);
+#ifndef _WIN32
+    if (result != CUDA_SUCCESS) close(description.handle.fd);
+#endif
     if (result != CUDA_SUCCESS) return static_cast<int>(result);
     CUDA_EXTERNAL_MEMORY_BUFFER_DESC buffer{};
     buffer.offset = 0;
@@ -1277,6 +1285,17 @@ NVF_API int nvf_import(void *handle, void *win32_handle, unsigned long long byte
     return 0;
 }
 
+#ifdef __linux__
+// A CUDA ordinal need not identify the same GPU as a Vulkan ordinal.
+NVF_API int nvf_import_vulkan(void *handle, void *fd, unsigned long long bytes, unsigned,
+                              const unsigned char *uuid, const unsigned char *,
+                              unsigned long long *address, void **memory) {
+    CUuuid own{};
+    if (!g_driver.cuDeviceGetUuid || !uuid ||
+        g_driver.cuDeviceGetUuid(&own, static_cast<Decoder *>(handle)->device) != CUDA_SUCCESS ||
+        std::memcmp(&own, uuid, sizeof own) != 0) return -4;
+    return nvf_import(handle, fd, bytes, 1, address, memory);
+}
 #endif
 
 // Releases imported external memory: frees the mapped pointer first (required by CUDA), then destroys the object.

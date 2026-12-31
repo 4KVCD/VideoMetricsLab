@@ -1,4 +1,5 @@
 #include "hdr_linux.h"
+#include "cuda_upload_linux.h"
 
 #include <algorithm>
 #include <vector>
@@ -72,6 +73,8 @@ public:
         return true;
     }
 
+    Input input() const override { return input_; }
+
     void hide() override {
         if (container_) container_->hide();
     }
@@ -122,6 +125,7 @@ private:
     }
 
     void release() {
+        upload_.reset();
         renderer_.reset();
         if (chain_) pl_swapchain_destroy(&chain_);
         if (vk_) pl_vulkan_destroy(&vk_);
@@ -131,7 +135,26 @@ private:
         if (!renderer_) renderer_ = std::make_unique<HdrRenderer>(vk_->gpu);
         const auto* src = frame.surface->planes.get();
         OwnedFrame downloaded;
-        if (src->format == AV_PIX_FMT_CUDA) {
+        input_ = Input::upload;
+        if (src->format == AV_PIX_FMT_VAAPI && renderer_->draw_import(frame, placement, hlg, *src, target)) {
+            input_ = Input::dma;
+            return true;
+        }
+        if (src->format == AV_PIX_FMT_CUDA && !((frame.width | frame.height) & 1) && !cuda_failed_) {
+            if (!upload_) upload_ = CudaUpload::open(vk_->gpu, *src);
+            const auto pitch = size_t(frame.width) * (frame.ten_bit ? 2U : 1U);
+            if (auto buffer = upload_ ? upload_->copy(*src, pitch) : nullptr) {
+                if (renderer_->draw(frame, placement, hlg, nullptr, nullptr, pitch, pitch, target, nullptr, buffer))
+                    input_ = Input::cuda;
+                if (!upload_->submit()) upload_.reset();
+            }
+            if (input_ == Input::upload || !upload_) {
+                upload_.reset();
+                cuda_failed_ = true;
+            }
+        }
+        if (input_ == Input::cuda) return true;
+        if (src->format == AV_PIX_FMT_CUDA || src->format == AV_PIX_FMT_VAAPI) {
             downloaded.reset(av_frame_alloc());
             if (!downloaded || av_hwframe_transfer_data(downloaded.get(), src, 0) < 0 ||
                 downloaded->hw_frames_ctx) return false;
@@ -151,6 +174,9 @@ private:
                renderer_->draw(frame, placement, hlg, y, uv, pitch, pitch, target);
     }
 
+    std::unique_ptr<CudaUpload> upload_;
+    bool cuda_failed_ = false;
+    Input input_ = Input::upload;
     QVulkanInstance instance_;
     QPointer<QWidget> container_;
     QPointer<QWindow> window_;

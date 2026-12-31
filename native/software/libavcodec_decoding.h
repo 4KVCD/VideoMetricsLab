@@ -1,4 +1,4 @@
-// libavcodec decoding helpers for CPU, macOS VideoToolbox, and Windows Vulkan engines.
+// libavcodec decoding helpers for CPU, macOS VideoToolbox, and Vulkan engines.
 //
 // Included by `software_frames.cpp` only (`libraries.h` uses anonymous-namespace globals).
 
@@ -42,7 +42,7 @@ bool error_reported(Decoder *d) {
             failed = d->own_errors.not_marking > 0 || d->displayed > 0;
             d->own_seen = d->own_errors.all;
         }
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__linux__)
         if (!failed && d->engine == Engine::vulkan && g_vulkan_errors.load() != d->vulkan_errors_seen) {
             said = g_last_vulkan_error;
             failed = true;
@@ -72,7 +72,7 @@ bool expected_format(const Decoder *d, int format) {
     }
 }
 
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__linux__)
 // Returns true if `f` is a 3-image 10-bit 4:2:2 Vulkan frame (`AV_PIX_FMT_VULKAN` / `YUV422P10LE`).
 bool vulkan_422(const AVFrame *f) {
     if (f->format != AV_PIX_FMT_VULKAN || !f->data[0] || !f->hw_frames_ctx) return false;
@@ -109,7 +109,7 @@ bool deliver_frame(Decoder *d) {
         }
 #endif
     } else {
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__linux__)
         const bool expected = d->engine == Engine::vulkan ? vulkan_422(f) : expected_format(d, f->format);
 #else
         const bool expected = expected_format(d, f->format);
@@ -215,9 +215,9 @@ bool hardware_bound(std::string &why) {
     return false;
 }
 
-// Returns true if `p` can be decoded via FFmpeg's Vulkan decoder (Windows 10-bit ProRes only).
+// Returns true if `p` can be decoded via FFmpeg's Vulkan decoder (10-bit ProRes only).
 bool decodes_with_vulkan(const Params &p, std::string &why) {
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__linux__)
     if (!hardware_bound(why)) return false;
     if (p.codec != CODEC_PRORES || p.bit_depth != 10) {
         why = "Vulkan decodes only 10-bit ProRes here";
@@ -226,7 +226,7 @@ bool decodes_with_vulkan(const Params &p, std::string &why) {
     return ffmpeg_vulkan(p.device, why) != nullptr;
 #else
     (void)p;
-    why = "Vulkan's decoding is for Windows";
+    why = "Vulkan decoding is unavailable on this platform";
     return false;
 #endif
 }
@@ -313,7 +313,7 @@ int start_videotoolbox(Decoder *d) {
 }
 #endif
 
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__linux__)
 // Configures `d->codec_context` for hardware-only Vulkan output (`AV_PIX_FMT_VULKAN`) on the process GPU.
 bool start_vulkan(Decoder *d, std::string &why) {
     AVBufferRef *device = ffmpeg_vulkan(d->params.device, why);
@@ -372,7 +372,7 @@ bool open_libavcodec(Decoder *d, const Params &given, const GrainDecoding &grain
         allocated = d->codec_context->hw_device_ctx != nullptr;
     }
 #endif
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__linux__)
     if (allocated && d->engine == Engine::vulkan && !start_vulkan(d, why)) return false;
 #endif
     AVDictionary *options = codec_options(d, name);
