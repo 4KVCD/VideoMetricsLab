@@ -118,64 +118,10 @@ std::string frames_text(const Json& segments, const Json& indexes) {
     return text;
 }
 
-}  // namespace
-
-int diff(const SavedArguments& arguments, const Settings& settings) {
-    OutputArguments output = arguments.output;
-    const std::string& old_item = arguments.items.at(0);
-    const std::string& new_item = arguments.items.at(1);
-    if (const std::optional<std::string> wrong = saved_outputs_refusal(arguments)) {
-        print_error(*wrong);
-        return exit_usage;
-    }
-    std::optional<ComparisonResult> runs[2];
-    std::string unread;
-    for (int at = 0; at < 2; ++at) {
-        try {
-            // Use Settings' cache folder or --cache-dir (matching `saved` and `report`).
-            // `read_comparison` strips auxiliary planes from cached entries while keeping all metrics from run files.
-            runs[at] =
-                read_comparison(arguments.items.at(at), saved_scores_use(arguments.profile, settings).folder, settings);
-        } catch (const std::exception& error) {
-            unread += (unread.empty() ? "" : "\n") + arguments.items.at(at) + ": " + error.what();
-        }
-    }
-    if (!unread.empty()) {
-        return refuse(output.json_path, diff_format, unread, codes::run_unreadable);
-    }
-    const ComparisonResult& old_result = *runs[0];
-    const ComparisonResult& new_result = *runs[1];
-    const auto warn = [&output](const std::string& text) {
-        if (!output.quiet) {
-            print_error("warning: " + text);
-        }
-    };
-    std::vector<std::string> asked = result_metrics(old_result);
-    for (const std::string& key : result_metrics(new_result)) {
-        if (std::ranges::count(asked, key) == 0) {
-            asked.push_back(key);
-        }
-    }
-    if (output.segments_saved) {
-        // Match `saved show` and `report`: an invalid preset is a usage error (exit 2), and notes match `compare`.
-        const auto note = [&output](const std::string& text) {
-            if (!output.quiet) {
-                print_error(text);
-            }
-        };
-        take_saved_segments_of_scores(output, settings, asked, note);
-    }
-    if (const std::optional<std::string> refused = segments_refusal(output.segments, asked)) {
-        throw UsageError(*refused);
-    }
-    const SegmentRules rules = segment_rules(output);
-    if (!same_reference(old_result, new_result)) {
-        warn("the runs have different references (" + name_of(old_result.source) + ", " + name_of(new_result.source) +
-             "): their frames are matched by number");
-    }
-    const Json document = diff_json(old_result, old_item, new_result, new_item, rules);
-
-    // Format text output: both run headers, per-metric delta table, and weak-segment diff.
+// Formats text output for `vml-cli diff`: both run headers, per-metric delta table, and weak-segment diff.
+std::string format_diff_text(const Json& document, const ComparisonResult& old_result, const std::string& old_item,
+                             const ComparisonResult& new_result, const std::string& new_item,
+                             const SegmentRules& rules) {
     std::vector<std::string> lines;
     for (const auto& [label, result, item] : {std::tuple{"Old", &old_result, &old_item},
                                               std::tuple{"New", &new_result, &new_item}}) {
@@ -252,6 +198,66 @@ int diff(const SavedArguments& arguments, const Settings& settings) {
     for (const std::string& line : lines) {
         text += line + "\n";
     }
+    return text;
+}
+
+}  // namespace
+
+int diff(const SavedArguments& arguments, const Settings& settings) {
+    OutputArguments output = arguments.output;
+    const std::string& old_item = arguments.items.at(0);
+    const std::string& new_item = arguments.items.at(1);
+    if (const std::optional<std::string> wrong = saved_outputs_refusal(arguments)) {
+        print_error(*wrong);
+        return exit_usage;
+    }
+    std::optional<ComparisonResult> runs[2];
+    std::string unread;
+    for (int at = 0; at < 2; ++at) {
+        try {
+            // Use Settings' cache folder or --cache-dir (matching `saved` and `report`).
+            // `read_comparison` strips auxiliary planes from cached entries while keeping all metrics from run files.
+            runs[at] =
+                read_comparison(arguments.items.at(at), saved_scores_use(arguments.profile, settings).folder, settings);
+        } catch (const std::exception& error) {
+            unread += (unread.empty() ? "" : "\n") + arguments.items.at(at) + ": " + error.what();
+        }
+    }
+    if (!unread.empty()) {
+        return refuse(output.json_path, diff_format, unread, codes::run_unreadable);
+    }
+    const ComparisonResult& old_result = *runs[0];
+    const ComparisonResult& new_result = *runs[1];
+    const auto warn = [&output](const std::string& text) {
+        if (!output.quiet) {
+            print_error("warning: " + text);
+        }
+    };
+    std::vector<std::string> asked = result_metrics(old_result);
+    for (const std::string& key : result_metrics(new_result)) {
+        if (std::ranges::count(asked, key) == 0) {
+            asked.push_back(key);
+        }
+    }
+    if (output.segments_saved) {
+        // Match `saved show` and `report`: an invalid preset is a usage error (exit 2), and notes match `compare`.
+        const auto note = [&output](const std::string& text) {
+            if (!output.quiet) {
+                print_error(text);
+            }
+        };
+        take_saved_segments_of_scores(output, settings, asked, note);
+    }
+    if (const std::optional<std::string> refused = segments_refusal(output.segments, asked)) {
+        throw UsageError(*refused);
+    }
+    const SegmentRules rules = segment_rules(output);
+    if (!same_reference(old_result, new_result)) {
+        warn("the runs have different references (" + name_of(old_result.source) + ", " + name_of(new_result.source) +
+             "): their frames are matched by number");
+    }
+    const Json document = diff_json(old_result, old_item, new_result, new_item, rules);
+    const std::string text = format_diff_text(document, old_result, old_item, new_result, new_item, rules);
     return write_answer(output.json_path, document, text) ? exit_ok : exit_failed;
 }
 

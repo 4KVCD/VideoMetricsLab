@@ -332,7 +332,12 @@ void OptionsPanel::build_preparation(QFormLayout* form) {
     });
     add_labelled_field(form, app::tr("Black-bar handling:"), crop_combo);
     build_manual_crop(form);
+    build_range_controls(form);
+    build_lead_controls(form);
+    build_scaling_and_grain(form);
+}
 
+void OptionsPanel::build_range_controls(QFormLayout* form) {
     // Compared range: Time (HH:mm:ss.zzz, 0 = end) or Frames (0-based, -1 = end).
     range_unit_combo = new QComboBox;
     range_unit_combo->addItem(app::tr("Time"));
@@ -394,6 +399,14 @@ void OptionsPanel::build_preparation(QFormLayout* form) {
         "Applies to every metric except XPSNR (always scores every frame) and CVVDP (requires every frame and is "
         "disabled above 1)."));
     add_labelled_field(form, app::tr("Frame subsample:"), subsample_spin);
+    // Hide frame-mode controls initially (call hide() rather than show_range_unit()
+    // before the form has a parent widget so they don't pop up as top-level windows).
+    for (QWidget* field : std::initializer_list<QWidget*>{range_first_spin, range_last_spin, range_frames_note}) {
+        field->hide();
+    }
+}
+
+void OptionsPanel::build_lead_controls(QFormLayout* form) {
     // Per-side lead inputs: exact frame count or approximate timestamp (for content alignment).
     static const QRegularExpression lead_form(
         QStringLiteral(R"(^\s*(\d{0,12}|(\d{1,4}:[0-5]?\d|\d{1,2}):[0-5]\d([.,]\d{1,3})?|\d{1,6}[.,]\d{1,3})\s*$)"));
@@ -426,12 +439,9 @@ void OptionsPanel::build_preparation(QFormLayout* form) {
     source_lead_spin->setToolTip(lead_label->toolTip());
     test_lead_spin->setToolTip(lead_label->toolTip());
     form->addRow(lead_label, lead_row);
-    // Hide frame-mode controls initially (call hide() rather than show_range_unit()
-    // before the form has a parent widget so they don't pop up as top-level windows).
-    for (QWidget* field : std::initializer_list<QWidget*>{range_first_spin, range_last_spin, range_frames_note}) {
-        field->hide();
-    }
+}
 
+void OptionsPanel::build_scaling_and_grain(QFormLayout* form) {
     scale_algo_combo = new QComboBox;
     for (const std::string_view name : scalers) {
         scale_algo_combo->addItem(qt_text(name));

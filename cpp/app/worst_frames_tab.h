@@ -143,6 +143,8 @@ private:
     std::vector<SaveButton*> saves_;  // card save buttons refreshed on state changes
     QWidget* build_conditions();
     QWidget* build_lists();
+    QWidget* build_worst_card();
+    QWidget* build_segments_card();
     struct ListSort;
     // Builds a sortable, Enter/double-click-activatable result table.
     QTableWidget* make_list(std::optional<ListSort>& sort, void (WorstFramesTab::*fill)(const SegmentRules&));

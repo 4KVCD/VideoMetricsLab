@@ -173,6 +173,9 @@ signals:
 private:
     void commit_lead(QLineEdit* edit);
     void build_preparation(QFormLayout* form);
+    void build_range_controls(QFormLayout* form);
+    void build_lead_controls(QFormLayout* form);
+    void build_scaling_and_grain(QFormLayout* form);
     void build_manual_crop(QFormLayout* form);
     void show_manual_crop();
     void show_range_unit();

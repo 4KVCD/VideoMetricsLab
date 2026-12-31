@@ -397,7 +397,12 @@ QWidget* WorstFramesTab::build_lists() {
     auto* lists = new QWidget;
     lists_layout_ = new QBoxLayout(QBoxLayout::LeftToRight, lists);
     lists_layout_->setContentsMargins(0, 0, 0, 0);
+    lists_layout_->addWidget(build_worst_card(), 2);
+    lists_layout_->addWidget(build_segments_card(), 3);
+    return lists;
+}
 
+QWidget* WorstFramesTab::build_worst_card() {
     QBoxLayout* worst = nullptr;
     worst_card_ = theme::container("card", false, &worst);
     worst_card_->setObjectName("worstList");
@@ -473,8 +478,10 @@ QWidget* WorstFramesTab::build_lists() {
     worst->addWidget(worst_table_, 1);
     worst_note_ = muted_note();
     worst->addWidget(worst_note_);
-    lists_layout_->addWidget(worst_card_, 2);
+    return worst_card_;
+}
 
+QWidget* WorstFramesTab::build_segments_card() {
     QBoxLayout* segments = nullptr;
     segments_card_ = theme::container("card", false, &segments);
     segments_card_->setObjectName("segmentsList");
@@ -524,8 +531,7 @@ QWidget* WorstFramesTab::build_lists() {
         show_details();
     });
     segments->addWidget(segments_table_, 1);
-    lists_layout_->addWidget(segments_card_, 3);
-    return lists;
+    return segments_card_;
 }
 
 // --------------------------------------------------------------------- Inputs
