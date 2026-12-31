@@ -2,6 +2,7 @@
 // shortcuts, source-hold watching, and mouse pan/zoom/click gestures.
 #include "frame_compare_panel.h"
 #include "frame_compare_parts.h"
+#include "widgets.h"
 
 #include <QAbstractButton>
 #include <QApplication>

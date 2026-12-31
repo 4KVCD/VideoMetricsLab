@@ -1,5 +1,6 @@
 // Video Compare with synthetic scores, cached stills and idle playback decoders.
 #include "frame_compare_panel.h"
+#include "frame_view.h"
 
 #include <QAbstractItemView>
 #include <QApplication>

@@ -1,4 +1,4 @@
-// Small inline helpers shared across frame_compare_*.cpp translation units.
+// Internal types and inline helpers shared across frame_compare_*.cpp translation units.
 #pragma once
 
 #include <QAbstractSpinBox>
@@ -7,12 +7,51 @@
 #include <QString>
 #include <QWidget>
 
+#include <filesystem>
 #include <optional>
 #include <string>
+#include <vector>
 
+#include "frame_view.h"
+#include "known_black_bars.h"
 #include "vml/app_log.h"
+#include "vml/frame_extract.h"
+#include "vml/still_pairs.h"
 
-namespace vml::app::frame_compare_parts {
+namespace vml::app {
+
+// Background still-frame extraction job.
+struct FrameExtractJob {
+    int generation;
+    std::string ffmpeg;
+    FrameComparison comparison;
+    long long frame;
+    std::vector<FrameSide> sides;
+    PreviewColorSettings colors;
+};
+
+// Background black-bar detection job for a pair's uncached sides.
+struct CropDetectJob {
+    std::string ffmpeg;
+    VideoInfo source;
+    VideoInfo distorted;
+    KnownBlackBars::OfFile known_source;
+    KnownBlackBars::OfFile known_distorted;
+    bool test_full_frame;
+};
+
+// Background PNG still-pair export job (always HDR->SDR 8-bit PNG at `size`).
+struct StillSaveJob {
+    std::string ffmpeg;
+    FrameComparison comparison;
+    std::vector<StillPair> pairs;
+    std::filesystem::path folder;
+    StillSize size = StillSize::compared;
+    PreviewColorMode mode;
+    std::string metric_score;  // Optional worst-frame label for single-pair exports
+};
+
+namespace frame_compare_parts {
 
 // How long the tab can remain hidden before hideEvent releases all held
 // resources (decoders, frames, presenter, audio, cached stills, and the GPU
@@ -39,4 +78,6 @@ inline bool takes_typing(const QWidget* focus) {
            qobject_cast<const QComboBox*>(focus) != nullptr;
 }
 
-}  // namespace vml::app::frame_compare_parts
+}  // namespace frame_compare_parts
+
+}  // namespace vml::app

@@ -1,6 +1,7 @@
 // Video Compare background still extraction, auto-crop detection,
 // and missing-file watching.
 #include "frame_compare_panel.h"
+#include "frame_compare_parts.h"
 
 #include <QImage>
 #include <QLabel>

@@ -1,6 +1,13 @@
 #include "frame_compare_panel.h"
 #include "frame_compare_parts.h"
 
+#include "app_hide.h"
+#include "display_hdr.h"
+#include "label_widgets.h"
+#include "quick_save.h"
+#include "tab_widgets.h"
+#include "widgets.h"
+
 #include <QAbstractButton>
 #include <QAbstractItemView>
 #include <QAbstractSpinBox>

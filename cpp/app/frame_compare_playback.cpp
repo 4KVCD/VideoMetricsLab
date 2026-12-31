@@ -1,6 +1,9 @@
 // Video Compare live playback coordination, zoom/color/timestamp controls,
 // and seek widget synchronization.
 #include "frame_compare_panel.h"
+#include "frame_compare_parts.h"
+#include "quick_save.h"
+#include "widgets.h"
 
 #include <QCheckBox>
 #include <QComboBox>

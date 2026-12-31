@@ -45,6 +45,7 @@ add_library(vml_app STATIC
     frame_compare_playback.cpp
     frame_compare_stills.cpp
     frame_controls.cpp
+    frame_view.h
     graph_bundle.cpp
     graph_lines.cpp
     graph_panel.cpp

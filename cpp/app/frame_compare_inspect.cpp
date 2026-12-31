@@ -17,12 +17,16 @@
 #include <utility>
 
 #include "frame_compare_panel.h"
+#include "frame_compare_parts.h"
 #include "i18n.h"
 #include "key_bindings.h"
+#include "quick_save.h"
 #include "shortcuts.h"
+#include "tab_widgets.h"
 #include "theme.h"
 #include "video_compare_view.h"
 #include "vml/metrics.h"
+#include "widgets.h"
 #include "window_helpers.h"
 
 namespace vml::app {
@@ -110,6 +114,12 @@ void FrameComparePanel::save_stills(const StillSaveJob& job, FrameComparePanel* 
 // Adds the metric pills, Previous/Next worst navigation row (shown for scored pairs), and loop
 // controls as separate centered rows so they fit standard window widths without overflowing.
 void FrameComparePanel::add_inspect_row(QBoxLayout* root) {
+    add_metric_pills_row(root);
+    add_worst_stepping_row(root);
+    add_loop_controls_row(root);
+}
+
+void FrameComparePanel::add_metric_pills_row(QBoxLayout* root) {
     // Metric pills (mirroring Worst Frames) select which metric drives stepping, timeline markers, and the readout.
     metric_row_ = new QWidget;
     metric_row_->setObjectName("compareMetricRow");
@@ -134,7 +144,9 @@ void FrameComparePanel::add_inspect_row(QBoxLayout* root) {
     metrics->addWidget(metric_pills_, 1);
     metric_row_->hide();
     root->addWidget(metric_row_);
+}
 
+void FrameComparePanel::add_worst_stepping_row(QBoxLayout* root) {
     worst_row_ = new QWidget;
     auto* worst = new QHBoxLayout(worst_row_);
     worst->setContentsMargins(0, 0, 0, 0);
@@ -174,7 +186,9 @@ void FrameComparePanel::add_inspect_row(QBoxLayout* root) {
     worst->addStretch(1);
     worst_row_->hide();
     root->addWidget(worst_row_);
+}
 
+void FrameComparePanel::add_loop_controls_row(QBoxLayout* root) {
     auto* row = new QHBoxLayout;
     row->addStretch(1);
 

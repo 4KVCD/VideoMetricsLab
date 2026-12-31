@@ -6,7 +6,6 @@
 
 #include <QElapsedTimer>
 #include <QImage>
-#include <QPixmap>
 #include <QPoint>
 #include <QPointer>
 #include <QString>
@@ -14,9 +13,7 @@
 #include <QTimer>
 #include <QWidget>
 
-#include <cstdint>
 #include <functional>
-#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -24,18 +21,13 @@
 #include <utility>
 #include <vector>
 
-#include "app_hide.h"
 #include "background_tasks.h"
-#include "label_widgets.h"
-#include "quick_save.h"
-#include "display_hdr.h"
 #include "file_checks.h"
 #include "frame_drag.h"
 #include "frame_loop.h"
 #include "kept_stills.h"
 #include "known_black_bars.h"
 #include "playback_status.h"
-#include "tab_widgets.h"
 #include "video_names.h"
 #include "worst_stepper.h"
 #include "vml/cancel.h"
@@ -43,7 +35,7 @@
 #include "vml/platform/system.h"
 #include "vml/results.h"
 #include "vml/still_pairs.h"
-#include "widgets.h"
+#include "tab_widgets.h"
 #include "zoom.h"
 
 class QCheckBox;
@@ -56,6 +48,7 @@ class QPushButton;
 class QSlider;
 class QSpinBox;
 class QStackedWidget;
+class QTabBar;
 class QTimer;
 class QBoxLayout;
 class QVBoxLayout;
@@ -64,12 +57,20 @@ class QKeyEvent;
 
 namespace vml::app {
 
+class AppHideWatch;
 class BandSlider;
+class DisplayWatch;
 class ElidedLabel;
+class FrameView;
 class WrappingLabel;
 class KeyGuide;
 class PlayPauseButton;
+class SaveButton;
+class TabPills;
 class TextPanel;
+struct CropDetectJob;
+struct FrameExtractJob;
+struct StillSaveJob;
 
 // One selectable source/test video pair (scores optional: unscored pairs can still be inspected).
 struct FrameComparisonEntry {
@@ -83,67 +84,6 @@ struct FrameComparisonEntry {
 
 // Parses seconds, M:SS, or H:MM:SS(.sss) into seconds; throws std::invalid_argument on invalid text.
 double parse_timestamp(const QString& value);
-
-// Still-frame viewer supporting shared Zoom, mouse pan, and empty/status message overlays.
-class FrameView : public PannableFrame {
-    Q_OBJECT
-
-public:
-    explicit FrameView(Zoom& zoom, QWidget* parent = nullptr);
-
-    void set_message(const QString& message, bool with_keys = true);
-    void show_empty(const QString& message);
-    void set_image(const QImage& image);
-    void zoom_changed();
-    const QImage& image() const { return image_; }
-
-protected:
-    void paintEvent(QPaintEvent* event) override;
-    void resizeEvent(QResizeEvent* event) override;
-
-private:
-    void fit_screen_text();
-    void show_look();
-
-    Zoom& zoom_;
-    QWidget* screen_text_ = nullptr;
-    QLabel* label_ = nullptr;
-    KeyGuide* key_guide_ = nullptr;
-    bool empty_ = false;
-    QImage image_;
-    QPixmap scaled_;  // Cached smoothly-scaled pixmap at last paint size for fast panning
-};
-
-// Background still-frame extraction job.
-struct FrameExtractJob {
-    int generation;
-    std::string ffmpeg;
-    FrameComparison comparison;
-    long long frame;
-    std::vector<FrameSide> sides;
-    PreviewColorSettings colors;
-};
-
-// Background black-bar detection job for a pair's uncached sides.
-struct CropDetectJob {
-    std::string ffmpeg;
-    VideoInfo source;
-    VideoInfo distorted;
-    KnownBlackBars::OfFile known_source;
-    KnownBlackBars::OfFile known_distorted;
-    bool test_full_frame;
-};
-
-// Background PNG still-pair export job (always HDR->SDR 8-bit PNG at `size`).
-struct StillSaveJob {
-    std::string ffmpeg;
-    FrameComparison comparison;
-    std::vector<StillPair> pairs;
-    std::filesystem::path folder;
-    StillSize size = StillSize::compared;
-    PreviewColorMode mode;
-    std::string metric_score;  // Optional worst-frame label for single-pair exports
-};
 
 class FramePanelTest;
 class VideoCompareView;
@@ -341,6 +281,9 @@ private:
     void add_seek_rows(QBoxLayout* root);
     void add_labels(QVBoxLayout* root);
     void add_inspect_row(QBoxLayout* root);
+    void add_metric_pills_row(QBoxLayout* root);
+    void add_worst_stepping_row(QBoxLayout* root);
+    void add_loop_controls_row(QBoxLayout* root);
     void make_timers();
     // Issue #24's tools (frame_compare_inspect.cpp).
     void step_worst(int direction);

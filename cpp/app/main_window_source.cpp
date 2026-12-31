@@ -11,6 +11,7 @@
 #include <QDropEvent>
 #include <QEvent>
 #include <QFileInfo>
+#include <QLabel>
 #include <QLineEdit>
 #include <QMouseEvent>
 #include <QTimer>
@@ -19,6 +20,7 @@
 #include "frame_compare_panel.h"
 #include "graph_panel.h"
 #include "i18n.h"
+#include "label_widgets.h"
 #ifdef VML_NATIVE_PLAYBACK
 #include "native_backend.h"
 #endif
