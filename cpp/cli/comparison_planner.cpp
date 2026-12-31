@@ -26,6 +26,7 @@
 #include "vml/comparison_list.h"
 #include "vml/metric_availability.h"
 #include "vml/metric_cache.h"
+#include "vml/metrics.h"
 #include "vml/colour.h"
 #include "vml/crop_detect.h"
 #include "vml/cvvdp.h"

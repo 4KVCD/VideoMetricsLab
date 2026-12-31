@@ -1,5 +1,6 @@
 #include "../device_groups.h"
 #include "vml/settings.h"
+#include "vml/settings_keys.h"
 
 #include <gtest/gtest.h>
 #include <algorithm>

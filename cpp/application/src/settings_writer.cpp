@@ -4,6 +4,7 @@
 #include <utility>
 
 #include "vml/app_log.h"
+#include "vml/settings_keys.h"
 
 namespace vml {
 

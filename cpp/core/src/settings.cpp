@@ -16,15 +16,23 @@
 #include "vml/app_log.h"
 #include "vml/metric_presentation.h"
 #include "vml/metrics.h"
+#include "vml/notifications.h"
 #include "vml/options.h"
 #include "vml/platform/system.h"
 #include "vml/python_json.h"
+#include "vml/settings_keys.h"
 #include "vml/stored_file.h"
 #include "vml/temp_files.h"
 #include "vml/vship.h"
 #include "vml/vship_run.h"
 
 namespace vml {
+
+Settings::Settings()
+    : hidden_metrics(metrics_hidden_at_first()),
+      notify_title(standard_notification_title),
+      notify_message(standard_notification_message),
+      notify_video_line(standard_notification_video_line) {}
 
 namespace {
 

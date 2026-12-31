@@ -10,6 +10,7 @@
 #include "reference.h"
 #include "test_scopes.h"
 #include "vml/platform/system.h"
+#include "vml/settings_keys.h"
 
 namespace vml {
 namespace {

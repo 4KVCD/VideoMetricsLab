@@ -23,6 +23,8 @@
 
 #include <algorithm>
 #include <memory>
+
+#include "vml/metric_presentation.h"
 #include <set>
 #include <string>
 #include <type_traits>

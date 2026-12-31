@@ -1,5 +1,6 @@
 #include "main_window.h"
 #include "main_window_hosts.h"
+#include "vml/settings_keys.h"
 
 #include "quick_save.h"
 #include "remembered_videos.h"

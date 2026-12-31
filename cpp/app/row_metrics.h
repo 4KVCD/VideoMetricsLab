@@ -13,6 +13,7 @@
 
 #include "row_state.h"
 #include "rows_model.h"
+#include "vml/metrics.h"
 #include "vml/options.h"
 #include "vml/results.h"
 #include "vml/settings.h"

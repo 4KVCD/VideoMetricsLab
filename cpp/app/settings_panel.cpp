@@ -1,4 +1,5 @@
 #include "settings_panel.h"
+#include "vml/settings_keys.h"
 
 #include <QAbstractButton>
 #include <QAction>

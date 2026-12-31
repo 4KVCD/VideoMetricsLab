@@ -2,21 +2,16 @@
 // with older settings files.
 #pragma once
 
-#include <array>
 #include <chrono>
 #include <filesystem>
 #include <optional>
 #include <set>
-#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
 
 #include "vml/device_choices.h"
-#include "vml/metric_presentation.h"
-#include "vml/metrics.h"
-#include "vml/notifications.h"
 
 namespace vml {
 
@@ -41,6 +36,8 @@ inline constexpr const char* app_data_variable = "VML_HOME";
 std::filesystem::path app_data_folder();
 
 struct Settings {
+    Settings();
+
     // Directory containing ffmpeg and ffprobe; empty searches PATH.
     std::string ffmpeg_dir;
     // Saved-results cache directory; empty uses the per-user default.
@@ -210,7 +207,7 @@ struct Settings {
     std::string export_graph_background;
     std::string export_graph_text;
     // Metric keys hidden from the Videos table (and excluded from scoring).
-    std::vector<std::string> hidden_metrics = metrics_hidden_at_first();
+    std::vector<std::string> hidden_metrics;
     // Show and score individual Y/U/V planes for YUV metrics (MetricDefinition::plane_of).
     bool show_yuv_planes = false;
     // All metrics known when settings were last saved, so newly introduced
@@ -226,9 +223,9 @@ struct Settings {
     bool notify_with_failures = true;
     bool notify_cancelled = true;
     int notify_min_minutes = 0;
-    std::string notify_title = std::string(standard_notification_title);
-    std::string notify_message = std::string(standard_notification_message);
-    std::string notify_video_line = std::string(standard_notification_video_line);
+    std::string notify_title;
+    std::string notify_message;
+    std::string notify_video_line;
     // Encrypt stored notification tokens/webhooks for the current OS user (stored_secret).
     bool notify_secrets_encrypted = true;
     // Pushover credentials (stored_secret) and priority (-2..1).
@@ -353,29 +350,9 @@ std::set<std::string> hidden_metrics_of(const Settings& settings);
 bool metric_listed(std::string_view key, const std::set<std::string>& hidden, bool show_yuv_planes);
 // Default visible and ticked metric keys for a new video, in registry order.
 std::vector<std::string> default_metric_keys(const Settings& settings);
-// Returns settings.json keys whose serialized values differ between `before` and `after`.
-std::set<std::string> changed_settings(const Settings& before, const Settings& after);
 // Sanitizes `mouse_bindings_json` by dropping a single-click "play_pause"
 // binding when double-click is also bound (including its default 100% zoom,
 // unless explicitly saved as ""), logging when dropped.
 std::string mouse_bindings_without_clash(const std::string& json);
-// True if `changed` contains any key in `keys`.
-bool changed_any(const std::set<std::string>& changed, std::span<const std::string_view> keys);
-// Grouped settings.json keys used to trigger UI refreshes when any member changes.
-inline constexpr std::array<std::string_view, 6> weak_segment_keys{
-    "weak_segment_conditions",   "weak_segments_all",     "weak_segment_min_frames",
-    "weak_segment_merge_frames", "weak_segment_profiles", "weak_segment_profile"};
-inline constexpr std::array<std::string_view, 3> graph_readout_keys{"graph_readout", "graph_readout_corner",
-                                                                    "graph_readout_flip"};
-inline constexpr std::array<std::string_view, 2> graph_line_keys{"graph_palette", "graph_line_width"};
-inline constexpr std::array<std::string_view, 2> readout_text_keys{"readout_text", "readout_text_custom"};
-inline constexpr std::array<std::string_view, 3> video_name_keys{"video_names", "video_name_start", "video_name_end"};
-inline constexpr std::array<std::string_view, 4> saved_score_keys{"saved_score_versions", "saved_score_pick",
-                                                                  "saved_score_device", "saved_score_engine"};
-inline constexpr std::array<std::string_view, 4> export_choice_keys{"export_dir", "export_items", "export_formats",
-                                                                    "export_zip"};
-inline constexpr std::array<std::string_view, 2> cvvdp_preset_keys{"cvvdp_presets", "cvvdp_default_preset"};
-// Key prefix for per-metric default toggle settings (e.g. "default_compute_vmaf").
-inline constexpr std::string_view default_compute_prefix = "default_compute_";
 
 }  // namespace vml

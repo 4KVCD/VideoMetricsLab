@@ -20,6 +20,7 @@
 #include "vml/append.h"
 #include "vml/csv_rows.h"
 #include "vml/export_csv.h"
+#include "vml/metric_presentation.h"
 #include "vml/python_json.h"
 #include "vml/results_summary.h"
 #include "vml/run_file.h"
