@@ -138,6 +138,7 @@ add_library(vml_app STATIC
     update_notice.cpp
     update_offer.cpp
     update_panel.cpp
+    video_compare_playback.cpp
     video_compare_view.cpp
     native_playback_parts.h native_pool.cpp decoder_mailbox.cpp
     video_lines.cpp
