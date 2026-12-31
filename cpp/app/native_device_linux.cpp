@@ -1,5 +1,7 @@
 #include "native_device.h"
 
+#include <cstdlib>
+
 #include "native_codec.h"
 #include "vml/gpu_choice.h"
 #include "vml/vulkan_loader.h"
@@ -30,6 +32,8 @@ NativeDevice::NativeDevice() {
         const auto ordinal = std::to_string(*device);
         if (av_hwdevice_ctx_create(&hardware_, AV_HWDEVICE_TYPE_CUDA, ordinal.c_str(), nullptr, 0) >= 0) return;
     }
+    // Avoid FFmpeg's implicit VA display on WSLg as well as named nodes.
+    if (std::getenv("WSL_DISTRO_NAME")) return;
     std::optional<std::string> node;
     if (const auto chosen = chosen_gpu()) {
         node = vulkan_render_node(*chosen);

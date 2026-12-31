@@ -15,12 +15,25 @@
 #include <utility>
 #include <vector>
 
+#ifdef __linux__
+#include "linux_graphics.h"
+#endif
 #include "test_scopes.h"
 #include "video_compare_view.h"
 
 namespace vml::app {
 
 namespace {
+
+#ifdef __linux__
+TEST(LinuxDisplay, WslDoesNotDefaultToIntelOrSubstituteAnotherAdapter) {
+    EXPECT_TRUE(wsl_display_adapter("Intel(R) Graphics", true).isEmpty());
+    EXPECT_TRUE(wsl_display_adapter({}, false).isEmpty());
+    EXPECT_TRUE(wsl_display_adapter("NVIDIA GeForce RTX 5090 #2", true).isEmpty());
+    EXPECT_EQ(wsl_display_adapter({}, true), "NVIDIA");
+    EXPECT_EQ(wsl_display_adapter("AMD Radeon 780M", true), "AMD Radeon 780M");
+}
+#endif
 
 class FakeVideo : public NativeVideo {
 public:

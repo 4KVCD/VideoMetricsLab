@@ -296,6 +296,9 @@ std::optional<GpuVendor> vulkan_vendor_of(const std::string& name) { return Driv
 
 #ifdef __linux__
 std::optional<std::string> vulkan_render_node(std::string_view chosen) {
+    // WSLg's synthetic node can serve a different adapter than requested.
+    // Intel via Mesa D3D12 also returned wrong pixels without a decode error.
+    if (std::getenv("WSL_DISTRO_NAME")) return std::nullopt;
     return DriverProbe(VK_API_VERSION_1_2).render_node(chosen);
 }
 #endif
