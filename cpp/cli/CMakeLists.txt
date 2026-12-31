@@ -6,6 +6,7 @@ add_library(vml_cli STATIC
     argument_parser.cpp
     argument_texts.cpp
     arguments.cpp
+    arguments_values.cpp
     cli_guide.cpp
     batch_file.cpp
     bdrate.cpp

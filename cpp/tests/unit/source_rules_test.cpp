@@ -118,7 +118,7 @@ TEST(SourceRules, ProjectSources) {
         {"app/window_reads.cpp", {"metric_cache"}},
         {"app/window_run.h", {"job_runner"}},
         {"cli/align.cpp", {"ffprobe"}},
-        {"cli/arguments.cpp", {"crop_detect", "ffprobe"}},
+        {"cli/arguments_values.cpp", {"crop_detect", "ffprobe"}},
         {"cli/bitrate.cpp", {"ffprobe", "metric_cache"}},
         {"cli/common.cpp", {"metric_cache"}},
         {"cli/compare.cpp", {"ffprobe", "job_runner", "metric_cache"}},

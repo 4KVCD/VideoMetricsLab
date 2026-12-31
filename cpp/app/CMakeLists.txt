@@ -48,6 +48,7 @@ add_library(vml_app STATIC
     graph_bundle.cpp
     graph_lines.cpp
     graph_panel.cpp
+    graph_panel_exports.cpp
     i18n.cpp
     key_bindings.cpp
     key_guide.cpp
