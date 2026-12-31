@@ -12,6 +12,8 @@ add_library(vml_app STATIC
     bd_rate_panel.cpp
     black_bars_ahead.cpp
     bitrate_panel.cpp
+    bitrate_panel_graph.cpp
+    bitrate_panel_scan.cpp
     bitrate_queue.cpp
     chart.cpp
     chart_drawing.cpp

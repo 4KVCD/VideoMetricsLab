@@ -97,7 +97,7 @@ Headers engine_headers(std::string_view text) {
 
 TEST(SourceRules, ProjectSources) {
     std::map<std::string, Headers> remaining{
-        {"app/bitrate_panel.cpp", {"ffprobe"}},
+        {"app/bitrate_panel_scan.cpp", {"ffprobe"}},
         {"app/black_bars_ahead.cpp", {"crop_detect"}},
         {"app/dialogs.cpp", {"ffprobe"}},
         {"app/exports.cpp", {"metric_cache"}},
