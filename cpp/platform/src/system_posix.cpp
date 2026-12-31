@@ -237,7 +237,7 @@ bool keep_system_awake(bool awake) {
     }
     return true;
 }
-#else
+#elif !defined(VML_HAVE_LOGIND)
 bool keep_system_awake(bool /*awake*/) { return false; }
 #endif
 

@@ -17,6 +17,17 @@ else()
         src/console_posix.cpp src/library_posix.cpp src/pipe_posix.cpp src/process_posix.cpp
         src/system_posix.cpp src/http_posix.cpp)
     target_link_libraries(vml_platform PRIVATE ${CMAKE_DL_LIBS})  # dlopen, where it is not in libc
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        find_package(PkgConfig QUIET)
+        if(PkgConfig_FOUND)
+            pkg_check_modules(LOGIND QUIET IMPORTED_TARGET libsystemd)
+            if(LOGIND_FOUND)
+                target_sources(vml_platform PRIVATE src/awake_linux.cpp)
+                target_compile_definitions(vml_platform PRIVATE VML_HAVE_LOGIND)
+                target_link_libraries(vml_platform PRIVATE PkgConfig::LOGIND)
+            endif()
+        endif()
+    endif()
     if(APPLE)
         # keep_system_awake: a power assertion (IOKit); http_send: the system's
         # proxy settings (CFNetwork).
