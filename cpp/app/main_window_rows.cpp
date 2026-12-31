@@ -101,7 +101,7 @@ void MainWindow::on_vship_checked() {
     // fell back to Vship 5.1.2 (vship_build_in_use), re-check saved scores for
     // Vship-fast rows (skipping while a run is active).
     refresh_metric_cells();
-    const bool vship51_in_use = vship_build_in_use(VshipBuild::fast) == VshipBuild::stock;
+    const bool vship51_in_use = vship_build_in_use(VshipBuild::fast) != VshipBuild::fast;
     if (vship51_in_use && !vship51_in_use_) {
         if (run_controller_->active()) {
             return;

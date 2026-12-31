@@ -19,8 +19,12 @@
 // conversion kernels); nvf_pop, nvf_download, nvf_copy_*, and nvf_release run on consumer threads;
 // nvf_abort may be called from any thread.
 
+#ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#else
+#include <dlfcn.h>
+#endif
 
 #include <algorithm>
 #include <condition_variable>
@@ -45,8 +49,18 @@ namespace {
 
 // ------------------------------------------------------------------ driver
 
+#ifdef _WIN32
+using DriverModule = HMODULE;
+void* driver_symbol(DriverModule module, const char* name) {
+    return reinterpret_cast<void*>(GetProcAddress(module, name));
+}
+#else
+using DriverModule = void*;
+void* driver_symbol(DriverModule module, const char* name) { return dlsym(module, name); }
+#endif
+
 struct Driver {
-    HMODULE cuda = nullptr, cuvid = nullptr;
+    DriverModule cuda = nullptr, cuvid = nullptr;
     tcuInit *cuInit;
     tcuDeviceGetCount *cuDeviceGetCount;
     tcuDeviceGet *cuDeviceGet;
@@ -97,8 +111,8 @@ bool g_driver_loaded = false;
 std::string g_driver_error;
 
 template <typename T>
-bool load_symbol(HMODULE module, T *&target, const char *name) {
-    target = reinterpret_cast<T *>(reinterpret_cast<void *>(GetProcAddress(module, name)));
+bool load_symbol(DriverModule module, T *&target, const char *name) {
+    target = reinterpret_cast<T *>(driver_symbol(module, name));
     if (!target) g_driver_error = std::string("the NVIDIA driver has no ") + name;
     return target != nullptr;
 }
@@ -108,10 +122,18 @@ bool load_driver() {
     if (g_driver_loaded) return true;
     if (!g_driver_error.empty()) return false;
     Driver &d = g_driver;
+#ifdef _WIN32
     d.cuda = LoadLibraryW(L"nvcuda.dll");
     if (!d.cuda) { g_driver_error = "nvcuda.dll (the NVIDIA driver's CUDA library) is not installed"; return false; }
     d.cuvid = LoadLibraryW(L"nvcuvid.dll");
     if (!d.cuvid) { g_driver_error = "nvcuvid.dll (the NVIDIA driver's video decoder library) is not installed"; return false; }
+#else
+    // Retain both handles for the lifetime of the process-wide driver table.
+    d.cuda = dlopen("libcuda.so.1", RTLD_NOW | RTLD_LOCAL);
+    if (!d.cuda) { g_driver_error = dlerror(); return false; }
+    d.cuvid = dlopen("libnvcuvid.so.1", RTLD_NOW | RTLD_LOCAL);
+    if (!d.cuvid) { g_driver_error = dlerror(); return false; }
+#endif
     bool ok = load_symbol(d.cuda, d.cuInit, "cuInit")
         && load_symbol(d.cuda, d.cuDeviceGetCount, "cuDeviceGetCount")
         && load_symbol(d.cuda, d.cuDeviceGet, "cuDeviceGet")
@@ -149,7 +171,7 @@ bool load_driver() {
         && load_symbol(d.cuvid, d.cuvidParseVideoData, "cuvidParseVideoData")
         && load_symbol(d.cuvid, d.cuvidDestroyVideoParser, "cuvidDestroyVideoParser");
     if (!ok) return false;
-    auto optional = [&](const char *name) { return reinterpret_cast<void *>(GetProcAddress(d.cuda, name)); };
+    auto optional = [&](const char *name) { return driver_symbol(d.cuda, name); };
     d.cuImportExternalMemory = reinterpret_cast<tcuImportExternalMemory *>(optional("cuImportExternalMemory"));
     d.cuDestroyExternalMemory = reinterpret_cast<tcuDestroyExternalMemory *>(optional("cuDestroyExternalMemory"));
     d.cuExternalMemoryGetMappedBuffer =
@@ -1216,6 +1238,11 @@ struct Imported {
 // Imports external GPU memory (e.g. exported Vulkan Win32 handle) as a CUDA device pointer for
 // nvf_copy_*. Outputs the device pointer in *device and an opaque release handle in *memory.
 // Returns 0 on success, -1 if unsupported, or a CUDA error code.
+#ifndef _WIN32
+// No Win32 handles on Linux. Host pinning and CUDA device copies remain
+// independent of importing an allocation exported by Vulkan.
+NVF_API int nvf_import(void *, void *, unsigned long long, int, unsigned long long *, void **) { return -1; }
+#else
 NVF_API int nvf_import(void *handle, void *win32_handle, unsigned long long bytes, int dedicated,
                        unsigned long long *device, void **memory) {
     Decoder *d = static_cast<Decoder *>(handle);
@@ -1249,6 +1276,8 @@ NVF_API int nvf_import(void *handle, void *win32_handle, unsigned long long byte
     *memory = kept;
     return 0;
 }
+
+#endif
 
 // Releases imported external memory: frees the mapped pointer first (required by CUDA), then destroys the object.
 NVF_API void nvf_unimport(void *handle, void *memory) {
