@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build private x86-64 Linux engines in a fresh directory outside the checkout.
 # Requires the desktop build dependencies plus Ninja, Meson, NASM, autotools,
-# patchelf, zimg, Vulkan, VA-API, ffnvcodec and SDL2 development files, slangc
+# patchelf, zimg, Vulkan, libplacebo 7, VA-API, ffnvcodec and SDL2 development files, slangc
 # and Rust. CUDA 13 on PATH adds NVIDIA engines. ROCm 7 adds a HIP package.
 # Source directories are pinned even when using local git mirrors.
 set -euo pipefail
@@ -44,6 +44,12 @@ ninja -C dav-build install
 cuda=false
 if command -v nvcc >/dev/null; then
     cuda=true
+    # Meson's nvcc check links a static runtime before we build Vship.
+    # NVIDIA's redistributable tarballs put it in lib instead of lib64.
+    cuda_root="$(dirname "$(readlink -f "$(command -v nvcc)")")/.."
+    if [[ -f "$cuda_root/lib/libcudart_static.a" ]]; then
+        export LIBRARY_PATH="$cuda_root/lib${LIBRARY_PATH:+:$LIBRARY_PATH}"
+    fi
     # Same headers as the fork's Windows CUDA build. Distribution headers
     # may lack cuStreamCreateWithPriority and cuCtxSynchronize.
     headers=$(sed -n "s/.*NvCodecHeadersCommit = '\\([[:xdigit:]]*\\)'.*/\\1/p" vmaf/fast/scripts/build_libvmaf_cuda.ps1)
@@ -75,10 +81,7 @@ if $cuda; then
         cd stock
         mapfile -t versions < <(tr -d '\r' < Makefile | sed -n '/^VSHIP_VERSION_[A-Z]*=[0-9]*$/s/^/-D/p')
         test "${#versions[@]}" = 3
-        # NVIDIA's redistributable tarballs place static libraries in lib,
-        # while a toolkit installation normally supplies lib64.
-        cuda_lib="$(dirname "$(readlink -f "$(command -v nvcc)")")/../lib"
-        nvcc -L"$cuda_lib" --threads 0 -x cu -std=c++17 -Iinclude "${versions[@]}" -DNDEBUG -O3 -Xcompiler -fPIC -shared \
+        nvcc --threads 0 -x cu -std=c++17 -Iinclude "${versions[@]}" -DNDEBUG -O3 -Xcompiler -fPIC -shared \
             '-gencode=arch=compute_75,code=[sm_75,compute_75]' -gencode=arch=compute_86,code=sm_86 \
             -gencode=arch=compute_89,code=sm_89 -gencode=arch=compute_120,code=sm_120 \
             -cudart=static src/VshipLib.cpp -o "$root/runtime/vship/cuda/libvship.so"
@@ -110,7 +113,7 @@ if [[ ! -f libavcodec/libvvdec.c ]];then
   cp "$project/scripts/patches/ffmpeg/libvvdec.c" libavcodec/
 fi
 printf '#define LIBVVDEC_BUILD "VVdeC %s"\n' "$(git -C "$root/vvdec" rev-parse --short HEAD)" >libavcodec/libvvdec_build.h
-./configure --prefix="$prefix" --disable-doc --disable-debug --disable-static --enable-shared --enable-pic --enable-libvvdec --enable-libdav1d --enable-libzimg --enable-vaapi --enable-nvdec --enable-ffnvcodec --enable-vulkan --enable-sdl2 --extra-libs="-lstdc++ -lm -pthread"
+./configure --prefix="$prefix" --disable-doc --disable-debug --disable-static --enable-shared --enable-pic --enable-libvvdec --enable-libdav1d --enable-libzimg --enable-libplacebo --enable-vaapi --enable-nvdec --enable-ffnvcodec --enable-vulkan --enable-sdl2 --extra-libs="-lstdc++ -lm -pthread"
 make -j"$(nproc)" install
 
 cd "$project/cpp"
