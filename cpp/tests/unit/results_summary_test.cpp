@@ -55,7 +55,7 @@ TEST(ResultsSummary, HasTheBandsAndSecondsAndCsvColumnsOfEveryVideo) {
     EXPECT_EQ(vmaf.at("score"), 82.0);
     EXPECT_EQ(vmaf.at("frames"), 4);
     EXPECT_EQ(vmaf.at("percent_of_frames"),
-              (nlohmann::ordered_json{{"> 95", 25.0}, {"> 90", 50.0}, {"> 85", 50.0},
+              (nlohmann::ordered_json{{"> 95", 25.0}, {"> 90", 50.0},
                                       {"< 85", 50.0}, {"< 80", 25.0}, {"< 70", 25.0}}));
     const auto cvvdp = metric_summary(result, "cvvdp").value();
     EXPECT_EQ(cvvdp.at("score"), 8.5);

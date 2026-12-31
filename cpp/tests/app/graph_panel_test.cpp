@@ -1075,7 +1075,7 @@ TEST_F(GraphTest, FilmLengthNameDoesNotHideUnderTheScrollBar) {
 TEST_F(GraphPanelTest, SwitchingMetricsPreservesLayoutWithAndWithoutHorizontalScrolling) {
     const std::string name = "Example Feature Title (2019) 2160p UHD x265 HEVC 10-bit CRF 19.5";
     auto result = *range_run(name + ".mkv", Scores(10, 93));
-    for (const char* key : {"vmaf_neg", "vmaf_v1", "psnr", "ssim", "xpsnr", "ssimulacra2", "butteraugli"}) {
+    for (const char* key : {"vmaf_neg", "vmaf_v1", "psnr", "ssim", "xpsnr", "ssimulacra2", "butteraugli", "psnr_yuv_u"}) {
         result.metric_results.add(test::scores(key, Scores(10, 0.9F)));
     }
     // Qt's offscreen font has unusual widths. Release the real font after closing the window.
@@ -1094,7 +1094,7 @@ TEST_F(GraphPanelTest, SwitchingMetricsPreservesLayoutWithAndWithoutHorizontalSc
     window.show();
     panel.add_run({shared(result), QString::fromStdString(name), {}});
     const auto keys = graph.tabs();
-    ASSERT_EQ(keys.size(), 9U);
+    ASSERT_EQ(keys.size(), 10U);
     auto& stats = graph.stats;
     const auto settle = [] {
         for (int i = 0; i < 3; ++i) {

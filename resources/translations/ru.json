@@ -1934,7 +1934,8 @@
     "No matching metrics.": "Подходящих метрик нет.",
     "Search settings...": "Поиск настроек...",
     "No matching settings.": "Подходящих настроек нет.",
-    "No matches": "Нет совпадений"
+    "No matches": "Нет совпадений",
+    "VideoMetricsLab bands: <0.5 indistinguishable, 0.5–1 subtle, 1–2 minor, 2–3 visible, 3–5 obvious, >5 severe.": "Диапазоны VideoMetricsLab: <0.5 неразличимо, 0.5–1 едва заметно, 1–2 слабо, 2–3 заметно, 3–5 явно, >5 сильно."
   },
   "plurals": {
     "Your version {current} is {count} version behind. The latest is {version}.": [

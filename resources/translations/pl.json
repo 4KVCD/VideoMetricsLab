@@ -1934,7 +1934,8 @@
     "No matching metrics.": "Brak pasujących metryk.",
     "Search settings...": "Szukaj ustawień...",
     "No matching settings.": "Brak pasujących ustawień.",
-    "No matches": "Brak wyników"
+    "No matches": "Brak wyników",
+    "VideoMetricsLab bands: <0.5 indistinguishable, 0.5–1 subtle, 1–2 minor, 2–3 visible, 3–5 obvious, >5 severe.": "Przedziały VideoMetricsLab: <0.5 nieodróżnialne, 0.5–1 subtelne, 1–2 drobne, 2–3 widoczne, 3–5 wyraźne, >5 poważne."
   },
   "plurals": {
     "Your version {current} is {count} version behind. The latest is {version}.": [

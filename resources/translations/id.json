@@ -1934,7 +1934,8 @@
     "No matching metrics.": "Tidak ada metrik yang cocok.",
     "Search settings...": "Cari pengaturan...",
     "No matching settings.": "Tidak ada pengaturan yang cocok.",
-    "No matches": "Tidak ada hasil"
+    "No matches": "Tidak ada hasil",
+    "VideoMetricsLab bands: <0.5 indistinguishable, 0.5–1 subtle, 1–2 minor, 2–3 visible, 3–5 obvious, >5 severe.": "Rentang VideoMetricsLab: <0.5 tidak terbedakan, 0.5–1 halus, 1–2 ringan, 2–3 terlihat, 3–5 jelas, >5 parah."
   },
   "plurals": {
     "Your version {current} is {count} version behind. The latest is {version}.": [

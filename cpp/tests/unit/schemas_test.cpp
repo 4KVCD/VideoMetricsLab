@@ -214,10 +214,10 @@ void check_summary(const ComparisonResult& result) {
     const std::string rates = ",3.000,72,4000.0,2500.0,5600.0\r\n";
     EXPECT_EQ(score_summary_csv(entries, columns),
               "\xEF\xBB\xBF" "Comparison,Metric,Score,Min,Max,Score bands,Saved," + bitrate_columns +
-              "a,VMAF v0.6.1,81.67,70.00,95.00,> 95: 0.0%; > 90: 33.3%; > 85: 33.3%; < 85: 66.7%; "
+              "a,VMAF v0.6.1,81.67,70.00,95.00,> 95: 0.0%; > 90: 33.3%; < 85: 66.7%; "
               "< 80: 33.3%; < 70: 0.0%,2025-11-25T14:02:11Z" + rates +
-              "a,PSNR,∞,38.00,∞,> 41: 33.3%; > 38: 66.7%; > 35: 100.0%; < 35: 0.0%; < 34: 0.0%; < 32: 0.0%," +
-              rates + "a,CVVDP,8.500,8.000,9.000,," + rates);
+              "a,PSNR,∞,38.00,∞,> 41: 33.3%; > 38: 66.7%; < 35: 0.0%; < 34: 0.0%; < 32: 0.0%," +
+              rates + "a,CVVDP,8.500,8.000,9.000,> 9.5: 0.0%; < 9: 50.0%; < 8.5: 50.0%; < 8: 0.0%; < 7: 0.0%," + rates);
     ScoreSummaryRow vmaf;
     vmaf.key = "vmaf";
     const std::vector<ScoreSummaryEntry> unscored{{"", "a.mkv", "r.mkv", {vmaf}}};

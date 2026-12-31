@@ -1934,7 +1934,8 @@
     "No matching metrics.": "ไม่พบเมตริกที่ตรงกัน",
     "Search settings...": "ค้นหาการตั้งค่า...",
     "No matching settings.": "ไม่พบการตั้งค่าที่ตรงกัน",
-    "No matches": "ไม่พบผลลัพธ์"
+    "No matches": "ไม่พบผลลัพธ์",
+    "VideoMetricsLab bands: <0.5 indistinguishable, 0.5–1 subtle, 1–2 minor, 2–3 visible, 3–5 obvious, >5 severe.": "ช่วงของ VideoMetricsLab: <0.5 แยกไม่ออก, 0.5–1 เล็กน้อยมาก, 1–2 เล็กน้อย, 2–3 มองเห็นได้, 3–5 ชัดเจน, >5 รุนแรง"
   },
   "plurals": {
     "Your version {current} is {count} version behind. The latest is {version}.": [

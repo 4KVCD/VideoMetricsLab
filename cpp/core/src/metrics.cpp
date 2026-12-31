@@ -16,16 +16,24 @@ namespace vml {
 
 namespace {
 
-constexpr std::array<Threshold, 6> vmaf_thresholds{{
-    {'>', 95.0}, {'>', 90.0}, {'>', 85.0}, {'<', 85.0}, {'<', 80.0}, {'<', 70.0}}};
-constexpr std::array<Threshold, 6> psnr_thresholds{{
-    {'>', 41.0}, {'>', 38.0}, {'>', 35.0}, {'<', 35.0}, {'<', 34.0}, {'<', 32.0}}};
-constexpr std::array<Threshold, 6> ssim_thresholds{{
-    {'>', 0.99}, {'>', 0.98}, {'>', 0.97}, {'<', 0.97}, {'<', 0.96}, {'<', 0.95}}};
-constexpr std::array<Threshold, 6> xpsnr_thresholds{{
-    {'>', 38.0}, {'>', 35.0}, {'>', 33.0}, {'<', 33.0}, {'<', 30.0}, {'<', 27.0}}};
-constexpr std::array<Threshold, 6> ssimulacra2_thresholds{{
-    {'>', 90.0}, {'>', 80.0}, {'>', 70.0}, {'<', 70.0}, {'<', 50.0}, {'<', 30.0}}};
+constexpr std::array<Threshold, 5> vmaf_thresholds{{
+    {'>', 95.0}, {'>', 90.0}, {'<', 85.0}, {'<', 80.0}, {'<', 70.0}}};
+constexpr std::array<Threshold, 5> psnr_thresholds{{
+    {'>', 41.0}, {'>', 38.0}, {'<', 35.0}, {'<', 34.0}, {'<', 32.0}}};
+constexpr std::array<Threshold, 5> ssim_thresholds{{
+    {'>', 0.99}, {'>', 0.98}, {'<', 0.97}, {'<', 0.96}, {'<', 0.95}}};
+constexpr std::array<Threshold, 5> xpsnr_thresholds{{
+    {'>', 38.0}, {'>', 35.0}, {'<', 33.0}, {'<', 30.0}, {'<', 27.0}}};
+constexpr std::array<Threshold, 5> ssimulacra2_thresholds{{
+    {'>', 90.0}, {'>', 80.0}, {'<', 70.0}, {'<', 50.0}, {'<', 30.0}}};
+constexpr std::array<Threshold, 5> butteraugli_thresholds{{
+    {'<', 0.5}, {'<', 1.0}, {'>', 2.0}, {'>', 3.0}, {'>', 5.0}}};
+constexpr std::array<Threshold, 5> cvvdp_thresholds{{
+    {'>', 9.5}, {'<', 9.0}, {'<', 8.5}, {'<', 8.0}, {'<', 7.0}}};
+constexpr std::array<Threshold, 5> cambi_thresholds{{
+    {'<', 1.0}, {'<', 2.0}, {'>', 5.0}, {'>', 10.0}, {'>', 15.0}}};
+constexpr std::array<Threshold, 5> ciede2000_thresholds{{
+    {'<', 0.5}, {'<', 1.0}, {'>', 2.0}, {'>', 3.0}, {'>', 5.0}}};
 
 constexpr FfmpegMetricBinding bool_option(std::string_view name, std::string_view feature = {}) {
     return {name, feature};
@@ -95,7 +103,7 @@ constexpr std::array<MetricDefinition, metric_count> registry{{
      .gpu_weight = 70, .gpu_memory_mb = 1400},
     {.key = "butteraugli", .label = "Butteraugli", .short_label = "Butteraugli", .table_header = "Butteraugli",
      .axis_label = "Butteraugli", .decimals = 4, .kind = frame, .direction = lower_is_better, .aggregation = arithmetic,
-     .weak_limit = 2.0,
+     .thresholds = butteraugli_thresholds,
      .scorer = vship_or_cpu, .looks_around = false, .reads_chroma = true,
      .smallest_side = 8,
      .section = MetricSection::general_purpose, .decode_sharing = DecodeSharing::up_to_10bit,
@@ -103,7 +111,7 @@ constexpr std::array<MetricDefinition, metric_count> registry{{
     // ColorVideoVDP: single sequence score in JOD (10 = no visible difference); GPU only.
     {.key = "cvvdp", .label = "CVVDP", .short_label = "CVVDP", .table_header = "CVVDP", .axis_label = "CVVDP (JOD)",
      .decimals = 3, .kind = sequence, .direction = higher_is_better, .aggregation = arithmetic, .fixed_y_max = 10.0,
-     .weak_limit = 9.0,
+     .thresholds = cvvdp_thresholds,
      .scorer = vship_only, .looks_around = true, .reads_chroma = true,
      .smallest_side = 0,
      .section = MetricSection::general_purpose, .decode_sharing = DecodeSharing::up_to_10bit,
@@ -158,13 +166,13 @@ constexpr std::array<MetricDefinition, metric_count> registry{{
     // MS-SSIM: 5-scale SSIM (Wang et al. 2003) and its 6:1:1 YUV variant.
     {.key = "ms_ssim", .label = "MS-SSIM", .short_label = "MS-SSIM", .table_header = "MS-SSIM", .axis_label = "MS-SSIM",
      .decimals = 4, .kind = frame, .direction = higher_is_better, .aggregation = arithmetic,
-     .bands_of = "ssim",
+     .thresholds = ssim_thresholds,
      .scorer = libvmaf_or_engine, .chosen_with = "vmaf", .looks_around = false, .reads_chroma = false,
      .smallest_side = 0, .ffmpeg_binding = bool_option("compute_ms_ssim"), .gpu_weight = 20, .gpu_memory_mb = 0},
     {.key = "ms_ssim_yuv", .label = "MS-SSIM YUV (6:1:1)", .short_label = "MS-SSIM YUV",
      .table_header = "MS-SSIM YUV (6:1:1)", .axis_label = "MS-SSIM YUV", .decimals = 4, .kind = frame,
      .direction = higher_is_better, .aggregation = arithmetic,
-     .bands_of = "ssim_yuv",
+     .thresholds = ssim_thresholds,
      .scorer = libvmaf_or_engine, .chosen_with = "ms_ssim", .looks_around = false, .reads_chroma = true,
      .smallest_side = 0, .ffmpeg_binding = bool_option("compute_ms_ssim_yuv"), .gpu_weight = 30, .gpu_memory_mb = 70},
     {.key = "ms_ssim_yuv_y", .label = "MS-SSIM Y", .short_label = "MS-SSIM Y", .table_header = "Y",
@@ -187,7 +195,7 @@ constexpr std::array<MetricDefinition, metric_count> registry{{
     {.key = "psnr_hvs", .label = "PSNR-HVS-M (8:1:1)", .short_label = "PSNR-HVS-M",
      .table_header = "PSNR-HVS-M (8:1:1)", .axis_label = "PSNR-HVS-M (dB)", .decimals = 2, .value_suffix = " dB",
      .kind = frame, .direction = higher_is_better, .aggregation = mean_error_db,
-     .bands_of = "psnr",
+     .thresholds = psnr_thresholds,
      .scorer = libvmaf_or_engine, .chosen_with = "vmaf", .looks_around = false, .reads_chroma = true,
      .smallest_side = 0, .ffmpeg_binding = bool_option("compute_psnr_hvs"), .gpu_weight = 8, .gpu_memory_mb = 30},
     {.key = "psnr_hvs_y", .label = "PSNR-HVS-M Y", .short_label = "PSNR-HVS-M Y", .table_header = "Y",
@@ -208,7 +216,7 @@ constexpr std::array<MetricDefinition, metric_count> registry{{
     // Netflix CAMBI: no-reference banding detector (0 = none, ~5 = annoying, 24 = max observed; capped at 1000).
     {.key = "cambi", .label = "CAMBI", .short_label = "CAMBI", .table_header = "CAMBI", .axis_label = "CAMBI",
      .decimals = 3, .kind = frame, .direction = lower_is_better, .aggregation = arithmetic,
-     .weak_limit = 5.0,
+     .thresholds = cambi_thresholds,
      .scorer = libvmaf_or_engine, .chosen_with = "vmaf", .looks_around = false, .reads_chroma = false,
      .reads_reference = false, .smallest_side = 0, .ffmpeg_binding = bool_option("compute_cambi"),
      .gpu_weight = 25, .gpu_memory_mb = 50},
@@ -216,7 +224,7 @@ constexpr std::array<MetricDefinition, metric_count> registry{{
     {.key = "ciede2000", .label = "CIEDE2000 (ΔE)", .short_label = "CIEDE2000", .table_header = "CIEDE2000 (ΔE)",
      .axis_label = "CIEDE2000 (ΔE)", .decimals = 3, .kind = frame, .direction = lower_is_better,
      .aggregation = arithmetic,
-     .weak_limit = 2.0,
+     .thresholds = ciede2000_thresholds,
      .scorer = libvmaf_or_engine, .chosen_with = "vmaf", .looks_around = false, .reads_chroma = true,
      .smallest_side = 0, .ffmpeg_binding = bool_option("compute_ciede2000"), .gpu_weight = 5, .gpu_memory_mb = 40},
     // MSU 6:1:1 YUV-VMAF ((6*Y + U + V) / 8): Y comes from standard VMAF; U/V from chroma_vmaf.h; combined in JobRun::merged().
@@ -241,22 +249,22 @@ constexpr std::array<MetricDefinition, metric_count> registry{{
      .smallest_side = 0, .ffmpeg_binding = bool_option("compute_vmaf_yuv_v"), .plane_of = "vmaf_yuv"},
     {.key = "3ssim", .label = "3-SSIM", .short_label = "3-SSIM", .table_header = "3-SSIM",
      .axis_label = "3-SSIM", .decimals = 5, .kind = frame,
-     .direction = higher_is_better, .aggregation = arithmetic, .fixed_y_max = 1.0, .weak_limit = 0.97,
+     .direction = higher_is_better, .aggregation = arithmetic, .fixed_y_max = 1.0, .thresholds = ssim_thresholds,
      .scorer = structural, .looks_around = false, .reads_chroma = false,
      .smallest_side = 11, .decode_sharing = DecodeSharing::up_to_10bit, .gpu_weight = 10, .gpu_memory_mb = 120},
     {.key = "hdr_psnr", .label = "HDR PSNR", .short_label = "HDR PSNR", .table_header = "HDR PSNR",
      .axis_label = "HDR PSNR", .decimals = 2, .value_suffix = " dB", .kind = frame,
-     .direction = higher_is_better, .aggregation = arithmetic, .weak_limit = 35.0,
+     .direction = higher_is_better, .aggregation = arithmetic, .thresholds = psnr_thresholds,
      .scorer = structural, .looks_around = false, .reads_chroma = true,
      .smallest_side = 1, .decode_sharing = DecodeSharing::up_to_10bit, .gpu_weight = 5, .gpu_memory_mb = 60},
     {.key = "hdr_ssim", .label = "HDR SSIM", .short_label = "HDR SSIM", .table_header = "HDR SSIM",
      .axis_label = "HDR SSIM", .decimals = 5, .kind = frame,
-     .direction = higher_is_better, .aggregation = arithmetic, .fixed_y_max = 1.0, .weak_limit = 0.97,
+     .direction = higher_is_better, .aggregation = arithmetic, .fixed_y_max = 1.0, .thresholds = ssim_thresholds,
      .scorer = structural, .looks_around = false, .reads_chroma = true,
      .smallest_side = 11, .decode_sharing = DecodeSharing::up_to_10bit, .gpu_weight = 10, .gpu_memory_mb = 120},
     {.key = "hdr_ms_ssim", .label = "HDR MS-SSIM", .short_label = "HDR MS-SSIM", .table_header = "HDR MS-SSIM",
      .axis_label = "HDR MS-SSIM", .decimals = 5, .kind = frame,
-     .direction = higher_is_better, .aggregation = arithmetic, .fixed_y_max = 1.0, .weak_limit = 0.97,
+     .direction = higher_is_better, .aggregation = arithmetic, .fixed_y_max = 1.0, .thresholds = ssim_thresholds,
      .scorer = structural, .looks_around = false, .reads_chroma = true,
      .smallest_side = 176, .decode_sharing = DecodeSharing::up_to_10bit, .gpu_weight = 15, .gpu_memory_mb = 140},
 }};
@@ -486,10 +494,10 @@ const std::array<KeyedGuide, 23> guides{{
      {N_("Netflix's next-generation VMAF v1 models"),
       N_("Netflix VMAF v1 models, computed in the same pass as VMAF v0.6.1. 0–100 (up to 110 for the 4K model), higher is better."),
       vmaf_ranges, "the app's VMAF bands, vmaf_thresholds above"}},
-    {"3ssim", {N_("Structure weighted by edges, textures and smooth areas"), N_("Three-component SSIM gives edges half the weight and divides the rest between texture and smooth areas. Higher is better."), {}, {}}},
-    {"hdr_psnr", {N_("Luminance error in PU21 units (dB)"), N_("PU21 PSNR compares absolute luminance on two PQ videos. Higher is better."), {}, {}}},
-    {"hdr_ssim", {N_("Structural similarity on PU21 luminance"), N_("PU21 SSIM compares local structure on two PQ videos. Higher is better."), {}, {}}},
-    {"hdr_ms_ssim", {N_("Five-scale structural similarity on PU21 luminance"), N_("PU21 MS-SSIM compares structure at five scales on two PQ videos. Higher is better."), {}, {}}},
+    {"3ssim", {N_("Structure weighted by edges, textures and smooth areas"), N_("Three-component SSIM gives edges half the weight and divides the rest between texture and smooth areas. Higher is better."), ssim_ranges, "the app's SSIM bands, ssim_thresholds above"}},
+    {"hdr_psnr", {N_("Luminance error in PU21 units (dB)"), N_("PU21 PSNR compares absolute luminance on two PQ videos. Higher is better."), psnr_ranges, "the app's PSNR bands, psnr_thresholds above"}},
+    {"hdr_ssim", {N_("Structural similarity on PU21 luminance"), N_("PU21 SSIM compares local structure on two PQ videos. Higher is better."), ssim_ranges, "the app's SSIM bands, ssim_thresholds above"}},
+    {"hdr_ms_ssim", {N_("Five-scale structural similarity on PU21 luminance"), N_("PU21 MS-SSIM compares structure at five scales on two PQ videos. Higher is better."), ssim_ranges, "the app's SSIM bands, ssim_thresholds above"}},
     {"vmaf_hdr",
      {N_("Perceptual VMAF for PQ (HDR10) video"),
       N_("Netflix HDR VMAF: converts both videos to ICtCp (PQ) and scores with HDR models. PQ (HDR10) only; non-PQ videos skip HDR VMAF while scoring other metrics. Higher is better."),
@@ -522,15 +530,15 @@ const std::array<KeyedGuide, 23> guides{{
     {"ms_ssim",
      {N_("Multi-scale luma SSIM (5 scales)"),
       N_("Multi-scale SSIM of the luma (Y) plane across five resolution scales (Wang et al. 2003), matching MSU codec comparisons. Up to 1, higher is better."),
-      {}}},
+      ssim_ranges, "the app's SSIM bands, ssim_thresholds above"}},
     {"ms_ssim_yuv",
      {N_("6:1:1 YUV multi-scale SSIM"),
       N_("6:1:1 weighted MS-SSIM ((6×Y + Cb + Cr) / 8) across luma and chroma planes. Up to 1, higher is better."),
-      {}}},
+      ssim_ranges, "the app's SSIM bands, ssim_thresholds above"}},
     {"psnr_hvs",
      {N_("Contrast-masked DCT PSNR (Xiph Daala)"),
       N_("PSNR-HVS-M: 8×8 DCT block error weighted by human contrast sensitivity and masking (Ponomarenko et al. 2007; 0.8 Y + 0.1 Cb + 0.1 Cr), matching Xiph's Daala tools. In dB, higher is better."),
-      {}}},
+      psnr_ranges, "the app's PSNR bands, psnr_thresholds above"}},
     {"cambi",
      {N_("No-reference banding detector"),
       N_("Netflix CAMBI: detects banding artifacts in the test video alone without needing the reference. Lower is better."),
@@ -553,7 +561,8 @@ const std::array<KeyedGuide, 23> guides{{
     {"butteraugli",
      {N_("JPEG XL psychovisual difference metric (3-norm)"),
       N_("Butteraugli (from JPEG XL): psychovisual difference model. VideoMetricsLab reports the 3-norm, emphasizing larger visible artifacts over uniform noise. 0 = identical, lower is better."),
-      {}}},
+      N_("VideoMetricsLab bands: <0.5 indistinguishable, 0.5–1 subtle, 1–2 minor, 2–3 visible, 3–5 obvious, >5 severe."),
+      "the app's Butteraugli bands, butteraugli_thresholds above"}},
     {"cvvdp",
      {N_("Display-aware perceptual video quality (JOD)"),
       N_("ColorVideoVDP: models perceived quality across the whole video on the selected display preset. Single score per video in JOD (just-objectionable differences); higher is better."),

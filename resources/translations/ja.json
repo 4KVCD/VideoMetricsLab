@@ -1934,7 +1934,8 @@
     "No matching metrics.": "一致する指標がありません。",
     "Search settings...": "設定を検索...",
     "No matching settings.": "一致する設定がありません。",
-    "No matches": "一致なし"
+    "No matches": "一致なし",
+    "VideoMetricsLab bands: <0.5 indistinguishable, 0.5–1 subtle, 1–2 minor, 2–3 visible, 3–5 obvious, >5 severe.": "VideoMetricsLab 基準：<0.5 判別不能、0.5–1 ごく軽微、1–2 軽微、2–3 視認可能、3–5 明確、>5 深刻。"
   },
   "plurals": {
     "Your version {current} is {count} version behind. The latest is {version}.": [

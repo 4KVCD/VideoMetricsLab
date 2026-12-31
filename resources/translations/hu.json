@@ -1934,7 +1934,8 @@
     "No matching metrics.": "Nincs egyező metrika.",
     "Search settings...": "Beállítások keresése...",
     "No matching settings.": "Nincs egyező beállítás.",
-    "No matches": "Nincs találat"
+    "No matches": "Nincs találat",
+    "VideoMetricsLab bands: <0.5 indistinguishable, 0.5–1 subtle, 1–2 minor, 2–3 visible, 3–5 obvious, >5 severe.": "VideoMetricsLab sávok: <0.5 megkülönböztethetetlen, 0.5–1 enyhe, 1–2 kisebb, 2–3 látható, 3–5 nyilvánvaló, >5 súlyos."
   },
   "plurals": {
     "Your version {current} is {count} version behind. The latest is {version}.": [
