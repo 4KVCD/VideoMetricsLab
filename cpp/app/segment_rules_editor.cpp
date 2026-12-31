@@ -75,8 +75,8 @@ SegmentRulesEditor::SegmentRulesEditor(std::vector<std::string> keys, bool at_le
     // Keep spin boxes and combos at their natural widths instead of stretching across the window.
     form_->setFieldGrowthPolicy(QFormLayout::FieldsStayAtSizeHint);
     combine_combo_ = new QComboBox;
-    combine_combo_->addItem(app::tr("any condition holds"));
-    combine_combo_->addItem(app::tr("every condition holds"));
+    combine_combo_->addItem(app::tr("any condition holds"), false);
+    combine_combo_->addItem(app::tr("every condition holds"), true);
     combine_combo_->setToolTip(
         app::tr("Choose whether a frame is flagged when any single condition fails (OR) or only when every condition "
                 "fails at once (AND)."));
@@ -139,7 +139,7 @@ void SegmentRulesEditor::set_rules(const SegmentRules& rules) {
             add_row(condition);
         }
     }
-    combine_combo_->setCurrentIndex(rules.all ? 1 : 0);
+    combine_combo_->setCurrentIndex(std::max(0, combine_combo_->findData(rules.all)));
     min_frames_spin_->setValue(rules.min_frames);
     merge_frames_spin_->setValue(rules.merge_frames);
     none_->setVisible(conditions_.empty() && !at_least_one_);
@@ -160,7 +160,7 @@ SegmentRules SegmentRulesEditor::rules() const {
         rules.conditions.push_back(
             {key, row.comparison->currentData().toString() == ">" ? '>' : '<', row.threshold->value()});
     }
-    rules.all = combine_combo_->currentIndex() == 1;
+    rules.all = combine_combo_->currentData().toBool();
     rules.min_frames = min_frames_spin_->value();
     rules.merge_frames = merge_frames_spin_->value();
     return rules;

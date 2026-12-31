@@ -5,6 +5,7 @@
 #include <QLabel>
 #include <QMenu>
 #include <QPushButton>
+#include <QScopedValueRollback>
 #include <QTimer>
 #include <QtConcurrent/QtConcurrentRun>
 
@@ -78,9 +79,8 @@ void OptionsController::on_table_selection_changed() {
         window_.options_panel_->setEnabled(false);
         window_.options_panel_->target_label->setText(
             app::tr("Select one or more videos in the table to view or edit their settings."));
-        syncing_panel_ = true;
+        const QScopedValueRollback<bool> syncing(syncing_panel_, true);
         window_.options_panel_->show_devices({window_.default_options_.devices});
-        syncing_panel_ = false;
         return;
     }
     // Keep the panel disabled during a run so edits cannot be attached to
@@ -97,9 +97,8 @@ void OptionsController::on_table_selection_changed() {
                 "Editing settings for {count} selected videos -- editing anything below applies to all of them.",
                 static_cast<long long>(rows.size())));
     }
-    window_.options_panel_->keep_typing = same_rows;
+    const QScopedValueRollback<bool> keep(window_.options_panel_->keep_typing, same_rows);
     write_panel_options(first.options);
-    window_.options_panel_->keep_typing = false;
 }
 
 void OptionsController::refresh_selected_if_any() {
@@ -117,7 +116,7 @@ void OptionsController::refresh_if_selected(int row) {
 void OptionsController::write_panel_options(const VmafOptions& options) {
     // Populate the panel with `options` and sync header metric checkboxes to
     // the first selected row, suppressing edit handlers while updating.
-    syncing_panel_ = true;
+    const QScopedValueRollback<bool> syncing(syncing_panel_, true);
     const bool any_selected = !panel_target_rows_.empty();
     const RowData* first =
         any_selected ? window_.rows_[static_cast<std::size_t>(panel_target_rows_.front())].get() : nullptr;
@@ -166,12 +165,11 @@ void OptionsController::write_panel_options(const VmafOptions& options) {
     }
     window_.options_panel_->show_cvvdp(displays, preferred, window_.settings_.cvvdp_presets_json, automatic);
     show_panel_film_grain();
-    syncing_panel_ = false;
 }
 
 void OptionsController::show_panel_film_grain() {
     // Update the film grain control for the selected rows.
-    const bool syncing = std::exchange(syncing_panel_, true);
+    const QScopedValueRollback<bool> syncing(syncing_panel_, true);
     std::vector<FilmGrainVideo> videos;
     for (const int row : panel_target_rows_) {
         const RowData& row_data = *window_.rows_[static_cast<std::size_t>(row)];
@@ -179,7 +177,6 @@ void OptionsController::show_panel_film_grain() {
                           row_data.options.resample_test.has_value(), film_grain_twinned(row_data)});
     }
     window_.options_panel_->show_film_grain(videos);
-    syncing_panel_ = syncing;
 }
 
 void OptionsController::on_panel_field_edited(PanelField field, const std::optional<std::vector<int>>& rows) {
@@ -305,10 +302,9 @@ void OptionsController::show_model_in_list(std::string_view choice) {
     const std::vector<ModelChoice>& choices = vmaf_model_choices();
     const auto found = std::find_if(choices.begin(), choices.end(),
                                     [&choice](const ModelChoice& item) { return item.choice == choice; });
-    syncing_panel_ = true;
+    const QScopedValueRollback<bool> syncing(syncing_panel_, true);
     window_.options_panel_->model_combo->setCurrentIndex(
         found == choices.end() ? 0 : static_cast<int>(found - choices.begin()));
-    syncing_panel_ = false;
 }
 
 void OptionsController::on_scale_direction_combo_changed(int index) {
@@ -316,7 +312,7 @@ void OptionsController::on_scale_direction_combo_changed(int index) {
     if (syncing_panel_) {
         return;
     }
-    if (index == 2) {
+    if (!window_.options_panel_->scale_direction_combo->itemData(index).isValid()) {
         // "Test both" is an action rather than a row value: add a companion row
         // for the opposite direction and restore the dropdown to this row's direction.
         add_companions(panel_target_rows_);

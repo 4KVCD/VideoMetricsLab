@@ -267,7 +267,7 @@ QGroupBox* SettingsPanel::build_saved_results_box() {
     delete_scope->addItem(app::tr("Every saved result"), QVariant::fromValue(DeleteScope::all));
     delete_scope->addItem(app::tr("Those saved more than"), QVariant::fromValue(DeleteScope::older));
     delete_scope->addItem(app::tr("Those saved from"), QVariant::fromValue(DeleteScope::between));
-    delete_scope->setCurrentIndex(1);
+    delete_scope->setCurrentIndex(std::max(0, delete_scope->findData(QVariant::fromValue(DeleteScope::older))));
     delete_days = new QSpinBox;
     delete_days->setObjectName("deleteSavedDays");
     delete_days->setRange(1, 3650);

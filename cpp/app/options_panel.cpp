@@ -315,11 +315,11 @@ void OptionsPanel::build_preparation(QFormLayout* form) {
     for (const Choice<CropMode>& mode : crop_mode_choices) {
         crop_combo->addItem(app::tr(mode.label), static_cast<int>(mode.value));
     }
-    crop_combo->setItemData(1,
+    crop_combo->setItemData(crop_combo->findData(static_cast<int>(CropMode::source_only)),
                             app::tr("Auto-detects and crops black bars on the reference only, leaving the test video "
                                     "at its full frame (use when the encode was already cropped)."),
                             Qt::ToolTipRole);
-    crop_combo->setItemData(3,
+    crop_combo->setItemData(crop_combo->findData(static_cast<int>(CropMode::manual)),
                             app::tr("Disables auto-detection and crops the exact lines entered for each video (like "
                                     "encoder crop settings). Leaving a video at 0 compares its full frame."),
                             Qt::ToolTipRole);
@@ -340,8 +340,9 @@ void OptionsPanel::build_preparation(QFormLayout* form) {
 void OptionsPanel::build_range_controls(QFormLayout* form) {
     // Compared range: Time (HH:mm:ss.zzz, 0 = end) or Frames (0-based, -1 = end).
     range_unit_combo = new QComboBox;
-    range_unit_combo->addItem(app::tr("Time"));
-    range_unit_combo->addItem(app::tr("Frames"));
+    // Item data is bool: false = Time (seconds/milliseconds), true = Frames.
+    range_unit_combo->addItem(app::tr("Time"), false);
+    range_unit_combo->addItem(app::tr("Frames"), true);
     connect(range_unit_combo, &QComboBox::currentIndexChanged, this, [this] {
         show_range_unit();
         emit field_edited(PanelField::range_in_frames);
@@ -454,11 +455,11 @@ void OptionsPanel::build_scaling_and_grain(QFormLayout* form) {
     add_labelled_field(form, app::tr("Scaling algorithm:"), scale_algo_combo);
 
     scale_direction_combo = new QComboBox;
-    // Ordered by scale_direction_choices, followed by "Test both (adds a row)".
+    // ScaleDirection choices store their enum value in itemData; "Test both" has invalid itemData.
     for (const Choice<ScaleDirection>& direction : scale_direction_choices) {
-        scale_direction_combo->addItem(app::tr(direction.label));
+        scale_direction_combo->addItem(app::tr(direction.label), static_cast<int>(direction.value));
     }
-    scale_direction_combo->addItem(app::tr(scale_both_label));
+    scale_direction_combo->addItem(app::tr(scale_both_label), QVariant());
     scale_direction_combo->setToolTip(
         app::tr("When the reference and test resolutions differ, choose whether to score at the test video's "
                 "delivered resolution (reference scaled down to match test — default) or upscale the test video "
@@ -700,7 +701,7 @@ void OptionsPanel::show_manual_crop() {
 
 void OptionsPanel::show_range_unit() {
     // Toggle Time vs. Frames inputs and show the CVVDP whole-second rounding note when relevant.
-    const bool frames = range_unit_combo->currentIndex() == 1;
+    const bool frames = range_unit_combo->currentData().toBool();
     range_start_edit->setVisible(!frames);
     range_end_edit->setVisible(!frames);
     range_first_spin->setVisible(frames);
@@ -781,10 +782,10 @@ void OptionsPanel::show_options(const VmafOptions& options, Selection selected) 
     scale_algo_combo->setCurrentIndex(
         std::max(0, scale_algo_combo->findText(QString::fromStdString(options.scale_algorithm))));
     scale_direction_combo->setCurrentIndex(
-        static_cast<int>(choice_of(scale_direction_choices, options.scale_direction) - scale_direction_choices.data()));
+        std::max(0, scale_direction_combo->findData(static_cast<int>(options.scale_direction))));
 
     const bool in_frames = options.range_unit == RangeUnit::frames;
-    range_unit_combo->setCurrentIndex(in_frames ? 1 : 0);
+    range_unit_combo->setCurrentIndex(std::max(0, range_unit_combo->findData(in_frames)));
     const long long time_start = in_frames ? 0 : options.range_time_ms(options.range_start);
     const long long time_end = in_frames ? 0 : options.range_time_ms(options.range_end);
     if (can_show(range_start_edit)) {
@@ -915,10 +916,11 @@ VmafOptions OptionsPanel::read_options() const {
     options.n_threads = threads_spin->value();
     options.n_subsample = subsample_spin->value();
     options.scale_algorithm = scale_algo_combo->currentText().toStdString();
-    // "Test both" (index 2) is an action, not a value; fall back to default direction.
-    const auto direction = static_cast<std::size_t>(scale_direction_combo->currentIndex());
-    options.scale_direction = scale_direction_choices[direction < scale_direction_choices.size() ? direction : 0].value;
-    if (range_unit_combo->currentIndex() == 1) {
+    // "Test both" has invalid itemData (action, not a value); fall back to default direction.
+    const QVariant direction = scale_direction_combo->currentData();
+    options.scale_direction =
+        direction.isValid() ? static_cast<ScaleDirection>(direction.toInt()) : scale_direction_choices[0].value;
+    if (range_unit_combo->currentData().toBool()) {
         options.range_unit = RangeUnit::frames;
         options.range_start = range_first_spin->value();
         options.range_end = range_last_spin->value() + 1LL;  // Exclusive end; -1 ("End") maps to 0.
