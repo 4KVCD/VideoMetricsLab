@@ -57,12 +57,22 @@ endif()
 
 set(VML_LINUX_METRICS_DIR "" CACHE PATH "Directory containing Linux builds of the pinned metric engines")
 if(VML_LINUX_METRICS_DIR)
-    foreach(api cuda hip)
-        if(EXISTS "${VML_LINUX_METRICS_DIR}/vship/${api}/libvship.so")
-            install(FILES "${VML_LINUX_METRICS_DIR}/vship/${api}/libvship.so"
-                    DESTINATION "${app_dir}/resources/tools/vship/${api}")
-        endif()
-    endforeach()
+    if(EXISTS "${VML_LINUX_METRICS_DIR}/vship/cuda/libvship.so")
+        install(FILES "${VML_LINUX_METRICS_DIR}/vship/cuda/libvship.so"
+                DESTINATION "${app_dir}/resources/tools/vship/cuda")
+    endif()
+    if(EXISTS "${VML_LINUX_METRICS_DIR}/vship/hip/libvship.so")
+        # Leave ROCm out of the base package's dependency closure.
+        install(FILES "${VML_LINUX_METRICS_DIR}/vship/hip/libvship.so"
+                DESTINATION "${app_dir}/resources/tools/vship/hip" COMPONENT hip)
+        set(CPACK_DEB_COMPONENT_INSTALL ON)
+        set(CPACK_COMPONENTS_GROUPING IGNORE)
+        set(CPACK_DEBIAN_UNSPECIFIED_PACKAGE_NAME "videometricslab")
+        set(CPACK_DEBIAN_HIP_PACKAGE_NAME "videometricslab-hip")
+        set(CPACK_DEBIAN_HIP_PACKAGE_SHLIBDEPS OFF)
+        set(CPACK_DEBIAN_HIP_PACKAGE_DEPENDS "videometricslab (= ${PROJECT_VERSION}), libamdhip64-7")
+        set(CPACK_COMPONENT_HIP_DESCRIPTION "Optional ROCm scoring library for AMD GPUs")
+    endif()
     foreach(engine libvmaf vmaf_vulkan vship)
         install(DIRECTORY "../resources/tools/${engine}/licenses" DESTINATION "${app_dir}/resources/tools/${engine}"
                 PATTERN "*winpthreads*" EXCLUDE)

@@ -2,7 +2,7 @@
 # Build private x86-64 Linux engines in a fresh directory outside the checkout.
 # Requires the desktop build dependencies plus Ninja, Meson, NASM, autotools,
 # patchelf, zimg, Vulkan, VA-API, ffnvcodec and SDL2 development files, slangc
-# and Rust. A CUDA 13 toolkit on PATH adds the CUDA scoring engines.
+# and Rust. CUDA 13 on PATH adds NVIDIA engines. ROCm 7 adds a HIP package.
 # Source directories are pinned even when using local git mirrors.
 set -euo pipefail
 . "$(dirname "$0")/tools.sh"
@@ -74,10 +74,23 @@ if $cuda; then
         cd stock
         mapfile -t versions < <(tr -d '\r' < Makefile | sed -n '/^VSHIP_VERSION_[A-Z]*=[0-9]*$/s/^/-D/p')
         test "${#versions[@]}" = 3
-        nvcc --threads 0 -x cu -std=c++17 -Iinclude "${versions[@]}" -DNDEBUG -O3 -Xcompiler -fPIC -shared \
+        # NVIDIA's redistributable tarballs place static libraries in lib,
+        # while a toolkit installation normally supplies lib64.
+        cuda_lib="$(dirname "$(readlink -f "$(command -v nvcc)")")/../lib"
+        nvcc -L"$cuda_lib" --threads 0 -x cu -std=c++17 -Iinclude "${versions[@]}" -DNDEBUG -O3 -Xcompiler -fPIC -shared \
             '-gencode=arch=compute_75,code=[sm_75,compute_75]' -gencode=arch=compute_86,code=sm_86 \
             -gencode=arch=compute_89,code=sm_89 -gencode=arch=compute_120,code=sm_120 \
             -cudart=static src/VshipLib.cpp -o "$root/runtime/vship/cuda/libvship.so"
+    )
+fi
+
+if command -v hipcc >/dev/null; then
+    mkdir -p runtime/vship/hip
+    (
+        cd stock
+        read -ra targets <<< "${VML_HIP_TARGETS:-gfx1030 gfx1031 gfx1032 gfx1035 gfx1100 gfx1101 gfx1102 gfx1103 gfx1150 gfx1151 gfx1200 gfx1201}"
+        hipcc -x hip -std=c++17 -Iinclude -DNDEBUG -O3 -fPIC -shared -Wno-ignored-attributes \
+            "${targets[@]/#/--offload-arch=}" -Wl,-z,defs src/VshipLib.cpp -o "$root/runtime/vship/hip/libvship.so"
     )
 fi
 

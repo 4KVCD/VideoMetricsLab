@@ -553,15 +553,17 @@ std::pair<std::optional<VshipDevice>, std::string> detect_vship_device(VshipBuil
         // WSLg's Vulkan driver may lack mandatory 8-bit storage and
         // variable pointers even though the same board can run CUDA.
         // Keep explicitly chosen engines and the isolated worker unchanged.
-        if (build == VshipBuild::fast && !probed.first && isolation_program() &&
-            vship_build_bundled(VshipBuild::cuda)) {
-            auto cuda = detect_vship_device(VshipBuild::cuda, cancel);
-            if (cuda.first) {
-                app_log::write(app_log::Level::info, "vml.vship",
-                               "Vship Vulkan unavailable (" + probed.second + "), using CUDA");
-                probed = std::move(cuda);
-            } else {
-                failed = failed || vship_check_failed(VshipBuild::cuda);
+        if (build == VshipBuild::fast && !probed.first && isolation_program()) {
+            for (const auto fallback : {VshipBuild::cuda, VshipBuild::hip}) {
+                if (!vship_build_bundled(fallback)) continue;
+                auto result = detect_vship_device(fallback, cancel);
+                if (result.first) {
+                    app_log::write(app_log::Level::info, "vml.vship",
+                                   "Vship Vulkan unavailable (" + probed.second + "), using " + vship_build_api(fallback));
+                    probed = std::move(result);
+                    break;
+                }
+                failed = failed || vship_check_failed(fallback);
             }
         }
 #endif

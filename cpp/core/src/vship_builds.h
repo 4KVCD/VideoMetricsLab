@@ -25,15 +25,21 @@ struct VshipBuildFacts {
     std::string_view needs;  // Vendor requirement suffix shown when library loading fails
 };
 
+#ifdef __linux__
+inline constexpr std::string_view hip_label = "Vship 5.1.2 HIP";
+#else
+inline constexpr std::string_view hip_label = "Vship 5.1.1 HIP";
+#endif
+
 // Bundled Vship builds:
 // - tools/vship/vulkan: Vship-fast Vulkan (default; matches libjxl/pycvvdp and fastest:
 //   45 pairs/s for all 3 metrics at 4K 10-bit on RTX 5090 vs 36 CUDA / 35 Vulkan for 5.1.2).
 // - tools/vship/vship51: stock Vship 5.1.2 Vulkan (fallback when Vship-fast fails a metric).
-// - tools/vship/hip & cuda: stock 5.1.1 HIP and 5.1.2 CUDA for broken Vulkan drivers.
+// - tools/vship/hip & cuda: stock HIP and CUDA for broken Vulkan drivers.
 inline constexpr std::array<VshipBuildFacts, vship_builds.size()> vship_build_table{{
     {VshipBuild::fast, "vship-fast", "Vship-fast", "vulkan", "Vulkan", "vulkan", "Vship-fast ", "", GpuVendor::none, ""},
     {VshipBuild::stock, "vship", "Vship 5.1.2", "vship51", "Vulkan", "vulkan", "Vship ", "", GpuVendor::none, ""},
-    {VshipBuild::hip, "vship-hip", "Vship 5.1.1 HIP", "hip", "HIP", "hip", "Vship ", " HIP", GpuVendor::amd,
+    {VshipBuild::hip, "vship-hip", hip_label, "hip", "HIP", "hip", "Vship ", " HIP", GpuVendor::amd,
      " (it needs an AMD GPU and its driver)"},
     {VshipBuild::cuda, "vship-cuda", "Vship 5.1.2 CUDA", "cuda", "CUDA", "cuda", "Vship ", " CUDA", GpuVendor::nvidia,
      " (it needs an NVIDIA GPU and its driver)"},
