@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <fstream>
 #include <limits>
 #include <map>
@@ -212,7 +213,12 @@ std::map<int, double> parse_xpsnr_log(const std::filesystem::path& path) {
     for (std::string line; std::getline(file, line);) {
         std::smatch match;
         if (std::regex_search(line, match, line_pattern)) {
-            scores[std::stoi(match[1].str()) - 1] = python_float(match[2].str()).value_or(std::nan(""));
+            int frame = 0;
+            const auto& digits = match[1];
+            const auto [ptr, ec] = std::from_chars(&*digits.first, &*digits.first + digits.length(), frame);
+            if (ec == std::errc{} && ptr == &*digits.first + digits.length() && frame >= 1) {
+                scores[frame - 1] = python_float(match[2].str()).value_or(std::nan(""));
+            }
         }
     }
     return scores;

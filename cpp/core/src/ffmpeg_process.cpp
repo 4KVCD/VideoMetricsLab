@@ -4,6 +4,7 @@
 #include "vml/ffmpeg_process.h"
 
 #include <algorithm>
+#include <charconv>
 #include <chrono>
 #include <condition_variable>
 #include <exception>
@@ -32,8 +33,13 @@ public:
         static const std::regex frame_line(R"(^frame=(\d+))");
         std::smatch match;
         if (std::regex_search(line, match, frame_line) && on_progress) {
-            frames_ = std::stoll(match[1].str());
-            on_progress(frames_, whole_so_far(frames_, total_frames));
+            long long parsed = 0;
+            const auto& digits = match[1];
+            const auto [ptr, ec] = std::from_chars(&*digits.first, &*digits.first + digits.length(), parsed);
+            if (ec == std::errc{} && ptr == &*digits.first + digits.length()) {
+                frames_ = parsed;
+                on_progress(frames_, whole_so_far(frames_, total_frames));
+            }
         } else if (line.starts_with("progress=end") && on_progress) {
             on_progress(frames_, frames_);
         }

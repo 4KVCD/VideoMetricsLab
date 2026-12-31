@@ -1,6 +1,7 @@
 #include "vml/black_bars_rule.h"
 
 #include <algorithm>
+#include <charconv>
 #include <cstdlib>
 #include <stdexcept>
 #include <string>
@@ -54,6 +55,14 @@ int bar_lines(const std::function<bool(int)>& is_dark, int limit, int border, in
     return lines >= border ? 0 : lines;
 }
 
+// Parses a strict positive base-10 integer (no trailing garbage, overflow-safe); returns 0 on failure.
+int parse_positive_int(std::string_view text) {
+    int value = 0;
+    const char* end = text.data() + text.size();
+    const auto [ptr, ec] = std::from_chars(text.data(), end, value);
+    return ec == std::errc{} && ptr == end && value > 0 ? value : 0;
+}
+
 // Parses bit depth from a Y4M monochrome colour token ("mono" -> 8,
 // "mono9"/"mono10"/"mono12"/"mono16" -> 9..16), or 0 for non-mono tokens.
 int mono_depth(std::string_view colour) {
@@ -61,7 +70,7 @@ int mono_depth(std::string_view colour) {
         return 8;
     }
     if (colour == "mono9" || colour == "mono10" || colour == "mono12" || colour == "mono16") {
-        return std::atoi(std::string(colour.substr(4)).c_str());
+        return parse_positive_int(colour.substr(4));
     }
     return 0;
 }
@@ -206,9 +215,9 @@ std::optional<LumaPicture> Y4mLumaReader::next() {
             const std::size_t end = header.find(' ', at + 1);
             const std::string_view token = std::string_view(header).substr(at + 1, end - (at + 1));
             if (token.starts_with('W')) {
-                width_ = std::atoi(header.c_str() + at + 2);
+                width_ = parse_positive_int(token.substr(1));
             } else if (token.starts_with('H')) {
-                height_ = std::atoi(header.c_str() + at + 2);
+                height_ = parse_positive_int(token.substr(1));
             } else if (token.starts_with('C')) {
                 depth_ = mono_depth(token.substr(1));
             }

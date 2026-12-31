@@ -7,6 +7,7 @@
 #include <cctype>
 #include <cstdint>
 #include <cstring>
+#include <memory>
 #include <stdexcept>
 
 #include "vml/platform/system.h"
@@ -19,6 +20,27 @@ namespace {
 // NumPy .npy format constants (ARRAY_ALIGN and GROWTH_AXIS_MAX_DIGITS in numpy.lib.format).
 constexpr std::size_t array_align = 64;
 constexpr std::size_t growth_axis_max_digits = 21;
+
+struct MzFree {
+    void operator()(void* ptr) const noexcept { mz_free(ptr); }
+};
+using MzBuffer = std::unique_ptr<void, MzFree>;
+
+struct ZipReader {
+    mz_zip_archive archive{};
+    bool open = false;
+    ~ZipReader() {
+        if (open) mz_zip_reader_end(&archive);
+    }
+};
+
+struct ZipWriter {
+    mz_zip_archive archive{};
+    bool open = false;
+    ~ZipWriter() {
+        if (open) mz_zip_writer_end(&archive);
+    }
+};
 
 // Decodes UTF-8 into Unicode code points (invalid bytes pass through as-is).
 std::vector<std::uint32_t> code_points(std::string_view utf8) {
@@ -374,16 +396,17 @@ std::optional<std::map<std::string, NpyArray>> read_npz(
     if (!file) {
         return std::nullopt;
     }
-    mz_zip_archive zip{};
-    if (!mz_zip_reader_init_mem(&zip, file->data(), file->size(), 0)) {
+    // Declared after `file` so the reader closes before the backing buffer is destroyed.
+    ZipReader zip;
+    if (!mz_zip_reader_init_mem(&zip.archive, file->data(), file->size(), 0)) {
         return std::nullopt;
     }
+    zip.open = true;
     std::map<std::string, NpyArray> arrays;
-    bool good = true;
-    const mz_uint count = mz_zip_reader_get_num_files(&zip);
-    for (mz_uint index = 0; good && index < count; ++index) {
+    const mz_uint count = mz_zip_reader_get_num_files(&zip.archive);
+    for (mz_uint index = 0; index < count; ++index) {
         mz_zip_archive_file_stat stat{};
-        if (!mz_zip_reader_file_stat(&zip, index, &stat) || stat.m_is_directory) {
+        if (!mz_zip_reader_file_stat(&zip.archive, index, &stat) || stat.m_is_directory) {
             continue;
         }
         const std::string name = stat.m_filename;
@@ -391,51 +414,41 @@ std::optional<std::map<std::string, NpyArray>> read_npz(
             continue;  // Ignore non-.npy archive entries.
         }
         std::size_t size = 0;
-        void* bytes = mz_zip_reader_extract_to_heap(&zip, index, &size, 0);
-        if (bytes == nullptr) {
-            good = false;
-            break;
+        const MzBuffer bytes(mz_zip_reader_extract_to_heap(&zip.archive, index, &size, 0));
+        if (!bytes) {
+            return std::nullopt;
         }
         const std::string key = name.substr(0, name.size() - 4);
         const bool retain = keep.size() == 0 || std::ranges::find(keep, key) != keep.end();
-        auto array = parse_npy(std::string_view(static_cast<const char*>(bytes), size), retain);
-        mz_free(bytes);
+        auto array = parse_npy(std::string_view(static_cast<const char*>(bytes.get()), size), retain);
         if (!array) {
-            good = false;
-            break;
+            return std::nullopt;
         }
         if (retain) arrays[key] = std::move(*array);
-    }
-    mz_zip_reader_end(&zip);
-    if (!good) {
-        return std::nullopt;
     }
     return arrays;
 }
 
 std::string npz_bytes(const std::vector<std::pair<std::string, NpyArray>>& arrays) {
-    mz_zip_archive zip{};
-    if (!mz_zip_writer_init_heap(&zip, 0, 0)) {
+    ZipWriter zip;
+    if (!mz_zip_writer_init_heap(&zip.archive, 0, 0)) {
         throw std::runtime_error("Could not pack the scores into a .npz archive");
     }
-    bool good = true;
+    zip.open = true;
     for (const auto& [name, array] : arrays) {
         const std::string bytes = npy_bytes(array);
-        if (!mz_zip_writer_add_mem(&zip, (name + ".npy").c_str(), bytes.data(), bytes.size(), MZ_DEFAULT_LEVEL)) {
-            good = false;
-            break;
+        if (!mz_zip_writer_add_mem(&zip.archive, (name + ".npy").c_str(), bytes.data(), bytes.size(),
+                                   MZ_DEFAULT_LEVEL)) {
+            throw std::runtime_error("Could not pack the scores into a .npz archive");
         }
     }
-    void* archive = nullptr;
+    void* raw_archive = nullptr;
     std::size_t size = 0;
-    good = good && mz_zip_writer_finalize_heap_archive(&zip, &archive, &size);
-    std::string bytes = good ? std::string(static_cast<const char*>(archive), size) : std::string();
-    mz_zip_writer_end(&zip);
-    mz_free(archive);
-    if (!good) {
+    if (!mz_zip_writer_finalize_heap_archive(&zip.archive, &raw_archive, &size)) {
         throw std::runtime_error("Could not pack the scores into a .npz archive");
     }
-    return bytes;
+    const MzBuffer archive(raw_archive);
+    return std::string(static_cast<const char*>(archive.get()), size);
 }
 
 }  // namespace vml

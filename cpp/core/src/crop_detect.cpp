@@ -18,13 +18,13 @@
 #include <stdexcept>
 #include <string>
 #include <system_error>
-#include <thread>
 #include <utility>
 
 #include "crop_detect_parts.h"
 #include "vml/app_log.h"
 #include "vml/black_bars_rule.h"
 #include "vml/decoding_trust.h"
+#include "vml/joining_thread.h"
 #include "vml/number_format.h"
 #include "vml/platform/system.h"
 #include "vml/stored_file.h"
@@ -541,12 +541,13 @@ std::pair<CropBox, CropBox> detect_pair(const std::string& ffmpeg, const VideoIn
             errors[index] = std::current_exception();
         }
     };
-    std::thread reference([&] {
-        app_log::set_thread_name("crop-reference");
-        detect(0, source, source_hwaccel);
-    });
-    detect(1, distorted, distorted_hwaccel);
-    reference.join();
+    {
+        JoiningThread reference([&] {
+            app_log::set_thread_name("crop-reference");
+            detect(0, source, source_hwaccel);
+        });
+        detect(1, distorted, distorted_hwaccel);
+    }
     for (const std::exception_ptr& error : errors) {
         if (error) {
             try {

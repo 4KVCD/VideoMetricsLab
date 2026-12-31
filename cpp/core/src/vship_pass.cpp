@@ -13,6 +13,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <stdexcept>
 #include <tuple>
 
 #include "vship_frames.h"
@@ -652,7 +653,11 @@ nlohmann::json vship_pass_task(const nlohmann::json& request, const std::filesys
     direct_request.cvvdp = CvvdpSettings::from_parameters(request.at("cvvdp"));
     PassPlan plan;
     request.at("keys").get_to(plan.keys);
-    plan.device = vship_device_from(request.at("device")).value();
+    const std::optional<VshipDevice> device = vship_device_from(request.at("device"));
+    if (!device) {
+        throw std::runtime_error("Invalid Vship device in GPU pass request");
+    }
+    plan.device = *device;
     std::tie(plan.source_crop, plan.distorted_crop) = crops;
     plan.decoding = decoding_from(request.at("decoding"));
     // Warm up VideoToolbox asynchronously while planning and opening inputs.

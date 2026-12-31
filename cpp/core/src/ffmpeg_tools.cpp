@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <charconv>
 #include <chrono>
 #include <filesystem>
 #include <future>
@@ -199,7 +200,13 @@ std::optional<std::vector<int>> parse_version(std::string_view version_output) {
     std::vector<int> parts;
     for (std::size_t group = 1; group < match.size(); ++group) {
         if (match[group].matched) {
-            parts.push_back(std::stoi(match[group].str()));
+            int part = 0;
+            const auto& digits = match[group];
+            const auto [ptr, ec] = std::from_chars(&*digits.first, &*digits.first + digits.length(), part);
+            if (ec != std::errc{} || ptr != &*digits.first + digits.length()) {
+                return std::nullopt;
+            }
+            parts.push_back(part);
         }
     }
     return parts;

@@ -9,11 +9,11 @@
 #include <new>
 #include <sstream>
 #include <stdexcept>
-#include <thread>
 
 #include "framecrc_listing.h"
 #include "vml/ffmpeg_tools.h"
 #include "vml/gpu_frames.h"
+#include "vml/joining_thread.h"
 #include "vml/platform/process.h"
 #include "vml/python_text.h"
 #include "vml/temp_files.h"
@@ -104,26 +104,39 @@ std::optional<std::vector<ListedKeyframe>> first_keyframes(const std::string& ff
         platform::ChildProcess child = platform::ChildProcess::start(command);
         std::string packets;
         std::atomic<bool> too_big = false;
-        std::thread reader([&child, &packets, &too_big] {
-            std::array<char, 1 << 16> buffer;
-            while (const std::size_t got = child.read(buffer.data(), buffer.size())) {
-                if (too_big) {
-                    continue;  // Keep draining stdout so FFmpeg exits cleanly.
+        bool ended = false;
+        int exit_code = 0;
+        {
+            // Declare reader before the terminate guard so unwinding terminates the child
+            // (closing stdout) before ~JoiningThread() joins.
+            JoiningThread reader([&child, &packets, &too_big] {
+                std::array<char, 1 << 16> buffer;
+                while (const std::size_t got = child.read(buffer.data(), buffer.size())) {
+                    if (too_big) {
+                        continue;  // Keep draining stdout so FFmpeg exits cleanly.
+                    }
+                    try {
+                        packets.append(buffer.data(), got);
+                    } catch (const std::bad_alloc&) {
+                        too_big = true;
+                        std::string().swap(packets);
+                    }
                 }
-                try {
-                    packets.append(buffer.data(), got);
-                } catch (const std::bad_alloc&) {
-                    too_big = true;
-                    std::string().swap(packets);
+            });
+            struct TerminateOnExit {
+                platform::ChildProcess& process;
+                bool armed = true;
+                ~TerminateOnExit() {
+                    if (armed) process.terminate();
                 }
+            } guard{child};
+            ended = child.wait_for(std::chrono::minutes(1));
+            if (!ended) {
+                child.terminate();
             }
-        });
-        const bool ended = child.wait_for(std::chrono::minutes(1));
-        if (!ended) {
-            child.terminate();
+            exit_code = child.wait_untold();
+            guard.armed = false;
         }
-        const int exit_code = child.wait_untold();
-        reader.join();
         if (!ended || too_big || exit_code != 0) {
             return std::nullopt;
         }

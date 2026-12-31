@@ -8,13 +8,13 @@
 #include <exception>
 #include <optional>
 #include <string>
-#include <thread>
 #include <utility>
 #include <vector>
 
 #include "crop_detect_parts.h"
 #include "vml/app_log.h"
 #include "vml/decoding_trust.h"
+#include "vml/joining_thread.h"
 #include "vml/picture_placement.h"
 #include "vml/sha256.h"
 
@@ -147,12 +147,13 @@ Decided decide_by_content(const std::string& ffmpeg, const VideoInfo& source, co
             errors[index] = std::current_exception();
         }
     };
-    std::thread reference([&] {
-        app_log::set_thread_name("crop-reference");
-        decode(0, source, source_hwaccel);
-    });
-    decode(1, test, test_hwaccel);
-    reference.join();
+    {
+        JoiningThread reference([&] {
+            app_log::set_thread_name("crop-reference");
+            decode(0, source, source_hwaccel);
+        });
+        decode(1, test, test_hwaccel);
+    }
     cancel.throw_if_cancelled();
     // On decode failure, don't persist to disk; for shift checks, cache an
     // inconclusive result in-memory so later callers don't repeat the slow decode.

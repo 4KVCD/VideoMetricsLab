@@ -16,7 +16,6 @@
 #include <optional>
 #include <string>
 #include <string_view>
-#include <thread>
 #include <tuple>
 #include <utility>
 #include <vector>
@@ -25,6 +24,7 @@
 #include "vml/decode_errors.h"
 #include "vml/ffmpeg_log.h"
 #include "vml/film_grain_scoring.h"
+#include "vml/joining_thread.h"
 #include "vml/pair_scorer.h"
 #include "vml/platform/process.h"
 #include "vml/python_text.h"
@@ -102,12 +102,24 @@ std::optional<std::string> check_picture(const std::string& ffmpeg, const std::s
          "-f", "rawvideo", "-pix_fmt", format, "pipe:1"});
     const CancelToken::Attached attached = cancel.attach(child);
     std::string made;
-    std::thread reader([&child, &made] { made = platform::read_to_end(child); });
-    if (!child.wait_for(std::chrono::seconds(30))) {
-        child.terminate();
+    int exit_code = 0;
+    {
+        // Declare reader before the terminate guard so unwinding terminates the child
+        // (closing stdout) before ~JoiningThread() joins.
+        JoiningThread reader([&child, &made] { made = platform::read_to_end(child); });
+        struct TerminateOnExit {
+            platform::ChildProcess& process;
+            bool armed = true;
+            ~TerminateOnExit() {
+                if (armed) process.terminate();
+            }
+        } guard{child};
+        if (!child.wait_for(std::chrono::seconds(30))) {
+            child.terminate();
+        }
+        exit_code = child.wait();
+        guard.armed = false;
     }
-    const int exit_code = child.wait();
-    reader.join();
     cancel.throw_if_cancelled();
     const std::size_t luma = static_cast<std::size_t>(stack_width) * stack_height * bytes_per_sample(depth);
     if (exit_code != 0 || made.size() != luma * 3 / 2) {

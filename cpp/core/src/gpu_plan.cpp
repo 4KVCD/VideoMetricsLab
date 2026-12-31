@@ -3,6 +3,7 @@
 #include "ipc_json.h"
 
 #include <algorithm>
+#include <stdexcept>
 #include <string>
 
 #include "vml/append.h"
@@ -73,8 +74,11 @@ void visit_plan(Visit& field, Plan& plan) {
                 {"keys", v.keys}, {"device", vship_device_json(v.device)}, {"cvvdp", v.cvvdp.parameters()}};
         },
         [](const nlohmann::json& j) {
-            return VshipPart{j.at("keys").get<std::vector<std::string>>(),
-                             vship_device_from(j.at("device")).value(),
+            const std::optional<VshipDevice> device = vship_device_from(j.at("device"));
+            if (!device) {
+                throw std::runtime_error("Invalid Vship device in GPU pass plan");
+            }
+            return VshipPart{j.at("keys").get<std::vector<std::string>>(), *device,
                              CvvdpSettings::from_parameters(j.at("cvvdp"))};
         });
     field.custom(
