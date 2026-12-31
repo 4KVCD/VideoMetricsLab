@@ -1,6 +1,7 @@
 #include "graph_panel.h"
 
 #include <QApplication>
+#include <QButtonGroup>
 #include <QCheckBox>
 #include <QFileInfo>
 #include <QGroupBox>
@@ -122,7 +123,9 @@ GraphPanel::GraphPanel(VideoColors* colors, WriteQueue& writes, PanelExports& ex
     root->addWidget(split, 1);
     show_metric_names(false);  // Nothing scored yet.
     // Match visual top-to-bottom reading order despite the metric bar being inserted after construction.
-    QWidget::setTabOrder(metric_pills_, stats_save_);
+    QWidget::setTabOrder(metric_pills_, stats_metrics_first_);
+    QWidget::setTabOrder(stats_metrics_first_, stats_beside_metric_);
+    QWidget::setTabOrder(stats_beside_metric_, stats_save_);
     QWidget::setTabOrder(stats_save_, stats_table_);
     QWidget::setTabOrder(stats_table_, graph_save_);
     root->addWidget(build_action_bar());
@@ -143,7 +146,8 @@ QWidget* GraphPanel::build_statistics_card() {
     auto* top = new QGroupBox;
     auto* top_layout = new QVBoxLayout(top);
     auto* top_title = title_label(app::tr("Series and statistics"));
-    stats_hint_ = muted_note();  // Wrap range hints instead of widening the window.
+    stats_hint_ = new ElidedLabel;
+    theme::style(stats_hint_, "color: {muted};");
     // Quick-save button for statistics in configured data formats (issue #224).
     stats_save_ = new SaveButton(app::tr("Save statistics"), SaveKind::data);
     exports_.describe_data_save(*stats_save_, app::tr("the statistics shown"), [this] { return shown_graph(); });
@@ -156,11 +160,43 @@ QWidget* GraphPanel::build_statistics_card() {
         exports_.save_data(statistics_stem(), std::move(render));
     };
     stats_save_->save_as = [this](QMenu& menu) { add_statistics_items(menu); };
+    // Segmented switch choosing where detailed statistics columns sit in the table.
+    stats_metrics_first_ = new QPushButton(app::tr("Metrics first"));
+    stats_beside_metric_ = new QPushButton(app::tr("Stats beside metric"));
+    stats_metrics_first_->setObjectName(QStringLiteral("statsMetricsFirst"));
+    stats_beside_metric_->setObjectName(QStringLiteral("statsBesideMetric"));
+    stats_metrics_first_->setToolTip(
+        app::tr("Show all metric averages side by side on the left, with the selected metric's detailed statistics "
+                "at the end."));
+    stats_beside_metric_->setToolTip(
+        app::tr("Place the selected metric's detailed statistics right next to that metric's column."));
+    auto* layout_segments = new QWidget;
+    theme::set_role(layout_segments, "segments");
+    auto* segments_layout = new QHBoxLayout(layout_segments);
+    segments_layout->setContentsMargins(3, 3, 3, 3);
+    segments_layout->setSpacing(2);
+    auto* placement_group = new QButtonGroup(top);
+    for (QPushButton* choice : {stats_metrics_first_, stats_beside_metric_}) {
+        choice->setCheckable(true);
+        placement_group->addButton(choice);
+        segments_layout->addWidget(choice);
+    }
+    stats_metrics_first_->setChecked(true);
+    connect(stats_beside_metric_, &QPushButton::toggled, this, [this](bool beside) {
+        if (details_beside_metric_ == beside) {
+            return;
+        }
+        details_beside_metric_ = beside;
+        stats_table_->show_columns(table_columns());
+    });
+
     auto* hint_row = new QHBoxLayout;
-    hint_row->addWidget(top_title, 0, Qt::AlignTop);
+    hint_row->addWidget(top_title, 0, Qt::AlignVCenter);
+    hint_row->addSpacing(8);
+    hint_row->addWidget(layout_segments, 0, Qt::AlignVCenter);
     hint_row->addSpacing(12);
-    hint_row->addWidget(stats_hint_, 1, Qt::AlignTop);
-    hint_row->addWidget(stats_save_, 0, Qt::AlignTop);
+    hint_row->addWidget(stats_hint_, 1, Qt::AlignVCenter);
+    hint_row->addWidget(stats_save_, 0, Qt::AlignVCenter);
     top_layout->addLayout(hint_row);
     stats_table_ = new StatisticsTable;
     stats_table_->setAccessibleName(app::tr("Series and statistics"));
@@ -523,7 +559,7 @@ MetricPage* GraphPanel::current_page() const {
 }
 
 StatisticsTable::Columns GraphPanel::table_columns() const {
-    return {shown_metrics_, &current_metric(), highlighted_frames(), metrics_named_};
+    return {shown_metrics_, &current_metric(), highlighted_frames(), metrics_named_, details_beside_metric_};
 }
 
 void GraphPanel::refresh_stats_hint() {
@@ -540,7 +576,7 @@ void GraphPanel::refresh_stats_hint() {
         }
     }
     // Hide the "showing <metric>" hint when no scores exist (show_metric_names).
-    stats_hint_->setText(metrics_named_ ? hint : QString());
+    stats_hint_->set_text(metrics_named_ ? hint : QString());
     // Highlight in amber/bold while a frame range is active; only restyle on state change.
     if (stats_hint_->property("vmlRanged").toBool() != range.has_value()) {
         stats_hint_->setProperty("vmlRanged", range.has_value());

@@ -1937,7 +1937,11 @@
     "No matches": "Eşleşme yok",
     "VideoMetricsLab bands: <0.5 indistinguishable, 0.5–1 subtle, 1–2 minor, 2–3 visible, 3–5 obvious, >5 severe.": "VideoMetricsLab aralıkları: <0.5 ayırt edilemez, 0.5–1 hafif, 1–2 küçük, 2–3 görünür, 3–5 belirgin, >5 ciddi.",
     "Harmonic": "Harmonik",
-    "Harmonic mean (Netflix libvmaf pooling), which penalizes brief quality dips more strongly than the arithmetic mean.": "Harmonik ortalama (Netflix libvmaf birleştirmesi), kısa kalite düşüşlerini aritmetik ortalamadan daha güçlü yansıtır."
+    "Harmonic mean (Netflix libvmaf pooling), which penalizes brief quality dips more strongly than the arithmetic mean.": "Harmonik ortalama (Netflix libvmaf birleştirmesi), kısa kalite düşüşlerini aritmetik ortalamadan daha güçlü yansıtır.",
+    "Metrics first": "Önce metrikler",
+    "Stats beside metric": "İstatistik metriğin yanında",
+    "Show all metric averages side by side on the left, with the selected metric's detailed statistics at the end.": "Tüm metrik ortalamalarını solda yan yana, seçili metriğin ayrıntılı istatistiklerini sonda gösterir.",
+    "Place the selected metric's detailed statistics right next to that metric's column.": "Seçili metriğin ayrıntılı istatistiklerini hemen o metrik sütununun yanına yerleştirir."
   },
   "plurals": {
     "Your version {current} is {count} version behind. The latest is {version}.": [

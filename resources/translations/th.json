@@ -1937,7 +1937,11 @@
     "No matches": "ไม่พบผลลัพธ์",
     "VideoMetricsLab bands: <0.5 indistinguishable, 0.5–1 subtle, 1–2 minor, 2–3 visible, 3–5 obvious, >5 severe.": "ช่วงของ VideoMetricsLab: <0.5 แยกไม่ออก, 0.5–1 เล็กน้อยมาก, 1–2 เล็กน้อย, 2–3 มองเห็นได้, 3–5 ชัดเจน, >5 รุนแรง",
     "Harmonic": "ฮาร์มอนิก",
-    "Harmonic mean (Netflix libvmaf pooling), which penalizes brief quality dips more strongly than the arithmetic mean.": "ค่าเฉลี่ยฮาร์มอนิก (การรวมแบบ libvmaf ของ Netflix) ซึ่งสะท้อนช่วงคุณภาพตกสั้นๆ ได้ชัดเจนกว่าค่าเฉลี่ยเลขคณิต"
+    "Harmonic mean (Netflix libvmaf pooling), which penalizes brief quality dips more strongly than the arithmetic mean.": "ค่าเฉลี่ยฮาร์มอนิก (การรวมแบบ libvmaf ของ Netflix) ซึ่งสะท้อนช่วงคุณภาพตกสั้นๆ ได้ชัดเจนกว่าค่าเฉลี่ยเลขคณิต",
+    "Metrics first": "เมตริกก่อน",
+    "Stats beside metric": "สถิติข้างเมตริก",
+    "Show all metric averages side by side on the left, with the selected metric's detailed statistics at the end.": "แสดงค่าเฉลี่ยของทุกเมตริกเรียงกันทางซ้าย และแสดงสถิติละเอียดของเมตริกที่เลือกไว้ด้านท้าย",
+    "Place the selected metric's detailed statistics right next to that metric's column.": "วางสถิติละเอียดของเมตริกที่เลือกไว้ติดกับคอลัมน์ของเมตริกนั้น"
   },
   "plurals": {
     "Your version {current} is {count} version behind. The latest is {version}.": [

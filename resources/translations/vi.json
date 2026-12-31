@@ -1937,7 +1937,11 @@
     "No matches": "Không có kết quả",
     "VideoMetricsLab bands: <0.5 indistinguishable, 0.5–1 subtle, 1–2 minor, 2–3 visible, 3–5 obvious, >5 severe.": "Mức VideoMetricsLab: <0.5 không thể phân biệt, 0.5–1 rất nhẹ, 1–2 nhẹ, 2–3 thấy rõ, 3–5 rõ rệt, >5 nghiêm trọng.",
     "Harmonic": "Điều hòa",
-    "Harmonic mean (Netflix libvmaf pooling), which penalizes brief quality dips more strongly than the arithmetic mean.": "Trung bình điều hòa (gộp libvmaf của Netflix), phản ánh mạnh hơn các đoạn giảm chất lượng ngắn so với trung bình cộng."
+    "Harmonic mean (Netflix libvmaf pooling), which penalizes brief quality dips more strongly than the arithmetic mean.": "Trung bình điều hòa (gộp libvmaf của Netflix), phản ánh mạnh hơn các đoạn giảm chất lượng ngắn so với trung bình cộng.",
+    "Metrics first": "Chỉ số trước",
+    "Stats beside metric": "Thống kê cạnh chỉ số",
+    "Show all metric averages side by side on the left, with the selected metric's detailed statistics at the end.": "Hiển thị giá trị trung bình của mọi chỉ số cạnh nhau bên trái, với thống kê chi tiết của chỉ số đang chọn ở cuối.",
+    "Place the selected metric's detailed statistics right next to that metric's column.": "Đặt thống kê chi tiết của chỉ số đang chọn ngay cạnh cột của nó."
   },
   "plurals": {
     "Your version {current} is {count} version behind. The latest is {version}.": [

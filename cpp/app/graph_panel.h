@@ -232,7 +232,10 @@ private:
     SaveButton* graph_save_ = nullptr;
     ElidedLabel* graph_hint_ = nullptr;
 
-    QLabel* stats_hint_ = nullptr;
+    ElidedLabel* stats_hint_ = nullptr;
+    QPushButton* stats_metrics_first_ = nullptr;
+    QPushButton* stats_beside_metric_ = nullptr;
+    bool details_beside_metric_ = false;
     StatisticsTable* stats_table_ = nullptr;
     QTabWidget* tabs_ = nullptr;
     TabPills* metric_pills_ = nullptr;  // Wrapping pill selector synced with hidden tabs_->tabBar().

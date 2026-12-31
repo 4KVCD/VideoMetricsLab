@@ -819,7 +819,7 @@ TEST_F(GraphTest, TimesAndFramesFilterTheSameRowsUntilCleared) {
     first_frame.stepUp();
     last_frame.stepUp();
     EXPECT_EQ(stats.horizontalHeaderItem(0)->text(), "Series, frames 0 to 0");
-    EXPECT_TRUE(hint.text().contains("frames 0 to 0"));
+    EXPECT_TRUE(hint.full_text().contains("frames 0 to 0"));
     EXPECT_NE(hint.styleSheet(), plain);
     EXPECT_TRUE(hint.styleSheet().contains("font-weight: 600"));
     clear.click();
@@ -832,7 +832,7 @@ TEST_F(GraphTest, TimesAndFramesFilterTheSameRowsUntilCleared) {
         EXPECT_EQ(first_frame.value(), from);
         EXPECT_EQ(last_frame.value(), to);
         EXPECT_EQ(controls.selected_frames(), std::make_pair(3, 7));
-        EXPECT_TRUE(hint.text().contains("frames 3 to 7"));
+        EXPECT_TRUE(hint.full_text().contains("frames 3 to 7"));
         expect_shading(chart, 2.5 / 30, 7.5 / 30);
         const auto rows = cells(stats);
         EXPECT_EQ(rows.size(), 2U);
@@ -853,7 +853,7 @@ TEST_F(GraphTest, TimesAndFramesFilterTheSameRowsUntilCleared) {
     EXPECT_EQ(cells(stats), whole);
     EXPECT_TRUE(clear.isEnabled());
     last_frame.setValue(3);
-    EXPECT_TRUE(hint.text().contains("frames 3 to 7"));
+    EXPECT_TRUE(hint.full_text().contains("frames 3 to 7"));
     frame.setValue(1);  // Navigation leaves the reversed endpoints alone.
     check_and_clear(7, 3);
 
@@ -890,7 +890,7 @@ TEST_F(GraphExportTest, CvvdpRangeUsesWholeSecondsButHasNoWholeVideoScore) {
     range(3, 7);
     auto& chart = show("cvvdp").chart();
     EXPECT_EQ(stats.item(0, stats.details_column())->text(), "8.500");
-    EXPECT_TRUE(hint.text().contains("whole seconds"));
+    EXPECT_TRUE(hint.full_text().contains("whole seconds"));
     expect_shading(chart, 0.1, 0.3);
     const auto table_rows = legend().second;
     ASSERT_EQ(table_rows.size(), 1U);
@@ -922,7 +922,7 @@ TEST_F(GraphTest, ShiftDragSelectsFramesAndPlainDragPans) {
     EXPECT_EQ(first_frame.value(), 2);
     EXPECT_EQ(last_frame.value(), 6);
     EXPECT_EQ(frame.value(), 0);
-    EXPECT_TRUE(hint.text().contains("frames 2 to 6"));
+    EXPECT_TRUE(hint.full_text().contains("frames 2 to 6"));
     expect_shading(chart, 1.5 / 30, 6.5 / 30);
     zoom(vmaf, 0.1, 0.1);
     drag(0.12, 0.15, Qt::NoModifier);
@@ -1018,11 +1018,13 @@ TEST_F(GraphPanelTest, TabReachesEachChartAndKeepsFocusAsNewScoresArrive) {
     auto* pills = panel.findChild<TabPills*>();
     ASSERT_NE(pills, nullptr);
     const auto stops = dev::tab_stops(&window);
-    ASSERT_GE(stops.size(), 3U);
+    ASSERT_GE(stops.size(), 5U);
     EXPECT_EQ(stops[0], pills);
-    EXPECT_EQ(stops[1], &graph.stats);
-    EXPECT_EQ(stops[2]->accessibleName(), "Save graph");
-    const auto* save = qobject_cast<QAbstractButton*>(stops[2]);
+    EXPECT_EQ(stops[1]->objectName(), "statsMetricsFirst");
+    EXPECT_EQ(stops[2]->objectName(), "statsBesideMetric");
+    EXPECT_EQ(stops[3], &graph.stats);
+    EXPECT_EQ(stops[4]->accessibleName(), "Save graph");
+    const auto* save = qobject_cast<QAbstractButton*>(stops[4]);
     ASSERT_NE(save, nullptr);
     EXPECT_EQ(save->text(), "Save graph");
 
@@ -1031,14 +1033,14 @@ TEST_F(GraphPanelTest, TabReachesEachChartAndKeepsFocusAsNewScoresArrive) {
         pills->setFocus(Qt::TabFocusReason);
         QApplication::processEvents();
         ASSERT_EQ(QApplication::focusWidget(), pills);
-        for (auto* next : {static_cast<QWidget*>(&graph.stats), stops[2]}) {
+        for (auto* next : {stops[1], static_cast<QWidget*>(&graph.stats), stops[4]}) {
             QTest::keyClick(QApplication::focusWidget(), Qt::Key_Tab);
             QApplication::processEvents();
             ASSERT_EQ(QApplication::focusWidget(), next);
         }
-        QTest::keyClick(stops[2], Qt::Key_Tab);
+        QTest::keyClick(stops[4], Qt::Key_Tab);
         QApplication::processEvents();
-        EXPECT_NE(QApplication::focusWidget(), stops[2]) << "Tab stuck on Save graph";
+        EXPECT_NE(QApplication::focusWidget(), stops[4]) << "Tab stuck on Save graph";
         EXPECT_EQ(QApplication::focusWidget() == &chart, focusable);
     };
     walk(vmaf, true);
@@ -1180,6 +1182,60 @@ TEST_F(GraphPanelTest, StatisticsSplitterResizesTableAndKeepsHeightAcrossMetrics
     graph.show("psnr");
     QApplication::processEvents();
     EXPECT_EQ(graph.stats.height(), dragged_stats);
+    panel.hide();
+}
+
+TEST_F(GraphPanelTest, StatsBesideMetricMovesDetailsNextToSelectedMetric) {
+    Graph graph;
+    auto& panel = graph.panel;
+    auto result = vmaf_result("a.mkv", {92.0F, 94.0F});
+    result.metric_results.add(test::scores("psnr", {41.0F, 43.0F}));
+    result.metric_results.add(test::scores("ssim", {0.98F, 0.99F}));
+    panel.add_run({shared(result), "a", {}});
+    panel.resize(1200, 900);
+    panel.show();
+    QApplication::processEvents();
+
+    auto* metrics_first = panel.findChild<QPushButton*>(QStringLiteral("statsMetricsFirst"));
+    auto* beside = panel.findChild<QPushButton*>(QStringLiteral("statsBesideMetric"));
+    ASSERT_NE(metrics_first, nullptr);
+    ASSERT_NE(beside, nullptr);
+    EXPECT_TRUE(metrics_first->isChecked());
+    EXPECT_FALSE(beside->isChecked());
+
+    const auto visual_headers = [&] {
+        QStringList headers;
+        const QHeaderView* header = graph.stats.horizontalHeader();
+        for (int visual = 0; visual < graph.stats.columnCount(); ++visual) {
+            const int logical = header->logicalIndex(visual);
+            const QTableWidgetItem* item = graph.stats.horizontalHeaderItem(logical);
+            headers.append(item ? item->text() : QString());
+        }
+        return headers;
+    };
+
+    // Default ("Metrics first"): Remove, Series, VMAF, PSNR, SSIM, Harmonic, Median, ...
+    EXPECT_EQ(visual_headers().mid(0, 7),
+              (QStringList{"", "Series", "VMAF v0.6.1", "PSNR", "SSIM", "Harmonic", "Median"}));
+
+    // Toggle "Stats beside metric": VMAF's details move immediately after VMAF; PSNR and SSIM follow at the end.
+    beside->click();
+    QApplication::processEvents();
+    const QStringList vmaf_inline = visual_headers();
+    EXPECT_EQ(vmaf_inline.mid(0, 5), (QStringList{"", "Series", "VMAF v0.6.1", "Harmonic", "Median"}));
+    EXPECT_EQ(vmaf_inline.mid(vmaf_inline.size() - 2), (QStringList{"PSNR", "SSIM"}));
+
+    // Selecting PSNR places PSNR's details (starting with Median) between PSNR and SSIM.
+    graph.show("psnr");
+    QApplication::processEvents();
+    const QStringList psnr_inline = visual_headers();
+    EXPECT_EQ(psnr_inline.mid(0, 5), (QStringList{"", "Series", "VMAF v0.6.1", "PSNR", "Median"}));
+    EXPECT_EQ(psnr_inline.back(), "SSIM");
+
+    // Switching back to "Metrics first" restores all metric columns together on the left.
+    metrics_first->click();
+    QApplication::processEvents();
+    EXPECT_EQ(visual_headers().mid(0, 6), (QStringList{"", "Series", "VMAF v0.6.1", "PSNR", "SSIM", "Median"}));
     panel.hide();
 }
 

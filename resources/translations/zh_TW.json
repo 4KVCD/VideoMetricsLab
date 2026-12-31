@@ -1937,7 +1937,11 @@
     "No matches": "無符合項目",
     "VideoMetricsLab bands: <0.5 indistinguishable, 0.5–1 subtle, 1–2 minor, 2–3 visible, 3–5 obvious, >5 severe.": "VideoMetricsLab 區間：<0.5 不可察覺，0.5–1 細微，1–2 輕微，2–3 可見，3–5 明顯，>5 嚴重。",
     "Harmonic": "調和平均",
-    "Harmonic mean (Netflix libvmaf pooling), which penalizes brief quality dips more strongly than the arithmetic mean.": "調和平均（Netflix libvmaf 彙總方式），對短暫畫質驟降的懲罰比算術平均更強。"
+    "Harmonic mean (Netflix libvmaf pooling), which penalizes brief quality dips more strongly than the arithmetic mean.": "調和平均（Netflix libvmaf 彙總方式），對短暫畫質驟降的懲罰比算術平均更強。",
+    "Metrics first": "指標優先",
+    "Stats beside metric": "統計緊鄰指標",
+    "Show all metric averages side by side on the left, with the selected metric's detailed statistics at the end.": "在左側並排顯示所有指標平均，並在末尾顯示所選指標的詳細統計。",
+    "Place the selected metric's detailed statistics right next to that metric's column.": "將所選指標的詳細統計緊鄰顯示在該指標欄右側。"
   },
   "plurals": {
     "Your version {current} is {count} version behind. The latest is {version}.": [

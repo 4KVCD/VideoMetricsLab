@@ -26,6 +26,7 @@ public:
         const MetricDefinition* selected = nullptr;    // Metric whose detailed statistics follow
         std::optional<std::pair<int, int>> frames;     // Active frame range when filtered (nullopt = whole video)
         bool named = true;                             // Show header labels (hidden when nothing is scored)
+        bool details_beside_metric = false;            // Place detail columns right after the selected metric
     };
     // One metric's summary value for a series row (mean or whole-video score).
     struct Figure {
@@ -72,6 +73,7 @@ private:
     class Filling;
 
     void fill_columns(const Columns& columns);
+    void scroll_to_selected(const Columns& columns);
     void show_name(int row, const Row& line);
     void set_look_of(QTableWidgetItem& name, const VideoLook& look) const;
     void on_cell_clicked(int row, int column);

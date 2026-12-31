@@ -1937,7 +1937,11 @@
     "No matches": "Geen resultaten",
     "VideoMetricsLab bands: <0.5 indistinguishable, 0.5–1 subtle, 1–2 minor, 2–3 visible, 3–5 obvious, >5 severe.": "VideoMetricsLab-banden: <0.5 niet te onderscheiden, 0.5–1 subtiel, 1–2 licht, 2–3 zichtbaar, 3–5 duidelijk, >5 ernstig.",
     "Harmonic": "Harmonisch",
-    "Harmonic mean (Netflix libvmaf pooling), which penalizes brief quality dips more strongly than the arithmetic mean.": "Harmonisch gemiddelde (Netflix libvmaf-pooling), dat korte kwaliteitsdips zwaarder meeweegt dan het rekenkundig gemiddelde."
+    "Harmonic mean (Netflix libvmaf pooling), which penalizes brief quality dips more strongly than the arithmetic mean.": "Harmonisch gemiddelde (Netflix libvmaf-pooling), dat korte kwaliteitsdips zwaarder meeweegt dan het rekenkundig gemiddelde.",
+    "Metrics first": "Metrieken eerst",
+    "Stats beside metric": "Statistieken naast metriek",
+    "Show all metric averages side by side on the left, with the selected metric's detailed statistics at the end.": "Toon alle metriekgemiddelden naast elkaar links, met de gedetailleerde statistieken van de gekozen metriek aan het einde.",
+    "Place the selected metric's detailed statistics right next to that metric's column.": "Plaats de gedetailleerde statistieken van de gekozen metriek direct naast de kolom ervan."
   },
   "plurals": {
     "Your version {current} is {count} version behind. The latest is {version}.": [

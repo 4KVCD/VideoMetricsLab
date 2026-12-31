@@ -1937,7 +1937,11 @@
     "No matches": "일치 항목 없음",
     "VideoMetricsLab bands: <0.5 indistinguishable, 0.5–1 subtle, 1–2 minor, 2–3 visible, 3–5 obvious, >5 severe.": "VideoMetricsLab 구간: <0.5 구별 불가, 0.5–1 미세, 1–2 경미, 2–3 육안 식별, 3–5 뚜렷함, >5 심각.",
     "Harmonic": "조화 평균",
-    "Harmonic mean (Netflix libvmaf pooling), which penalizes brief quality dips more strongly than the arithmetic mean.": "조화 평균(Netflix libvmaf 풀링)으로, 짧은 화질 저하를 산술 평균보다 강하게 반영합니다."
+    "Harmonic mean (Netflix libvmaf pooling), which penalizes brief quality dips more strongly than the arithmetic mean.": "조화 평균(Netflix libvmaf 풀링)으로, 짧은 화질 저하를 산술 평균보다 강하게 반영합니다.",
+    "Metrics first": "지표 우선",
+    "Stats beside metric": "지표 옆에 통계",
+    "Show all metric averages side by side on the left, with the selected metric's detailed statistics at the end.": "모든 지표 평균을 왼쪽에 나란히 표시하고 선택한 지표의 상세 통계를 끝에 표시합니다.",
+    "Place the selected metric's detailed statistics right next to that metric's column.": "선택한 지표의 상세 통계를 해당 지표 열 바로 옆에 배치합니다."
   },
   "plurals": {
     "Your version {current} is {count} version behind. The latest is {version}.": [

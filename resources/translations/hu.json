@@ -1937,7 +1937,11 @@
     "No matches": "Nincs találat",
     "VideoMetricsLab bands: <0.5 indistinguishable, 0.5–1 subtle, 1–2 minor, 2–3 visible, 3–5 obvious, >5 severe.": "VideoMetricsLab sávok: <0.5 megkülönböztethetetlen, 0.5–1 enyhe, 1–2 kisebb, 2–3 látható, 3–5 nyilvánvaló, >5 súlyos.",
     "Harmonic": "Harmonikus",
-    "Harmonic mean (Netflix libvmaf pooling), which penalizes brief quality dips more strongly than the arithmetic mean.": "Harmonikus átlag (Netflix libvmaf összesítés), amely a rövid minőségeséseket erősebben bünteti a számtani átlagnál."
+    "Harmonic mean (Netflix libvmaf pooling), which penalizes brief quality dips more strongly than the arithmetic mean.": "Harmonikus átlag (Netflix libvmaf összesítés), amely a rövid minőségeséseket erősebben bünteti a számtani átlagnál.",
+    "Metrics first": "Metrikák elöl",
+    "Stats beside metric": "Statisztika a metrika mellett",
+    "Show all metric averages side by side on the left, with the selected metric's detailed statistics at the end.": "Az összes metrika átlagát bal oldalon egymás mellett jeleníti meg, a kiválasztott metrika részletes statisztikáit pedig a végén.",
+    "Place the selected metric's detailed statistics right next to that metric's column.": "A kiválasztott metrika részletes statisztikáit közvetlenül a metrika oszlopa mellé helyezi."
   },
   "plurals": {
     "Your version {current} is {count} version behind. The latest is {version}.": [

@@ -1937,7 +1937,11 @@
     "No matches": "Sem correspondências",
     "VideoMetricsLab bands: <0.5 indistinguishable, 0.5–1 subtle, 1–2 minor, 2–3 visible, 3–5 obvious, >5 severe.": "Faixas do VideoMetricsLab: <0.5 indistinguível, 0.5–1 sutil, 1–2 leve, 2–3 visível, 3–5 óbvio, >5 grave.",
     "Harmonic": "Harmônica",
-    "Harmonic mean (Netflix libvmaf pooling), which penalizes brief quality dips more strongly than the arithmetic mean.": "Média harmônica (agregação libvmaf da Netflix), que penaliza quedas breves de qualidade mais fortemente que a média aritmética."
+    "Harmonic mean (Netflix libvmaf pooling), which penalizes brief quality dips more strongly than the arithmetic mean.": "Média harmônica (agregação libvmaf da Netflix), que penaliza quedas breves de qualidade mais fortemente que a média aritmética.",
+    "Metrics first": "Métricas primeiro",
+    "Stats beside metric": "Estatísticas ao lado da métrica",
+    "Show all metric averages side by side on the left, with the selected metric's detailed statistics at the end.": "Mostra todas as médias das métricas lado a lado à esquerda, com as estatísticas detalhadas da métrica selecionada no final.",
+    "Place the selected metric's detailed statistics right next to that metric's column.": "Coloca as estatísticas detalhadas da métrica selecionada logo ao lado da coluna dela."
   },
   "plurals": {
     "Your version {current} is {count} version behind. The latest is {version}.": [

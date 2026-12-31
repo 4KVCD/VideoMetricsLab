@@ -1937,7 +1937,11 @@
     "No matches": "Žádné shody",
     "VideoMetricsLab bands: <0.5 indistinguishable, 0.5–1 subtle, 1–2 minor, 2–3 visible, 3–5 obvious, >5 severe.": "Pásma VideoMetricsLab: <0.5 nerozlišitelné, 0.5–1 jemné, 1–2 drobné, 2–3 viditelné, 3–5 zřetelné, >5 závažné.",
     "Harmonic": "Harmonický",
-    "Harmonic mean (Netflix libvmaf pooling), which penalizes brief quality dips more strongly than the arithmetic mean.": "Harmonický průměr (pooling Netflix libvmaf), který penalizuje krátké poklesy kvality silněji než aritmetický průměr."
+    "Harmonic mean (Netflix libvmaf pooling), which penalizes brief quality dips more strongly than the arithmetic mean.": "Harmonický průměr (pooling Netflix libvmaf), který penalizuje krátké poklesy kvality silněji než aritmetický průměr.",
+    "Metrics first": "Nejdříve metriky",
+    "Stats beside metric": "Statistiky u metriky",
+    "Show all metric averages side by side on the left, with the selected metric's detailed statistics at the end.": "Zobrazí průměry všech metrik vedle sebe vlevo a podrobné statistiky vybrané metriky na konci.",
+    "Place the selected metric's detailed statistics right next to that metric's column.": "Umístí podrobné statistiky vybrané metriky hned vedle jejího sloupce."
   },
   "plurals": {
     "Your version {current} is {count} version behind. The latest is {version}.": [

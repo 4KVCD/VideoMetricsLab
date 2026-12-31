@@ -45,7 +45,7 @@ public:
         FrameControls& controls = *panel.frame_controls_;
         QCheckBox& difference = *panel.difference_box_;
         QTabWidget& strip = *panel.tabs_;
-        QLabel& hint = *panel.stats_hint_;
+        ElidedLabel& hint = *panel.stats_hint_;
         ElidedLabel& note = *panel.metric_hint_;
 
         std::vector<std::string> tabs() const {

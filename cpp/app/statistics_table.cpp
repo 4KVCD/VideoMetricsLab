@@ -113,8 +113,11 @@ StatisticsTable::StatisticsTable(QWidget* parent) : QTableWidget(parent) {
 }
 
 void StatisticsTable::show_columns(const Columns& columns) {
-    const Filling filling(*this);
-    fill_columns(columns);
+    {
+        const Filling filling(*this);
+        fill_columns(columns);
+    }
+    scroll_to_selected(columns);
 }
 
 void StatisticsTable::fill_columns(const Columns& columns) {
@@ -147,13 +150,39 @@ void StatisticsTable::fill_columns(const Columns& columns) {
     setColumnCount(static_cast<int>(headers.size()));
     setHorizontalHeaderLabels(headers);
     // Visually move the remove column to index 0 so it stays visible without horizontal scrolling,
-    // while keeping all physical column indices stable.
+    // while keeping all physical column indices stable. When details_beside_metric is on, move the
+    // selected metric's detail columns immediately after that metric's own column.
     const int remove_column = columnCount() - 1;
     setItemDelegateForColumn(remove_column, remove_marks_);
     QHeaderView* header = horizontalHeader();
-    header->moveSection(header->visualIndex(remove_column), 0);
-    for (int column = 0; column < remove_column; ++column) {
-        header->moveSection(header->visualIndex(column), column + 1);  // Keep remaining columns in logical order
+    std::vector<int> order;
+    order.reserve(static_cast<std::size_t>(columnCount()));
+    order.push_back(remove_column);
+    order.push_back(0);
+    int selected_metric = -1;
+    if (columns.details_beside_metric && !columns.metrics.empty()) {
+        for (int i = 0; i < static_cast<int>(columns.metrics.size()); ++i) {
+            if (columns.metrics[static_cast<std::size_t>(i)] == columns.selected) {
+                selected_metric = i;
+                break;
+            }
+        }
+        if (selected_metric < 0) {
+            selected_metric = 0;
+        }
+    }
+    if (selected_metric >= 0) {
+        const int selected_col = first_metric_column + selected_metric;
+        for (int c = first_metric_column; c <= selected_col; ++c) order.push_back(c);
+        for (int c = details_column_; c < remove_column; ++c) order.push_back(c);
+        for (int c = selected_col + 1; c < details_column_; ++c) order.push_back(c);
+    } else {
+        for (int c = first_metric_column; c < remove_column; ++c) order.push_back(c);
+    }
+    for (int visual = 0; visual < static_cast<int>(order.size()); ++visual) {
+        if (const int from = header->visualIndex(order[static_cast<std::size_t>(visual)]); from != visual) {
+            header->moveSection(from, visual);
+        }
     }
     verticalHeader()->setVisible(false);
     int column = first_metric_column;
@@ -184,34 +213,51 @@ void StatisticsTable::fill_columns(const Columns& columns) {
 }
 
 void StatisticsTable::show_rows(const Columns& columns, const std::vector<Row>& rows) {
-    const Filling filling(*this);
-    fill_columns(columns);
-    setRowCount(static_cast<int>(rows.size()));
-    for (int at = 0; at < rowCount(); ++at) {
-        const Row& row = rows[static_cast<std::size_t>(at)];
-        show_name(at, row);
-        for (std::size_t i = 0; i < columns.metrics.size(); ++i) {
-            const MetricDefinition& metric = *columns.metrics[i];
-            setItem(at, first_metric_column + static_cast<int>(i),
-                    figure_item(metric, row.figures[i], &metric == columns.selected));
+    {
+        const Filling filling(*this);
+        fill_columns(columns);
+        setRowCount(static_cast<int>(rows.size()));
+        for (int at = 0; at < rowCount(); ++at) {
+            const Row& row = rows[static_cast<std::size_t>(at)];
+            show_name(at, row);
+            for (std::size_t i = 0; i < columns.metrics.size(); ++i) {
+                const MetricDefinition& metric = *columns.metrics[i];
+                setItem(at, first_metric_column + static_cast<int>(i),
+                        figure_item(metric, row.figures[i], &metric == columns.selected));
+            }
+            // Fill detailed statistics (skipping index 0, the mean, which has its own metric column).
+            const std::vector<QString> cells =
+                row.scored ? statistics_cells(row.statistics.stats, *columns.selected) : std::vector<QString>();
+            for (int column = details_column_; column < columnCount() - 1; ++column) {
+                const auto cell = static_cast<std::size_t>(column - details_column_ + 1);
+                setItem(at, column, number_item(cell < cells.size() ? cells[cell] : QString(), true));
+            }
+            // Use a plain item painted by remove_marks_ (a cell widget would overlap column 0 before layout settles).
+            // Non-removable Videos-tab rows keep an empty cell so the column width stays consistent.
+            auto* remove = new QTableWidgetItem;
+            remove->setFlags(Qt::ItemIsEnabled);
+            if (row.removable) {
+                remove->setText(QStringLiteral("✕"));
+                remove->setToolTip(app::tr("Remove {label} from the graph", {{"label", row.statistics.label}}));
+                remove->setData(Qt::AccessibleTextRole, remove->toolTip());
+            }
+            setItem(at, columnCount() - 1, remove);
         }
-        // Fill detailed statistics (skipping index 0, the mean, which has its own metric column).
-        const std::vector<QString> cells =
-            row.scored ? statistics_cells(row.statistics.stats, *columns.selected) : std::vector<QString>();
-        for (int column = details_column_; column < columnCount() - 1; ++column) {
-            const auto cell = static_cast<std::size_t>(column - details_column_ + 1);
-            setItem(at, column, number_item(cell < cells.size() ? cells[cell] : QString(), true));
+    }
+    scroll_to_selected(columns);
+}
+
+void StatisticsTable::scroll_to_selected(const Columns& columns) {
+    if (!columns.details_beside_metric || columns.metrics.empty() || rowCount() == 0) {
+        return;
+    }
+    for (int i = 0; i < static_cast<int>(columns.metrics.size()); ++i) {
+        if (columns.metrics[static_cast<std::size_t>(i)] == columns.selected) {
+            if (const QTableWidgetItem* cell = item(0, first_metric_column + i); cell != nullptr) {
+                scrollToItem(cell, QAbstractItemView::EnsureVisible);
+            }
+            break;
         }
-        // Use a plain item painted by remove_marks_ (a cell widget would overlap column 0 before layout settles).
-        // Non-removable Videos-tab rows keep an empty cell so the column width stays consistent.
-        auto* remove = new QTableWidgetItem;
-        remove->setFlags(Qt::ItemIsEnabled);
-        if (row.removable) {
-            remove->setText(QStringLiteral("✕"));
-            remove->setToolTip(app::tr("Remove {label} from the graph", {{"label", row.statistics.label}}));
-            remove->setData(Qt::AccessibleTextRole, remove->toolTip());
-        }
-        setItem(at, columnCount() - 1, remove);
     }
 }
 
