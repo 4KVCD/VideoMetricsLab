@@ -141,17 +141,6 @@ std::vector<MetricTask> arranged_tasks(const VmafJob& job, bool gpu_metrics_toge
 
 long long pixels_of(const VideoInfo& video) { return static_cast<long long>(video.width) * video.height; }
 
-// Returns a task's primary metric keys, excluding those co-scheduled in `beside_vmaf`.
-std::vector<std::string> own_keys(const MetricTask& task) {
-    std::vector<std::string> keys;
-    for (const std::string& key : task.metric_keys) {
-        if (!contains(task.beside_vmaf, key)) {
-            keys.push_back(key);
-        }
-    }
-    return keys;
-}
-
 // Planned execution device (CPU or GPU) for `key` within `task`.
 Device planned_place(const MetricTask& task, const std::string& key, const DeviceChoices& devices) {
     // A pass takes Vship metrics along only to score them on the GPU, whatever else it scores.
@@ -212,28 +201,32 @@ JobRun::JobRun(Scheduler& scheduler, std::size_t index, const VmafJob& job)
 
 std::pair<std::vector<std::string>, std::vector<std::string>> JobRun::shown_keys(std::size_t task) const {
     const MetricTask& planned = plan_[task];
-    std::vector<std::string> own = as_asked(own_keys(planned), job_.metric_keys);
-    std::vector<std::string> beside = as_asked(planned.beside_vmaf, job_.metric_keys);
-    // HDR VMAF alongside GPU VMAF scores its features on GPU, so list it under GPU metrics.
-    if (pool_of(task) == Device::gpu && job_.options.devices.on_gpu("vmaf_hdr")) {
-        if (const auto hdr = std::find(beside.begin(), beside.end(), "vmaf_hdr"); hdr != beside.end()) {
-            own.push_back(*hdr);
-            beside.erase(hdr);
+    const std::vector<std::string> keys = as_asked(planned.metric_keys, job_.metric_keys);
+    if (pool_of(task) == Device::cpu) {
+        return {keys, {}};
+    }
+    std::vector<std::string> on_gpu;
+    std::vector<std::string> on_cpu;
+    for (const std::string& key : keys) {
+        if (planned_place(planned, key, job_.options.devices) == Device::gpu) {
+            on_gpu.push_back(key);
+        } else {
+            on_cpu.push_back(key);
         }
     }
-    return {std::move(own), std::move(beside)};
+    return {std::move(on_gpu), std::move(on_cpu)};
 }
 
 std::string JobRun::task_name(std::size_t task) const {
     const auto [own, beside] = shown_keys(task);
-    const bool on_cpu = pool_of(task) == Device::cpu;
-    std::string name;
-    if (!on_cpu) {
-        name = "GPU metrics (" + metric_labels(own) + ")";
-        if (beside.empty()) return name;
-    }
     const DeviceChoices devices = devices_in(plan_[task], job_.options.devices);
-    if (on_cpu) name = "CPU metrics (" + cpu_metrics_text(own, devices) + ")";
+    if (pool_of(task) == Device::cpu) {
+        return "CPU metrics (" + cpu_metrics_text(own, devices) + ")";
+    }
+    if (own.empty()) {
+        return "CPU metrics (" + cpu_metrics_text(beside, devices) + ")";
+    }
+    std::string name = "GPU metrics (" + metric_labels(own) + ")";
     if (!beside.empty()) {
         name += " with CPU metrics (" + cpu_metrics_text(beside, devices) + ") beside them";
     }

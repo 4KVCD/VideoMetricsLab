@@ -141,6 +141,8 @@ add_library(vml_core
     src/pass_clock.cpp
     src/direct_metrics.cpp
     src/direct_builtin.cpp
+    src/direct_builtin_filters.cpp
+    src/direct_builtin_planes.cpp
     src/direct_routing.cpp
     src/picture_checks.cpp
     src/picture_placement.cpp
