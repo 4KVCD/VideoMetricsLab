@@ -238,6 +238,9 @@ DecodingCapabilities detect(const std::string& ffmpeg) {
     if (vulkan_prores.valid()) {
         capabilities.vulkan_prores = vulkan_prores.get();
     }
+#ifdef VML_HAVE_VAAPI
+    probe_vaapi(capabilities);
+#endif
     probe_video_toolbox(capabilities);
     return capabilities;
 }

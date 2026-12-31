@@ -29,7 +29,14 @@ namespace {
 // Resolve the vendor before consulting FFmpeg. Two adapters can expose the
 // same method but still have different codec profiles and in-app decoders.
 std::optional<std::string> vendor_route(const DecodingCapabilities& capabilities, GpuVendor vendor,
-                                        const std::string& codec) {
+                                        const std::string& codec, int depth) {
+    if (!capabilities.vaapi.empty() && capabilities.hwaccels.contains("vaapi")) {
+        for (const auto& device : capabilities.vaapi) {
+            if (vendor == device.vendor && !device.node.empty() && device.formats.contains({codec, depth})) {
+                return std::string(vaapi_prefix) + device.node;
+            }
+        }
+    }
     const GpuDecoder* decoder = decoder_of_vendor(vendor);
     if (!decoder || !decoder->ffmpeg.supports(codec)) {
         return std::nullopt;
@@ -46,8 +53,9 @@ std::optional<std::string> vendor_route(const DecodingCapabilities& capabilities
 }
 
 std::optional<std::string> pick_hwaccel(const DecodingCapabilities& capabilities, GpuVendor vendor,
-                                        const std::string& codec_name, MacGpuDecoding mac) {
-    const std::string codec = ascii_lower(codec_name);
+                                        const VideoInfo& video, MacGpuDecoding mac) {
+    const std::string codec = ascii_lower(video.codec_name);
+    const int depth = bit_depth(video.pix_fmt);
     if (vendor == GpuVendor::none) {
         return std::nullopt;
     }
@@ -57,13 +65,13 @@ std::optional<std::string> pick_hwaccel(const DecodingCapabilities& capabilities
     }
     if (vendor == GpuVendor::automatic) {
         for (const GpuVendor found : capabilities.vendors) {
-            if (auto candidate = vendor_route(capabilities, found, codec)) {
+            if (auto candidate = vendor_route(capabilities, found, codec, depth)) {
                 return candidate;
             }
         }
         return std::nullopt;
     }
-    return vendor_route(capabilities, vendor, codec);
+    return vendor_route(capabilities, vendor, codec, depth);
 }
 
 // Both backends require an even-sized tagged stream. Only 4444 needs progressive pictures.
@@ -224,6 +232,10 @@ std::optional<std::string> grain_refusal(const VideoInfo& video, const std::opti
     if (no_gpu_decoder_adds(grain)) {
         return "it is scored with its film grain, which GPU decoders do not add";
     }
+    if (hwaccel && hwaccel->starts_with(vaapi_prefix) && ascii_lower(video.codec_name) == "av1" &&
+        (!video.film_grain || (grain.kinds & film_grain_av1) != 0)) {
+        return "its AV1 film grain cannot be verified with VA-API";
+    }
     const bool apples = hwaccel == "videotoolbox";
     if ((apples || !hwaccel) && grain.scoring != GrainScoring::none && (grain.kinds & film_grain_av1) != 0) {
         return grain.scoring == GrainScoring::without
@@ -317,7 +329,7 @@ std::optional<std::string> pick_other_chroma(const DecodingCapabilities& capabil
         return std::nullopt;
     }
     const std::optional<std::string> hwaccel =
-        pick_hwaccel(capabilities, vendor, video.codec_name, MacGpuDecoding::on);
+        pick_hwaccel(capabilities, vendor, video, MacGpuDecoding::on);
     if (!hwaccel) return std::nullopt;
     const auto& formats = capabilities.profile(*hwaccel).other_chroma;
     const bool taken = formats.contains(ascii_lower(video.codec_name) + " " + format);
@@ -346,12 +358,12 @@ std::optional<std::string> pick_decode(const DecodingCapabilities& capabilities,
             return std::string(vulkan_prores_hwaccel);
         }
         // Otherwise VideoToolbox only.
-        return pick_hwaccel(capabilities, vendor, video.codec_name, MacGpuDecoding::on);
+        return pick_hwaccel(capabilities, vendor, video, MacGpuDecoding::on);
     }
     const std::optional<std::string> format = other_chroma_format(video);
     const std::optional<std::string> hwaccel =
         format ? pick_other_chroma(capabilities, vendor, video, *format, mac)
-               : pick_hwaccel(capabilities, vendor, video.codec_name, mac);
+               : pick_hwaccel(capabilities, vendor, video, mac);
     if (!hwaccel) return std::nullopt;
     const ChosenDecoder chosen{*hwaccel, capabilities.profile(*hwaccel).h264_10bit == true};
     if (video_refusal(video, format, chosen) || apps_amd_decoders_add_av1_grain(video, *hwaccel)) {

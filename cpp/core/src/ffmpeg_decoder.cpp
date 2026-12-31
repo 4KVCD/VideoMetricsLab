@@ -16,6 +16,9 @@ FfmpegDecoder ffmpeg_decoder(const std::optional<std::string>& route, bool sever
         return {*route, *route};
     }
     const auto& ffmpeg = decoder->ffmpeg;
+    if (route->starts_with(vaapi_prefix)) {
+        return {"vaapi", several_graphs ? "" : "vaapi", route->substr(vaapi_prefix.size())};
+    }
     if (several_graphs && ffmpeg.downloads) {
         return {std::string(ffmpeg.method), {}};
     }
@@ -46,7 +49,7 @@ std::vector<std::string> input_options(const FfmpegDecoder& decoder, const std::
 }  // namespace
 
 std::vector<std::string> FfmpegDecoder::arguments() const {
-    std::string device;
+    std::string device = device_name;
     if (method == "cuda") {
         if (const auto index = chosen_cuda_device(); index && *index > 0) {
             device = std::to_string(*index);

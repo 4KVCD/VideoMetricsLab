@@ -22,6 +22,13 @@ struct DecoderProfile {
     std::optional<bool> h264_10bit;      // Also distinguishes RTX 50 from older H.264 decoders.
 };
 
+// The same codec can have different decoding support at 8 and 10 bits.
+struct VaapiDevice {
+    GpuVendor vendor;
+    std::string node;
+    std::set<std::pair<std::string, int>> formats;
+};
+
 // Probed hardware decoding capabilities for this machine and FFmpeg build.
 struct DecodingCapabilities {
     std::set<std::string> hwaccels;
@@ -36,6 +43,11 @@ struct DecodingCapabilities {
     bool videotoolbox_prores_xq = false;
     // True if FFmpeg's Vulkan compute decoder supports ProRes 422 on this GPU.
     bool vulkan_prores = false;
+    std::vector<VaapiDevice> vaapi = {};
 };
+
+#ifdef VML_HAVE_VAAPI
+void probe_vaapi(DecodingCapabilities& facts);
+#endif
 
 }  // namespace vml

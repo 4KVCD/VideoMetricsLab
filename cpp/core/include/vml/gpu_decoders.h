@@ -12,6 +12,8 @@
 namespace vml {
 
 // Canonical decoder backend identifiers used by GpuFrameStream and errors.
+// VA-API plans retain the selected DRM node even in a separate worker.
+inline constexpr std::string_view vaapi_prefix = "vaapi:";
 inline constexpr std::string_view nvidia_decoder = "nvidia";
 inline constexpr std::string_view intel_decoder = "intel";
 inline constexpr std::string_view amd_decoder = "amd";

@@ -11,6 +11,7 @@ namespace vml {
 struct FfmpegDecoder {
     std::string method;
     std::string output_format;
+    std::string device_name = {};
 
     bool hardware_frames() const { return !output_format.empty(); }
     std::vector<std::string> arguments() const;
