@@ -72,6 +72,9 @@ git -C "$work/ffmpeg-$version" apply "$project/scripts/patches/ffmpeg/libvvdec.p
 cp "$project/scripts/patches/ffmpeg/libvvdec.c" "$work/ffmpeg-$version/libavcodec/libvvdec.c"
 printf '#define LIBVVDEC_BUILD "VVdeC %s"\n' "$vvdec_version" > "$work/ffmpeg-$version/libavcodec/libvvdec_build.h"
 
+# VideoToolbox's pictures decoded several at a time when the app asks for it (native/software/libavcodec_decoding.h).
+git -C "$work/ffmpeg-$version" apply "$project/scripts/patches/ffmpeg/videotoolbox-async.patch"
+
 # The prefix is a neutral path, installed under a staging folder: the
 # configure line is in the libraries (avcodec_configuration), and a path of
 # the Mac that built them, with its user's name, would be too.

@@ -298,12 +298,17 @@ bool give_container_config(Decoder *d, const Params &given) {
 }
 
 #ifdef __APPLE__
+// `hwaccel_flags` bit of the bundled FFmpeg's scripts/patches/ffmpeg/videotoolbox-async.patch: VideoToolbox gets each
+// picture without waiting for the one before, which keeps Apple's decoder full. An unpatched FFmpeg ignores it.
+constexpr int VIDEOTOOLBOX_ASYNC = 1 << 16;
+
 // Configures `d->codec_context` for hardware-only VideoToolbox output (`AV_PIX_FMT_VIDEOTOOLBOX`).
 int start_videotoolbox(Decoder *d) {
     const int made = g_av.av_hwdevice_ctx_create(&d->hw_device, AV_HWDEVICE_TYPE_VIDEOTOOLBOX, nullptr, nullptr, 0);
     if (made < 0) return made;
     d->codec_context->hw_device_ctx = g_av.av_buffer_ref(d->hw_device);
     d->codec_context->get_format = pick_hardware<AV_PIX_FMT_VIDEOTOOLBOX>;
+    d->codec_context->hwaccel_flags |= VIDEOTOOLBOX_ASYNC;
     return made;
 }
 #endif
@@ -323,8 +328,8 @@ bool start_vulkan(Decoder *d, std::string &why) {
 }
 #endif
 
-// Builds decoder open options: `threads=2` for GPU decoders (avoids excessive buffering on VideoToolbox
-// and gives peak throughput on Vulkan ProRes), slice threading for CPU ProRes (110 MB vs 422 MB at 4K),
+// Builds decoder open options: `threads=2` for GPU decoders (enough to keep VideoToolbox busy, where more
+// only add buffers, and peak throughput on Vulkan ProRes), slice threading for CPU ProRes (110 MB vs 422 MB at 4K),
 // and `scoring_parse_delay` for `libvvdec`.
 AVDictionary *codec_options(const Decoder *d, const char *name) {
     AVDictionary *options = nullptr;
