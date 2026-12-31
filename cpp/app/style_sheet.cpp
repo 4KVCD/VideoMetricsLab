@@ -135,6 +135,8 @@ QTableView, QTableWidget, QListView, QTreeView { background: {card}; alternate-b
 QTableView, QTableWidget, QTreeView { border-radius: 0px; }
 QTableView#frozenColumns { border: none; border-radius: 0px; }
 QTableCornerButton::section { background: {raised}; border: 0; }
+QSplitter::handle:vertical { background: transparent; border-top: 1px solid {border}; margin: 3px 36% 3px 36%; }
+QSplitter::handle:vertical:hover, QSplitter::handle:vertical:pressed { border-top: 2px solid {border_strong}; }
 QMenu { background: {card}; color: {text}; border: 1px solid {border_strong}; border-radius: 6px; padding: 4px; }
 QMenu::item { padding: 5px 24px 5px 20px; border-radius: 4px; }
 QMenu::item:selected { background: {accent_tint}; color: {tint_text}; }

@@ -24,6 +24,7 @@
 #include <QMouseEvent>
 #include <QScrollBar>
 #include <QSignalSpy>
+#include <QSplitter>
 #include <QTest>
 #include <QTimer>
 #include <QVBoxLayout>
@@ -1149,6 +1150,36 @@ TEST_F(GraphPanelTest, SwitchingMetricsPreservesLayoutWithAndWithoutHorizontalSc
             EXPECT_EQ(scrolling.size(), 2U);
         }
     }
+}
+
+TEST_F(GraphPanelTest, StatisticsSplitterResizesTableAndKeepsHeightAcrossMetrics) {
+    Graph graph;
+    auto& panel = graph.panel;
+    for (int i = 0; i < 8; ++i) {
+        auto result = vmaf_result("encode_" + std::to_string(i) + ".mkv", Scores(10, 90.0F + i));
+        result.metric_results.add(test::scores("psnr", Scores(10, 40.0F + i)));
+        panel.add_run({shared(result), QStringLiteral("encode_%1").arg(i), {}});
+    }
+    panel.resize(1000, 900);
+    panel.show();
+    QApplication::processEvents();
+
+    auto* split = panel.findChild<QSplitter*>(QStringLiteral("graphSplitter"));
+    ASSERT_NE(split, nullptr);
+    EXPECT_FALSE(split->childrenCollapsible());
+    const int initial_stats = graph.stats.height();
+    const QList<int> before = split->sizes();
+    ASSERT_EQ(before.size(), 2);
+    split->setSizes({before[0] + 150, std::max(180, before[1] - 150)});
+    QApplication::processEvents();
+    const int dragged_stats = graph.stats.height();
+    EXPECT_GT(dragged_stats, initial_stats + 100);
+
+    // Switching metrics keeps the user-dragged splitter height.
+    graph.show("psnr");
+    QApplication::processEvents();
+    EXPECT_EQ(graph.stats.height(), dragged_stats);
+    panel.hide();
 }
 
 }  // namespace

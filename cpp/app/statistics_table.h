@@ -57,6 +57,8 @@ public:
     std::vector<int> selected_lines() const;
     // Returns the first column index of the selected metric's detailed statistics.
     int details_column() const { return details_column_; }
+    QSize sizeHint() const override;
+    QSize minimumSizeHint() const override;
 
 signals:
     // Emitted with the index into Columns::metrics when a metric header or cell is clicked.
@@ -74,7 +76,7 @@ private:
     void set_look_of(QTableWidgetItem& name, const VideoLook& look) const;
     void on_cell_clicked(int row, int column);
     void on_column_clicked(int column);
-    void cap_height();
+    int height_for_rows(int rows) const;
 
     RemoveMarkDelegate* remove_marks_ = nullptr;  // Assigned to the trailing remove column (visually moved to 0)
     int details_column_ = 1;

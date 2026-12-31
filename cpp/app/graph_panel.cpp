@@ -10,6 +10,7 @@
 #include <QPixmap>
 #include <QPointer>
 #include <QPushButton>
+#include <QSplitter>
 #include <QTabBar>
 #include <QVBoxLayout>
 
@@ -105,10 +106,20 @@ GraphPanel::GraphPanel(VideoColors* colors, WriteQueue& writes, PanelExports& ex
     // Match the 9 px outer margins of other tabs in VML Modern so cards align cleanly.
     theme::modern_margins(this, QMargins(9, 9, 9, 9));
 
-    root->addWidget(build_statistics_card());
+    QWidget* stats_card = build_statistics_card();
     build_metric_tabs();
     root->insertWidget(0, build_metric_bar());
-    root->addWidget(build_graph_card(), 1);
+    QWidget* graph_card = build_graph_card();
+    graph_card->setMinimumHeight(180);
+    auto* split = new QSplitter(Qt::Vertical);
+    split->setObjectName(QStringLiteral("graphSplitter"));
+    split->setChildrenCollapsible(false);
+    split->setHandleWidth(8);
+    split->addWidget(stats_card);
+    split->addWidget(graph_card);
+    split->setStretchFactor(0, 0);
+    split->setStretchFactor(1, 1);
+    root->addWidget(split, 1);
     show_metric_names(false);  // Nothing scored yet.
     // Match visual top-to-bottom reading order despite the metric bar being inserted after construction.
     QWidget::setTabOrder(metric_pills_, stats_save_);

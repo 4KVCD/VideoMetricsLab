@@ -237,7 +237,10 @@ QWidget* data_card(QWidget* view, QWidget* page) {
 }
 
 TEST_F(Appearance, WindowRolesAndDataCards) {
-    EXPECT_EQ(window_->findChild<QSplitter*>(), nullptr);
+    const auto splitters = window_->findChildren<QSplitter*>();
+    ASSERT_EQ(splitters.size(), 1);
+    EXPECT_EQ(splitters.front()->objectName(), QStringLiteral("graphSplitter"));
+    EXPECT_FALSE(splitters.front()->childrenCollapsible());
     QSet<QString> styled;
     const QRegularExpression rule(R"re(\[vmlRole="([a-z]+)"\])re");
     for (bool dark : {false, true}) {

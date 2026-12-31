@@ -19,8 +19,9 @@ namespace vml::app {
 
 namespace {
 
-// Maximum visible rows before vertical scrolling so the table does not crowd the graph.
+// Default visible rows for the table's preferred height (user can drag the splitter taller).
 constexpr int visible_rows = 4;
+constexpr int minimum_visible_rows = 2;
 
 // Physical column index of the first metric column (column 0 is the series name).
 constexpr int first_metric_column = 1;
@@ -114,7 +115,6 @@ StatisticsTable::StatisticsTable(QWidget* parent) : QTableWidget(parent) {
 void StatisticsTable::show_columns(const Columns& columns) {
     const Filling filling(*this);
     fill_columns(columns);
-    cap_height();
 }
 
 void StatisticsTable::fill_columns(const Columns& columns) {
@@ -204,7 +204,6 @@ void StatisticsTable::show_rows(const Columns& columns, const std::vector<Row>& 
         }
         setItem(at, columnCount() - 1, remove);
     }
-    cap_height();
 }
 
 void StatisticsTable::show_name(int row, const Row& line) {
@@ -275,13 +274,21 @@ void StatisticsTable::on_cell_clicked(int row, int column) {
     }
 }
 
-void StatisticsTable::cap_height() {
-    // Cap height to `visible_rows`, always reserving horizontal scrollbar height so switching
-    // metrics (with different column counts) never shifts the graph below.
+int StatisticsTable::height_for_rows(int rows) const {
+    // Always reserve header and horizontal scrollbar height so switching metrics
+    // (or transitioning from empty to scored) never shifts the graph below.
     const int row_height = verticalHeader()->defaultSectionSize();
-    const int header_height = horizontalHeader()->sizeHint().height();
+    const int header_height = std::max(horizontalHeader()->sizeHint().height(), row_height);
     const int chrome = 2 * frameWidth() + horizontalScrollBar()->sizeHint().height();
-    setMaximumHeight(header_height + visible_rows * row_height + chrome + 2);
+    return header_height + rows * row_height + chrome + 2;
+}
+
+QSize StatisticsTable::sizeHint() const {
+    return {QTableWidget::sizeHint().width(), height_for_rows(visible_rows)};
+}
+
+QSize StatisticsTable::minimumSizeHint() const {
+    return {QTableWidget::minimumSizeHint().width(), height_for_rows(minimum_visible_rows)};
 }
 
 }  // namespace vml::app
