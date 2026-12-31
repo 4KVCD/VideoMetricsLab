@@ -1,5 +1,6 @@
 #include "cuda_textures_linux.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdlib>
 #include <utility>
@@ -26,7 +27,8 @@ struct Driver {
     tcuGraphicsUnmapResources* unmap = library.function<tcuGraphicsUnmapResources*>("cuGraphicsUnmapResources");
     tcuGraphicsSubResourceGetMappedArray* array =
         library.function<tcuGraphicsSubResourceGetMappedArray*>("cuGraphicsSubResourceGetMappedArray");
-    tcuMemcpy2D_v2* transfer = library.function<tcuMemcpy2D_v2*>("cuMemcpy2D_v2");
+    tcuMemcpy2DAsync_v2* transfer = library.function<tcuMemcpy2DAsync_v2*>("cuMemcpy2DAsync_v2");
+    tcuStreamSynchronize* wait = library.function<tcuStreamSynchronize*>("cuStreamSynchronize");
 };
 
 struct Current {
@@ -48,10 +50,12 @@ public:
 
     bool matches() const {
         Current current(driver_, device_.cuda_ctx);
-        CUdevice decode{}, gl{};
+        CUdevice decode{}, gl[16]{};
         unsigned count = 0;
-        return current.active && driver_.device(&decode) == CUDA_SUCCESS &&
-               driver_.devices(&count, &gl, 1, CU_GL_DEVICE_LIST_ALL) == CUDA_SUCCESS && count == 1 && decode == gl;
+        if (!current.active || driver_.device(&decode) != CUDA_SUCCESS ||
+            driver_.devices(&count, gl, 16, CU_GL_DEVICE_LIST_ALL) != CUDA_SUCCESS) return false;
+        const auto listed = std::min<unsigned>(count, 16);
+        return std::find(gl, gl + listed, decode) != gl + listed;
     }
 
     void detach() override {
@@ -75,9 +79,10 @@ public:
                 }
             }
         }
-        if (driver_.map(2, planes_, nullptr) != CUDA_SUCCESS) return false;
+        if (driver_.map(2, planes_, device_.stream) != CUDA_SUCCESS) return false;
         const bool copied = copy_plane(frame, 0, deep) && copy_plane(frame, 1, deep);
-        return driver_.unmap(2, planes_, nullptr) == CUDA_SUCCESS && copied;
+        const bool unmapped = driver_.unmap(2, planes_, device_.stream) == CUDA_SUCCESS;
+        return driver_.wait(device_.stream) == CUDA_SUCCESS && unmapped && copied;
     }
 
 private:
@@ -98,7 +103,7 @@ private:
         copy.Height = static_cast<std::size_t>(frame.height >> i);
         return frame.linesize[i] > 0 && copy.srcPitch >= copy.WidthInBytes &&
                driver_.array(&copy.dstArray, planes_[i], 0, 0) == CUDA_SUCCESS &&
-               driver_.transfer(&copy) == CUDA_SUCCESS;
+               driver_.transfer(&copy, device_.stream) == CUDA_SUCCESS;
     }
 
     Driver driver_;

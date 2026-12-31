@@ -23,6 +23,11 @@ AVHWDeviceContext* picture_device(const AVFrame& frame) {
     return reinterpret_cast<AVHWFramesContext*>(frame.hw_frames_ctx->data)->device_ctx;
 }
 
+AVBufferRef* picture_device_ref(const AVFrame& frame) {
+    if (frame.format != AV_PIX_FMT_VULKAN || !frame.hw_frames_ctx) return nullptr;
+    return reinterpret_cast<AVHWFramesContext*>(frame.hw_frames_ctx->data)->device_ref;
+}
+
 VkInstance playback_instance(AVHWDeviceContext& ctx, bool hdr) {
     const auto& v = device(ctx);
     if (v.queue_flags || !has(v.enabled_dev_extensions, v.nb_enabled_dev_extensions, "VK_KHR_swapchain") ||

@@ -12,7 +12,8 @@ class VvcPlanes {
 public:
     virtual ~VvcPlanes() = default;
     static std::unique_ptr<VvcPlanes> open(AVBufferRef*, const Params&, void* decoder,
-                                           decltype(&nvf_import_vulkan), decltype(&nvf_copy_planes));
+                                           decltype(&nvf_import_vulkan), decltype(&nvf_unimport),
+                                           decltype(&nvf_copy_planes));
     virtual bool pack(int slot, AVFrame& destination) = 0;
 };
 

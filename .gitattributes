@@ -2,3 +2,4 @@
 scripts/*.sh text eol=lf
 scripts/pins.json text eol=lf
 scripts/patches/**/*.patch text eol=lf
+cpp/packaging/VideoMetricsLab.desktop text eol=lf

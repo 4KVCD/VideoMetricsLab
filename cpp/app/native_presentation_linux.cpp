@@ -104,8 +104,20 @@ struct PresentationState final : QOpenGLWidget, protected QOpenGLFunctions_3_3_C
     bool deep = false;
     QMetaObject::Connection cleanup;
 
+    struct DeviceRef {
+        AVBufferRef* ref = nullptr;
+        ~DeviceRef() { av_buffer_unref(&ref); }
+        void reset(AVBufferRef* next = nullptr) {
+            av_buffer_unref(&ref);
+            if (next) ref = av_buffer_ref(next);
+        }
+        void* data() const { return ref ? ref->data : nullptr; }
+    };
+
     std::shared_ptr<NativeDevice> device;
     std::unique_ptr<CudaTextures> cuda;
+    // Declared before `output` so `VulkanOutput` always tears down before the borrowed AVHWDeviceContext.
+    DeviceRef attempted_device;
     std::unique_ptr<VulkanOutput> output;
     std::unique_ptr<DmaTextures> dma;
     bool external = false;
@@ -122,13 +134,13 @@ struct PresentationState final : QOpenGLWidget, protected QOpenGLFunctions_3_3_C
     QPointer<QScreen> attempted;
     bool vulkan_visible = false;
     bool hdr_signal = false;
-    AVHWDeviceContext* attempted_device = nullptr;
     bool requested_hdr = false;
     QString software;
 
     bool present_vulkan(const Picture& picture) {
-        auto* context = picture.frame && picture.frame->surface && picture.frame->surface->planes ?
-            picture_device(*picture.frame->surface->planes) : nullptr;
+        AVBufferRef* device_ref = picture.frame && picture.frame->surface && picture.frame->surface->planes ?
+            picture_device_ref(*picture.frame->surface->planes) : nullptr;
+        auto* context = device_ref ? reinterpret_cast<AVHWDeviceContext*>(device_ref->data) : nullptr;
         const bool source_hdr = picture.shading[0] || (display_aware && picture.frame && picture.frame->hdr10);
         const bool want_hdr = display_aware && source_hdr;
         if (!picture.frame || (!want_hdr && !context) ||
@@ -136,11 +148,12 @@ struct PresentationState final : QOpenGLWidget, protected QOpenGLFunctions_3_3_C
             if (vulkan_visible && output) output->hide();
             return false;
         }
-        if (attempted != screen() || attempted_device != context || want_hdr != requested_hdr) {
-            attempted_device = context;
+        if (attempted != screen() || attempted_device.data() != (device_ref ? device_ref->data : nullptr) ||
+            want_hdr != requested_hdr) {
             requested_hdr = want_hdr;
             hdr_signal = want_hdr;
             output.reset();
+            attempted_device.reset(device_ref);
             attempted = screen();
             output = VulkanOutput::open(*parentWidget(), context, want_hdr);
         }
@@ -148,6 +161,11 @@ struct PresentationState final : QOpenGLWidget, protected QOpenGLFunctions_3_3_C
             return output && output->show(picture.frame, picture.placement, source_hdr, picture.shading[1] == 2.f);
         };
         if (draw()) return true;
+        if (output && output->device_lost()) {
+            device->mark_lost();
+            output.reset();
+            return false;
+        }
         // A Vulkan decoder can stay on-device on an SDR monitor. Remember
         // a declined HDR swapchain until the screen or requested mode changes.
         if (context && hdr_signal) {
@@ -155,6 +173,9 @@ struct PresentationState final : QOpenGLWidget, protected QOpenGLFunctions_3_3_C
             hdr_signal = false;
             output = VulkanOutput::open(*parentWidget(), context, false);
             if (draw()) return true;
+            if (output && output->device_lost()) {
+                device->mark_lost();
+            }
         }
         output.reset();
         return false;
@@ -173,7 +194,11 @@ struct PresentationState final : QOpenGLWidget, protected QOpenGLFunctions_3_3_C
         show();
     }
 
-    ~PresentationState() override { release(); }
+    ~PresentationState() override {
+        release();
+        output.reset();
+        attempted_device.reset();
+    }
 
     void release() {
         advertise(false, false);

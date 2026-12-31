@@ -3,6 +3,7 @@
 #include "cuda_upload_linux.h"
 
 #include <algorithm>
+#include <optional>
 #include <vector>
 
 #include <QGuiApplication>
@@ -66,13 +67,17 @@ public:
             instance_.getInstanceProcAddr("vkGetInstanceProcAddr"));
         vk_ = device ? share_vulkan(*device, surface) : pl_vulkan_create(nullptr, &params);
         if (!vk_) return false;
-        // libplacebo otherwise silently substitutes FIFO.
-        if (QGuiApplication::platformName() == "wayland" && !has_mailbox(surface)) return false;
+        // FIFO on Wayland may wait for a frame callback that cannot arrive
+        // while this child is hidden behind the other video; accept MAILBOX or IMMEDIATE.
+        VkPresentModeKHR present_mode = VK_PRESENT_MODE_MAILBOX_KHR;
+        if (QGuiApplication::platformName() == "wayland") {
+            const auto mode = wayland_present_mode(surface);
+            if (!mode) return false;
+            present_mode = *mode;
+        }
         pl_vulkan_swapchain_params options{};
         options.surface = surface;
-        // FIFO on Wayland may wait for a frame callback that cannot
-        // arrive while this child is hidden behind the other video.
-        options.present_mode = VK_PRESENT_MODE_MAILBOX_KHR;
+        options.present_mode = present_mode;
         options.color_bits = hdr ? 10 : 8;
         options.swapchain_depth = 3;
         chain_ = pl_vulkan_create_swapchain(vk_, &options);
@@ -82,6 +87,8 @@ public:
     }
 
     Input input() const override { return input_; }
+
+    bool device_lost() const override { return vk_ && vk_->gpu && pl_gpu_is_failed(vk_->gpu); }
 
     void hide() override {
         if (container_) container_->hide();
@@ -116,14 +123,20 @@ public:
     }
 
 private:
-    bool has_mailbox(VkSurfaceKHR surface) {
+    std::optional<VkPresentModeKHR> wayland_present_mode(VkSurfaceKHR surface) {
         const auto modes = reinterpret_cast<PFN_vkGetPhysicalDeviceSurfacePresentModesKHR>(
             instance_.getInstanceProcAddr("vkGetPhysicalDeviceSurfacePresentModesKHR"));
         uint32_t count = 0;
-        if (!modes || modes(vk_->phys_device, surface, &count, nullptr) != VK_SUCCESS || !count) return false;
+        if (!modes || modes(vk_->phys_device, surface, &count, nullptr) != VK_SUCCESS || !count) return std::nullopt;
         std::vector<VkPresentModeKHR> supported(count);
-        if (modes(vk_->phys_device, surface, &count, supported.data()) != VK_SUCCESS) return false;
-        return std::find(supported.begin(), supported.end(), VK_PRESENT_MODE_MAILBOX_KHR) != supported.end();
+        if (modes(vk_->phys_device, surface, &count, supported.data()) != VK_SUCCESS) return std::nullopt;
+        if (std::find(supported.begin(), supported.end(), VK_PRESENT_MODE_MAILBOX_KHR) != supported.end()) {
+            return VK_PRESENT_MODE_MAILBOX_KHR;
+        }
+        if (std::find(supported.begin(), supported.end(), VK_PRESENT_MODE_IMMEDIATE_KHR) != supported.end()) {
+            return VK_PRESENT_MODE_IMMEDIATE_KHR;
+        }
+        return std::nullopt;
     }
 
     bool eventFilter(QObject* obj, QEvent* event) override {

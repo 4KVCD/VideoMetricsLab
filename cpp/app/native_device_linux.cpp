@@ -76,7 +76,9 @@ NativeDevice::~NativeDevice() {
 
 std::shared_ptr<NativeDevice> NativeDevice::create() { return std::make_shared<NativeDevice>(); }
 
-bool NativeDevice::lost() const { return false; }
+bool NativeDevice::lost() const { return lost_.load(std::memory_order_relaxed); }
+
+void NativeDevice::mark_lost() { lost_.store(true, std::memory_order_relaxed); }
 
 std::vector<std::string> NativeDevice::gpu_decoders() const {
     std::vector<std::string> names;

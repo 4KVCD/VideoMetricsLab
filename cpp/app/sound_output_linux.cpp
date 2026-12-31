@@ -76,11 +76,19 @@ public:
             void* data = nullptr;
             size_t size = frames * frame_bytes_;
             if (pa_stream_begin_write(stream_, &data, &size) < 0) return false;
-            const auto count = std::min(frames, size / frame_bytes_);
-            const auto used = queue.copy(static_cast<uint8_t*>(data), count, enabled);
-            if (pa_stream_write(stream_, data, count * frame_bytes_, nullptr, 0, PA_SEEK_RELATIVE) < 0) return false;
-            queue.drop(used);
-            accepted_ += count;
+            const auto count = data ? std::min(frames, size / frame_bytes_) : size_t{0};
+            if (!count) {
+                if (data) pa_stream_cancel_write(stream_);
+                std::this_thread::sleep_for(2ms);
+            } else {
+                const auto used = queue.copy(static_cast<uint8_t*>(data), count, enabled);
+                if (pa_stream_write(stream_, data, count * frame_bytes_, nullptr, 0, PA_SEEK_RELATIVE) < 0) {
+                    pa_stream_cancel_write(stream_);
+                    return false;
+                }
+                queue.drop(used);
+                accepted_ += count;
+            }
         } else {
             std::this_thread::sleep_for(2ms);
         }

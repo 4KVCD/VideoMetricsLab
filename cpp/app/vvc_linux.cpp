@@ -102,6 +102,7 @@ public:
             if (decoder_) {
                 pool_ = VvcPlanes::open(device_, params_, decoder_,
                     library_.function<decltype(&nvf_import_vulkan)>("nvf_import_planes"),
+                    library_.function<decltype(&nvf_unimport)>("nvf_unimport"),
                     library_.function<decltype(&nvf_copy_planes)>("nvf_copy_planes"));
                 if (pool_) return;
                 close_(decoder_);

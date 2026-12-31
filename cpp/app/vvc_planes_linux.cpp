@@ -12,6 +12,7 @@ using Address = unsigned long long;
 
 struct Slot {
     OwnedFrame owner;
+    void* imported = nullptr;
     Address addresses[3]{};
     long long pitches[3]{};
 };
@@ -72,13 +73,18 @@ class Pool final : public VvcPlanes {
     uint32_t family_ = 0;
     void* decoder_;
     decltype(&nvf_import_vulkan) import_;
+    decltype(&nvf_unimport) unimport_;
     decltype(&nvf_copy_planes) pack_;
     std::vector<Slot> slots_;
 
 public:
-    Pool(void* decoder, decltype(import_) receive, decltype(pack_) pack)
-        : decoder_(decoder), import_(receive), pack_(pack) {}
+    Pool(void* decoder, decltype(import_) receive, decltype(unimport_) unimport, decltype(pack_) pack)
+        : decoder_(decoder), import_(receive), unimport_(unimport), pack_(pack) {}
     ~Pool() override {
+        for (auto& slot : slots_) {
+            if (slot.imported && unimport_) unimport_(decoder_, slot.imported);
+        }
+        slots_.clear();
         if (commands_) vkDestroyCommandPool(vk_->act_dev, commands_, nullptr);
         av_buffer_unref(&frames_);
     }
@@ -247,6 +253,7 @@ private:
                                    type, ids_.deviceUUID, ids_.driverUUID, &address, &imported);
         close(fd);
         if (result != 0) return false;
+        slot.imported = imported;
         for (auto& offset : slot.addresses) offset += address;
         slots_.push_back(std::move(slot));
         return true;
@@ -300,8 +307,9 @@ private:
 }  // namespace
 
 std::unique_ptr<VvcPlanes> VvcPlanes::open(AVBufferRef* device, const Params& params, void* decoder,
-                                          decltype(&nvf_import_vulkan) receive, decltype(&nvf_copy_planes) pack) {
-    auto pool = std::make_unique<Pool>(decoder, receive, pack);
+                                          decltype(&nvf_import_vulkan) receive, decltype(&nvf_unimport) unimport,
+                                          decltype(&nvf_copy_planes) pack) {
+    auto pool = std::make_unique<Pool>(decoder, receive, unimport, pack);
     if (!pool->init(device, params)) return {};
     return pool;
 }

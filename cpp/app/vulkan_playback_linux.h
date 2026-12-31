@@ -7,6 +7,7 @@ extern "C" {
 
 namespace vml::app {
 AVHWDeviceContext* picture_device(const AVFrame&);
+AVBufferRef* picture_device_ref(const AVFrame&);
 VkInstance playback_instance(AVHWDeviceContext&, bool hdr);
 pl_vulkan share_vulkan(AVHWDeviceContext&, VkSurfaceKHR);
 bool planar_vulkan(const AVFrame&);
