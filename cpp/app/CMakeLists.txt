@@ -113,6 +113,8 @@ add_library(vml_app STATIC
     statistics_table.cpp
     saved_audit_dialog.cpp
     saved_deletion.cpp
+    saved_results_actions.cpp
+    saved_results_details.cpp
     saved_results_panel.cpp
     saved_score_details.cpp
     segment_rules_editor.cpp

@@ -111,7 +111,6 @@ TEST(SourceRules, ProjectSources) {
         {"app/result_tabs.cpp", {"crop_detect"}},
         {"app/row_cells.cpp", {"crop_detect"}},
         {"app/row_metrics.cpp", {"metric_cache"}},
-        {"app/saved_results_panel.cpp", {"metric_cache"}},
         {"app/saved_results_panel.h", {"metric_cache"}},
         {"app/settings_panel.cpp", {"metric_cache"}},
         {"app/settings_saved_results.cpp", {"crop_detect", "metric_cache", "saved_index"}},
