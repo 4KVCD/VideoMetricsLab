@@ -21,6 +21,7 @@ add_library(vml_app STATIC
     chevron_icons.cpp
     click_twice.cpp
     combo_behaviour.cpp
+    comparison_file_controller.cpp
     cvvdp_display_dialog.cpp
     frame_drag.cpp
     frame_loop.cpp
@@ -60,7 +61,6 @@ add_library(vml_app STATIC
     main_window_graph.cpp
     main_window_hosts.cpp
     main_window_metrics.cpp
-    main_window_options.cpp
     main_window_rows.cpp
     rows_model.cpp
     saved_lookups.cpp
@@ -68,12 +68,9 @@ add_library(vml_app STATIC
     relocate_dialog.cpp
     resample_target_dialog.cpp
     main_window_dev.cpp
-    main_window_run.cpp
-    main_window_run_plan.cpp
     main_window_ui.cpp
     notifier.cpp
     main_window_run_files.cpp
-    main_window_comparison_file.cpp
     main_window_saved_scores.cpp
     main_window_source.cpp
     modern_style.cpp
@@ -91,6 +88,7 @@ add_library(vml_app STATIC
     style_sheet.cpp
     text_panel.cpp
     text_size.cpp
+    options_controller.cpp
     options_panel.cpp
     options_panel_devices.cpp
     panel_field.cpp
@@ -100,6 +98,8 @@ add_library(vml_app STATIC
     quick_save.cpp
     rate_curve_chart.cpp
     result_tabs.cpp
+    run_controller.cpp
+    run_controller_plan.cpp
     run_notifications.cpp
     run_status.cpp
     run_waits.cpp

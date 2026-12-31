@@ -1,6 +1,6 @@
 // Save/open comparison list files (.comparison.json, docs/COMPARISON_LIST.md),
 // interoperable with `vml-cli compare --save-list` and `--list`.
-#include "main_window.h"
+#include "comparison_file_controller.h"
 
 #include <QFileInfo>
 #include <QStringList>
@@ -9,7 +9,10 @@
 #include <string>
 
 #include "i18n.h"
+#include "main_window.h"
 #include "metric_order.h"
+#include "options_controller.h"
+#include "run_controller.h"
 #include "vml/comparison_list_file.h"
 #include "window_helpers.h"
 
@@ -98,32 +101,32 @@ std::vector<int> listed_order(const ComparisonList& list,
     return order;
 }
 
-ComparisonList MainWindow::list_of_rows() const {
+ComparisonList ComparisonFileController::list_of_rows() const {
     ComparisonList list;
-    list.reference = rows_.reference()->path;
-    list.reference_film_grain = rows_.reference()->with_film_grain;
-    for (const std::shared_ptr<RowData>& row_data : rows_) {
-        ComparisonEntry entry = entry_of(*row_data);
+    list.reference = window_.rows_.reference()->path;
+    list.reference_film_grain = window_.rows_.reference()->with_film_grain;
+    for (const std::shared_ptr<RowData>& row_data : window_.rows_) {
+        ComparisonEntry entry = OptionsController::entry_of(*row_data);
         // Exclude hidden metrics (even if ticked in RowData) so the CLI calculates
         // the same set of metrics the GUI would.
-        std::erase_if(entry.metrics, [this](const std::string& key) { return !metrics_.metric_shown(key); });
+        std::erase_if(entry.metrics, [this](const std::string& key) { return !window_.metrics_.metric_shown(key); });
         list.entries.push_back(std::move(entry));
     }
     make_paths_absolute(list);
     return list;
 }
 
-void MainWindow::on_save_comparison() {
-    if (!rows_.reference() || rows_.empty()) {
-        dialogs_.inform(app::tr("Nothing to save"),
-                        app::tr("A comparison needs a reference and at least one test video."));
+void ComparisonFileController::save() {
+    if (!window_.rows_.reference() || window_.rows_.empty()) {
+        window_.dialogs_.inform(app::tr("Nothing to save"),
+                                app::tr("A comparison needs a reference and at least one test video."));
         return;
     }
     // Wait until probing finishes so each video's film-grain choice is known and saved.
-    if (reading_reference() || reading_videos()) {
-        dialogs_.inform(app::tr("Videos are still being read"),
-                        app::tr("Save the comparison once they are read: each video's film grain choice is saved "
-                                "with it."));
+    if (window_.reading_reference() || window_.reading_videos()) {
+        window_.dialogs_.inform(app::tr("Videos are still being read"),
+                                app::tr("Save the comparison once they are read: each video's film grain choice is "
+                                        "saved with it."));
         return;
     }
     ComparisonList list = list_of_rows();
@@ -131,14 +134,14 @@ void MainWindow::on_save_comparison() {
     try {
         prepared = prepare_list_for_saving(list);
     } catch (const ComparisonListError& error) {
-        notify_failed(app::tr("The comparison was not saved"), tr_message(QString::fromStdString(error.what())));
+        window_.notify_failed(app::tr("The comparison was not saved"), tr_message(QString::fromStdString(error.what())));
         return;
     }
     if (list.entries.empty()) {
-        dialogs_.inform(app::tr("Nothing to save"), left_out_note(prepared.omitted));
+        window_.dialogs_.inform(app::tr("Nothing to save"), left_out_note(prepared.omitted));
         return;
     }
-    const QString chosen = dialogs_.save_file(
+    const QString chosen = window_.dialogs_.save_file(
         app::tr("Save comparison"),
         suggested_file_name(QFileInfo(name_of(list.reference)).completeBaseName(), ".comparison.json"),
         comparison_file_filter());
@@ -148,16 +151,16 @@ void MainWindow::on_save_comparison() {
     try {
         write_comparison_list(path_of(chosen), prepared.text);
     } catch (const ComparisonListError& error) {
-        notify_failed(app::tr("Not saved: {file}", {{"file", name_of(path_of(chosen))}}),
-                      tr_message(QString::fromStdString(error.what())));
+        window_.notify_failed(app::tr("Not saved: {file}", {{"file", name_of(path_of(chosen))}}),
+                              tr_message(QString::fromStdString(error.what())));
         return;
     }
     if (const QString note = left_out_note(prepared.omitted); !note.isEmpty()) {
-        dialogs_.inform(app::tr("Saved without some videos"), note);
+        window_.dialogs_.inform(app::tr("Saved without some videos"), note);
     }
 }
 
-std::vector<std::filesystem::path> MainWindow::videos_of_drop(const QStringList& paths) {
+std::vector<std::filesystem::path> ComparisonFileController::videos_of_drop(const QStringList& paths) {
     // Open a single dropped .comparison.json directly; reject comparison files
     // mixed with videos (ambiguous whether to replace or append).
     std::vector<std::filesystem::path> videos;
@@ -166,87 +169,90 @@ std::vector<std::filesystem::path> MainWindow::videos_of_drop(const QStringList&
         (is_comparison_file(path_of(path)) ? comparisons : videos).push_back(path_of(path));
     }
     if (comparisons.size() == 1 && videos.empty()) {
-        open_comparison(comparisons.front());
+        open(comparisons.front());
     } else if (!comparisons.empty()) {
-        dialogs_.inform(app::tr("Comparison files not opened"),
-                        app::tr("A comparison file opens when it is dropped alone.") + "\n\n" + names_of(comparisons));
-        if (reject_edit_during_run()) {
+        window_.dialogs_.inform(app::tr("Comparison files not opened"),
+                                app::tr("A comparison file opens when it is dropped alone.") + "\n\n" +
+                                    names_of(comparisons));
+        if (window_.reject_edit_during_run()) {
             return {};
         }
     }
     return videos;
 }
 
-void MainWindow::on_open_comparison() {
+void ComparisonFileController::open() {
     // Allow "All files" since `vml-cli --save-list` can write arbitrary filenames.
     const QString chosen =
-        dialogs_.open_file(app::tr("Open comparison"), comparison_file_filter() + ";;" + app::tr("All files (*)"));
-    if (!chosen.isEmpty() && !reject_edit_during_run()) {
-        open_comparison(path_of(chosen));
+        window_.dialogs_.open_file(app::tr("Open comparison"), comparison_file_filter() + ";;" + app::tr("All files (*)"));
+    if (!chosen.isEmpty() && !window_.reject_edit_during_run()) {
+        open(path_of(chosen));
     }
 }
 
-void MainWindow::open_comparison(const std::filesystem::path& file) {
+void ComparisonFileController::open(const std::filesystem::path& file) {
     // Inherit machine-local execution defaults (threads, GPUs, decoders) from default_options_.
     ComparisonList list;
     try {
-        list = read_comparison_list(file, default_options_);
+        list = read_comparison_list(file, window_.default_options_);
     } catch (const ComparisonListError& error) {
-        notify_failed(app::tr("Not opened: {file}", {{"file", name_of(file)}}),
-                      tr_message(QString::fromStdString(error.what())));
+        window_.notify_failed(app::tr("Not opened: {file}", {{"file", name_of(file)}}),
+                              tr_message(QString::fromStdString(error.what())));
         return;
     }
-    if (const QString replaced =
-            replace_question(rows_.reference().has_value() || reading_reference(), static_cast<long long>(rows_.size()));
-        !replaced.isEmpty() && !ask_to_change(app::tr("Open comparison"), replaced)) {
+    if (const QString replaced = replace_question(window_.rows_.reference().has_value() || window_.reading_reference(),
+                                                  static_cast<long long>(window_.rows_.size()));
+        !replaced.isEmpty() && !window_.ask_to_change(app::tr("Open comparison"), replaced)) {
         return;
     }
-    remove_all_rows();
-    set_reference(std::nullopt, ReferenceFrom::start_over);
+    window_.remove_all_rows();
+    window_.set_reference(std::nullopt, MainWindow::ReferenceFrom::start_over);
     show_metrics_of(list);  // Reveal hidden metrics before rows exist to avoid redundant redraws/lookups.
-    choose_source(list.reference);
+    window_.choose_source(list.reference);
     // Install the listed settings before the first probe or saved-score request for a test.
     OpeningList opening{std::move(list), {}};
     std::vector<std::filesystem::path> videos;
     for (const auto& entry : opening.list.entries) {
         if (entry.media_path) continue;
-        if (rows_.index_of(entry.path)) {
+        if (window_.rows_.index_of(entry.path)) {
             opening.not_added.push_back(entry.path);
             continue;
         }
-        auto item_row = row_from_entry(entry);
+        auto item_row = OptionsController::row_from_entry(entry);
         item_row->given_range = entry.options.compared_range();
         item_row->paired_with = {.path = opening.list.reference, .fps = 0.0};
         item_row->film_grain_from_list = entry.with_film_grain;
         item_row->analysis_status = RowState::reading;
-        add_table_row(std::move(item_row));
+        window_.add_table_row(std::move(item_row));
         videos.push_back(entry.path);
     }
     opening_list_ = std::move(opening);
-    read_added_videos(videos);
+    window_.read_added_videos(videos);
     add_listed_variants();  // A resolution-only list has no test probes to finish.
-    on_table_selection_changed();  // Sync Options panel to the selected row.
+    window_.options_controller_->on_table_selection_changed();  // Sync Options panel to the selected row.
 }
 
-void MainWindow::show_metrics_of(const ComparisonList& list) {
+void ComparisonFileController::show_metrics_of(const ComparisonList& list) {
     // Unhide any hidden metrics (e.g. Specialized metrics) requested by the list
     // so the GUI calculates the same metrics as `vml-cli compare --list`.
-    const std::set<std::string> asked = asked_hidden(list, hidden_metrics_);
+    const std::set<std::string> asked = asked_hidden(list, window_.hidden_metrics_);
     if (asked.empty()) return;
-    auto shown = metrics_.visible_metric_keys();
+    auto shown = window_.metrics_.visible_metric_keys();
     shown.insert(asked.begin(), asked.end());
     QStringList names;
     for (const auto* metric : shown_metrics()) {
         if (asked.contains(std::string(metric->key))) names << qt_text(metric->label);
     }
-    on_metrics_shown_changed(shown);
-    notify_info(app::tr("Showing metrics requested by the comparison file: {metrics}", {{"metrics", names.join(", ")}}));
+    window_.on_metrics_shown_changed(shown);
+    window_.notify_info(
+        app::tr("Showing metrics requested by the comparison file: {metrics}", {{"metrics", names.join(", ")}}));
 }
 
-void MainWindow::add_listed_variants() {
-    // Deferred second stage of open_comparison(): once probing finishes (and no
+void ComparisonFileController::add_listed_variants() {
+    // Deferred second stage of open(): once probing finishes (and no
     // run is active), add variant/resample rows and reorder rows to match the file.
-    if (!opening_list_ || !rows_.reference() || reading_reference() || reading_videos() || run_active_) {
+    if (!opening_list_ || !window_.rows_.reference() || window_.reading_reference() || window_.reading_videos() ||
+        window_.run_controller_->active()) {
         return;
     }
     OpeningList opening = std::move(*opening_list_);
@@ -256,12 +262,12 @@ void MainWindow::add_listed_variants() {
         if (!entry.media_path) {
             continue;
         }
-        if (rows_.index_of(entry.path)) {
+        if (window_.rows_.index_of(entry.path)) {
             opening.not_added.push_back(entry.path);
             continue;
         }
         if (entry.options.resample_test) {
-            add_resample_row(entry, true);
+            window_.add_resample_row(entry, true);
             added_paths.push_back(entry.path);
             continue;
         }
@@ -269,33 +275,47 @@ void MainWindow::add_listed_variants() {
         const std::filesystem::path& of = entry.cvvdp_display_of     ? *entry.cvvdp_display_of
                                           : entry.film_grain_twin_of ? *entry.film_grain_twin_of
                                                                      : *entry.media_path;
-        const std::optional<int> row = rows_.index_of(of);
-        if (!row || !rows_[static_cast<std::size_t>(*row)]->video_info) {
+        const std::optional<int> row = window_.rows_.index_of(of);
+        if (!row || !window_.rows_[static_cast<std::size_t>(*row)]->video_info) {
             opening.not_added.push_back(entry.path);  // Parent video failed to probe or was removed.
             continue;
         }
-        const int added = add_companion_row(*row, entry);
+        const int added = window_.options_controller_->add_companion_row(*row, entry);
         added_paths.push_back(entry.path);
         if (const ComparedRange range = entry.options.compared_range(); !range.whole()) {
-            rows_[static_cast<std::size_t>(added)]->given_range = range;
+            window_.rows_[static_cast<std::size_t>(added)]->given_range = range;
         }
     }
-    videos_->reorder(listed_order(
-        opening.list, [this](const std::filesystem::path& path) { return rows_.index_of(path); },
-        static_cast<int>(rows_.size())));
-    finish_companions(added_paths);
+    window_.videos_->reorder(listed_order(
+        opening.list, [this](const std::filesystem::path& path) { return window_.rows_.index_of(path); },
+        static_cast<int>(window_.rows_.size())));
+    window_.options_controller_->finish_companions(added_paths);
     if (opening.not_added.empty()) {
         return;
     }
     // Defer the modal notice to the next tick (after any pending frame-rate prompts).
-    QTimer::singleShot(0, this, [this, names = names_of(opening.not_added)] {
-        ask_new_frame_rates();
-        if (closing_) {
+    QTimer::singleShot(0, &window_, [this, names = names_of(opening.not_added)] {
+        window_.ask_new_frame_rates();
+        if (window_.closing_) {
             return;
         }
-        dialogs_.inform(app::tr("Opened without some videos"),
-                        app::tr("Not added, as their video could not be read or is listed twice:") + "\n" + names);
+        window_.dialogs_.inform(
+            app::tr("Opened without some videos"),
+            app::tr("Not added, as their video could not be read or is listed twice:") + "\n" + names);
     });
+}
+
+void ComparisonFileController::drop_pending_unless(const std::filesystem::path& reference) {
+    if (opening_list_ && !same_path(reference, opening_list_->list.reference)) {
+        opening_list_.reset();
+    }
+}
+
+std::optional<bool> ComparisonFileController::pending_reference_film_grain(
+    const std::filesystem::path& reference) const {
+    return opening_list_ && same_path(reference, opening_list_->list.reference)
+               ? opening_list_->list.reference_film_grain
+               : std::nullopt;
 }
 
 }  // namespace vml::app

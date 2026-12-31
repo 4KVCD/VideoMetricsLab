@@ -21,6 +21,8 @@
 #include "i18n.h"
 #include "main_window.h"
 #include "main_window_alignment.h"
+#include "options_controller.h"
+#include "run_controller.h"
 #include "run_waits.h"
 #include "window_helpers.h"
 
@@ -240,7 +242,7 @@ void MainWindow::start_alignment_checks() {
     const auto under_way_before = checks_under_way();
     const AlignmentSettings settings{settings_.align_by_content, settings_.align_whole_video};
     for (const std::shared_ptr<RowData>& row_data : rows_) {
-        AlignmentStep step = settle_alignment(*row_data, rows_.reference(), settings, run_active_);
+        AlignmentStep step = settle_alignment(*row_data, rows_.reference(), settings, run_controller_->active());
         if (step.cleared) {
             if (const std::optional<int> at = rows_.index_of(row_data.get())) {
                 cleared.push_back(*at);
@@ -252,7 +254,7 @@ void MainWindow::start_alignment_checks() {
         if (step.start) {
             start_alignment_check(row_data);
             // Re-settle immediately in case share_alignment() copied a completed result.
-            step = settle_alignment(*row_data, rows_.reference(), settings, run_active_);
+            step = settle_alignment(*row_data, rows_.reference(), settings, run_controller_->active());
         }
         if (step.apply) {
             if (const std::optional<int> at = rows_.index_of(row_data.get())) {
@@ -266,14 +268,15 @@ void MainWindow::start_alignment_checks() {
     // Notify any run waiting on alignment checks if one was dropped above
     // (dropped checks never fire on_alignment_ended()).
     if (waits_->waiting_for_reads() && checks_under_way() < under_way_before) {
-        QTimer::singleShot(0, this, [this] { reads_progressed(); });
+        QTimer::singleShot(0, this, [this] { run_controller_->reads_progressed(); });
     }
     if (!cleared.empty()) {
         invalidate_completed_results(cleared);
-        if (std::ranges::any_of(cleared, [this](int row) {
-                return std::ranges::find(panel_target_rows_, row) != panel_target_rows_.end();
+        const auto& targets = options_controller_->target_rows();
+        if (std::ranges::any_of(cleared, [&targets](int row) {
+                return std::ranges::find(targets, row) != targets.end();
             })) {
-            write_panel_options(rows_[static_cast<std::size_t>(panel_target_rows_.front())]->options);
+            options_controller_->refresh_selected_if_any();
         }
         reload_saved_scores(cleared);
     }
@@ -381,7 +384,7 @@ void MainWindow::on_alignment_ended(int id, const std::optional<PairAlignment>& 
     refresh_length_note();  // Applies common length via start_alignment_checks() unless a run is active.
     // Notify any deferred run after the window has applied the alignment result.
     if (waits_->waiting_for_reads()) {
-        QTimer::singleShot(0, this, [this] { reads_progressed(); });
+        QTimer::singleShot(0, this, [this] { run_controller_->reads_progressed(); });
     }
 }
 
@@ -392,9 +395,7 @@ void MainWindow::apply_common_length(int row, const ComparedRange& range, const 
     row_data.given_range = range;
     row_data.range_before_unit_switch.reset();
     invalidate_completed_results({row});
-    if (std::ranges::find(panel_target_rows_, row) != panel_target_rows_.end()) {
-        write_panel_options(row_data.options);
-    }
+    options_controller_->refresh_if_selected(row);
     reload_saved_scores({row});
     refresh_length_note();
 }
@@ -588,16 +589,16 @@ bool MainWindow::call_for_alignment(const std::vector<int>& checked) {
                                          const std::shared_ptr<RowData> held = video.lock();
                                          const std::optional<int> at = held ? rows_.index_of(held.get()) : std::nullopt;
                                          // Verify the alignment result is still current and no manual range was set.
-                                         if (at && !run_active_ && held->alignment && held->alignment->id == id &&
-                                             held->options.compared_range().whole()) {
+                                         if (at && !run_controller_->active() && held->alignment &&
+                                             held->alignment->id == id && held->options.compared_range().whole()) {
                                              score_common_length_anyway(*held, range);
                                          }
                                      }};
         } else {
             text += " " + app::tr("Uncheck it to calculate the others.");
         }
-        call_out(run_button_, app::tr("{name} may not line up with the reference", {{"name", name}}), text,
-                 std::move(action), {outlined_row(row_data)});
+        run_controller_->call_out(run_button_, app::tr("{name} may not line up with the reference", {{"name", name}}),
+                                  text, std::move(action), {run_controller_->outlined_row(row_data)});
         return true;
     }
     return false;

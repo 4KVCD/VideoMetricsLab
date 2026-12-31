@@ -1,6 +1,9 @@
 // MainWindow test-video rows: adding, probing, resample tests, status/cell
 // updates, length/alignment notes, ordering, sorting, and removal.
+#include "comparison_file_controller.h"
 #include "main_window.h"
+#include "options_controller.h"
+#include "run_controller.h"
 #include "run_waits.h"
 #include "result_tabs.h"
 #include "remembered_videos.h"
@@ -72,7 +75,7 @@ int MainWindow::add_table_row(std::shared_ptr<RowData> item_row) {
 
 void MainWindow::on_list_changed(VideosTable::ListChange change) {
     if (change != VideosTable::ListChange::added) {
-        on_table_selection_changed();  // Immediately update panel row indices.
+        options_controller_->on_table_selection_changed();  // Immediately update panel row indices.
     }
     if (change == VideosTable::ListChange::removed) {
         refresh_length_note();
@@ -100,7 +103,7 @@ void MainWindow::on_vship_checked() {
     refresh_metric_cells();
     const bool vship51_in_use = vship_build_in_use(VshipBuild::fast) == VshipBuild::stock;
     if (vship51_in_use && !vship51_in_use_) {
-        if (run_active_) {
+        if (run_controller_->active()) {
             return;
         }
         std::vector<int> rows;
@@ -211,10 +214,10 @@ void MainWindow::on_add_distorted() {
 }
 
 void MainWindow::on_files_dropped_on_table(const QStringList& paths) {
-    if (run_active_ || paths.isEmpty()) {
+    if (run_controller_->active() || paths.isEmpty()) {
         return;
     }
-    const std::vector<std::filesystem::path> videos = videos_of_drop(paths);
+    const std::vector<std::filesystem::path> videos = comparison_files_->videos_of_drop(paths);
     if (!videos.empty()) {
         remember_video_dir("test", videos.front());
         add_test_videos(videos);
@@ -238,7 +241,7 @@ void MainWindow::add_test_videos(const std::vector<std::filesystem::path>& paths
         added.push_back(path);
     }
     read_added_videos(added);
-    offer_film_grain_twins(listed);
+    options_controller_->offer_film_grain_twins(listed);
 }
 
 void MainWindow::read_added_videos(const std::vector<std::filesystem::path>& added) {
@@ -251,14 +254,15 @@ void MainWindow::read_added_videos(const std::vector<std::filesystem::path>& add
 void MainWindow::on_add_resample_test() {
     // Prompt for a resolution test target, or show a callout if none can be added.
     if (!rows_.reference()) {
-        call_for_reference(add_resample_button_);
+        run_controller_->call_for_reference(add_resample_button_);
         return;
     }
     const Size reference(rows_.reference()->width, rows_.reference()->height);
     if (!resolution_test_possible(*rows_.reference())) {
-        call_out(add_resample_button_, app::tr("No smaller size to test"),
-                 app::tr("This reference is already as small as the smallest resolution test ({width} pixels wide).",
-                         {{"width", resample_smallest_width(reference)}}));
+        run_controller_->call_out(
+            add_resample_button_, app::tr("No smaller size to test"),
+            app::tr("This reference is already as small as the smallest resolution test ({width} pixels wide).",
+                    {{"width", resample_smallest_width(reference)}}));
         return;
     }
     // Default to the current scale algorithm; disable targets already in the list.
@@ -291,7 +295,7 @@ void MainWindow::add_resample_test(const ResampleTarget& target) {
 }
 
 void MainWindow::add_resample_row(const ComparisonEntry& entry, bool whole_entry) {
-    auto item_row = whole_entry ? row_from_entry(entry) : default_row(entry.path);
+    auto item_row = whole_entry ? OptionsController::row_from_entry(entry) : default_row(entry.path);
     if (!whole_entry) {
         item_row->media_path = entry.media_path;
         item_row->options.resample_test = entry.options.resample_test;
@@ -342,7 +346,7 @@ std::function<void()> MainWindow::read_progress() {
     return [this] {
         if (!reading_text_.isEmpty()) refresh_reading();
         if (waits_->waiting_for_reads())
-            QTimer::singleShot(0, this, [this] { reads_progressed(); });
+            QTimer::singleShot(0, this, [this] { run_controller_->reads_progressed(); });
     };
 }
 
@@ -418,10 +422,10 @@ void MainWindow::on_lane_probed() {
     if (reading_videos()) {
         return;  // Another probe batch is still running.
     }
-    add_listed_variants();
+    comparison_files_->add_listed_variants();
     detect_bars_ahead();
 
-    on_table_selection_changed();
+    options_controller_->on_table_selection_changed();
     // Defer prompting so a modal dialog's event loop cannot re-enter this slot.
     QTimer::singleShot(0, this, [this] { ask_new_frame_rates(); });
 }
@@ -452,9 +456,7 @@ void MainWindow::on_rate_estimated(const RateEstimated& estimated) {
     if (taken.reference) {
         show_source_label();
     }
-    if (run_ != nullptr) {
-        run_->rate_sampled(estimated.estimate);  // Forward to the active run for saved results.
-    }
+    run_controller_->rate_sampled(estimated.estimate);  // Forward to the active run for saved results.
     for (const std::size_t index : taken.rows) {
         if (!rows_[index]->options.resample_test && !rows_[index]->showing_probe_failure) {
             set_row_bitrate(static_cast<int>(index), *rows_[index]->video_info);
@@ -470,7 +472,7 @@ void MainWindow::ask_new_frame_rates() {
     // Prompt once per added raw video with an unknown frame rate; loops in case
     // more videos finish probing while a dialog is open. Cancelling defers
     // remaining prompts until Calculate metrics (settle_frame_rates).
-    if (asking_frame_rates_ || run_active_ || closing_) {
+    if (asking_frame_rates_ || run_controller_->active() || closing_) {
         return;
     }
     while (true) {
@@ -771,7 +773,7 @@ void MainWindow::enter_reference_frame_rate(const std::filesystem::path& path, d
 
 void MainWindow::on_rows_dragged(const QList<int>& rows, int target) {
     // Move dragged rows before `target`, preserving their relative order.
-    if (run_active_ || rows.isEmpty()) {
+    if (run_controller_->active() || rows.isEmpty()) {
         return;
     }
     videos_->move_rows(rows, target);
@@ -779,7 +781,7 @@ void MainWindow::on_rows_dragged(const QList<int>& rows, int target) {
 
 void MainWindow::on_header_clicked(int column) {
     // Sort rows by the clicked column (clicking again reverses the order).
-    if (run_active_ || rows_.empty()) {
+    if (run_controller_->active() || rows_.empty()) {
         return;
     }
     videos_->sort_by(column);
@@ -865,7 +867,7 @@ void MainWindow::remove_all_rows() {
         }
     }
     graph_panel_->remove_by_identities(lines);
-    opening_list_.reset();  // Cancel any in-progress comparison-list import.
+    comparison_files_->clear_pending();  // Cancel any in-progress comparison-list import.
     videos_->clear();
 }
 

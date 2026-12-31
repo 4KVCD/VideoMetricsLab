@@ -12,6 +12,7 @@
 #include "formatting.h"
 #include "graph_panel.h"
 #include "i18n.h"
+#include "options_controller.h"
 #include "vml/comparison_list.h"
 #include "vml/ffmpeg_commands.h"
 #include "vml/film_grain_scoring.h"
@@ -212,7 +213,7 @@ void MainWindow::load_saved_run(const std::filesystem::path& path) {
     show_footer_note();
     refresh_length_note();
     videos_->set_checked(row, false);
-    on_table_selection_changed();
+    options_controller_->on_table_selection_changed();
     read_details_of_loaded_run(result);
 }
 

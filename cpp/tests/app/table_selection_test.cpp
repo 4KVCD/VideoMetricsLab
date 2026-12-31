@@ -29,6 +29,7 @@
 #include <vector>
 
 #include "main_window.h"
+#include "run_controller.h"
 #include "run_status.h"
 #include "table_widgets.h"
 #include "test_names.h"
@@ -44,13 +45,13 @@ void WindowTest::finish_table_run(bool cancelled) {
     auto& w = *window_;
     std::vector<std::shared_ptr<RowData>> rows;
     for (int row : w.videos_->checked_rows()) rows.push_back(w.rows_[static_cast<std::size_t>(row)]);
-    w.active_run_.start(rows, rows, 0, w.clock_(), {});
+    w.run_controller_->book().start(rows, rows, 0, w.clock_(), {});
     w.status_->begin();
-    if (cancelled) w.active_run_.note_cancelled();
-    for (int i = 0; i < static_cast<int>(rows.size()); ++i) w.active_run_.mark_finished(i, cancelled);
+    if (cancelled) w.run_controller_->book().note_cancelled();
+    for (int i = 0; i < static_cast<int>(rows.size()); ++i) w.run_controller_->book().mark_finished(i, cancelled);
     w.status_->end();
-    w.run_summary_ = w.status_->end_message();
-    w.show_status(w.run_summary_);
+    w.run_controller_->set_summary(w.status_->end_message());
+    w.show_status(w.run_controller_->summary());
 }
 
 namespace {

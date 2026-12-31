@@ -1,6 +1,9 @@
 // Reference video selection, asynchronous probing, drag-and-drop handling, and
 // row invalidation when the reference changes.
+#include "comparison_file_controller.h"
 #include "main_window.h"
+#include "options_controller.h"
+#include "run_controller.h"
 #include "run_waits.h"
 #include "run_status.h"
 #include "result_tabs.h"
@@ -45,7 +48,7 @@ void MainWindow::on_browse_source() {
 
 void MainWindow::choose_source(const std::filesystem::path& path) {
     // Probes `path` asynchronously as the new reference (cancelling any prior probe).
-    drop_opening_list_unless(path);
+    comparison_files_->drop_pending_unless(path);
     waits_->drop();
     source_info_label_->setText(app::tr("Reading {name}\xE2\x80\xA6", {{"name", name_of(path)}}));
     try {
@@ -67,12 +70,6 @@ void MainWindow::stop_reading_reference() {
     read_batches_.cancel_reference();
 }
 
-void MainWindow::drop_opening_list_unless(const std::filesystem::path& reference) {
-    if (opening_list_ && !same_path(reference, opening_list_->list.reference)) {
-        opening_list_.reset();
-    }
-}
-
 QString MainWindow::shown_source_path() const {
     return rows_.reference() ? text_of(rows_.reference()->path) : QString();
 }
@@ -80,7 +77,7 @@ QString MainWindow::shown_source_path() const {
 bool MainWindow::on_source_path_entered(bool asked) {
     // Parses a path typed/pasted into the reference box (stripping surrounding
     // quotes from Explorer's "Copy as path"). Ignored during runs or shutdown.
-    if (run_active_ || closing_ || source_edit_->isReadOnly()) {
+    if (run_controller_->active() || closing_ || source_edit_->isReadOnly()) {
         return true;
     }
     QString text = source_edit_->text().trimmed();
@@ -97,7 +94,7 @@ bool MainWindow::on_source_path_entered(bool asked) {
         // the user explicitly returns to the current reference.
         if (!text.isEmpty() && source_edit_->isModified() && reading_reference()) {
             stop_reading_reference();
-            drop_opening_list_unless(path_of(shown));
+            comparison_files_->drop_pending_unless(path_of(shown));
             show_source_label();
             refresh_reading();
         }
@@ -141,7 +138,7 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
         if (type != QEvent::DragMove) {
             reference_drop_ = FillColumnTable::dropped_files(drop->mimeData());
         }
-        if (run_active_ || reference_drop_.size() != 1) {
+        if (run_controller_->active() || reference_drop_.size() != 1) {
             event->ignore();
             return true;
         }
@@ -151,10 +148,11 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
             // Defer handling until dropEvent returns so Explorer is not blocked (issue #202).
             const QString path = reference_drop_.front();
             QTimer::singleShot(0, this, [this, path] {
-                if (run_active_) {
+                if (run_controller_->active()) {
                     return;
                 }
-                if (const std::vector<std::filesystem::path> video = videos_of_drop({path}); !video.empty()) {
+                if (const std::vector<std::filesystem::path> video = comparison_files_->videos_of_drop({path});
+                    !video.empty()) {
                     remember_video_dir("reference", video.front());
                     choose_source(video.front());
                 }
@@ -198,9 +196,7 @@ void MainWindow::on_source_probed(const std::filesystem::path& path, const Probe
     }
     // Apply comparison-list or Settings film-grain preference if the reference has selectable grain.
     VideoInfo reference = *probed.info;
-    const std::optional<bool> held = opening_list_ && same_path(path, opening_list_->list.reference)
-                                         ? opening_list_->list.reference_film_grain
-                                         : std::nullopt;
+    const std::optional<bool> held = comparison_files_->pending_reference_film_grain(path);
     const auto& previous = rows_.reference();
     const bool unchanged = previous && probed.stamp && probed.stamp == reference_stamp_ &&
                            same_file(previous->path, path);
@@ -233,7 +229,7 @@ void MainWindow::set_reference(const std::optional<VideoInfo>& reference, Refere
     const std::filesystem::path path = reference ? reference->path : std::filesystem::path();
     if (from != ReferenceFrom::its_read) {  // choose_source() already stopped reads and checked opening_list_.
         stop_reading_reference();
-        drop_opening_list_unless(path);
+        comparison_files_->drop_pending_unless(path);
     }
     const auto& old = rows_.reference();
     const bool same = reference && old && same_file(old->path, path);
@@ -396,7 +392,7 @@ void MainWindow::invalidate_completed_results(const std::vector<int>& rows,
 
 void MainWindow::show_reading(const QString& text) {
     reading_text_ = text;
-    if (!run_active_ && !closing_ && !waits_->showing_status()) show_status(text);
+    if (!run_controller_->active() && !closing_ && !waits_->showing_status()) show_status(text);
 }
 
 void MainWindow::refresh_reading() {
@@ -414,18 +410,19 @@ void MainWindow::refresh_reading() {
 }
 
 void MainWindow::refresh_idle_status() {
-    if (run_active_ || closing_ || waits_->showing_status()) return;
+    if (run_controller_->active() || closing_ || waits_->showing_status()) return;
     if (reading_videos() && !reading_text_.isEmpty()) show_status(reading_text_);
     else if (!stream_check_status_.isEmpty()) show_status(stream_check_status_);
     else if (!stream_record_status_.isEmpty()) show_status(stream_record_status_);
-    else show_status(run_summary_);
+    else show_status(run_controller_->summary());
 }
 
 QString MainWindow::status_to_restore() const {
     // A wait can outlive a read, a remux check, a stream record, or a change of selection.
     // Resolve these messages when the wait ends, never from a stale snapshot.
     const QString text = status_label_->full_text();
-    if (text == stream_check_status_ || text == stream_record_status_ || text == reading_text_ || text == run_summary_) {
+    if (text == stream_check_status_ || text == stream_record_status_ || text == reading_text_ ||
+        text == run_controller_->summary()) {
         return {};
     }
     return text;
@@ -439,9 +436,9 @@ void MainWindow::restore_status(const QString& before) {
 
 void MainWindow::on_source_lane_probed() {
     remembered_->changed();  // Persist now that probing finished.
-    add_listed_variants();
+    comparison_files_->add_listed_variants();
     refresh_reading();
-    on_table_selection_changed();
+    options_controller_->on_table_selection_changed();
     // Defer modal frame-rate prompts out of the signal handler.
     QTimer::singleShot(0, this, [this] { ask_new_frame_rates(); });
 }

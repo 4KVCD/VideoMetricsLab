@@ -99,7 +99,7 @@ TEST(SourceRules, ProjectSources) {
     std::map<std::string, Headers> remaining{
         {"app/exports.cpp", {"metric_cache"}},
         {"app/main_window_rows.cpp", {"metric_cache"}},
-        {"app/main_window_run.cpp", {"metric_cache"}},
+        {"app/run_controller.cpp", {"metric_cache"}},
         {"app/main_window_saved_scores.cpp", {"metric_cache"}},
         {"app/row_metrics.cpp", {"metric_cache"}},
         {"app/saved_results_panel.h", {"metric_cache"}},

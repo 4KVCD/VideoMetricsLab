@@ -15,6 +15,7 @@
 #include "i18n.h"
 #include "main_window_alignment.h"
 #include "remembered_videos.h"
+#include "run_controller.h"
 #include "run_notifications.h"
 #include "run_status.h"
 #include "run_waits.h"
@@ -60,7 +61,7 @@ void MainWindow::closeEvent(QCloseEvent* event) {
 
 bool MainWindow::ask_close_during_run(QCloseEvent* event) {
     // Confirm before aborting an active run (skip during OS session shutdown).
-    if (!closing_ && run_active_ && settings_.confirm_close_during_run && !qApp->isSavingSession()) {
+    if (!closing_ && run_controller_->active() && settings_.confirm_close_during_run && !qApp->isSavingSession()) {
         const std::optional<CloseAnswer> answer = dialogs_.ask_close_during_run();
         if (!answer) {
             event->ignore();  // User chose to keep running.
@@ -80,7 +81,7 @@ void MainWindow::start_closing() {
     // If no run is active, hide the window immediately while decoders/reads
     // wind down so Video Compare doesn't flash black before closing; restore
     // visibility only if shutdown takes noticeably long (see hold_close).
-    closing_unseen_ = run_ == nullptr;
+    closing_unseen_ = !run_controller_->running();
     closing_since_ = clock_();
     if (closing_unseen_) {
         setWindowOpacity(0.0);
@@ -96,9 +97,7 @@ void MainWindow::start_closing() {
     remember_on_close();
     settings_writer_.wait_until_saved(settings_save_wait);
     waits_->stop_all();  // Prevent queued runs from starting.
-    if (run_ != nullptr) {
-        run_->cancel();
-    }
+    run_controller_->cancel_if_running();
     frame_compare_panel_->cancel();
     bitrate_panel_->cancel();
     // Flush pending exports without waiting for unfinished bitrate reads; any
@@ -118,7 +117,7 @@ bool MainWindow::hold_close(QCloseEvent* event) {
     const bool written = session_.writes().wait_until_idle(wait) && settings_writer_.wait_until_saved(wait);
     // Also wait briefly after work stops for any run-end notification to send
     // (clock starts once `busy` clears so slow cancellations don't eat the window).
-    const bool busy = working() || run_ != nullptr || !written || drawing;
+    const bool busy = working() || run_controller_->running() || !written || drawing;
     if (busy) {
         close_clock_.restart();
     }
@@ -126,7 +125,8 @@ bool MainWindow::hold_close(QCloseEvent* event) {
     // Reveal the window if invisible shutdown exceeds unseen_close_limit_s so
     // the app doesn't look hung with a hidden window.
     const bool unseen_too_long = busy && clock_() - closing_since_ >= unseen_close_limit_s;
-    if (closing_unseen_ && (busy || notifying) && (run_ != nullptr || !written || notifying || unseen_too_long)) {
+    if (closing_unseen_ && (busy || notifying) &&
+        (run_controller_->running() || !written || notifying || unseen_too_long)) {
         closing_unseen_ = false;
         setWindowOpacity(1.0);  // Show closing status message below.
     }
@@ -199,7 +199,7 @@ void MainWindow::offer_restart(const QString& what) {
     }
     // Prompt to restart for settings that only take effect at startup (e.g.
     // language); during a run, show a persistent indicator note instead.
-    if (run_active_) {
+    if (run_controller_->active()) {
         restart_note_ = what + " " + app::tr("Restart VideoMetricsLab once the run ends.");
         export_indicator_->show_note(restart_note_, ExportIndicator::Note::kept);
         return;
@@ -217,7 +217,7 @@ void MainWindow::offer_restart(const QString& what) {
                        {app::tr("Later"), MessageButton::Role::plain}};
     message.default_button = 0;
     message.escape_button = 1;
-    if (dialogs_.message(message).button == 0 && !run_active_) {
+    if (dialogs_.message(message).button == 0 && !run_controller_->active()) {
         restart_on_close_ = true;
         close();
         if (!closing_) {

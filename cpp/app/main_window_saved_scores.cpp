@@ -14,6 +14,7 @@
 #include "graph_panel.h"
 #include "i18n.h"
 #include "main_window.h"
+#include "run_controller.h"
 #include "vml/session.h"
 #include "run_waits.h"
 #include "result_tabs.h"
@@ -99,7 +100,7 @@ void MainWindow::start_cache_lookup(const std::vector<std::filesystem::path>& pa
 }
 
 void MainWindow::start_stream_check() {
-    if (!lookups_.stream_check_due() || lookups_.stream_checking() || run_active_ || closing_ ||
+    if (!lookups_.stream_check_due() || lookups_.stream_checking() || run_controller_->active() || closing_ ||
         !rows_.reference() || rows_.reference()->is_raw_stream() || !settings_.use_cache || !session_.recognises_test_remuxes()) {
         return;  // Leave due rows queued for later.
     }
@@ -160,7 +161,7 @@ void MainWindow::end_stream_check_status() {
 }
 
 void MainWindow::show_stream_record_status(const QString& text) {
-    if (run_active_ || closing_) return;
+    if (run_controller_->active() || closing_) return;
     stream_record_status_ = text;
     refresh_idle_status();
 }
@@ -193,7 +194,7 @@ void MainWindow::on_cache_lookup_finished(bool was_current) {
     on_lane_probed();
     if (waits_->waiting_for_saved_scores() && !lookups_.looking_up()) {
         waits_->stop_waiting_for_saved_scores();
-        on_run_clicked(false);
+        run_controller_->on_run_clicked(false);
     }
     if (was_current && !lookups_.looking_up()) {
         start_stream_check();
@@ -262,7 +263,7 @@ void MainWindow::on_saved_found(SavedScoresFound&& found) {
     refresh_length_note();
     row_data.analysis_status = metrics_.has_requested_results(row_data) ? std::optional(RowState::cached) : std::nullopt;
     row_data.status_detail =
-        scores_detail(row_data.completed_run->result) +
+        run_controller_->scores_detail(row_data.completed_run->result) +
         app::tr("\nLoaded from a previous run (matching files and calculation settings) -- right-click to "
                 "recompute.");
     if (row_data.options.resample_test) {
@@ -305,10 +306,10 @@ void MainWindow::show_table_menu(const QPoint& position) {
     // Snapshot selection, reference, and run counter before entering menu.exec().
     const RowsModel::Held selected_rows = rows_.hold({selected.begin(), selected.end()});
     const QString reference = shown_source_path();
-    const int runs_before = run_number_;
+    const int runs_before = run_controller_->run_number();
     QMenu menu(this);
     const QAction* recalculate = nullptr;
-    if (!run_active_ && !selected.empty()) {
+    if (!run_controller_->active() && !selected.empty()) {
         recalculate = menu.addAction(app::tr("Recalculate selected metrics (ignore saved scores)"));
         menu.addSeparator();
     }
@@ -338,7 +339,7 @@ void MainWindow::show_table_menu(const QPoint& position) {
     const QAction* chosen = menu.exec(videos_->table().viewport()->mapToGlobal(position));
     if (chosen != nullptr && chosen == recalculate) {
         const std::vector<int> rows = rows_to_change(selected_rows);
-        if (!rows.empty() && shown_source_path() == reference && run_number_ == runs_before) {
+        if (!rows.empty() && shown_source_path() == reference && run_controller_->run_number() == runs_before) {
             recompute_rows(rows);
         }
     } else if (chosen != nullptr && chosen == this_video) {
@@ -393,7 +394,7 @@ void MainWindow::on_saved_results_cleared() {
         auto& item_row = *rows_[row];
         const bool had_displays = !item_row.cvvdp_elsewhere.empty();
         item_row.cvvdp_elsewhere.clear();
-        if (!run_active_ && item_row.completed_run) {
+        if (!run_controller_->active() && item_row.completed_run) {
             scored.push_back(static_cast<int>(row));  // Recompute also refreshes the display tooltip.
         } else if (had_displays) {
             set_row_metrics(static_cast<int>(row));

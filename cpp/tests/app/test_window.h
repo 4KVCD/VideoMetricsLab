@@ -22,6 +22,7 @@
 #include <utility>
 
 #include "main_window.h"
+#include "run_controller.h"
 #include "test_data.h"
 #include "test_session.h"
 #include "../device_groups.h"
@@ -131,19 +132,19 @@ protected:
     }
 
     static void clear_rows() { window_->remove_all_rows(); }
-    static bool run_started() { return window_->run_ != nullptr; }
+    static bool run_started() { return window_->run_controller_->running(); }
     static void finish_table_run(bool cancelled);
-    static QString run_summary() { return window_->run_summary_; }
+    static QString run_summary() { return window_->run_controller_->summary(); }
     static void finish_run() {
-        if (!window_->run_) return;
-        window_->run_->cancel();
+        if (!window_->run_controller_->running()) return;
+        window_->run_controller_->cancel_if_running();
         join_run();
     }
     static void join_run() {
-        ASSERT_TRUE(window_->run_);
-        window_->run_->wait();
+        ASSERT_TRUE(window_->run_controller_->running());
+        window_->run_controller_->wait_if_running();
         QApplication::sendPostedEvents(window_, QEvent::MetaCall);
-        EXPECT_FALSE(window_->run_);
+        EXPECT_FALSE(window_->run_controller_->running());
     }
 
     // settings.json, read once the window has saved its settings.

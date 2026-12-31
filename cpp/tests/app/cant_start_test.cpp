@@ -28,6 +28,7 @@
 #include <vector>
 
 #include "callout.h"
+#include "comparison_file_controller.h"
 #include "empty_tools.h"
 #include "export_indicator.h"
 #include "frame_compare_panel.h"
@@ -36,6 +37,7 @@
 #include "label_widgets.h"
 #include "main_window.h"
 #include "main_window_alignment.h"
+#include "options_controller.h"
 #include "result_tabs.h"
 #include "options_panel.h"
 #include "test_data.h"
@@ -162,7 +164,7 @@ protected:
     void SetUp() override {
         ASSERT_TRUE(activate(window_));
         tabs_->setCurrentIndex(tab_videos);
-        window_->fake_run_ = FakeRun::endless;
+        window_->run_controller_->fake_run() = FakeRun::endless;
     }
 
     void TearDown() override {
@@ -175,7 +177,7 @@ protected:
         window_->settings_.align_by_content = original_align;
         window_->settings_.theme = original_theme;
         window_->default_options_ = defaults;
-        window_->fake_run_ = FakeRun::none;
+        window_->run_controller_->fake_run() = FakeRun::none;
     }
 
     static void clear_rows() {
@@ -276,9 +278,9 @@ protected:
     static bool looking_up() { return window_->lookups_.looking_up(); }
     static QString status_line() { return window_->status_label_->full_text(); }
     static void look_for_scores(int row) { window_->start_cache_lookup({data(row).path}); }
-    static bool cancel_requested() { return window_->active_run_.cancel_requested(); }
-    static void deliver(const RunEvent& event) { window_->on_run_event(event); }
-    static std::size_t run_videos() { return window_->active_run_.jobs().size(); }
+    static bool cancel_requested() { return window_->run_controller_->book().cancel_requested(); }
+    static void deliver(const RunEvent& event) { window_->run_controller_->on_run_event(event); }
+    static std::size_t run_videos() { return window_->run_controller_->book().jobs().size(); }
 
     // A 40 s reference at 10 fps and a 39 s test. Install the check before
     // the row is read so the window never launches an alignment worker.
@@ -348,7 +350,7 @@ protected:
         VideoInfo& info = *data(row).video_info;
         info.width = 320;
         info.height = 180;
-        window_->add_companions({row});
+        window_->options_controller_->add_companions({row});
         return static_cast<int>(window_->rows_.size()) - 1;
     }
     // What the footer says a new reference took away.
@@ -409,7 +411,7 @@ protected:
     static void settings_edited() { window_->on_default_settings_changed(); }
     static QSpinBox* subsample_box() { return window_->options_panel_->subsample_spin; }
     static auto& videos() { return *window_->videos_; }
-    static void test_both() { window_->add_companions({}); }
+    static void test_both() { window_->options_controller_->add_companions({}); }
     static FfmpegPresence& ffmpeg() { return *window_->ffmpeg_; }
     static RunWaits& waits() { return *window_->waits_; }
     static QLineEdit* ffmpeg_folder_edit() { return window_->settings_panel_->ffmpeg_edit; }

@@ -1,5 +1,8 @@
 // MainWindow UI construction: tabs, Videos workspace controls, title buttons, and tab order.
+#include "comparison_file_controller.h"
 #include "main_window.h"
+#include "options_controller.h"
+#include "run_controller.h"
 #include "waiting_note.h"
 #include "main_window_hosts.h"
 
@@ -126,7 +129,7 @@ void MainWindow::build_ui() {
             },
         .saved_facts = [this](const RowData& row_data,
                               const ComparisonResult& shown) { return saved_facts(row_data, shown); },
-        .machine = [this] { return current_machine(); },
+        .machine = [this] { return run_controller_->current_machine(); },
         .settings_changed = [this] { settings_changed(); },
     });
     make_title_buttons();
@@ -165,7 +168,7 @@ void MainWindow::build_ui() {
         .status_to_restore = [this] { return status_to_restore(); },
         .show_status = [this](const QString& text) { show_status(text); },
         .restore_status = [this](const QString& before) { restore_status(before); },
-        .start_again = [this] { on_run_clicked(false); },
+        .start_again = [this] { run_controller_->on_run_clicked(false); },
         .notify_info = [this](const QString& text) { notify_info(text, note_from::run); },
     });
     add_dev_tools();
@@ -238,21 +241,25 @@ void MainWindow::build_videos_tab() {
     options_panel_ = new OptionsPanel(detected_gpu_vendors_);
     show_device_rows();
     connect(options_panel_, &OptionsPanel::field_edited, this,
-            [this](PanelField field) { on_panel_field_edited(field); });
-    connect(options_panel_, &OptionsPanel::model_chosen, this, [this](int index) { on_model_changed(index); });
+            [this](PanelField field) { options_controller_->on_panel_field_edited(field); });
+    connect(options_panel_, &OptionsPanel::model_chosen, this,
+            [this](int index) { options_controller_->on_model_changed(index); });
     connect(options_panel_, &OptionsPanel::cvvdp_preset_chosen, this,
-            [this](int index) { on_cvvdp_preset_chosen(index); });
+            [this](int index) { options_controller_->on_cvvdp_preset_chosen(index); });
     connect(options_panel_, &OptionsPanel::cvvdp_resize_toggled, this,
-            [this](bool checked) { on_cvvdp_resize_toggled(checked); });
-    connect(options_panel_, &OptionsPanel::cvvdp_add_requested, this, [this] { on_cvvdp_add_preset(); });
-    connect(options_panel_, &OptionsPanel::cvvdp_edit_requested, this, [this] { on_cvvdp_edit_display(); });
-    connect(options_panel_, &OptionsPanel::cvvdp_delete_requested, this, [this] { on_cvvdp_delete_preset(); });
+            [this](bool checked) { options_controller_->on_cvvdp_resize_toggled(checked); });
+    connect(options_panel_, &OptionsPanel::cvvdp_add_requested, this,
+            [this] { options_controller_->on_cvvdp_add_preset(); });
+    connect(options_panel_, &OptionsPanel::cvvdp_edit_requested, this,
+            [this] { options_controller_->on_cvvdp_edit_display(); });
+    connect(options_panel_, &OptionsPanel::cvvdp_delete_requested, this,
+            [this] { options_controller_->on_cvvdp_delete_preset(); });
     connect(options_panel_, &OptionsPanel::cvvdp_other_display_requested, this,
-            [this] { on_cvvdp_other_display_requested(); });
+            [this] { options_controller_->on_cvvdp_other_display_requested(); });
     connect(options_panel_, &OptionsPanel::scale_direction_chosen, this,
-            [this](int index) { on_scale_direction_combo_changed(index); });
-    connect(options_panel_, &OptionsPanel::film_grain_chosen, this, [this](bool with) { on_film_grain_chosen(with); });
-    run_cvvdp_dialog_ = [](CvvdpDisplayDialog& dialog) { return dialog.exec(); };
+            [this](int index) { options_controller_->on_scale_direction_combo_changed(index); });
+    connect(options_panel_, &OptionsPanel::film_grain_chosen, this,
+            [this](bool with) { options_controller_->on_film_grain_chosen(with); });
     dialogs_ = standard_dialogs(this, export_dir_setting());
     videos_layout->addWidget(options_panel_, 0);
     // Keep run controls and live progress lines pinned below the scroll area so
@@ -472,7 +479,7 @@ SettingsPanel& MainWindow::settings_panel() {
             [this] { result_tabs_->metric_sync_turned_on(); });
     connect(settings_panel_, &SettingsPanel::saved_results_cleared, this, [this] { on_saved_results_cleared(); });
     // Apply current run-lock state to the newly constructed Settings panel.
-    settings_panel_->set_run_active(run_active_);
+    settings_panel_->set_run_active(run_controller_->active());
     settings_page_->setWidget(settings_panel_);  // Replaces and deletes the placeholder widget.
     // Re-fix tab order so lazily built Settings controls precede the status bar.
     put_tab_order_ends();
@@ -695,7 +702,8 @@ void MainWindow::build_test_table() {
     connect(videos, &VideosTable::header_menu_requested, this,
             [this](const QPoint& global) { show_metrics_panel(global); });
     connect(videos, &VideosTable::menu_requested, this, [this](const QPoint& position) { show_table_menu(position); });
-    connect(videos, &VideosTable::selection_changed, this, [this] { on_table_selection_changed(); });
+    connect(videos, &VideosTable::selection_changed, this,
+            [this] { options_controller_->on_table_selection_changed(); });
     connect(videos, &VideosTable::metric_ticked, this,
             [this](int row, int column, bool checked) { on_metric_ticked(row, column, checked); });
     connect(videos, &VideosTable::files_dropped, this,
@@ -777,8 +785,8 @@ std::vector<QWidget*> MainWindow::add_file_buttons(FlowLayout* buttons) {
         app::tr("Save the current reference, test videos, and metric choices to a comparison list file "
                 "(compatible with the CLI --list option), or open a saved one."));
     auto* comparison_menu = new QMenu(comparison_button);
-    comparison_menu->addAction(app::tr("Save comparison..."), this, [this] { on_save_comparison(); });
-    comparison_menu->addAction(app::tr("Open comparison..."), this, [this] { on_open_comparison(); });
+    comparison_menu->addAction(app::tr("Save comparison..."), this, [this] { comparison_files_->save(); });
+    comparison_menu->addAction(app::tr("Open comparison..."), this, [this] { comparison_files_->open(); });
     comparison_button->setMenu(comparison_menu);
     // Keep adding, removing, and trailing controls grouped together when wrapping.
     auto* adding = new QHBoxLayout;
@@ -848,16 +856,18 @@ QWidget* MainWindow::build_run_panel() {
     auto* run_row = new QHBoxLayout;
     run_button_ = new QPushButton(app::tr("Calculate metrics"));
     theme::set_role(run_button_, "primary");
-    connect(run_button_, &QPushButton::clicked, this, [this] { on_run_clicked(true); });  // Ignore clicked(bool).
+    connect(run_button_, &QPushButton::clicked, this,
+            [this] { run_controller_->on_run_clicked(true); });  // Ignore clicked(bool).
     pause_button_ = new QPushButton(app::tr("Pause"));
     pause_button_->setEnabled(false);
     pause_button_->setCheckable(true);
     // Connect toggled rather than clicked: screen readers activate checkable
     // buttons via toggle actions that do not emit clicked().
-    connect(pause_button_, &QPushButton::toggled, this, [this](bool paused) { on_pause_toggled(paused); });
+    connect(pause_button_, &QPushButton::toggled, this,
+            [this](bool paused) { run_controller_->on_pause_toggled(paused); });
     cancel_button_ = new QPushButton(app::tr("Cancel"));
     cancel_button_->setEnabled(false);
-    connect(cancel_button_, &QPushButton::clicked, this, [this] { on_cancel_clicked(); });
+    connect(cancel_button_, &QPushButton::clicked, this, [this] { run_controller_->on_cancel_clicked(); });
     run_row->addWidget(run_button_);
     run_row->addWidget(pause_button_);
     run_row->addWidget(cancel_button_);

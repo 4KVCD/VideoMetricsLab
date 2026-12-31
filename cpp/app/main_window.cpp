@@ -1,7 +1,10 @@
+#include "comparison_file_controller.h"
 #include "export_indicator.h"
 #include "main_window.h"
 #include "main_window_alignment.h"
 #include "main_window_hosts.h"
+#include "options_controller.h"
+#include "run_controller.h"
 #include "saved_results_panel.h"
 #include "vml/session.h"
 #include "vml/settings_keys.h"
@@ -123,6 +126,9 @@ MainWindow::MainWindow(Settings settings, Session& session, std::future<ToolsSta
       given_settings_(settings_),
       settings_writer_(settings_),
       session_(session),
+      comparison_files_(std::make_unique<ComparisonFileController>(*this)),
+      options_controller_(std::make_unique<OptionsController>(*this)),
+      run_controller_(std::make_unique<RunController>(*this)),
       alignment_(make_alignment_state()) {
     setWindowTitle(QStringLiteral("VideoMetricsLab %1").arg(VML_VERSION));
     // Apply settings first so metric order, FFmpeg path, and row defaults are
@@ -140,17 +146,18 @@ MainWindow::MainWindow(Settings settings, Session& session, std::future<ToolsSta
     clock_ = seconds_now;
     video_lines_ = new VideoLines(static_cast<int>(max_videos_in_flight), this);  // Placed in build_ui().
     status_ = std::make_unique<RunStatus>(RunStatus::Window{
-        .book = active_run_,
+        .book = run_controller_->book(),
         .lines = *video_lines_,
         .clock = clock_,
         .show_status = [this](const QString& text) { show_status(text); },
         .badge = [this] { return title_buttons_; },
-        .run_active = [this] { return run_active_; },
+        .run_active = [this] { return run_controller_->active(); },
         .row_index_of = [this](const RowData* row_data) { return rows_.index_of(row_data); },
-        .ticks = [this] { return run_ticks(); },
+        .ticks = [this] { return run_controller_->run_ticks(); },
         .clear_summary = [this] {
-            const bool was_shown = !run_summary_.isEmpty() && status_label_->full_text() == run_summary_;
-            run_summary_.clear();
+            const bool was_shown =
+                !run_controller_->summary().isEmpty() && status_label_->full_text() == run_controller_->summary();
+            run_controller_->clear_summary();
             if (was_shown) refresh_idle_status();
         },
     });
@@ -242,7 +249,7 @@ MainWindow::MainWindow(Settings settings, Session& session, std::future<ToolsSta
                 return (pending.isEmpty() ? shown_source_path() : pending).toStdString();
             },
         .reference_reading = [this] { return reading_reference(); },
-        .run_active = [this] { return run_active_; },
+        .run_active = [this] { return run_controller_->active(); },
         .closing = [this] { return closing_; },
         .choose_reference = [this](const std::filesystem::path& path) { choose_source(path); },
         .add_tests = [this](const std::vector<std::filesystem::path>& paths) { add_test_videos(paths); },
@@ -273,7 +280,7 @@ MainWindow::MainWindow(Settings settings, Session& session, std::future<ToolsSta
     });
     // Restore remembered videos after ffmpeg_->check() so remux lookups have tool paths.
     remembered_->restore();
-    on_table_selection_changed();
+    options_controller_->on_table_selection_changed();
     if (!settings_.unopened.empty()) {
         // Settings failed to open; defaults are active and saves are blocked to avoid overwriting.
         notify_failed(tr_message(QString::fromStdString(settings_.unopened)));
@@ -351,14 +358,10 @@ MainWindow::~MainWindow() {
     // Cancel in-flight probes/lookups without waiting (tasks_ drops late callbacks).
     stop_background_reads();
     // Stop any active run and its child processes.
-    if (run_ != nullptr) {
-        run_->cancel();
-    }
-    if (run_ != nullptr) {
-        run_->wait();
-    }
-    if (run_active_) {
-        set_run_ui_active(false);  // Release system keep-awake lock.
+    run_controller_->cancel_if_running();
+    run_controller_->wait_if_running();
+    if (run_controller_->active()) {
+        run_controller_->set_run_ui_active(false);  // Release system keep-awake lock.
     }
     // Disconnect signals before member destruction tears down child widgets.
     tabs_->disconnect(this);
@@ -435,10 +438,10 @@ void MainWindow::notify_info(const QString& text, const QString& from) {
 
 bool MainWindow::reject_edit_during_run() {
     // Report on the indicator because active runs overwrite the status line every second.
-    if (run_active_) {
+    if (run_controller_->active()) {
         notify_info(not_during_a_run_text());
     }
-    return run_active_ || closing_;
+    return run_controller_->active() || closing_;
 }
 
 std::vector<int> MainWindow::rows_to_change(const RowsModel::Held& held) {
@@ -600,15 +603,15 @@ void MainWindow::on_default_settings_changed() {
     default_extra_metric_keys_ = settings_.default_extra_metrics();
     // Film grain default applies to all unchosen existing videos too; defer
     // row/panel updates until the active run finishes (on_run_ended).
-    defaults_changed_in_run_ = run_active_;
+    run_controller_->note_defaults_changed();
     if (alignment_settings_changed()) {
         refresh_length_note();  // Start or stop content-alignment checks as needed.
     }
-    if (!run_active_) {
-        start_cache_lookup(apply_film_grain_default());
-        show_panel_film_grain();
-        if (panel_target_rows_.empty()) {
-            write_panel_options(default_options_);  // Sync column header ticks to new defaults.
+    if (!run_controller_->active()) {
+        start_cache_lookup(options_controller_->apply_film_grain_default());
+        options_controller_->show_panel_film_grain();
+        if (options_controller_->target_rows().empty()) {
+            options_controller_->write_panel_options(default_options_);  // Sync column header ticks to new defaults.
         }
     }
 }
@@ -645,9 +648,7 @@ void MainWindow::follow_reference_cvvdp() {
         }
     }
     // Refresh OptionsPanel in case a selected row's display changed.
-    if (!panel_target_rows_.empty()) {
-        write_panel_options(rows_[static_cast<std::size_t>(panel_target_rows_.front())]->options);
-    }
+    options_controller_->refresh_selected_if_any();
 }
 
 }  // namespace vml::app

@@ -26,6 +26,7 @@
 #include <vector>
 
 #include "bitrate_panel.h"
+#include "comparison_file_controller.h"
 #include "cvvdp_display_dialog.h"
 #include "file_writes.h"
 #include "frame_types.h"
@@ -33,6 +34,7 @@
 #include "frame_compare_panel.h"
 #include "label_widgets.h"
 #include "main_window.h"
+#include "options_controller.h"
 #include "options_panel.h"
 #include "result_tabs.h"
 #include "run_status.h"
@@ -68,20 +70,20 @@ protected:
     }
     void SetUp() override {
         dialogs_ = window_->dialogs_;
-        cvvdp_dialog_ = window_->run_cvvdp_dialog_;
+        cvvdp_dialog_ = window_->options_controller_->cvvdp_dialog();
         default_preset_ = window_->settings_.cvvdp_default_preset;
         window_->rows_.set_reference(window_clip("C:/clips/reference.mkv"));
     }
     void TearDown() override {
         finish_run();
-        window_->fake_run_ = FakeRun::none;
+        window_->run_controller_->fake_run() = FakeRun::none;
         window_->settings_.film_grain_default = "ask";
         window_->read_batches_.cancel_all();
         window_->read_batches_.batches_.clear();
         window_->remove_all_rows();
         window_->set_reference(std::nullopt, MainWindow::ReferenceFrom::start_over);
         window_->dialogs_ = dialogs_;
-        window_->run_cvvdp_dialog_ = cvvdp_dialog_;
+        window_->options_controller_->cvvdp_dialog() = cvvdp_dialog_;
         window_->settings_.cvvdp_presets_json.clear();
         window_->settings_.cvvdp_default_preset = default_preset_;
     }
@@ -229,26 +231,26 @@ protected:
         QCoreApplication::sendPostedEvents(window_, QEvent::MetaCall);
     }
     static void start_run() {
-        window_->fake_run_ = FakeRun::endless;
+        window_->run_controller_->fake_run() = FakeRun::endless;
         window_->run_button_->click();
         QCoreApplication::sendPostedEvents(window_, QEvent::MetaCall);
-        ASSERT_TRUE(window_->run_ != nullptr && window_->run_active_);
+        ASSERT_TRUE(window_->run_controller_->running() && window_->run_controller_->active());
     }
-    static void run_came_and_went() { ++window_->run_number_; }
+    static void run_came_and_went() { ++window_->run_controller_->run_number_mut(); }
     static void start_counting(const std::shared_ptr<RowData>& row) {
-        window_->fake_run_ = FakeRun::endless;
-        window_->active_run_.set_saved_rows({{row, row->completed_run}});
-        window_->start_count_run({place(row)});
-        ASSERT_TRUE(window_->run_active_);
+        window_->run_controller_->fake_run() = FakeRun::endless;
+        window_->run_controller_->book().set_saved_rows({{row, row->completed_run}});
+        window_->run_controller_->start_count_run({place(row)});
+        ASSERT_TRUE(window_->run_controller_->active());
     }
-    static void counting_started() { window_->on_run_event(run_events::CountingSaved{1}); }
+    static void counting_started() { window_->run_controller_->on_run_event(run_events::CountingSaved{1}); }
     static void counted() {
         // Deliver on the GUI thread before draining the simulated worker's queued end.
-        window_->on_run_event(run_events::SavedCounted{0, FramesShort{2, 3, 2, 3}, 850000});
+        window_->run_controller_->on_run_event(run_events::SavedCounted{0, FramesShort{2, 3, 2, 3}, 850000});
     }
     static void cancel_counting(bool late_count = false) {
         window_->cancel_button_->click();
-        ASSERT_TRUE(window_->active_run_.cancel_requested());
+        ASSERT_TRUE(window_->run_controller_->book().cancel_requested());
         EXPECT_EQ(status(), QStringLiteral("Canceling\u2026"));
         if (late_count) {
             // The worker posted this before the click but the GUI received it afterwards.
@@ -256,13 +258,13 @@ protected:
             EXPECT_EQ(status(), QStringLiteral("Canceling\u2026"));
         }
         // Fake runs skip saved counts. Supply the worker's acknowledgement before draining its queued end.
-        window_->on_run_event(run_events::RunCancelled{});
+        window_->run_controller_->on_run_event(run_events::RunCancelled{});
     }
     static void open_without(const std::filesystem::path& video) {
-        MainWindow::OpeningList opening;
+        ComparisonFileController::OpeningList opening;
         opening.list.reference = reference();
         opening.not_added = {video};
-        window_->opening_list_ = opening;
+        window_->comparison_files_->opening_list_ = opening;
     }
     static void choose_film_grain_default(const std::string& choice) {
         window_->settings_.film_grain_default = choice;
@@ -270,7 +272,7 @@ protected:
     }
     static std::vector<std::string> run_videos() {
         std::vector<std::string> names;
-        for (const WindowRun::Job& job : window_->active_run_.jobs()) {
+        for (const WindowRun::Job& job : window_->run_controller_->book().jobs()) {
             names.push_back(job.row->path.stem().string());
         }
         return names;
@@ -338,7 +340,7 @@ protected:
     }
     static void remove(int row) { window_->remove_distorted_rows({row}); }
     static void score_on_another_display(int row) {
-        window_->add_companions({row}, &builtin_cvvdp_presets().back());
+        window_->options_controller_->add_companions({row}, &builtin_cvvdp_presets().back());
     }
     static QColor colour_of(const std::filesystem::path& video) { return window_->video_colors_->for_path(video); }
     static QStringList compared() {
@@ -347,7 +349,7 @@ protected:
         for (int i = 0; i < list->count(); ++i) labels.append(list->itemData(i, Qt::ToolTipRole).toString());
         return labels;
     }
-    static void edit_display() { window_->on_cvvdp_edit_display(); }
+    static void edit_display() { window_->options_controller_->on_cvvdp_edit_display(); }
     static void choose_custom_model() {
         const std::vector<ModelChoice>& choices = vmaf_model_choices();
         const auto custom = std::find_if(choices.begin(), choices.end(), [](const ModelChoice& item) {
@@ -371,12 +373,12 @@ protected:
     static QString removed_note() { return window_->removed_note_; }
     static QString removed_note_tip() { return window_->removed_note_tip_; }
     static void refresh_length_note() { window_->refresh_length_note(); }
-    static void open_comparison() { window_->on_open_comparison(); }
-    static void save_comparison() { window_->on_save_comparison(); }
+    static void open_comparison() { window_->comparison_files_->open(); }
+    static void save_comparison() { window_->comparison_files_->save(); }
     static WindowExports& exports() { return *window_->window_exports_; }
     static void import_run(const std::filesystem::path& file) { window_->load_saved_run(file); }
-    static void open(const std::filesystem::path& file) { window_->open_comparison(file); }
-    static ComparisonEntry entry_of(const RowData& row) { return MainWindow::entry_of(row); }
+    static void open(const std::filesystem::path& file) { window_->comparison_files_->open(file); }
+    static ComparisonEntry entry_of(const RowData& row) { return OptionsController::entry_of(row); }
     static std::filesystem::path reference() {
         return window_->rows_.reference() ? window_->rows_.reference()->path : std::filesystem::path();
     }
@@ -394,7 +396,7 @@ protected:
     }
     static Settings& settings() { return window_->settings_; }
     static Dialogs& dialogs() { return window_->dialogs_; }
-    static std::function<int(CvvdpDisplayDialog&)>& cvvdp_dialog() { return window_->run_cvvdp_dialog_; }
+    static std::function<int(CvvdpDisplayDialog&)>& cvvdp_dialog() { return window_->options_controller_->cvvdp_dialog(); }
 
     Dialogs dialogs_;  // the window's own, given back after each test
     std::function<int(CvvdpDisplayDialog&)> cvvdp_dialog_;

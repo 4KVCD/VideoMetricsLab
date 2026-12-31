@@ -14,6 +14,8 @@
 #include "i18n.h"
 #include "metric_list.h"
 #include "metric_order.h"
+#include "options_controller.h"
+#include "run_controller.h"
 #include "run_status.h"
 #include "options_panel.h"
 #include "settings_panel.h"
@@ -81,7 +83,7 @@ void MainWindow::show_device_rows() {
 }
 
 void MainWindow::show_metrics_panel(const QPoint& top_left, std::optional<QPoint> top_right, QWidget* anchor) {
-    if (run_active_) {
+    if (run_controller_->active()) {
         return;
     }
     auto* panel = new MetricsPanel(this);
@@ -122,7 +124,7 @@ void MainWindow::show_metrics_panel(const QPoint& top_left, std::optional<QPoint
 void MainWindow::on_metrics_shown_changed(const std::set<std::string>& shown) {
     // Updates hidden_metrics_ and persists to settings (keeping at least one metric
     // visible). Per-row checkboxes are preserved so re-showing a metric restores them.
-    if (shown.empty() || run_active_) {
+    if (shown.empty() || run_controller_->active()) {
         return;
     }
     bool more_shown = false;
@@ -168,7 +170,7 @@ void MainWindow::show_metrics_hint() {
     const std::vector<std::string> hidden_at_first = metrics_hidden_at_first();
     const bool all_still_hidden = std::ranges::all_of(
         hidden_at_first, [this](const std::string& key) { return hidden_metrics_.contains(key); });
-    if (settings_.metrics_hint_shown || !all_still_hidden || run_active_ || !metrics_button_->isVisible()) {
+    if (settings_.metrics_hint_shown || !all_still_hidden || run_controller_->active() || !metrics_button_->isVisible()) {
         return;
     }
     settings_.metrics_hint_shown = true;
@@ -185,7 +187,7 @@ void MainWindow::show_metrics_hint() {
 void MainWindow::apply_metric_selection(const std::vector<int>& rows, int column, bool checked, bool set_default) {
     // Toggles a metric for `rows`. `set_default` also updates defaults for new
     // rows and persists to settings (true for header toggles, false for cell clicks).
-    if (syncing_panel_ || run_active_) {
+    if (options_controller_->syncing() || run_controller_->active()) {
         return;
     }
     const std::string key = metric_column_of(column)->key;
@@ -208,12 +210,12 @@ void MainWindow::apply_metric_selection(const std::vector<int>& rows, int column
         settings_changed();
     }
     reload_saved_scores(rows);
-    on_table_selection_changed();
+    options_controller_->on_table_selection_changed();
 }
 
 void MainWindow::on_metric_ticked(int row, int column, bool checked) {
     // Apply to all selected rows if `row` is part of the selection; otherwise just `row`.
-    if (run_active_) {
+    if (run_controller_->active()) {
         set_row_metrics(row);  // Revert click during an active run.
         return;
     }
@@ -225,7 +227,7 @@ void MainWindow::on_metric_ticked(int row, int column, bool checked) {
 
 void MainWindow::on_metric_column_toggled(int column, bool checked) {
     // Header checkbox toggles all rows and updates defaults (reverted if a run is active).
-    if (run_active_) {
+    if (run_controller_->active()) {
         videos_->set_header_tick(column, !checked);
         return;
     }

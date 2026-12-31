@@ -10,6 +10,7 @@
 #include "ffmpeg_setup_dialog.h"
 #include "i18n.h"
 #include "main_window.h"
+#include "run_controller.h"
 #include "settings_panel.h"
 #include "theme.h"
 #include "vml/app_log.h"
@@ -86,7 +87,7 @@ void MainWindow::run_dev_command(dev::Command command) {
     case dev::Command::next_language: {
         // Cycle through all supported locales, then the en-XL pseudo-locale (via
         // VML_DEV_LANGUAGE, never persisted to settings), then wrap back to English.
-        if (run_active_) {
+        if (run_controller_->active()) {
             dev_logger.info("Cannot restart while a run is in progress");
             break;
         }
@@ -130,11 +131,11 @@ void MainWindow::next_fake_state() {
     }
     const auto step = static_cast<FakeStep>(dev_fake_step_);
     dev_fake_step_ = (dev_fake_step_ + 1) % static_cast<int>(FakeStep::count);
-    const bool fake_running = run_ != nullptr && dev_fake_run_active_;
+    const bool fake_running = run_controller_->dev_fake_running();
     switch (step) {
     case FakeStep::running:
     case FakeStep::failed: {
-        if (run_ != nullptr) {
+        if (run_controller_->running()) {
             dev_logger.info("Cannot start fake run while a run is in progress");
             dev_fake_step_ = 0;
             return;
@@ -146,14 +147,14 @@ void MainWindow::next_fake_state() {
             return;
         }
         std::vector<std::shared_ptr<RowData>> job_rows;
-        std::optional<std::vector<VmafJob>> jobs = plan_jobs(checked, job_rows);
+        std::optional<std::vector<VmafJob>> jobs = run_controller_->plan_jobs(checked, job_rows);
         if (!jobs || jobs->empty()) {
             dev_fake_step_ = 0;
             return;
         }
-        fake_run_ = step == FakeStep::running ? FakeRun::endless : FakeRun::failing;
-        begin_run(checked, std::move(job_rows), 0);
-        start_run(std::move(*jobs));
+        run_controller_->fake_run() = step == FakeStep::running ? FakeRun::endless : FakeRun::failing;
+        run_controller_->begin_run(checked, std::move(job_rows), 0);
+        run_controller_->start_run(std::move(*jobs));
         return;
     }
     case FakeStep::paused:

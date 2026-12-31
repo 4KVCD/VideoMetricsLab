@@ -21,11 +21,9 @@
 #include <string>
 #include <tuple>
 #include <utility>
-#include <variant>
 #include <vector>
 
 #include "black_bars_ahead.h"
-#include "callout.h"
 #include "dialogs.h"
 #include "theme.h"
 #include "row_metrics.h"
@@ -33,13 +31,9 @@
 #include "rows_model.h"
 #include "videos_table.h"
 #include "saved_lookups.h"
-#include "window_run.h"
 #include "window_reads.h"
 #include "vml/analysis_request.h"
-#include "vml/comparison_list.h"
-#include "vml/comparison_run.h"
 #include "vml/ffmpeg_tools.h"
-#include "vml/vmaf_job.h"
 #include "vml/options.h"
 #include "vml/settings.h"
 #include "vml/settings_writer.h"
@@ -57,11 +51,11 @@ class QPushButton;
 class QVBoxLayout;
 
 namespace vml {
+struct ComparisonEntry;
 struct ComparisonResult;
 struct CompletedRun;
 struct CvvdpPreset;
 struct CvvdpSettings;
-struct MachineFacts;
 struct RunFacts;
 class Session;
 }  // namespace vml
@@ -69,15 +63,16 @@ class Session;
 namespace vml::app {
 
 struct AlignmentState;
-struct RowAddition;
 class ClickTwice;
+class ComparisonFileController;
 class ElidedLabel;
 class ExportIndicator;
+class OptionsController;
+class RunController;
 class SaveButton;
 class SavedResultsPanel;
 class WaitingNote;
 class WarningNote;
-class CvvdpDisplayDialog;
 class FfmpegPresence;
 class FfmpegSetupDialog;
 class FileWrites;
@@ -96,7 +91,6 @@ class RunNotifications;
 class RunStatus;
 class RunWaits;
 class OptionsPanel;
-enum class PanelField;  // panel_field.h
 class QuietTabWidget;
 class RememberedVideos;
 class ResultTabs;
@@ -112,11 +106,6 @@ class TitleButtons;
 class VideoColors;
 class VideoLines;
 class WindowShortcuts;
-
-// Returns row indices ordered to match `list`, followed by any unlisted rows in existing order.
-std::vector<int> listed_order(const ComparisonList& list,
-                              const std::function<std::optional<int>(const std::filesystem::path&)>& row_of,
-                              int row_count);
 
 // Main window tab indices.
 enum Tab : int {
@@ -162,6 +151,9 @@ public:
 
 private:
     friend class CantStartTest;
+    friend class ComparisonFileController;
+    friend class OptionsController;
+    friend class RunController;
     friend class WindowAskingTest;
     friend class WindowTest;
     friend class WindowCloseUnseen;
@@ -229,8 +221,6 @@ private:
     std::optional<QString> restart_dev_language_;
     dev::Overlay* dev_overlay_ = nullptr;  // Only when VML_DEV=1.
     int dev_fake_step_ = 0;
-    FakeRun fake_run_{};
-    bool dev_fake_run_active_ = false;
     QPointer<FfmpegSetupDialog> dev_fake_setup_;
     void notify_failed(const QString& text, const QString& details = {}, const QString& from = {});
     enum class SettingsEditedIn { window, settings_panel };
@@ -256,13 +246,11 @@ private:
     void use_saved_scores_settings();
     void make_title_buttons();
     void show_theme_in_title();
-    RunTicks run_ticks() const;
 
     // ------------------------------------------------------------------ Reference video
     void on_browse_source();
     void choose_source(const std::filesystem::path& path);
     void stop_reading_reference();
-    void drop_opening_list_unless(const std::filesystem::path& reference);
     QString shown_source_path() const;
     bool on_source_path_entered(bool asked = false);
     QString video_dialog_dir(const QString& kind) const;
@@ -294,7 +282,6 @@ private:
     int add_table_row(std::shared_ptr<RowData> item_row);
     void read_added_videos(const std::vector<std::filesystem::path>& added);
     void set_row_metrics(int row);
-    QString scores_detail(const ComparisonResult& result) const;
     void refresh_row_state(int row, bool update_details);
     void set_row_black_bars(int row, bool probe_failed = false);
     void set_row_scaling(int row);
@@ -370,7 +357,6 @@ private:
     void remove_all_rows();
     void bitrate_viewer_follows_videos(bool everything = false);
     void on_start_over();
-    void on_table_selection_changed();
     void on_highlight_toggled(bool on);
 
     // ------------------------------------------------------------------ Metrics
@@ -423,57 +409,13 @@ private:
     };
     void drop_metric_results(int row, const std::vector<std::string>& keys, ScoreChanges& changes);
     void show_score_changes(const ScoreChanges& changes, bool refresh_unscored = false);
-
-    // ------------------------------------------------------------------ Options panel (main_window_options.cpp)
-    void write_panel_options(const VmafOptions& options);
-    void on_panel_field_edited(PanelField field, const std::optional<std::vector<int>>& rows = std::nullopt);
-    void remember_panel_choice(PanelField field, const VmafOptions& panel);
-    std::vector<int> apply_field_to_rows(PanelField field, const VmafOptions& panel, double reference_fps,
-                                         const std::vector<int>& rows);
-    std::vector<int> switch_range_unit_of_rows(bool to_frames, double reference_fps, const std::vector<int>& rows);
-    void on_model_changed(int index);
-    void show_model_in_list(std::string_view choice);
-    void on_scale_direction_combo_changed(int index);
-    static ComparisonEntry entry_of(const RowData& row_data);
-    static std::shared_ptr<RowData> row_from_entry(const ComparisonEntry& entry);
-    int add_companion_row(int row, const ComparisonEntry& entry);
-    void finish_companions(const std::vector<std::filesystem::path>& added);
-    RowAddition companion_for(int row, const CvvdpPreset* display) const;
-    QString companion_refusal(const CvvdpPreset* display = nullptr) const;
-    void add_companions(std::vector<int> rows, const CvvdpPreset* display = nullptr);
-    void apply_cvvdp(const std::function<CvvdpSettings(const CvvdpSettings&)>& change,
-                     const std::optional<std::vector<int>>& rows = std::nullopt,
-                     const std::optional<std::string>& preset_name = std::nullopt,
-                     std::optional<bool> automatic = std::nullopt);
-    void on_cvvdp_preset_chosen(int index);
-    void on_cvvdp_resize_toggled(bool checked);
-    void on_cvvdp_add_preset();
-    void on_cvvdp_edit_display();
-    void save_cvvdp_preset(const CvvdpDisplayDialog& dialog, const CvvdpSettings& settings,
-                           const std::optional<std::string>& replacing, const std::vector<int>& rows);
-    void on_cvvdp_delete_preset();
-    void on_cvvdp_other_display_requested();
-    std::vector<std::filesystem::path> choose_film_grain(const std::vector<int>& rows, bool reference, bool with);
-    std::vector<std::filesystem::path> apply_film_grain_default();
-    void offer_film_grain_twins(const std::vector<std::filesystem::path>& paths);
-    void add_film_grain_twin(int row);
-    bool film_grain_twinned(const RowData& row_data) const;
-    bool fill_manual_crops(RowData& row_data);
-    void on_film_grain_chosen(bool with);
-    void show_panel_film_grain();
     void show_source_label();
+    bool settle_frame_rates(const std::vector<int>& checked);
+    void refresh_metric_cells();
+    void on_vship_checked();
 
     // ------------------------------------------------------------------ Tab switch (main_window_graph.cpp)
     void on_tab_changed(int index);
-
-    // ------------------------------------------------------------------ Comparison files (main_window_comparison_file.cpp)
-    void on_save_comparison();
-    ComparisonList list_of_rows() const;
-    void on_open_comparison();
-    void open_comparison(const std::filesystem::path& file);
-    void show_metrics_of(const ComparisonList& list);
-    std::vector<std::filesystem::path> videos_of_drop(const QStringList& paths);
-    void add_listed_variants();
 
     // ------------------------------------------------------------------ Run files (main_window_run_files.cpp)
     void on_load_saved_run();
@@ -491,74 +433,6 @@ private:
     void restart_for_dev();
     void next_fake_state();
 
-    // ------------------------------------------------------------------ Scoring runs (main_window_run.cpp)
-    // `asked`: true for direct user click/F5; false when auto-starting after deferred waits.
-    void on_run_clicked(bool asked);
-    bool ready_to_run(const RowsModel::Held& ticked);
-    void show_already_scored(const std::vector<int>& checked);
-    Callout* call_out(QWidget* anchor, const QString& title, const QString& text,
-                      std::optional<Callout::Action> action = std::nullopt,
-                      std::vector<Callout::Outlined> outlined = {});
-    void call_for_reference(QWidget* anchor);
-    void call_for_checks();
-    void check_all_rows();
-    void call_for_metrics(int row);
-    // Outlines the row of `video` in a callout, wherever it has moved to; nothing once it is gone.
-    Callout::Outlined outlined_row(const std::shared_ptr<RowData>& video);
-    std::optional<std::vector<VmafJob>> plan_jobs(const std::vector<int>& rows,
-                                                  std::vector<std::shared_ptr<RowData>>& job_rows);
-    std::variant<VmafJob, QString> job_for(const RowData& row_data) const;
-    std::vector<std::shared_ptr<RowData>> rows_at(const std::vector<int>& rows) const;
-    void begin_run(const std::vector<int>& checked, std::vector<std::shared_ptr<RowData>> job_rows,
-                   long long already_scored);
-    void start_run(std::vector<VmafJob> jobs);
-    void start_count_run(const std::vector<int>& checked);
-    std::optional<SaveTarget> save_target_of(const RowData& row_data) const;
-    std::optional<SaveTarget> resave_target_of(const RowData& row_data, const CompletedRun& run) const;
-    void on_run_event(const RunEvent& event);
-    void on_job_scores(const run_events::JobScores& scores);
-    void on_scores_withdrawn(const run_events::ScoresWithdrawn& withdrawn);
-    void on_scores_saved(std::size_t job, const std::filesystem::path& folder);
-    void on_saved_counted(const run_events::SavedCounted& counted);
-    bool confirm_skipping(const std::vector<std::pair<std::shared_ptr<RowData>, QString>>& skipped, bool others);
-    bool confirm_long_cpu_metrics(const std::vector<std::shared_ptr<RowData>>& job_rows);
-    bool wait_for_gpu_checks(const std::vector<int>& checked);
-    bool settle_film_grain(const std::vector<int>& checked);
-    bool settle_frame_rates(const std::vector<int>& checked);
-    bool wait_for_reads(const std::vector<int>& checked);
-    bool being_read(const RowData& row_data) const;
-    int videos_awaited(const std::vector<int>& checked) const;
-    bool checked_being_read() const;
-    void reads_progressed();
-    void refresh_metric_cells();
-    void on_vship_checked();
-    void set_run_ui_active(bool active);
-    void add_run_folders(int run, std::vector<std::filesystem::path> folders, bool all);
-    void on_cancel_clicked();
-    void on_pause_toggled(bool paused);
-    void reset_pause_button();
-    void on_job_started(int index);
-    void mark_job_over(int index, bool cut = false);
-    void on_video_changed(int index, VideoState state);
-    void on_result_updated(int index, const ComparisonResult& result);
-    std::optional<int> on_job_finished(int index, const ComparisonResult& result, bool final = true,
-                                       const MetricFailures& failures = {});
-    void complete_run_record();
-    MachineFacts current_machine() const;
-    std::shared_ptr<CompletedRun> make_completed_run(const RowData& row_data, const ComparisonResult& result,
-                                                     bool final);
-    void on_job_partially_failed(int index, const ComparisonResult& result, const QString& message,
-                                 const QString& stderr_tail, const MetricFailures& failures);
-    void on_job_failed(int index, const QString& message, const QString& stderr_tail);
-    static void settle_result(const RowData& row_data);
-    // Triggers Settings > Storage > After each run once a video and all of its CVVDP display variants finish.
-    void export_when_whole(const RowData& row_data);
-    void notify_run_end(const std::set<const RowData*>& not_started);
-    void on_run_ended();
-    std::set<const RowData*> settle_rows();
-    void report_run_ended(const std::set<const RowData*>& not_started);
-    void report_count_ended();
-
     Settings settings_;
     Settings given_settings_;  // Last snapshot sent to settings_writer_.
     SettingsWriter settings_writer_;
@@ -568,17 +442,8 @@ private:
     // Active video probe batches; once `lane_taken` is true, only non-blocking bitrate sampling remains.
     ReadBatches read_batches_;
     std::vector<std::filesystem::path> probed_lookups_;
-    // Deferred comparison-list state waiting for probes to finish before adding variants (add_listed_variants).
-    struct OpeningList {
-        ComparisonList list;
-        std::vector<std::filesystem::path> not_added;
-    };
-    std::optional<OpeningList> opening_list_;
     QStringList reference_drop_;
     QString reading_text_;
-    bool run_active_ = false;
-    int run_number_ = 0;
-    bool defaults_changed_in_run_ = false;
     bool fit_frame_due_ = false;  // Re-clamp remembered geometry to screen once native frame exists.
     bool closing_ = false;
     bool closing_unseen_ = false;  // Window hidden while non-run background work finishes closing.
@@ -591,7 +456,6 @@ private:
     std::optional<platform::FileStamp> reference_stamp_;
     bool reference_frame_rate_asked_ = false;
     bool vship51_in_use_ = false;
-    bool syncing_panel_ = false;
     bool theme_refresh_due_ = true;
     std::optional<std::tuple<bool, unsigned, unsigned>> theme_applied_;
     std::optional<theme::SystemColours> contrast_applied_;
@@ -606,9 +470,7 @@ private:
     QTimer rows_removed_timer_;
 
     OptionsPanel* options_panel_ = nullptr;
-    std::vector<int> panel_target_rows_;
     std::vector<GpuVendor> detected_gpu_vendors_;
-    std::function<int(CvvdpDisplayDialog&)> run_cvvdp_dialog_;  // Overridden in tests.
     Dialogs dialogs_;
     std::unique_ptr<FfmpegPresence> ffmpeg_;
 
@@ -617,7 +479,6 @@ private:
     }};
     QString stream_check_status_;
     QString stream_record_status_;
-    QString run_summary_;
     FileWrites* file_writes_ = nullptr;
     ExportIndicator* export_indicator_ = nullptr;
     // Declared before exports_ so window_exports_ outlives export documents that query it.
@@ -625,9 +486,12 @@ private:
     std::unique_ptr<Exports> exports_;
     std::shared_ptr<StreamRecords> stream_records_;
 
-    std::unique_ptr<ComparisonRun> run_;
-    WindowRun active_run_;
-    std::vector<std::shared_ptr<RowData>> auto_export_waiting_;
+    // Owned controllers (comparison_file_controller.h, options_controller.h, run_controller.h).
+    // run_controller_ is declared before video_lines_, status_, notifications_, and waits_ so
+    // they are destroyed before RunController's WindowRun book.
+    std::unique_ptr<ComparisonFileController> comparison_files_;
+    std::unique_ptr<OptionsController> options_controller_;
+    std::unique_ptr<RunController> run_controller_;
     std::function<double()> clock_;  // Steady clock in seconds (overridden in tests).
 
     QuietTabWidget* tabs_ = nullptr;

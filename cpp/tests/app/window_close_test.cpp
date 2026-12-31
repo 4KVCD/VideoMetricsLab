@@ -87,7 +87,7 @@ protected:
         const int row = window_->rows_.index_of(video.get()).value();
         window_->set_row_info(row, test);
         window_->videos_->set_checked(row, true);
-        window_->fake_run_ = FakeRun::endless;
+        window_->run_controller_->fake_run() = FakeRun::endless;
         window_->settings_.use_cache = false;
     }
     static void click_run() { window_->run_button_->click(); }
