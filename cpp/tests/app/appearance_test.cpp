@@ -758,6 +758,21 @@ TEST_F(Appearance, ModernMocha) {
 }
 
 // Exercise palette changes after the main window has closed.
+#ifdef __linux__
+TEST(ModernLooks, ExplicitModesReturnToTheSystemPaletteWithoutAQtSignal) {
+    theme::apply_theme("");
+    theme::apply_appearance(std::nullopt);
+    const auto system = QApplication::palette().color(QPalette::Base);
+    const bool dark = theme::is_dark();
+    theme::apply_theme(dark ? "light" : "dark");
+    EXPECT_NE(theme::is_dark(), dark);
+    EXPECT_NE(QApplication::palette().color(QPalette::Base).lightness() < 128, dark);
+    theme::apply_theme("");
+    EXPECT_EQ(theme::is_dark(), dark);
+    EXPECT_EQ(QApplication::palette().color(QPalette::Base), system);
+}
+#endif
+
 TEST(ModernLooks, DarkThemesReleaseTheAccentBackToQt) {
     const StyleDiagnostics diagnostics;
     theme::apply_theme("dark", "light", "mocha");

@@ -148,6 +148,7 @@ void apply_sheet(bool dark) {
 // Determines dark mode from Qt's colorScheme(), falling back to the style's
 // standardPalette() when unknown (avoiding our own modified QApplication palette).
 bool scheme_is_dark() {
+    if (const auto requested = colour_source().requested_dark) return *requested;
     const Qt::ColorScheme scheme = QGuiApplication::styleHints()->colorScheme();
     if (scheme != Qt::ColorScheme::Unknown) {
         return scheme == Qt::ColorScheme::Dark;

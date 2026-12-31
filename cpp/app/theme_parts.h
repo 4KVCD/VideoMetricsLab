@@ -27,6 +27,8 @@ extern const std::map<QString, ColourToken> modern_colours;
 
 // Non-look color inputs: user-chosen accent, cached OS accent, and active contrast theme.
 struct ColourSource {
+    // Qt's Linux plugins can ignore setColorScheme, including under WSLg.
+    std::optional<bool> requested_dark;
     std::optional<QColor> accent;
     // Last observed OS accent from QGuiApplication::palette() when no app accent was set.
     std::optional<QColor> system_accent;
