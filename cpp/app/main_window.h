@@ -26,36 +26,21 @@
 
 #include "black_bars_ahead.h"
 #include "callout.h"
-#include "waiting_note.h"
 #include "dialogs.h"
-#include "export_indicator.h"
-#include "graph_bundle.h"
-#include "quick_save.h"
-#include "results_export.h"
-#include "saved_results_panel.h"
 #include "theme.h"
-#include "row_additions.h"
-#include "row_cells.h"
 #include "row_metrics.h"
 #include "row_state.h"
 #include "rows_model.h"
 #include "videos_table.h"
 #include "saved_lookups.h"
 #include "window_run.h"
-#include "run_badge.h"
-#include "shortcuts.h"
 #include "window_reads.h"
-#include "worst_frame_list.h"
 #include "vml/analysis_request.h"
 #include "vml/comparison_list.h"
 #include "vml/comparison_run.h"
-#include "vml/cvvdp.h"
 #include "vml/ffmpeg_tools.h"
 #include "vml/vmaf_job.h"
 #include "vml/options.h"
-#include "vml/results.h"
-#include "vml/run_record.h"
-#include "vml/session.h"
 #include "vml/settings.h"
 #include "vml/settings_writer.h"
 #include "vml/video.h"
@@ -69,13 +54,28 @@ class QLabel;
 class QLineEdit;
 class QMenu;
 class QPushButton;
-class QTimer;
 class QVBoxLayout;
+
+namespace vml {
+struct ComparisonResult;
+struct CompletedRun;
+struct CvvdpPreset;
+struct CvvdpSettings;
+struct MachineFacts;
+struct RunFacts;
+class Session;
+}  // namespace vml
 
 namespace vml::app {
 
+struct AlignmentState;
+struct RowAddition;
 class ClickTwice;
 class ElidedLabel;
+class ExportIndicator;
+class SaveButton;
+class SavedResultsPanel;
+class WaitingNote;
 class WarningNote;
 class CvvdpDisplayDialog;
 class FfmpegPresence;
@@ -112,39 +112,6 @@ class TitleButtons;
 class VideoColors;
 class VideoLines;
 class WindowShortcuts;
-
-// Content-alignment helpers (main_window_alignment.cpp).
-// alignment_range_set checks whether the row's range (in either unit at `fps`)
-// still matches what alignment applied; alignment_range_kept also checks leads.
-bool alignment_range_set(const RowData& row_data, double fps);
-bool alignment_range_kept(const RowData& row_data, double fps);
-// Returns true when `row_data` should be checked by content alignment (duration
-// mismatch with align_by_content enabled, or a time-entered lead).
-bool alignment_due(const RowData& row_data, const std::optional<VideoInfo>& reference, bool align_by_content);
-struct AlignmentSettings {
-    bool by_content = true;
-    bool whole_video = true;
-};
-// Action plan returned by settle_alignment() for one row.
-struct AlignmentStep {
-    bool cleared = false;  // Range or leads were cleared due to reference/setting change.
-    // Range/leads discarded by a reference switch (omitted if alignment will rediscover them).
-    struct Lost {
-        std::optional<ComparedRange> range;
-        Leads leads;
-    };
-    std::optional<Lost> lost;
-    bool start = false;  // Start a new background alignment check.
-    bool apply = false;  // Apply the already-found common length as the row's range.
-};
-// Reconciles a row's alignment state with the current reference, settings, and
-// run state (clearing stale/former-reference state, deferring checks during a
-// run, and reporting what start_alignment_checks() should do next).
-AlignmentStep settle_alignment(RowData& row_data, const std::optional<VideoInfo>& reference,
-                               AlignmentSettings settings, bool run_active);
-// Shares an existing alignment check/result from `from` to a variant row `row_data`
-// of the same file when reference, crops, lead center, and whole_video match.
-bool share_alignment(const RowData& from, RowData& row_data, const VideoInfo& reference, bool whole_video);
 
 // Returns row indices ordered to match `list`, followed by any unlisted rows in existing order.
 std::vector<int> listed_order(const ComparisonList& list,
@@ -718,15 +685,15 @@ private:
     std::unique_ptr<RunStatus> status_;
     std::unique_ptr<RunNotifications> notifications_;
     std::unique_ptr<RunWaits> waits_;
-    // Single-threaded pool for content alignment; declared before tasks_ so tasks_
+    // Single-threaded pool and state for content alignment; declared before tasks_ so tasks_
     // cancels queued/running checks before the pool joins.
-    TaskPool alignment_pool_{1};
+    static std::unique_ptr<AlignmentState> make_alignment_state();
+    bool alignment_settings_changed() const;
+    int next_alignment_id();
+    std::unique_ptr<AlignmentState> alignment_;
     BlackBarsAhead bars_ahead_;
     // Declared last so all background callbacks are cancelled and dropped first on destruction.
     BackgroundTasks tasks_;
-    int next_alignment_id_ = 0;
-    bool alignment_setting_ = true;
-    bool alignment_whole_setting_ = true;
 };
 
 }  // namespace vml::app

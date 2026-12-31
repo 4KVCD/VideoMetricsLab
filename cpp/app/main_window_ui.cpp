@@ -1,5 +1,6 @@
 // MainWindow UI construction: tabs, Videos workspace controls, title buttons, and tab order.
 #include "main_window.h"
+#include "waiting_note.h"
 #include "main_window_hosts.h"
 
 #include <QAction>

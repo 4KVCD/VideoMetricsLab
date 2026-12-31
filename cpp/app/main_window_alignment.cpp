@@ -3,6 +3,7 @@
 // in the background, applies the detected common range/leads when confident,
 // and prompts with a callout when alignment is uncertain.
 #include <QFileInfo>
+#include <QPushButton>
 #include <QRect>
 #include <QTimer>
 
@@ -19,6 +20,7 @@
 #include "frame_controls.h"
 #include "i18n.h"
 #include "main_window.h"
+#include "main_window_alignment.h"
 #include "run_waits.h"
 #include "window_helpers.h"
 
@@ -32,6 +34,15 @@ double seconds_apart(const VideoInfo& reference, const VideoInfo& video) {
 }
 
 }  // namespace
+
+std::unique_ptr<AlignmentState> MainWindow::make_alignment_state() { return std::make_unique<AlignmentState>(); }
+
+bool MainWindow::alignment_settings_changed() const {
+    return alignment_->by_content != settings_.align_by_content ||
+           alignment_->whole_video != settings_.align_whole_video;
+}
+
+int MainWindow::next_alignment_id() { return ++alignment_->next_id; }
 
 bool alignment_due(const RowData& row_data, const std::optional<VideoInfo>& reference_info, bool align_by_content) {
     // Skip already-scored rows and resolution tests. A time-entered lead triggers
@@ -219,8 +230,8 @@ void MainWindow::start_alignment_checks() {
         // Do not start or resume checks during shutdown; in-flight checks are cancelled via tasks_.
         return;
     }
-    alignment_setting_ = settings_.align_by_content;
-    alignment_whole_setting_ = settings_.align_whole_video;
+    alignment_->by_content = settings_.align_by_content;
+    alignment_->whole_video = settings_.align_whole_video;
     std::vector<int> cleared;
     std::vector<std::tuple<int, ComparedRange, Leads>> to_apply;
     const auto checks_under_way = [this] {
@@ -300,11 +311,11 @@ void MainWindow::start_alignment_check(const std::shared_ptr<RowData>& row_data)
     alignment.center = request.center;
     alignment.reference = rows_.reference()->path;
     alignment.crops = row_data->options.crop_choice();
-    alignment.id = ++next_alignment_id_;
+    alignment.id = ++alignment_->next_id;
     alignment.stopper = std::make_shared<RowAlignment::Stopper>();
     const int id = alignment.id;
     alignment.stopper->cancel = tasks_.run_or_report(
-        alignment_pool_, TaskPool::When::later,
+        alignment_->pool, TaskPool::When::later,
         [this, request = std::move(request), id](const BackgroundTasks::Post& post, const CancelToken& cancel) {
             try {
                 PairAlignment found = check_pair_alignment(request, cancel, {}, [this, &post, id](double share) {

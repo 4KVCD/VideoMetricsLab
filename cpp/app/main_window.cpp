@@ -1,6 +1,11 @@
+#include "export_indicator.h"
 #include "main_window.h"
+#include "main_window_alignment.h"
 #include "main_window_hosts.h"
+#include "saved_results_panel.h"
+#include "vml/session.h"
 #include "vml/settings_keys.h"
+#include "waiting_note.h"
 
 #include "quick_save.h"
 #include "remembered_videos.h"
@@ -114,7 +119,11 @@ void fit_on_its_screen(QWidget& window) {
 // ====================================================================== Window
 
 MainWindow::MainWindow(Settings settings, Session& session, std::future<ToolsStatus> tools_checked)
-    : settings_(std::move(settings)), given_settings_(settings_), settings_writer_(settings_), session_(session) {
+    : settings_(std::move(settings)),
+      given_settings_(settings_),
+      settings_writer_(settings_),
+      session_(session),
+      alignment_(make_alignment_state()) {
     setWindowTitle(QStringLiteral("VideoMetricsLab %1").arg(VML_VERSION));
     // Apply settings first so metric order, FFmpeg path, and row defaults are
     // set before tool checks or rows are created.
@@ -592,7 +601,7 @@ void MainWindow::on_default_settings_changed() {
     // Film grain default applies to all unchosen existing videos too; defer
     // row/panel updates until the active run finishes (on_run_ended).
     defaults_changed_in_run_ = run_active_;
-    if (alignment_setting_ != settings_.align_by_content || alignment_whole_setting_ != settings_.align_whole_video) {
+    if (alignment_settings_changed()) {
         refresh_length_note();  // Start or stop content-alignment checks as needed.
     }
     if (!run_active_) {

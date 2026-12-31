@@ -13,14 +13,17 @@
 #include "file_writes.h"
 #include "frame_compare_panel.h"
 #include "i18n.h"
+#include "main_window_alignment.h"
 #include "remembered_videos.h"
 #include "run_notifications.h"
 #include "run_status.h"
 #include "run_waits.h"
+#include "saved_results_panel.h"
 #include "settings_panel.h"
 #include "stream_records.h"
 #include "title_bar.h"
 #include "vml/isolated.h"
+#include "vml/session.h"
 #include "window_helpers.h"
 
 // Always qualify app::tr() here: Q_OBJECT introduces QObject::tr(), which

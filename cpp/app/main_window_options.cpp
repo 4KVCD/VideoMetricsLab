@@ -21,6 +21,8 @@
 #include "formatting.h"
 #include "i18n.h"
 #include "main_window.h"
+#include "main_window_alignment.h"
+#include "row_additions.h"
 #include "result_tabs.h"
 #include "options_panel.h"
 #include "panel_field.h"

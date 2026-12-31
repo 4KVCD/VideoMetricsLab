@@ -14,6 +14,7 @@
 #include "graph_panel.h"
 #include "i18n.h"
 #include "main_window.h"
+#include "vml/session.h"
 #include "run_waits.h"
 #include "result_tabs.h"
 #include "window_exports.h"

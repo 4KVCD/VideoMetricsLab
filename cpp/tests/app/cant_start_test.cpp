@@ -35,6 +35,7 @@
 #include "vml/content_alignment.h"
 #include "label_widgets.h"
 #include "main_window.h"
+#include "main_window_alignment.h"
 #include "result_tabs.h"
 #include "options_panel.h"
 #include "test_data.h"
@@ -290,7 +291,7 @@ protected:
         auto& alignment = data(row).alignment.emplace();
         alignment.state = state;
         alignment.reference = reference.path;
-        alignment.id = ++window_->next_alignment_id_;
+        alignment.id = window_->next_alignment_id();
         if (result) {
             alignment.found = pair_of(*result);
         }
