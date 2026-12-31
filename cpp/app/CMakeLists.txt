@@ -151,6 +151,8 @@ add_library(vml_app STATIC
     window_exports.cpp
     window_shortcuts.cpp
     worst_frame_list.cpp
+    worst_frames_actions.cpp
+    worst_frames_refresh.cpp
     worst_frames_tab.cpp
     worst_stepper.cpp
     zoom.cpp
