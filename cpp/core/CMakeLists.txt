@@ -3,6 +3,7 @@
 add_library(vml_core
     src/structural_beside.cpp
     src/structural_gpu.cpp
+    src/structural_gpu_run.cpp
     src/structural_native.cpp
     src/analysis_request.cpp
     src/app_log.cpp
@@ -72,6 +73,7 @@ add_library(vml_core
     src/export_csv.cpp
     src/ffmpeg_commands.cpp
     src/ffmpeg_download.cpp
+    src/ffmpeg_resample_run.cpp
     src/ffmpeg_run.cpp
     src/ffmpeg_log.cpp
     src/ffmpeg_process.cpp
@@ -171,6 +173,7 @@ add_library(vml_core
     src/run_record.cpp
     src/run_status.cpp
     src/saved_index.cpp
+    src/saved_index_db.cpp
     src/saved_relocation.cpp
     src/saved_results.cpp
     src/saved_audit.cpp

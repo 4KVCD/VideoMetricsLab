@@ -154,6 +154,12 @@ InputOptions run_inputs(const PairFeeds& feeds, const VideoInfo& source, const V
 VmafOptions reading_near_range(const VmafOptions& options, const RunEnvironment& environment, const VideoInfo& source,
                                const VideoInfo& distorted, const CancelToken& cancel);
 
+// Callback constructing the FFmpeg command for a decode plan, model option,
+// optional XPSNR stats filename, and active picture feeds.
+using CommandBuilder =
+    std::function<std::vector<std::string>(const HardwareDecoding& plan, const std::string& run_model,
+                                           const std::optional<std::string>& xpsnr_log_name, const PairFeeds& feeds)>;
+
 // The metrics FFmpeg's filters cannot score (ffmpeg_scores_xpsnr,
 // xpsnr_refusal, app_only_metrics), a run without them (without_metrics,
 // without_app_only), and an FFmpeg run of a comparison (execute_run).
@@ -163,8 +169,33 @@ std::map<std::string, std::string> app_only_metrics(const VmafOptions& options, 
 VmafOptions without_metrics(const VmafOptions& options, const std::map<std::string, std::string>& keys);
 ParsedScores without_app_only(const VmafOptions& options, int bit_depth,
                               const std::function<ParsedScores(const VmafOptions&)>& run);
+ParsedScores execute_run(const CommandBuilder& build_command, const VmafOptions& options, const std::string& model,
+                         double fps, long long total_frames, const HardwareDecoding& decoding,
+                         const std::string& folder_prefix, const ProgressCallback& on_progress,
+                         const StatusCallback& on_status, const CancelToken& cancel,
+                         const RunEnvironment& environment, const VideoInfo* source, const VideoInfo* distorted);
 ParsedScores execute_run(const RunFrames& run, const VmafOptions& options, const std::string& model,
                          const ProgressCallback& on_progress, const StatusCallback& on_status);
+
+// Shared scoring helpers used by both pair runs (ffmpeg_run.cpp) and resolution tests (ffmpeg_resample_run.cpp).
+std::string resolve_run_models(VmafOptions& options, int width, int height);
+std::map<std::string, std::string> scored_with(const std::string& key, const std::string& model,
+                                               const VmafOptions& options);
+FrameMetricResult take_column(ParsedScores& part, const std::string& key, MetricProvenance provenance);
+ComparisonResult score_pair(const RunEnvironment& environment, const VideoInfo& source, const VideoInfo& distorted,
+                            const VmafOptions& options, const std::optional<CropBox>& source_crop,
+                            const std::optional<CropBox>& distorted_crop, const HardwareDecoding& decoding,
+                            const ProgressCallback& on_progress, const StatusCallback& on_status,
+                            const CancelToken& cancel,
+                            const std::optional<std::filesystem::path>& result_distorted_path,
+                            const std::optional<EnginePlace>& engine);
+HardwareDecoding run_decoding(const RunEnvironment& environment, const VmafOptions& options, const VideoInfo& source,
+                              const VideoInfo& distorted, const StatusCallback& on_status);
+void refuse_too_small(const VmafOptions& options, Size size);
+std::map<std::string, std::string> refuse_unfit_metrics(VmafOptions& options, Size size, int bit_depth,
+                                                        const CambiInput& cambi);
+void decode_on_cpu(VmafOptions& options, const std::string& reason, Restart restart,
+                   std::initializer_list<const VideoInfo*> videos, const StatusCallback& on_status);
 
 // The VMAF models the GPU scores (models_on_gpu).
 GpuModels models_on_gpu(const VmafOptions& options, const std::string& model, int depth, int width, int height,

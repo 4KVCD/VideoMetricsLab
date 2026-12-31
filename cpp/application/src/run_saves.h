@@ -10,6 +10,10 @@
 
 namespace vml {
 
+// Delivers `event` to `on_event` without letting exceptions escape (used on the
+// write-queue and background-run boundaries).
+void tell_safely(const RunEventSink& on_event, RunEvent event);
+
 // Serializes a run's score saves on Session's WriteQueue so subsequent tasks do
 // not block on disk writes (and so multi-display CVVDP runs safely share one
 // context.json). Tracks pending writes so the run waits for its own saves before
