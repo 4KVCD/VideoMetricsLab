@@ -249,8 +249,11 @@ bool stale_score(const MetricProvenance& provenance, const std::vector<ColourTag
 bool auto_direct_compatible(const MetricRequestSpec& spec, const std::string& value) {
     const std::string& key = spec.key;
     const bool vship51 = spec.implementation_compatibility_id.ends_with(score_identity::vship51_gpu_or_cpu_suffix);
-    return (vship51 ? score_identity::is_vship51_gpu(key, value) : value == score_identity::vship_gpu(key)) ||
-           value == score_identity::libjxl_cpu(key) ||
+    const bool linux_cuda = spec.implementation_compatibility_id == score_identity::linux_cuda_or_cpu;
+    const bool gpu = linux_cuda ? value == score_identity::linux_cuda_ssimu2
+                     : vship51 ? score_identity::is_vship51_gpu(key, value)
+                               : value == score_identity::vship_gpu(key);
+    return gpu || value == score_identity::libjxl_cpu(key) ||
            (value.starts_with(key + "-libjxl-") && value.ends_with("-cpu-v1"));
 }
 
@@ -316,7 +319,8 @@ bool is_vship_id(std::string_view id) { return id.find("-vship-") != std::string
 bool is_auto_direct_metric(const MetricRequestSpec& spec) {
     const std::string& id = spec.implementation_compatibility_id;
     return spec.backend_id == "perceptual" &&
-           (id.ends_with(score_identity::gpu_or_cpu_suffix) || id.ends_with(score_identity::vship51_gpu_or_cpu_suffix));
+           (id == score_identity::linux_cuda_or_cpu || id.ends_with(score_identity::gpu_or_cpu_suffix) ||
+            id.ends_with(score_identity::vship51_gpu_or_cpu_suffix));
 }
 
 }  // namespace cache_parts

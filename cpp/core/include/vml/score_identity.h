@@ -23,6 +23,11 @@ inline constexpr std::string_view xpsnr = "ffmpeg-xpsnr-v2";
 // CPU SSIMULACRA2 and Butteraugli keep the "libjxl-cpu-v1" suffix from libjxl
 // 0.12.0; auto/fallback requests accept either GPU or CPU per Vship build.
 // Older Vship 5.1 scores embedded the version ("<key>-vship-5.1.0-gpu-v1").
+// The Linux CUDA source build scores SSIMULACRA2 differently from the
+// distributed Windows CUDA binary, even on identical input planes. Use a
+// distinct revision that legacy readers cannot mistake for stock GPU v1.
+inline constexpr std::string_view linux_cuda_ssimu2 = "ssimulacra2-vship-linux-cuda-v1";
+inline constexpr std::string_view linux_cuda_or_cpu = "ssimulacra2-vship-linux-cuda-or-libjxl-v1";
 inline constexpr std::string_view vship_gpu_suffix = "-vship-gpu-v2";
 inline constexpr std::string_view vship51_gpu_suffix = "-vship-gpu-v1";
 inline std::string vship_gpu(std::string_view key) { return std::string(key) + std::string(vship_gpu_suffix); }

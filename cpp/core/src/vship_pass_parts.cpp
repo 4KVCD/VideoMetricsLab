@@ -21,6 +21,9 @@ namespace {
 
 // Returns the score_identity key for `key` under `build` (Vship-fast vs Vship 5.1).
 std::string score_id(VshipBuild build, const std::string& key) {
+#ifdef __linux__
+    if (build == VshipBuild::cuda && key == "ssimulacra2") return std::string(score_identity::linux_cuda_ssimu2);
+#endif
     return build != VshipBuild::fast ? score_identity::vship51_gpu(key) : score_identity::vship_gpu(key);
 }
 

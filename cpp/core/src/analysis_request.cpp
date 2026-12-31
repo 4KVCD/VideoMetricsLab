@@ -149,7 +149,14 @@ MetricRequestSpec make_spec(const VmafOptions& options, const MetricDefinition& 
             spec.parameters = cvvdp.parameters();
         }
         // Keep Vship-fast scores separate from stock Vship 5.1.x (Vulkan/HIP/CUDA).
-        const bool stock = vship_build_in_use(options.devices.vship_build(key)) != VshipBuild::fast;
+        const auto build = vship_build_in_use(options.devices.vship_build(key));
+#ifdef __linux__
+        if (key == "ssimulacra2" && build == VshipBuild::cuda) {
+            spec.implementation_compatibility_id = score_identity::linux_cuda_or_cpu;
+            return spec;
+        }
+#endif
+        const bool stock = build != VshipBuild::fast;
         if (metric.scorer == MetricScorer::vship_only) {
             spec.implementation_compatibility_id = stock ? score_identity::vship51_gpu(key) : score_identity::vship_gpu(key);
         } else {
