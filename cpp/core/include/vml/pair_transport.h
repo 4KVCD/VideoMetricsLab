@@ -48,6 +48,7 @@ struct StreamFacts {
     bool raises_to_12 = false;          // DecodePlan::raised_to_12 of either video
     bool may_hand_over_beside = false;  // pass_may_hand_over_beside()
     bool vship_beside = false;          // VshipBeside sharing this pass
+    bool host_vvdec = false;           // No external memory imports
     bool test_vvdec = false;            // vvdec_chosen() for test video
     bool reference_vvdec = false;       // vvdec_chosen() for reference video
     bool v1_model = false;              // VMAF v1 model enabled

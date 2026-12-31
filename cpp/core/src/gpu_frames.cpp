@@ -250,9 +250,9 @@ GpuFrameStream::GpuFrameStream(const VideoInfo& info, const DecodePlan& plan, in
         state.reader_started = true;
         state.configuration = configuration(ffprobe, info.path, plan.codec);
     }
-    // vvdec-vulkan always uses handover (either on GPU or into imported host memory).
-    state.handover = !plan.raised_to_12 && (backend == nvidia_decoder || backend == vvdec_decoder ||
-                                            (handover && can_hand_over(plan, backend)));
+    // A host picture decoder never exports Vulkan memory.
+    state.handover = !plan.raised_to_12 && (backend == vvdec_decoder ? !vvdec_host_pictures :
+                     backend == nvidia_decoder || (handover && can_hand_over(plan, backend)));
     std::string said;
     if (state.handover && backend == amd_decoder) {
         // Prefer Media Foundation (native/mf_frames.cpp) on AMD: same hardware as AMF, faster with less CPU.
@@ -523,7 +523,7 @@ std::uint8_t* GpuFrameStream::importable_buffer() {
             (state.frame_bytes + host_import_alignment - 1) / host_import_alignment * host_import_alignment;
         auto* const buffer =
             static_cast<std::uint8_t*>(::operator new(bytes, std::align_val_t{host_import_alignment}));
-        if (!pin(buffer, bytes)) {
+        if (!vvdec_host_pictures && !pin(buffer, bytes)) {
             ::operator delete(buffer, std::align_val_t{host_import_alignment});  // Import failed; free immediately.
             throw GpuDecodeUnavailableError("vvdec-vulkan's GPU cannot import host memory to copy its pictures into",
                                             std::string(vvdec_decoder));

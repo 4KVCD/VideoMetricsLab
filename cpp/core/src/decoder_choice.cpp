@@ -94,8 +94,9 @@ VvdecUse vvdec_use(bool test_chosen, bool reference_chosen, bool cpu_metrics_bes
 }
 
 bool can_lend_planes(const DecodePlan& plan, std::string_view backend) {
-    // Matches native/software_frames.cpp's nvf_slot_planes direct-borrow conditions.
-    return backend == software_decoder && !plan.scaled() && plan.widen == 0 && !plan.raised_to_12 &&
+    // Match nvf_slot_planes in software_frames and Linux vvdecvk_frames.
+    const bool host_planes = backend == software_decoder || (vvdec_host_pictures && backend == vvdec_decoder);
+    return host_planes && !plan.scaled() && plan.widen == 0 && !plan.raised_to_12 &&
            (plan.shift != 4 || plan.bit_depth == 12) && (plan.bit_depth <= 8 || plan.shift != 0);
 }
 

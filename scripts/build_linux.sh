@@ -25,6 +25,7 @@ source_at "$(pin vship_fast_url)" "$(pin vship_fast_commit)" vship
 source_at "$(pin vship_fast_url)" "$(pin vship51_commit)" stock
 source_at "$(pin splot_url)" "$(pin splot_commit)" splot
 source_at "$(pin macos_zimg_url)" "$(pin macos_zimg_commit)" zimg
+source_at https://github.com/4KVCD/vvdec-vulkan.git "$(pin vvdec_vulkan_commit)" vvdev
 source_at "$(pin vvdec_url)" "$(pin vvdec_commit)" vvdec
 fetch "$(pin dav1d_url)" "$(pin dav1d_sha256)" dav1d.tar.xz
 fetch "$(pin ffmpeg_url)" "$(pin ffmpeg_sha256)" ffmpeg.tar.xz
@@ -95,6 +96,11 @@ if command -v hipcc >/dev/null; then
 fi
 
 prefix=$root/ff
+cmake -S vvdev -B vvdev-build -G Ninja -DCMAKE_BUILD_TYPE=Release -DVVDEC_ENABLE_VULKAN=ON \
+    -DVVDEC_SLANGC="$(command -v slangc)" -DVVDEC_VULKAN_HEADERS=/usr/include \
+    -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DBUILD_SHARED_LIBS=OFF -DVVDEC_LIBRARY_ONLY=ON \
+    -DVVDEC_ENABLE_LINK_TIME_OPT=OFF -DVVDEC_ENABLE_WERROR=OFF -DVVDEC_TOPLEVEL_OUTPUT_DIRS=OFF
+cmake --build vvdev-build --parallel --target vvdec
 cmake -S vvdec -B vvdec-build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DVVDEC_LIBRARY_ONLY=ON -DVVDEC_ENABLE_LINK_TIME_OPT=OFF -DVVDEC_ENABLE_WERROR=OFF -DVVDEC_TOPLEVEL_OUTPUT_DIRS=OFF -DCMAKE_INSTALL_PREFIX="$root/vvdec-install"
 cmake --build vvdec-build --parallel --target install
 export PKG_CONFIG_PATH="$root/vvdec-install/lib/pkgconfig:$root/dav-install/lib/pkgconfig"
@@ -111,7 +117,7 @@ cd "$project/cpp"
 export LD_LIBRARY_PATH="$prefix/lib:$root/dav-install/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 cmake --preset linux-desktop -DVML_LINUX_MEDIA_ROOT="$prefix" -DVML_LINUX_FFMPEG_DIR="$prefix/bin" \
     -DVML_LINUX_SPLOT="$root/rust/release/libsplot_capi.so" -DVML_LINUX_DAV1D="$root/dav-build/src/libdav1d.so" \
-    -DVML_LINUX_METRICS_DIR="$root/runtime"
+    -DVML_LINUX_VVDEC_ROOT="$root" -DVML_LINUX_METRICS_DIR="$root/runtime"
 cmake --build --preset linux-desktop-release --parallel
 ctest --preset linux-desktop-release
 (cd build/linux-desktop && cpack -C Release -G DEB)

@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "bitstream.h"
+#include "vvdec_host.h"
 #include "framecrc_listing.h"
 #include "isolated_parts.h"
 #include "packet_reader.h"
@@ -39,6 +40,48 @@ namespace {
 
 using Json = nlohmann::json;
 using Bytes = std::vector<std::uint8_t>;
+
+TEST(VvcPictures, CropsPaddedPlanesAndKeepsTheRequestedSampleAlignment) {
+    struct Component {
+        const unsigned char* ptr;
+        unsigned width, height, stride, bytesPerSample;
+    };
+    struct Picture {
+        unsigned numPlanes;
+        Component planes[3];
+    };
+    std::uint16_t y[24]{}, u[6]{}, v[6]{};
+    y[14] = 1000;
+    y[15] = 1;
+    y[20] = 2;
+    y[21] = 3;
+    u[4] = 500;
+    v[4] = 501;
+    auto bytes = [](auto* p) { return reinterpret_cast<unsigned char*>(p); };
+    Picture picture{3, {{bytes(y), 4, 4, 12, 2}, {bytes(u), 2, 2, 6, 2}, {bytes(v), 2, 2, 6, 2}}};
+    Params p{};
+    p.width = p.height = 4;
+    p.bit_depth = 10;
+    p.crop_x = p.crop_y = p.crop_w = p.crop_h = 2;
+    p.shift = 6;
+    VvcRows rows[3]{};
+    ASSERT_TRUE(vvc_rows(picture, p, rows));
+    EXPECT_EQ(rows[0].data, bytes(y + 14));
+    EXPECT_EQ(rows[0].stride, 12u);
+    EXPECT_EQ(rows[1].data, bytes(u + 4));
+    EXPECT_EQ(rows[2].data, bytes(v + 4));
+    std::vector<std::uint16_t> out(6);
+    ASSERT_TRUE(copy_vvc_picture(picture, p, bytes(out.data())));
+    EXPECT_EQ(out, (std::vector<std::uint16_t>{1000, 1, 2, 3, 500, 501}));
+    picture.numPlanes = 1;
+    EXPECT_FALSE(copy_vvc_picture(picture, p, bytes(out.data())));
+    p.luma_only = 1;
+    p.shift = 0;
+    ASSERT_TRUE(copy_vvc_picture(picture, p, bytes(out.data())));
+    EXPECT_EQ(out, (std::vector<std::uint16_t>{64000, 64, 128, 192, 500, 501}));
+    picture.planes[0].stride = 6;
+    EXPECT_FALSE(copy_vvc_picture(picture, p, bytes(out.data())));
+}
 
 TEST(Bitstream, AUnitIsReadOnlyWhereTwoBytesOfItAreLeft) {
     using namespace bitstream;
@@ -532,7 +575,9 @@ TEST(GpuFrames, OnlyUnchangedPlanesCanBeLentOrHandedOver) {
     EXPECT_TRUE(can_lend_planes(plan, software_decoder));
     plan.shift = 0;
     EXPECT_FALSE(can_lend_planes(plan, software_decoder));
+    EXPECT_FALSE(can_lend_planes(plan, vvdec_decoder));
     plan = plan_decode(clip("vvc"), {}, 6);
+    EXPECT_EQ(can_lend_planes(plan, vvdec_decoder), vvdec_host_pictures);
     EXPECT_TRUE(vvdec_takes(plan));
     plan.codec = "hevc";
     EXPECT_FALSE(vvdec_takes(plan));

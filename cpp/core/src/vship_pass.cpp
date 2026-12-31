@@ -247,7 +247,7 @@ private:
                               can_hand_over(seeking, backend);
         // Use a smaller decoder pool when frames go directly into GPU DeviceSlots.
         const bool to_device = !DeviceSlots::refusal_for(library_, video.image) && backend != vulkan_decoder &&
-                               (backend == nvidia_decoder || backend == vvdec_decoder || handover);
+                               (backend == nvidia_decoder || (!vvdec_host_pictures && backend == vvdec_decoder) || handover);
         auto decoder = std::make_unique<GpuFrameStream>(video.info, seeking, device,
                                                         to_device ? device_decoder_pool : decoder_pool, backend,
                                                         request_.environment.ffmpeg, request_.environment.ffprobe,

@@ -1,3 +1,5 @@
+// Linux uses the ordinary VVdeC picture API after GPU reconstruction. Windows
+// uses the separate external-memory API described below.
 // vvdecvk_frames.dll: VVC GPU decoder backed by vvdec-vulkan (github.com/4KVCD/vvdec-vulkan),
 // handing decoded pictures directly over the GPU without CPU copies (vvdec_handover_*):
 // - To Vulkan VMAF slots: imports the slots' memory into the decoder's Vulkan device and copies
@@ -16,7 +18,12 @@
 #include "frame_queue.h"
 #include "gpu_frames.h"
 
+#ifdef _WIN32
 #include <windows.h>
+#else
+#include "VulkanLib/GpuContext.h"
+#include "vvdec_host.h"
+#endif
 
 #include <condition_variable>
 #include <cstdio>
@@ -32,6 +39,7 @@
 
 namespace {
 
+#ifdef _WIN32
 // Imported Vulkan buffer. nvf_import_vulkan returns a synthetic base (high bits only); callers
 // pass base + offset to identify a location within the buffer.
 struct Import {
@@ -48,21 +56,25 @@ struct Pinned {
     void *buffer;
 };
 
+#endif
+
 struct Decoder : FrameQueue {
     Params params{};
     Info info{};
     vvdecDecoder *dec = nullptr;
     vvdecAccessUnit *unit = nullptr;
     std::mutex vvdec_lock;  // Serializes all vvdec calls (required by vvdec handover API)
+    std::vector<vvdecFrame *> slots;  // Under FrameQueue::mutex
+#ifdef _WIN32
     // Exported once under vvdec_lock: Vulkan only permits exporting a semaphore as an NT handle
     // once, so nvf_timeline duplicates this handle for each caller.
     HANDLE timeline = nullptr;
 
     // Guarded by FrameQueue::mutex:
-    std::vector<vvdecFrame *> slots;  // Held pictures (nullptr = free)
     std::vector<Import> imports;
     std::vector<Pinned> pinned;
     unsigned long long next_import = 1;
+#endif
 };
 
 // Configures process-wide vvdec-vulkan env vars once before the first decoder opens (unless already
@@ -72,8 +84,13 @@ struct Decoder : FrameQueue {
 void set_environment(int device) {
     static std::once_flag once;
     std::call_once(once, [device] {
+#ifndef _WIN32
+        setenv("VVDEC_GPU_PARSE", "2", 0);
+        if (device >= 0) setenv("VVDEC_GPU_DEVICE", std::to_string(device).c_str(), 0);
+#else
         if (!getenv("VVDEC_GPU_PARSE")) _putenv_s("VVDEC_GPU_PARSE", "2");
         if (device >= 0 && !getenv("VVDEC_GPU_DEVICE")) _putenv_s("VVDEC_GPU_DEVICE", std::to_string(device).c_str());
+#endif
     });
 }
 
@@ -122,11 +139,15 @@ void destroy(Decoder *d) {
             if (frame) vvdec_frame_unref(d->dec, frame);
             frame = nullptr;
         }
+#ifdef _WIN32
         for (const Import &imported : d->imports) vvdec_handover_release(d->dec, imported.buffer);
         for (const Pinned &host : d->pinned) vvdec_handover_release(d->dec, host.buffer);
+#endif
         vvdec_decoder_close(d->dec);
     }
+#ifdef _WIN32
     if (d->timeline) CloseHandle(d->timeline);
+#endif
     if (d->unit) vvdec_accessUnit_free(d->unit);
     delete d;
 }
@@ -141,7 +162,11 @@ std::string refusal(const Params &p) {
         return "the hand-over copies whole 4:2:0 pictures, cropped at even positions and sizes only";
     if (p.film_grain != 0 && (p.film_grain_kinds & ~(GRAIN_H274 | GRAIN_H274_MODEL_1)))
         return "the hand-over adds H.274's film grain only";
+#ifdef _WIN32
     if (!p.handover) return "vvdec-vulkan here only hands its pictures over";
+#else
+    if (p.handover) return "the Linux VVC decoder returns host pictures";
+#endif
     return {};
 }
 
@@ -167,11 +192,31 @@ NVF_API void *nvf_open(const Params *params, char *error, int error_size) {
     vp.gpu = 1;
     vp.filmGrainSynthesis = grain_decoding(true, params->film_grain).apply_grain;  // Match CPU VVdeC grain policy
     vp.logLevel = VVDEC_SILENT;
+#ifndef _WIN32
+    // The pinned library otherwise silently opens a CPU decoder. Keep the
+    // same context alive until VVdeC has taken its own reference.
+    auto *context = vvdec::gpu::Context::acquire();
+    // WSL can expose only Mesa's CPU driver. It accepts the shaders but
+    // stalled before the first picture here. Return to stock CPU VVdeC.
+    if (!context || context->deviceName().find("llvmpipe") != std::string::npos ||
+        context->deviceName().find("SwiftShader") != std::string::npos) {
+        if (context) vvdec::gpu::Context::release();
+        copy_text(error, error_size, "no usable Vulkan device for VVC reconstruction");
+        destroy(d);
+        return nullptr;
+    }
+#endif
     d->dec = vvdec_decoder_open(&vp);
     d->unit = vvdec_accessUnit_alloc();
+#ifndef _WIN32
+    vvdec::gpu::Context::release();
+    if (!d->dec || !d->unit) {
+        copy_text(error, error_size, "could not open the Vulkan VVC decoder");
+#else
     if (!d->dec || !d->unit || vvdec_handover_enable(d->dec) != VVDEC_OK) {
         copy_text(error, error_size, std::string("vvdec-vulkan cannot hand its pictures over on this GPU")
                                          + (d->dec ? std::string(": ") + vvdec_get_last_error(d->dec) : ""));
+#endif
         destroy(d);
         return nullptr;
     }
@@ -224,6 +269,37 @@ NVF_API int nvf_pop(void *handle, int timeout_ms, int *slot, long long *pts) {
     return static_cast<Decoder *>(handle)->pop(timeout_ms, slot, pts);
 }
 
+#ifndef _WIN32
+static const vvdecFrame *held_picture(Decoder *d, int slot) {
+    std::lock_guard<std::mutex> guard(d->mutex);
+    return slot >= 0 && static_cast<size_t>(slot) < d->slots.size() ? d->slots[slot] : nullptr;
+}
+
+NVF_API int nvf_slot_planes(void *handle, int slot, const void **planes, long long *pitches) {
+    auto *d = static_cast<Decoder *>(handle);
+    const auto *frame = held_picture(d, slot);
+    VvcRows rows[3]{};
+    if (!frame || (d->params.bit_depth > 8 && d->params.shift != 6) ||
+        !vvc_rows(*frame, d->params, rows)) return NVF_ERROR;
+    for (int i = 0; i < 3; ++i) {
+        planes[i] = rows[i].data;
+        pitches[i] = rows[i].stride;
+    }
+    return 0;
+}
+
+NVF_API int nvf_download(void *handle, int slot, void *host) {
+    auto *d = static_cast<Decoder *>(handle);
+    const auto *frame = held_picture(d, slot);
+    // The consumer owns this slot until nvf_release. Other slots can
+    // continue decoding while we read the completed picture.
+    if (frame && copy_vvc_picture(*frame, d->params, static_cast<unsigned char *>(host))) return 0;
+    d->fail("the Vulkan VVC decoder returned an incompatible picture");
+    return NVF_ERROR;
+}
+
+NVF_API int nvf_copy_luma(void *, int, unsigned long long, long long) { return NVF_ERROR; }
+#else
 namespace {
 
 // Waits for the GPU copy signaling `value` without holding vvdec_lock (safe to run concurrently
@@ -484,6 +560,8 @@ NVF_API int nvf_unpin(void *handle, void *host) {
     std::lock_guard<std::mutex> lock(d->vvdec_lock);
     return vvdec_handover_release(d->dec, buffer) == VVDEC_OK ? 0 : -1;
 }
+
+#endif
 
 NVF_API void nvf_release(void *handle, int slot) {
     Decoder *d = static_cast<Decoder *>(handle);

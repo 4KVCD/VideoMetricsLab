@@ -66,7 +66,7 @@ struct VvdecUse {
 VvdecUse vvdec_use(bool test_chosen, bool reference_chosen, bool cpu_metrics_beside);
 
 // Returns true if `backend` can lend decoded host-memory planes directly
-// without copying (software decoder, unscaled, unwidened, 10-bit low-aligned).
+// without copying (host planes, unscaled, unwidened, 10-bit low-aligned).
 bool can_lend_planes(const DecodePlan& plan, std::string_view backend);
 
 // Returns true if `backend` can hand over decoded frames directly as GPU
