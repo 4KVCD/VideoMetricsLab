@@ -8,6 +8,10 @@
 #include <wrl/client.h>
 #endif
 
+#ifdef __linux__
+#include <atomic>
+#endif
+
 #include <array>  // IWYU pragma: keep (used by the macOS NativeDevice)
 #include <memory>
 #include <mutex>
@@ -47,6 +51,10 @@ public:
     AVBufferRef* hardware() const { return hardware_; }
     std::recursive_mutex& lock() { return mutex_; }
     bool lost() const;
+#ifdef __linux__
+    // Presenters opt in only after verifying GL and decoding use the same GPU.
+    std::atomic<bool> cuda_textures{false};
+#endif
     std::vector<std::string> gpu_decoders() const;
 
 #ifdef _WIN32

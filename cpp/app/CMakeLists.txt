@@ -287,7 +287,9 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         find_package(PkgConfig REQUIRED)
         pkg_check_modules(PULSE REQUIRED IMPORTED_TARGET libpulse)
         vml_native_player(native_device_linux.cpp native_surfaces_linux.cpp native_presentation_linux.cpp
-                          sound_output_linux.cpp)
+                          sound_output_linux.cpp cuda_textures_linux.cpp)
+        set_source_files_properties(cuda_textures_linux.cpp PROPERTIES INCLUDE_DIRECTORIES
+            "${PROJECT_SOURCE_DIR}/../native;${VML_LINUX_MEDIA_ROOT}/include")
         target_link_libraries(vml_app PRIVATE Qt6::OpenGLWidgets PkgConfig::PULSE)
         foreach(library IN LISTS vml_ffmpeg_libraries)
             set(path "${VML_LINUX_MEDIA_ROOT}/lib/${library}")

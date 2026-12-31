@@ -8,6 +8,8 @@
 #include <utility>
 #include <vector>
 
+#include "cuda_textures_linux.h"
+#include "native_device.h"
 #include "native_common.h"
 #include "native_linux.h"
 #include "yuv_upload.h"
@@ -97,7 +99,11 @@ struct PresentationState final : QOpenGLWidget, protected QOpenGLFunctions_3_3_C
     bool deep = false;
     QMetaObject::Connection cleanup;
 
-    explicit PresentationState(QWidget& host) : QOpenGLWidget(&host) {
+    std::shared_ptr<NativeDevice> device;
+    std::unique_ptr<CudaTextures> cuda;
+
+    PresentationState(QWidget& host, std::shared_ptr<NativeDevice> gpu)
+        : QOpenGLWidget(&host), device(std::move(gpu)) {
         setAttribute(Qt::WA_TransparentForMouseEvents);
         auto wanted = format();
         wanted.setVersion(3, 3);
@@ -115,6 +121,7 @@ struct PresentationState final : QOpenGLWidget, protected QOpenGLFunctions_3_3_C
         disconnect(cleanup);
         if (!array) return;
         makeCurrent();
+        cuda.reset();
         program.reset();
         glDeleteTextures(2, textures);
         glDeleteVertexArrays(1, &array);
@@ -130,6 +137,8 @@ struct PresentationState final : QOpenGLWidget, protected QOpenGLFunctions_3_3_C
             return;
         }
         cleanup = connect(context(), &QOpenGLContext::aboutToBeDestroyed, this, &PresentationState::release);
+        cuda = CudaTextures::open(device->hardware());
+        device->cuda_textures.store(cuda != nullptr);
         glGenVertexArrays(1, &array);
         glGenTextures(2, textures);
         program = std::make_unique<QOpenGLShaderProgram>();
@@ -139,15 +148,51 @@ struct PresentationState final : QOpenGLWidget, protected QOpenGLFunctions_3_3_C
         }
     }
 
+    void allocate(int i, int w, int h, bool ten_bit) {
+        const GLenum format = i ? GL_RG : GL_RED;
+        const GLenum type = ten_bit ? GL_UNSIGNED_SHORT : GL_UNSIGNED_BYTE;
+        const GLint storage = ten_bit ? (i ? GL_RG16 : GL_R16) : (i ? GL_RG8 : GL_R8);
+        glTexImage2D(GL_TEXTURE_2D, 0, storage, w >> i, h >> i, 0, format, type, nullptr);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    }
+
     bool bind_planes(const NativeFramePtr& frame, int w, int h) {
         const auto* source = frame->surface->planes.get();
         const bool changed = uploaded.lock() != frame;
         const bool resize = allocation != QSize(w, h) || deep != frame->ten_bit;
         const auto pitch = static_cast<size_t>(w) * (frame->ten_bit ? 2U : 1U);
         const auto offset = pitch * static_cast<size_t>(h);
+        if (resize && cuda) cuda->detach();
+        for (int i = 0; i < 2; ++i) {
+            glActiveTexture(i ? GL_TEXTURE1 : GL_TEXTURE0);
+            glBindTexture(GL_TEXTURE_2D, textures[i]);
+            if (resize) allocate(i, w, h, frame->ten_bit);
+        }
+        glActiveTexture(GL_TEXTURE0);
+        if (!changed) return glGetError() == GL_NO_ERROR;
+        OwnedFrame fallback;
+        if (source->format == AV_PIX_FMT_CUDA) {
+            if (cuda && cuda->copy(*source, textures, frame->ten_bit)) {
+                uploaded = frame;
+                allocation = QSize(w, h);
+                deep = frame->ten_bit;
+                return glGetError() == GL_NO_ERROR;
+            }
+            // Continue with this picture and any already queued GPU pictures.
+            // New frames will be transferred on the decoder thread.
+            cuda.reset();
+            device->cuda_textures.store(false);
+            fallback.reset(av_frame_alloc());
+            if (!fallback || av_hwframe_transfer_data(fallback.get(), source, 0) < 0 ||
+                fallback->hw_frames_ctx) return false;
+            source = fallback.get();
+        }
         const bool direct = (source->format == AV_PIX_FMT_NV12 || source->format == AV_PIX_FMT_P010LE) &&
                             w == frame->width && h == frame->height && source->linesize[0] > 0 && source->linesize[1] > 0;
-        if (changed && !direct) {
+        if (!direct) {
             packed.resize(offset + offset / 2);
             if (!write_planes(source, packed.data(), packed.data() + offset, pitch, pitch)) return false;
         }
@@ -157,20 +202,10 @@ struct PresentationState final : QOpenGLWidget, protected QOpenGLFunctions_3_3_C
             glBindTexture(GL_TEXTURE_2D, textures[i]);
             const GLenum format = i ? GL_RG : GL_RED;
             const GLenum type = frame->ten_bit ? GL_UNSIGNED_SHORT : GL_UNSIGNED_BYTE;
-            if (resize) {
-                const GLint storage = frame->ten_bit ? (i ? GL_RG16 : GL_R16) : (i ? GL_RG8 : GL_R8);
-                glTexImage2D(GL_TEXTURE_2D, 0, storage, w >> i, h >> i, 0, format, type, nullptr);
-                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-            }
-            if (changed) {
-                const auto* pixels = direct ? source->data[i] : packed.data() + (i ? offset : 0);
-                const int stride = direct ? source->linesize[i] / ((frame->ten_bit ? 2 : 1) << i) : 0;
-                glPixelStorei(GL_UNPACK_ROW_LENGTH, stride);
-                glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, w >> i, h >> i, format, type, pixels);
-            }
+            const auto* pixels = direct ? source->data[i] : packed.data() + (i ? offset : 0);
+            const int stride = direct ? source->linesize[i] / ((frame->ten_bit ? 2 : 1) << i) : 0;
+            glPixelStorei(GL_UNPACK_ROW_LENGTH, stride);
+            glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, w >> i, h >> i, format, type, pixels);
         }
         glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
         glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
@@ -218,8 +253,8 @@ struct PresentationState final : QOpenGLWidget, protected QOpenGLFunctions_3_3_C
     }
 };
 
-NativePresentation::NativePresentation(std::shared_ptr<NativeDevice>, QWidget& host, bool)
-    : state_(new PresentationState(host)) {}
+NativePresentation::NativePresentation(std::shared_ptr<NativeDevice> device, QWidget& host, bool)
+    : state_(new PresentationState(host, std::move(device))) {}
 
 NativePresentation::~NativePresentation() = default;
 const char* NativePresentation::backend() { return "OpenGL"; }

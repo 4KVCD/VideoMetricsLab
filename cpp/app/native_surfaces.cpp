@@ -35,6 +35,20 @@ bool NativeSurfaces::prepare(NativeDevice& device, const AVFrame& source, Native
 #ifdef __linux__
     // Transfer on the decoder thread. Preserve metadata that transfer_data
     // does not copy, then use the same range, depth and conversion as CPU video.
+    if (source.hw_frames_ctx && source.format == AV_PIX_FMT_CUDA && device.cuda_textures.load() &&
+        source.width % 2 == 0 && source.height % 2 == 0 && !source.crop_top && !source.crop_bottom &&
+        !source.crop_left && !source.crop_right) {
+        const auto* frames = reinterpret_cast<const AVHWFramesContext*>(source.hw_frames_ctx->data);
+        if (frames->sw_format == AV_PIX_FMT_NV12 || frames->sw_format == AV_PIX_FMT_P010LE) {
+            frame.width = source.width;
+            frame.height = source.height;
+            frame.ten_bit = frames->sw_format == AV_PIX_FMT_P010LE;
+            const auto colour = upload_colour(source);
+            frame.matrix = colour.matrix;
+            frame.full_range = colour.full_range;
+            return upload(device, &source, frame);
+        }
+    }
     if (source.hw_frames_ctx) {
         OwnedFrame picture(av_frame_alloc());
         if (!picture || av_hwframe_transfer_data(picture.get(), &source, 0) < 0 ||

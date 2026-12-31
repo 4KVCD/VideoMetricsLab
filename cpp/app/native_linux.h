@@ -4,8 +4,8 @@
 
 namespace vml::app {
 
-// A reference keeps the software decoder or transfer buffer alive through
-// redraws. Decoder-owned GPU slots are returned before the frame is queued.
+// Retain the decoder frame through redraws. The direct CUDA route leases
+// one of the decoder's extra hardware frames until the last reference dies.
 struct NativeSurface {
     OwnedFrame planes;
 };
