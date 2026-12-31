@@ -12,10 +12,15 @@ namespace vml::app {
 
 namespace {
 
-// Formats summary statistics (mean, median, stdev, min, max, worst-tail percentiles) at the metric's precision.
+// Formats summary statistics (mean, optional harmonic mean, median, stdev, min, max, worst-tail percentiles)
+// at the metric's precision.
 std::vector<QString> summary(const ScoreStats& stats, const MetricDefinition& metric) {
     std::vector<QString> cells;
-    for (const double value : {stats.mean, stats.median, stats.stdev, stats.minimum, stats.maximum,
+    cells.push_back(qt_text(metric.format_value(stats.mean)));
+    if (metric.has_harmonic_mean) {
+        cells.push_back(qt_text(metric.format_value(stats.harmonic_mean)));
+    }
+    for (const double value : {stats.median, stats.stdev, stats.minimum, stats.maximum,
                                stats.worst_10_percent, stats.worst_5_percent, stats.worst_1_percent,
                                stats.worst_0_1_percent}) {
         cells.push_back(qt_text(metric.format_value(value)));
@@ -61,7 +66,13 @@ ExportTable export_table(const std::vector<LineStatistics>& lines, const MetricD
         return {};
     }
     // Keep statistical column names in English across locales.
-    std::vector<QString> headers{app::tr("Series"), "Mean", "Median", "StDev", "Min", "Max"};
+    std::vector<QString> headers{app::tr("Series"), "Mean"};
+    if (metric.has_harmonic_mean) {
+        headers.push_back("Harmonic");
+    }
+    for (const char* label : {"Median", "StDev", "Min", "Max"}) {
+        headers.push_back(QString::fromLatin1(label));
+    }
     for (const char* share : tail_shares) {
         headers.push_back(QString::fromLatin1(share) + (worst_is_high(metric) ? " High" : " Low"));
     }

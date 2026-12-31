@@ -1935,7 +1935,9 @@
     "Search settings...": "Beállítások keresése...",
     "No matching settings.": "Nincs egyező beállítás.",
     "No matches": "Nincs találat",
-    "VideoMetricsLab bands: <0.5 indistinguishable, 0.5–1 subtle, 1–2 minor, 2–3 visible, 3–5 obvious, >5 severe.": "VideoMetricsLab sávok: <0.5 megkülönböztethetetlen, 0.5–1 enyhe, 1–2 kisebb, 2–3 látható, 3–5 nyilvánvaló, >5 súlyos."
+    "VideoMetricsLab bands: <0.5 indistinguishable, 0.5–1 subtle, 1–2 minor, 2–3 visible, 3–5 obvious, >5 severe.": "VideoMetricsLab sávok: <0.5 megkülönböztethetetlen, 0.5–1 enyhe, 1–2 kisebb, 2–3 látható, 3–5 nyilvánvaló, >5 súlyos.",
+    "Harmonic": "Harmonikus",
+    "Harmonic mean (Netflix libvmaf pooling), which penalizes brief quality dips more strongly than the arithmetic mean.": "Harmonikus átlag (Netflix libvmaf összesítés), amely a rövid minőségeséseket erősebben bünteti a számtani átlagnál."
   },
   "plurals": {
     "Your version {current} is {count} version behind. The latest is {version}.": [

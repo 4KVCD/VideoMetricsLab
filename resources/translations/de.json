@@ -1935,7 +1935,9 @@
     "Search settings...": "Einstellungen durchsuchen...",
     "No matching settings.": "Keine passenden Einstellungen.",
     "No matches": "Keine Treffer",
-    "VideoMetricsLab bands: <0.5 indistinguishable, 0.5–1 subtle, 1–2 minor, 2–3 visible, 3–5 obvious, >5 severe.": "VideoMetricsLab-Bereiche: <0.5 nicht unterscheidbar, 0.5–1 subtil, 1–2 gering, 2–3 sichtbar, 3–5 deutlich, >5 stark."
+    "VideoMetricsLab bands: <0.5 indistinguishable, 0.5–1 subtle, 1–2 minor, 2–3 visible, 3–5 obvious, >5 severe.": "VideoMetricsLab-Bereiche: <0.5 nicht unterscheidbar, 0.5–1 subtil, 1–2 gering, 2–3 sichtbar, 3–5 deutlich, >5 stark.",
+    "Harmonic": "Harmonisch",
+    "Harmonic mean (Netflix libvmaf pooling), which penalizes brief quality dips more strongly than the arithmetic mean.": "Harmonisches Mittel (Netflix-libvmaf-Pooling), das kurze Qualitätseinbrüche stärker gewichtet als das arithmetische Mittel."
   },
   "plurals": {
     "Your version {current} is {count} version behind. The latest is {version}.": [

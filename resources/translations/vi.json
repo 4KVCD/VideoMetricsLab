@@ -1935,7 +1935,9 @@
     "Search settings...": "Tìm kiếm cài đặt...",
     "No matching settings.": "Không có cài đặt nào khớp.",
     "No matches": "Không có kết quả",
-    "VideoMetricsLab bands: <0.5 indistinguishable, 0.5–1 subtle, 1–2 minor, 2–3 visible, 3–5 obvious, >5 severe.": "Mức VideoMetricsLab: <0.5 không thể phân biệt, 0.5–1 rất nhẹ, 1–2 nhẹ, 2–3 thấy rõ, 3–5 rõ rệt, >5 nghiêm trọng."
+    "VideoMetricsLab bands: <0.5 indistinguishable, 0.5–1 subtle, 1–2 minor, 2–3 visible, 3–5 obvious, >5 severe.": "Mức VideoMetricsLab: <0.5 không thể phân biệt, 0.5–1 rất nhẹ, 1–2 nhẹ, 2–3 thấy rõ, 3–5 rõ rệt, >5 nghiêm trọng.",
+    "Harmonic": "Điều hòa",
+    "Harmonic mean (Netflix libvmaf pooling), which penalizes brief quality dips more strongly than the arithmetic mean.": "Trung bình điều hòa (gộp libvmaf của Netflix), phản ánh mạnh hơn các đoạn giảm chất lượng ngắn so với trung bình cộng."
   },
   "plurals": {
     "Your version {current} is {count} version behind. The latest is {version}.": [

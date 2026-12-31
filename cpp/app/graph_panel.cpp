@@ -952,6 +952,9 @@ std::string GraphPanel::statistics_text(const std::vector<LineStatistics>& lines
         using Json = nlohmann::ordered_json;
         const bool per_video = metric.kind == MetricKind::sequence;
         Json columns = Json::array({"label", per_video ? "score" : "mean"});
+        if (metric.has_harmonic_mean) {
+            columns.push_back("harmonic_mean");
+        }
         for (const std::string& stat : score_stat_keys()) {
             columns.push_back(stat);
         }
@@ -965,6 +968,9 @@ std::string GraphPanel::statistics_text(const std::vector<LineStatistics>& lines
                                                 : scored  ? std::optional<double>(line.stats.mean)
                                                           : std::nullopt;
             Json row = Json::array({line.label.toStdString(), json_number(first)});
+            if (metric.has_harmonic_mean) {
+                row.push_back(scored ? json_number(line.stats.harmonic_mean) : Json(nullptr));
+            }
             for (const std::string& stat : score_stat_keys()) {
                 row.push_back(scored ? json_number(score_stat(line.stats, stat)) : Json(nullptr));
             }

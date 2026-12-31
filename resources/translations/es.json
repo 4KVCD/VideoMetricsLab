@@ -1935,7 +1935,9 @@
     "Search settings...": "Buscar ajustes...",
     "No matching settings.": "No hay ajustes coincidentes.",
     "No matches": "Sin coincidencias",
-    "VideoMetricsLab bands: <0.5 indistinguishable, 0.5–1 subtle, 1–2 minor, 2–3 visible, 3–5 obvious, >5 severe.": "Bandas de VideoMetricsLab: <0.5 indistinguible, 0.5–1 sutil, 1–2 leve, 2–3 visible, 3–5 evidente, >5 grave."
+    "VideoMetricsLab bands: <0.5 indistinguishable, 0.5–1 subtle, 1–2 minor, 2–3 visible, 3–5 obvious, >5 severe.": "Bandas de VideoMetricsLab: <0.5 indistinguible, 0.5–1 sutil, 1–2 leve, 2–3 visible, 3–5 evidente, >5 grave.",
+    "Harmonic": "Armónica",
+    "Harmonic mean (Netflix libvmaf pooling), which penalizes brief quality dips more strongly than the arithmetic mean.": "Media armónica (agrupación libvmaf de Netflix), que penaliza más las caídas breves de calidad que la media aritmética."
   },
   "plurals": {
     "Your version {current} is {count} version behind. The latest is {version}.": [

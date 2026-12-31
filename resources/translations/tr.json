@@ -1935,7 +1935,9 @@
     "Search settings...": "Ayarlarda ara...",
     "No matching settings.": "Eşleşen ayar yok.",
     "No matches": "Eşleşme yok",
-    "VideoMetricsLab bands: <0.5 indistinguishable, 0.5–1 subtle, 1–2 minor, 2–3 visible, 3–5 obvious, >5 severe.": "VideoMetricsLab aralıkları: <0.5 ayırt edilemez, 0.5–1 hafif, 1–2 küçük, 2–3 görünür, 3–5 belirgin, >5 ciddi."
+    "VideoMetricsLab bands: <0.5 indistinguishable, 0.5–1 subtle, 1–2 minor, 2–3 visible, 3–5 obvious, >5 severe.": "VideoMetricsLab aralıkları: <0.5 ayırt edilemez, 0.5–1 hafif, 1–2 küçük, 2–3 görünür, 3–5 belirgin, >5 ciddi.",
+    "Harmonic": "Harmonik",
+    "Harmonic mean (Netflix libvmaf pooling), which penalizes brief quality dips more strongly than the arithmetic mean.": "Harmonik ortalama (Netflix libvmaf birleştirmesi), kısa kalite düşüşlerini aritmetik ortalamadan daha güçlü yansıtır."
   },
   "plurals": {
     "Your version {current} is {count} version behind. The latest is {version}.": [

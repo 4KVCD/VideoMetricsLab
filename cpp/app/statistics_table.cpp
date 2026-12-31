@@ -127,6 +127,9 @@ void StatisticsTable::fill_columns(const Columns& columns) {
         headers.append(qt_text(metric->label));
     }
     details_column_ = static_cast<int>(headers.size());
+    if (selected.has_harmonic_mean) {
+        headers.append(app::tr("Harmonic"));
+    }
     for (const char* label : {N_("Median"), N_("StDev"), N_("Min"), N_("Max")}) {
         headers.append(app::tr(label));
     }
@@ -169,6 +172,12 @@ void StatisticsTable::fill_columns(const Columns& columns) {
         QFont font;
         font.setBold(is_selected);
         head->setFont(font);
+    }
+    if (selected.has_harmonic_mean) {
+        if (QTableWidgetItem* head = horizontalHeaderItem(details_column_); head != nullptr) {
+            head->setToolTip(app::tr("Harmonic mean (Netflix libvmaf pooling), which penalizes brief quality dips "
+                                     "more strongly than the arithmetic mean."));
+        }
     }
     // Hide column headers when nothing is scored yet.
     header->setVisible(columns.named);

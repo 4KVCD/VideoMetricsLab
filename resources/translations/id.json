@@ -1935,7 +1935,9 @@
     "Search settings...": "Cari pengaturan...",
     "No matching settings.": "Tidak ada pengaturan yang cocok.",
     "No matches": "Tidak ada hasil",
-    "VideoMetricsLab bands: <0.5 indistinguishable, 0.5–1 subtle, 1–2 minor, 2–3 visible, 3–5 obvious, >5 severe.": "Rentang VideoMetricsLab: <0.5 tidak terbedakan, 0.5–1 halus, 1–2 ringan, 2–3 terlihat, 3–5 jelas, >5 parah."
+    "VideoMetricsLab bands: <0.5 indistinguishable, 0.5–1 subtle, 1–2 minor, 2–3 visible, 3–5 obvious, >5 severe.": "Rentang VideoMetricsLab: <0.5 tidak terbedakan, 0.5–1 halus, 1–2 ringan, 2–3 terlihat, 3–5 jelas, >5 parah.",
+    "Harmonic": "Harmonik",
+    "Harmonic mean (Netflix libvmaf pooling), which penalizes brief quality dips more strongly than the arithmetic mean.": "Rata-rata harmonik (pooling libvmaf Netflix), yang lebih kuat mencerminkan penurunan kualitas singkat dibanding rata-rata aritmetika."
   },
   "plurals": {
     "Your version {current} is {count} version behind. The latest is {version}.": [

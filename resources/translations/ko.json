@@ -1935,7 +1935,9 @@
     "Search settings...": "설정 검색...",
     "No matching settings.": "일치하는 설정이 없습니다.",
     "No matches": "일치 항목 없음",
-    "VideoMetricsLab bands: <0.5 indistinguishable, 0.5–1 subtle, 1–2 minor, 2–3 visible, 3–5 obvious, >5 severe.": "VideoMetricsLab 구간: <0.5 구별 불가, 0.5–1 미세, 1–2 경미, 2–3 육안 식별, 3–5 뚜렷함, >5 심각."
+    "VideoMetricsLab bands: <0.5 indistinguishable, 0.5–1 subtle, 1–2 minor, 2–3 visible, 3–5 obvious, >5 severe.": "VideoMetricsLab 구간: <0.5 구별 불가, 0.5–1 미세, 1–2 경미, 2–3 육안 식별, 3–5 뚜렷함, >5 심각.",
+    "Harmonic": "조화 평균",
+    "Harmonic mean (Netflix libvmaf pooling), which penalizes brief quality dips more strongly than the arithmetic mean.": "조화 평균(Netflix libvmaf 풀링)으로, 짧은 화질 저하를 산술 평균보다 강하게 반영합니다."
   },
   "plurals": {
     "Your version {current} is {count} version behind. The latest is {version}.": [

@@ -1935,7 +1935,9 @@
     "Search settings...": "Hledat v nastavení...",
     "No matching settings.": "Žádné odpovídající nastavení.",
     "No matches": "Žádné shody",
-    "VideoMetricsLab bands: <0.5 indistinguishable, 0.5–1 subtle, 1–2 minor, 2–3 visible, 3–5 obvious, >5 severe.": "Pásma VideoMetricsLab: <0.5 nerozlišitelné, 0.5–1 jemné, 1–2 drobné, 2–3 viditelné, 3–5 zřetelné, >5 závažné."
+    "VideoMetricsLab bands: <0.5 indistinguishable, 0.5–1 subtle, 1–2 minor, 2–3 visible, 3–5 obvious, >5 severe.": "Pásma VideoMetricsLab: <0.5 nerozlišitelné, 0.5–1 jemné, 1–2 drobné, 2–3 viditelné, 3–5 zřetelné, >5 závažné.",
+    "Harmonic": "Harmonický",
+    "Harmonic mean (Netflix libvmaf pooling), which penalizes brief quality dips more strongly than the arithmetic mean.": "Harmonický průměr (pooling Netflix libvmaf), který penalizuje krátké poklesy kvality silněji než aritmetický průměr."
   },
   "plurals": {
     "Your version {current} is {count} version behind. The latest is {version}.": [

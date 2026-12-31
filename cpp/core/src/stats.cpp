@@ -120,6 +120,7 @@ struct NamedStatistic {
     std::string_view tail_share = {};
 };
 constexpr NamedStatistic named_statistics[] = {{"mean", &ScoreStats::mean},
+                                               {"harmonic_mean", &ScoreStats::harmonic_mean},
                                                {"median", &ScoreStats::median},
                                                {"stdev", &ScoreStats::stdev},
                                                {"min", &ScoreStats::minimum},
@@ -177,8 +178,12 @@ ScoreStats statistics(std::vector<double> data, std::span<const Threshold> thres
     }
     stats.count = n;
 
-    // Preserve input order for both reductions before selecting ranks in place.
+    // Preserve input order for reductions before selecting ranks in place.
     stats.mean = aggregate(data, aggregation);
+    // Shifted harmonic mean matching Netflix libvmaf's harmonic_mean pooling:
+    // n / sum(1 / (max(0, x_i) + 1)) - 1 (avoids collapsing to 0 on a single 0-score frame).
+    const double mean_reciprocal = mean_of(n, [&](std::size_t i) { return 1.0 / (std::max(0.0, data[i]) + 1.0); });
+    stats.harmonic_mean = mean_reciprocal <= 0.0 ? infinity : (1.0 / mean_reciprocal) - 1.0;
     if (std::ranges::all_of(data, [](double value) { return std::isfinite(value); })) {
         stats.stdev = deviation(data, aggregation == MetricAggregation::arithmetic ? stats.mean : numpy_mean(data));
     } else {

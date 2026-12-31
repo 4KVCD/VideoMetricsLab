@@ -100,6 +100,8 @@ struct MetricDefinition {
     std::string_view saved_as = {};
     // True if error-dB aggregated metric has a finite ceiling (PSNR YUV 6:1:1).
     bool has_ceiling = false;
+    // True for VMAF metrics where Netflix's harmonic-mean pooling is meaningful.
+    bool has_harmonic_mean = false;
     // Default UI visibility section (planes inherit parent metric's section).
     MetricSection section = MetricSection::specialized;
     // Shared-decode eligibility (defaults to always so new metrics share decode automatically).

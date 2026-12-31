@@ -1935,7 +1935,9 @@
     "Search settings...": "搜索设置...",
     "No matching settings.": "没有匹配的设置。",
     "No matches": "无匹配项",
-    "VideoMetricsLab bands: <0.5 indistinguishable, 0.5–1 subtle, 1–2 minor, 2–3 visible, 3–5 obvious, >5 severe.": "VideoMetricsLab 区间：<0.5 不可察觉，0.5–1 细微，1–2 轻微，2–3 可见，3–5 明显，>5 严重。"
+    "VideoMetricsLab bands: <0.5 indistinguishable, 0.5–1 subtle, 1–2 minor, 2–3 visible, 3–5 obvious, >5 severe.": "VideoMetricsLab 区间：<0.5 不可察觉，0.5–1 细微，1–2 轻微，2–3 可见，3–5 明显，>5 严重。",
+    "Harmonic": "调和均值",
+    "Harmonic mean (Netflix libvmaf pooling), which penalizes brief quality dips more strongly than the arithmetic mean.": "调和均值（Netflix libvmaf 汇总方式），对短暂画质骤降的惩罚比算术均值更强。"
   },
   "plurals": {
     "Your version {current} is {count} version behind. The latest is {version}.": [

@@ -115,7 +115,7 @@ TEST_F(GraphTest, TablesAndReadoutsMatchTheReference) {
             const auto* header = stats.horizontalHeaderItem(column);
             ASSERT_NE(header, nullptr);
             if (column == stats.details_column()) {
-                EXPECT_EQ(header->text(), "Median");
+                EXPECT_EQ(header->text(), metric_definition(key).has_harmonic_mean ? "Harmonic" : "Median");
             }
             EXPECT_EQ(Json(header->text().toStdString()), expected.at("headers").at(column));
             for (int row = 0; row < stats.rowCount(); ++row) {
@@ -396,9 +396,9 @@ TEST_F(GraphExportTest, StatisticsUseTheVisibleRowsAtTheStartOfEachSave) {
     during_save = {};
     EXPECT_EQ(suggested, "source_vmaf_statistics.csv");
     ASSERT_EQ(panel.runs().size(), 3U);
-    EXPECT_EQ(csv_prefix(6), (Json{{"Series", "Mean", "Median", "StDev", "Min", "Max"},
-                                 {"a", "85.00", "85.00", "5.00", "80.00", "90.00"},
-                                 {"b, saved", "80.00", "80.00", "5.00", "75.00", "85.00"}}));
+    EXPECT_EQ(csv_prefix(7), (Json{{"Series", "Mean", "Harmonic", "Median", "StDev", "Min", "Max"},
+                                 {"a", "85.00", "84.71", "85.00", "5.00", "80.00", "90.00"},
+                                 {"b, saved", "80.00", "79.69", "80.00", "5.00", "75.00", "85.00"}}));
 
     save_statistics(true);
     EXPECT_EQ(suggested, "source_vmaf_statistics.json");
@@ -407,11 +407,12 @@ TEST_F(GraphExportTest, StatisticsUseTheVisibleRowsAtTheStartOfEachSave) {
     EXPECT_TRUE(data.at("frames").is_null());
     EXPECT_EQ(data.at("columns").at(0), "label");
     EXPECT_EQ(data.at("columns").at(1), "mean");
-    EXPECT_EQ(data.at("columns").at(2), "median");
+    EXPECT_EQ(data.at("columns").at(2), "harmonic_mean");
+    EXPECT_EQ(data.at("columns").at(3), "median");
     Json summaries = Json::array();
     for (const auto& row : data.at("rows")) {
         EXPECT_EQ(row.size(), data.at("columns").size());
-        summaries.push_back({row.at(0), row.at(1), row.at(2)});
+        summaries.push_back({row.at(0), row.at(1), row.at(3)});
     }
     EXPECT_EQ(summaries, (Json{{"a", 85, 85}, {"b, saved", 80, 80}, {"c", 15, 15}}));
 
@@ -836,7 +837,7 @@ TEST_F(GraphTest, TimesAndFramesFilterTheSameRowsUntilCleared) {
         const auto rows = cells(stats);
         EXPECT_EQ(rows.size(), 2U);
         if (rows.size() == 2) {
-            EXPECT_EQ(rows[0].mid(0, 7), (QStringList{"a", "78.80", "—", "86.00", "11.77", "60.00", "90.00"}));
+            EXPECT_EQ(rows[0].mid(0, 8), (QStringList{"a", "78.80", "—", "76.89", "86.00", "11.77", "60.00", "90.00"}));
             EXPECT_EQ(rows[1].value(1), "—");
             EXPECT_EQ(rows[1].value(stats.details_column()), "—");
         }

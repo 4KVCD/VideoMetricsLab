@@ -26,6 +26,7 @@ struct ScoreStats {
     std::size_t count = 0;      // valid (non-NaN) frame count
     std::size_t identical = 0;  // frames scoring +inf (zero distortion)
     double mean = 0.0;          // metric-specific aggregate score
+    double harmonic_mean = 0.0; // Netflix libvmaf shifted harmonic mean: n / sum(1 / (max(0, x) + 1)) - 1
     double median = 0.0;
     double stdev = 0.0;         // population standard deviation over finite frames only
     double minimum = 0.0;

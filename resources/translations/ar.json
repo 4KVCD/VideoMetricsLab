@@ -1935,7 +1935,9 @@
     "Search settings...": "البحث في الإعدادات...",
     "No matching settings.": "لا توجد إعدادات مطابقة.",
     "No matches": "لا توجد نتائج",
-    "VideoMetricsLab bands: <0.5 indistinguishable, 0.5–1 subtle, 1–2 minor, 2–3 visible, 3–5 obvious, >5 severe.": "نطاقات VideoMetricsLab: ‏<0.5 غير ملحوظ، 0.5–1 طفيف جداً، 1–2 بسيط، 2–3 مرئي، 3–5 واضح، >5 شديد."
+    "VideoMetricsLab bands: <0.5 indistinguishable, 0.5–1 subtle, 1–2 minor, 2–3 visible, 3–5 obvious, >5 severe.": "نطاقات VideoMetricsLab: ‏<0.5 غير ملحوظ، 0.5–1 طفيف جداً، 1–2 بسيط، 2–3 مرئي، 3–5 واضح، >5 شديد.",
+    "Harmonic": "توافقي",
+    "Harmonic mean (Netflix libvmaf pooling), which penalizes brief quality dips more strongly than the arithmetic mean.": "المتوسط التوافقي (تجميع Netflix libvmaf)، ويعاقب هبوط الجودة القصير بقوة أكبر من المتوسط الحسابي."
   },
   "plurals": {
     "Your version {current} is {count} version behind. The latest is {version}.": [

@@ -1935,7 +1935,9 @@
     "Search settings...": "Пошук налаштувань...",
     "No matching settings.": "Немає відповідних налаштувань.",
     "No matches": "Немає збігів",
-    "VideoMetricsLab bands: <0.5 indistinguishable, 0.5–1 subtle, 1–2 minor, 2–3 visible, 3–5 obvious, >5 severe.": "Діапазони VideoMetricsLab: <0.5 нерозрізнювано, 0.5–1 ледь помітно, 1–2 незначно, 2–3 помітно, 3–5 виразно, >5 сильно."
+    "VideoMetricsLab bands: <0.5 indistinguishable, 0.5–1 subtle, 1–2 minor, 2–3 visible, 3–5 obvious, >5 severe.": "Діапазони VideoMetricsLab: <0.5 нерозрізнювано, 0.5–1 ледь помітно, 1–2 незначно, 2–3 помітно, 3–5 виразно, >5 сильно.",
+    "Harmonic": "Гарм.",
+    "Harmonic mean (Netflix libvmaf pooling), which penalizes brief quality dips more strongly than the arithmetic mean.": "Середнє гармонічне (пулінг Netflix libvmaf), що сильніше враховує короткі просідання якості, ніж середнє арифметичне."
   },
   "plurals": {
     "Your version {current} is {count} version behind. The latest is {version}.": [

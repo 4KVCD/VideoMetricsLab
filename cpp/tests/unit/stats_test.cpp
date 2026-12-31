@@ -169,6 +169,28 @@ TEST(Stats, EachStatisticHasItsName) {
         EXPECT_EQ(worst_tail_share(stat.name), stat.tail);
     }
     EXPECT_EQ(score_statistic("worst_0.1"), nullptr);
+    EXPECT_EQ(score_statistic("harmonic_mean"), &ScoreStats::harmonic_mean);
+}
+
+TEST(Stats, HarmonicMeanMatchesLibvmafShiftedFormula) {
+    const auto run = [](const std::vector<double>& scores) {
+        return compute_stats(scores, {}, MetricAggregation::arithmetic, MetricDirection::higher_is_better);
+    };
+    const auto vmaf = run({95.0, 95.0, 95.0, 95.0, 95.0, 95.0, 95.0, 95.0, 95.0, 30.0});
+    const double expected = 10.0 / (9.0 / 96.0 + 1.0 / 31.0) - 1.0;
+    EXPECT_NEAR(vmaf.harmonic_mean, expected, 1e-12);
+    EXPECT_LT(vmaf.harmonic_mean, vmaf.mean);
+
+    // A single 0.0 frame does not collapse the whole video to 0.0, and negative values clamp to 0.
+    const auto with_zero = run({100.0, 0.0});
+    const auto with_negative = run({100.0, -5.0});
+    EXPECT_NEAR(with_zero.harmonic_mean, 2.0 / (1.0 / 101.0 + 1.0) - 1.0, 1e-12);
+    EXPECT_EQ(with_negative.harmonic_mean, with_zero.harmonic_mean);
+
+    // All +inf scores produce +inf.
+    const double inf = std::numeric_limits<double>::infinity();
+    const auto all_inf = run({inf, inf});
+    EXPECT_TRUE(std::isinf(all_inf.harmonic_mean) && all_inf.harmonic_mean > 0.0);
 }
 
 }  // namespace
