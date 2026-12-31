@@ -405,8 +405,9 @@ void record_comparisons(const RunEnvironment& environment) {
         record(
             item.name,
             [&] {
+                const auto sharing = decode_sharing(source, test, options, environment.decoding, std::nullopt);
                 note_plan("planned", source, options.resample_test ? source : test, options, item.metrics, {},
-                          shares_decode(source, test, options, environment.decoding));
+                          sharing.cpu_metrics);
                 return options.resample_test
                            ? run_resample_test(environment, source, options, nullptr, nullptr, CancelToken())
                            : run_vmaf(environment, source, test, options, nullptr, nullptr, CancelToken());

@@ -205,7 +205,7 @@ TEST(WeakFrames, EachConditionsFramesAreCounted) {
     ASSERT_EQ(spans(segments), (Spans{{10, 19}}));
     EXPECT_EQ(segments[0].condition_frames, (std::vector<long long>{10, 1}));
     using Json = nlohmann::ordered_json;
-    const auto json = video_segments_json(result, segments, rules);
+    const auto json = Json::parse(video_segments_file(result, rules, true, false).json);
     const auto& first = json.at("segments").at(0);
     EXPECT_EQ(first.at("weak_by"), Json::array({"vmaf<85", "ssimulacra2<60"}));
     EXPECT_EQ(first.at("condition_frames"), Json({{"vmaf<85", 10}, {"ssimulacra2<60", 1}}));
@@ -336,9 +336,13 @@ TEST(WeakFrames, MergingAndPercentagesRespectTheSelectedFrames) {
         const auto json = evaluated_segments_json(result, measured, true);
         EXPECT_EQ(json.at("weak_frames"), frames);
         EXPECT_EQ(json.at("weak_percent"), 100);
-        const auto report = video_segments_json(result, legacy, rules);
+        const auto report = nlohmann::ordered_json::parse(video_segments_file(result, rules, true, false).json);
         EXPECT_EQ(report.at("weak_percent"), 100);
         EXPECT_EQ(report.at("condition_counts"), json.at("condition_counts"));
+        const auto counts = condition_counts(result, rules, legacy);
+        ASSERT_EQ(counts.size(), measured.counts.size());
+        EXPECT_EQ(counts.front().holds, measured.counts.front().holds);
+        EXPECT_EQ(counts.front().in_segments, measured.counts.front().in_segments);
     };
     check({{0, 0}, {2, 2}}, 2);
     rules.min_frames = 2;

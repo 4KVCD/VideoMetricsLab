@@ -91,6 +91,23 @@ protected:
         check->setFuture(pending.future());
         return answer;
     }
+    // Inspect the rows built for the details panel, including the version marked as used.
+    std::optional<fs::path> active_vmaf(const QString& expected_note = {}) {
+        const auto selected = panel.visible_rows();
+        EXPECT_EQ(selected.size(), 1u);
+        if (selected.size() != 1) return {};
+        const auto& saved = panel.comparison(selected.front());
+        if (!panel.details_read_ || panel.details_read_->folder != saved.folder) return {};
+        std::optional<fs::path> file;
+        for (const auto& row : panel.detail_rows(saved)) {
+            if (row.key == "vmaf" && row.used) {
+                EXPECT_FALSE(file.has_value());
+                EXPECT_EQ(row.note, expected_note);
+                file = row.file;
+            }
+        }
+        return file;
+    }
     void wait_for_reads() {
         for (auto* read : panel.findChildren<QFutureWatcherBase*>()) read->waitForFinished();
         QCoreApplication::sendPostedEvents();
@@ -205,7 +222,7 @@ TEST_F(SavedResultsPanelTest, SelectionReadsOnceAndUsesOnlyCurrentScores) {
     EXPECT_EQ(mentions("out of date"), 1);
     EXPECT_GT(mentions("VMAF"), 0);
     EXPECT_EQ(table.height(), height);
-    EXPECT_TRUE(panel.used_score("vmaf"));
+    EXPECT_TRUE(active_vmaf());
     EXPECT_TRUE(picks().empty());
     auto* column = panel.findChild<QWidget*>("savedScoresColumn");
     ASSERT_NE(column, nullptr);
@@ -576,7 +593,8 @@ TEST_F(SavedResultsPanelTest, ManyScoresFitThreePerRowWithoutMovingTheClickedRow
     panel.wait_for_details();
     panel.layout()->activate();
     QApplication::processEvents();
-    EXPECT_TRUE(panel.used_score("vmaf"));
+    // The layout fixture lists two missing files per metric. The first remains visible with a warning.
+    EXPECT_EQ(active_vmaf("can't be read"), many.folder / "vmaf1");
     EXPECT_EQ(table.height(), height);
     EXPECT_EQ(scroll->value(), scrolled);
     EXPECT_EQ(table.rowAt(click.y()), last);
@@ -602,7 +620,7 @@ TEST_F(SavedResultsPanelTest, DetailsAndExportsUseThePickedVersion) {
     show();
     select(list);
     panel.wait_for_details();
-    EXPECT_EQ(panel.used_score("vmaf"), files.at(0).file);
+    EXPECT_EQ(active_vmaf(), files.at(0).file);
     auto* badge = panel.findChild<QLabel*>("saved_vmaf");
     ASSERT_NE(badge, nullptr);
     EXPECT_EQ(badge->text(), "2 saved");
@@ -623,7 +641,7 @@ TEST_F(SavedResultsPanelTest, DetailsAndExportsUseThePickedVersion) {
     emit rows.cellClicked(1, 0);
     EXPECT_EQ(rows.item(0, 9)->text(), "");
     EXPECT_EQ(rows.item(1, 9)->text(), "\u25CF");
-    EXPECT_EQ(panel.used_score("vmaf"), files.at(1).file);
+    EXPECT_EQ(active_vmaf(), files.at(1).file);
     const auto read = panel.selected_results();
     ASSERT_NO_FATAL_FAILURE(expect_older_version(read));
     EXPECT_EQ(read.front().saved.at("vmaf"), files.at(1).saved);
@@ -645,7 +663,7 @@ TEST_F(SavedResultsPanelTest, DetailsAndExportsUseThePickedVersion) {
     ASSERT_EQ(picks().size(), 2);
     EXPECT_TRUE(picks()[1]->isChecked());
     picks()[0]->setChecked(true);
-    EXPECT_EQ(panel.used_score("vmaf"), files.at(0).file);
+    EXPECT_EQ(active_vmaf(), files.at(0).file);
     QApplication::processEvents();
     ASSERT_EQ(picks().size(), 2);
     EXPECT_TRUE(picks()[0]->isChecked());

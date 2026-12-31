@@ -162,17 +162,6 @@ std::vector<std::string> gpu_maker_words() {
     return words;
 }
 
-bool has_capability(const GpuDecoder& decoder, Capability capability) {
-    switch (capability) {  // omit default so -Wswitch catches unhandled Capability values
-    case Capability::decodes_in_app: return !decoder.library.empty();
-    case Capability::hands_over: return decoder.hand_over != HandOver::never;
-    case Capability::scales_in_two_steps: return decoder.scales_in_two_steps;
-    case Capability::takes_other_chroma: return decoder.takes_other_chroma;
-    case Capability::feeds_two_libraries: return decoder.feeds_two_libraries;
-    }
-    return false;
-}
-
 std::span<const GpuDecoder> gpu_decoders() { return decoders; }
 
 bool libvmaf_cuda_takes(std::string_view decoder) {

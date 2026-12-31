@@ -62,14 +62,15 @@ TEST(PacketListing, PrintsAPacketAsFfprobeDoes) {
     listing.entries = {"size", "stream_index", "pos"};
     std::string line;
     PacketFacts packet{no_timestamp, -42, 0, -1, 7, packet_flag_key | packet_flag_discard, 3, 1, 1000, 1};
-    EXPECT_EQ(packet_line(packet, listing, line), "3,7,N/A,");
+    EXPECT_EQ(PacketFormatter(listing).format(packet, line), "3,7,N/A,");
 
     listing.entries = {"pts_time", "dts_time", "duration_time", "size", "pos", "flags"};
     listing.compact = true;
-    EXPECT_EQ(packet_line(packet, listing, line),
+    const PacketFormatter compact(listing);
+    EXPECT_EQ(compact.format(packet, line),
               "pts_time=N/A|dts_time=-0.042000|duration_time=N/A|size=7|pos=N/A|flags=KD_|");
     packet = {2002, 1001, 1001, 4096, 900, packet_flag_key, 0, 1, 24000};
-    EXPECT_EQ(packet_line(packet, listing, line),
+    EXPECT_EQ(compact.format(packet, line),
               "pts_time=0.083417|dts_time=0.041708|duration_time=0.041708|size=900|pos=4096|flags=K__");
     PacketList packets(24.0);
     packets.add(line);

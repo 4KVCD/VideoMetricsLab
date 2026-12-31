@@ -174,20 +174,12 @@ std::optional<std::filesystem::path> SavedResultsPanel::used_file(const SavedCom
             return file->second;
         }
     }
-    // Cards, details and used_score all require the selected folder's completed read.
+    // Cards and details require the selected folder's completed read.
     const auto score_of = [this](const std::filesystem::path& file) { return read_score(file); };
     const auto videos = [this, &saved, &key](const SavedScoreChoice& choice) {
         return host_.videos_would_use(saved, key, choice);
     };
     return saved_score_by_rule(saved, key, saved_score_rule(settings_), score_of, videos);
-}
-
-std::optional<std::filesystem::path> SavedResultsPanel::used_score(const std::string& key) const {
-    const auto rows = visible_rows();
-    if (rows.size() != 1 || !details_read_ || details_read_->folder != comparison(rows.front()).folder) {
-        return std::nullopt;
-    }
-    return used_file(comparison(rows.front()), key);
 }
 
 void SavedResultsPanel::fill_provenance(SavedScoreRow& row, const MetricResult& score) const {

@@ -12,7 +12,6 @@
 
 class QActionGroup;
 class QMenu;
-class QProgressBar;
 class QToolButton;
 
 namespace vml::app {
@@ -66,7 +65,6 @@ private:
 
     QToolButton* progress_ = nullptr;
     ProgressPanel* progress_panel_ = nullptr;
-    QProgressBar* progress_bar_ = nullptr;
     QToolButton* theme_ = nullptr;
     QMenu* theme_menu_ = nullptr;
     QActionGroup* modes_ = nullptr;        // OS default, Light, Dark

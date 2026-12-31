@@ -36,11 +36,6 @@ struct SharedDecodeEligibility {
 SharedDecodeEligibility decode_sharing(const VideoInfo& source, const VideoInfo& test, const VmafOptions& options,
                              const DecodingCapabilities& capabilities, std::optional<Size> side_size);
 
-inline bool shares_decode(const VideoInfo& source, const VideoInfo& test, const VmafOptions& options,
-                          const DecodingCapabilities& capabilities) {
-    return decode_sharing(source, test, options, capabilities, std::nullopt).cpu_metrics;
-}
-
 // True if `video` is a VVC that the GPU VVC decoder (vvdec-vulkan) decodes for this comparison.
 bool decodes_on_vvdec_vulkan(const VideoInfo& video, const VmafOptions& options);
 

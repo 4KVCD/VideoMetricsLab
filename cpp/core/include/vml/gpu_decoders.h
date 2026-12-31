@@ -1,6 +1,5 @@
 #pragma once
 
-#include <array>
 #include <optional>
 #include <span>
 #include <string>
@@ -44,9 +43,6 @@ enum class Capability {
     feeds_two_libraries,  // shares one GPU pass between VMAF and Vship
     takes_other_chroma,   // supports 4:2:2 / 4:4:4 (and ProRes 422)
 };
-inline constexpr std::array all_capabilities{Capability::decodes_in_app, Capability::hands_over,
-                                             Capability::scales_in_two_steps, Capability::feeds_two_libraries,
-                                             Capability::takes_other_chroma};
 
 // Reason a vendor decoder lacks a capability: hardware limit, design choice, or unimplemented.
 enum class GapKind { hardware, decided, todo };
@@ -95,9 +91,6 @@ struct GpuDecoder {
 
     std::string_view label() const;
 };
-
-// Returns true if `decoder` implements `capability`.
-bool has_capability(const GpuDecoder& decoder, Capability capability);
 
 // All decoder rows (four GPU vendors, Vulkan ProRes, software, and vvdec).
 std::span<const GpuDecoder> gpu_decoders();

@@ -11,6 +11,7 @@
 #include <clocale>
 
 #include "main_window.h"
+#include "modal_parent.h"
 #include "private_home.h"
 #include "test_session.h"
 #include "vml/isolated.h"
@@ -36,6 +37,7 @@ int main(int argc, char** argv) {
     QTimer dialogs;
     QObject::connect(&dialogs, &QTimer::timeout, [] {
         if (QWidget* dialog = QApplication::activeModalWidget()) {
+            if (vml::app::ModalParent::expects(dialog)) return;
             ADD_FAILURE() << "A dialog opened: " << dialog->windowTitle().toStdString();
             dialog->close();
         }

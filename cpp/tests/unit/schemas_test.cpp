@@ -302,8 +302,13 @@ TEST(Schemas, ScoredAndUnreadVideoExports) {
     const SegmentRules measured{{rules.conditions.front()}};
     const auto segments = weak_segments(result, measured);
     ASSERT_EQ(segments.size(), 1u);
-    checked_json("segments", segments_file_json(result, segments, measured));  // Before coverage fields.
     auto single = checked_json("segments", Document::parse(video_segments_file(result, measured, true, false).json));
+    // Older exports predate the three coverage fields.
+    auto legacy = single;
+    for (const char* key : {"conditions_attempted", "conditions_evaluated", "frames_evaluated"}) {
+        EXPECT_EQ(legacy.erase(key), 1u);
+    }
+    checked_json("segments", legacy);
     single.at("frames_evaluated") = "3";
     expect_errors(schema_errors("segments", single), {"/frames_evaluated: expected \"integer\""});
     auto combined = checked_json("segments-report",

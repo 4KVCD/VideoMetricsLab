@@ -53,9 +53,16 @@ struct PacketListing {
 // Converts `listing` into a native PacketQuery, or std::nullopt if unsupported.
 std::optional<PacketQuery> packet_query(const PacketListing& listing);
 
-// Formats one PacketFacts into `line` matching `ffprobe`'s CSV or compact
-// output (C-locale seconds, "N/A" for missing/0-duration fields, K/D/C flags).
-const std::string& packet_line(const PacketFacts& packet, const PacketListing& listing, std::string& line);
+// Resolve the selected fields once per listing. Reuse the caller's buffer across packets.
+class PacketFormatter {
+public:
+    explicit PacketFormatter(const PacketListing& listing);
+    const std::string& format(const PacketFacts& packet, std::string& line) const;
+
+private:
+    unsigned bits_;
+    bool compact_;
+};
 
 // Reads `path` in-process and delivers each formatted ffprobe line to `on_line`.
 PacketsRead list_packets_here(const std::filesystem::path& path, const std::string& format_name,

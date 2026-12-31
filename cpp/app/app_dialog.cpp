@@ -336,22 +336,6 @@ MessageAnswer show_message(QWidget* parent, const Message& message) {
     return answer;
 }
 
-AppDialog* message_dialog(QWidget* parent, const Message& message, std::function<void(MessageAnswer)> answered) {
-    // Heap-allocate answer so it outlives this call; freed when the dialog is destroyed.
-    auto* answer = new MessageAnswer;
-    QCheckBox* check = nullptr;
-    AppDialog* dialog = make_message(parent, message, *answer, check);
-    dialog->setAttribute(Qt::WA_DeleteOnClose);
-    QObject::connect(dialog, &QDialog::finished, dialog, [answer, check, answered = std::move(answered)] {
-        answer->checked = check != nullptr && check->isChecked();
-        if (answered) {
-            answered(*answer);
-        }
-    });
-    QObject::connect(dialog, &QObject::destroyed, [answer] { delete answer; });
-    return dialog;
-}
-
 // ============================================================ the others
 
 ColorChoice choose_color(QWidget* parent, const QString& title, const QColor& initial, const QString& reset) {

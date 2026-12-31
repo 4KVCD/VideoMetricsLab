@@ -145,8 +145,6 @@ public:
     // Test accessors.
     QTableWidget* table() const { return table_; }
     QLineEdit* filter() const { return filter_; }
-    // Returns the score file used for `key` on the currently selected comparison.
-    std::optional<std::filesystem::path> used_score(const std::string& key) const;
     // Accesses the details info button or opens its SavedScoresPanel popup.
     QToolButton* details_button() const { return details_button_; }
     SavedScoresPanel* open_details();

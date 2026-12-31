@@ -104,7 +104,6 @@ public:
     std::vector<int> checked_rows() const;
     bool checked(int row) const;
     void set_checked(int row, bool checked);
-    bool header_ticked(int column) const;
     // Updates a metric header checkbox without emitting header_tick_toggled.
     void set_header_tick(int column, bool ticked);
 

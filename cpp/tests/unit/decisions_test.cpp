@@ -853,8 +853,10 @@ TEST(Decisions, AWholeFrameBoxIsNoBoxOnEveryRoute) {
                                  "version=vmaf_v0.6.1", "xpsnr.log", 8);
     };
     EXPECT_EQ(graph(whole), graph(std::nullopt));
-    EXPECT_EQ(image_filtergraph(source, test, options, bars, whole, 1),
-              image_filtergraph(source, test, options, bars, std::nullopt, 1));
+    const auto streams = [&](const std::optional<CropBox>& box) {
+        return rgb_stream_commands("ffmpeg", source, test, options, bars, box, 1, "out", "ref");
+    };
+    EXPECT_EQ(streams(whole), streams(std::nullopt));
     const auto chain = [&](const std::optional<CropBox>& box) {
         return vship_filter_chain(test, box, {3840, 1608}, "p010le", 1, "bicubic", std::nullopt, Rational{24, 1},
                                   false);

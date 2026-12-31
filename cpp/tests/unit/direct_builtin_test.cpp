@@ -37,6 +37,16 @@ namespace {
 
 using Json = nlohmann::json;
 using Strings = std::vector<std::string>;
+
+std::string filter_graph(const Strings& args) {
+    const auto filter = std::ranges::find(args, "-filter_complex");
+    if (args.end() - filter < 2) {
+        ADD_FAILURE() << "Missing FFmpeg filter graph";
+        return {};
+    }
+    return filter[1];
+}
+
 const Strings both{"ssimulacra2", "butteraugli"};
 const Strings with_video_score{"ssimulacra2", "cvvdp"};
 
@@ -78,9 +88,20 @@ TEST(PerceptualCpu, ReferenceGraphsAndButteraugliNorms) {
         options.scale_direction = row.at("to_source").get<bool>() ? ScaleDirection::distorted_to_source
                                                                    : ScaleDirection::source_to_distorted;
         row.at("algorithm").get_to(options.scale_algorithm);
-        EXPECT_EQ(image_filtergraph(input(row.at("source")), input(row.at("test")), options,
-                                    test::crop_from(row.at("source_crop")), test::crop_from(row.at("test_crop")),
-                                    row.at("step").get<int>()), row.at("graph").get<std::string>());
+        const auto commands = rgb_stream_commands(
+            "ffmpeg", input(row.at("source")), input(row.at("test")), options, test::crop_from(row.at("source_crop")),
+            test::crop_from(row.at("test_crop")), row.at("step").get<int>(), "out", "ref");
+        ASSERT_EQ(commands.size(), 2u);
+        // The frozen reference has two inputs. Each live process has its own input 0 and output [frames].
+        const auto graph = row.at("graph").get<std::string>();
+        const auto split = graph.find(";[1:");
+        ASSERT_NE(split, std::string::npos);
+        const auto expected = [](std::string chain) {
+            chain.replace(0, 3, "[0:").replace(chain.rfind('['), std::string::npos, "[frames]");
+            return chain;
+        };
+        EXPECT_EQ(filter_graph(commands[0]), expected(graph.substr(0, split)));
+        EXPECT_EQ(filter_graph(commands[1]), expected(graph.substr(split + 1)));
     });
 
     // The reference stores little-endian PFM rows in reverse display order.
@@ -134,21 +155,23 @@ TEST(PerceptualCpu, PipesKeepEachInputsFiltersAndRange) {
     VmafOptions options;
     options.range_end = 48;
     const CropBox crop{1920, 800, 0, 140};
-    const auto graph = image_filtergraph(source, distorted, options, crop, {}, 2);
-    const auto split = graph.find(";[1:");
-    ASSERT_NE(split, std::string::npos);
     const auto commands = [&](std::optional<Strings> feed = {}, bool gray = false) {
         return rgb_stream_commands("ffmpeg", source, distorted, options, crop, {}, 2, "out", "ref", feed, {}, gray);
     };
-    const auto expected = [](const char* path, std::string chain, const char* pipe) {
-        chain.replace(0, 3, "[0:").replace(chain.rfind('['), std::string::npos, "[frames]");
+    const auto expected = [](const char* path, const std::string& chain, const char* pipe) {
         return Strings{"ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "level+info", "-nostats", "-y",
                        "-threads", "8", "-noautorotate", "-i", input_path(path), "-filter_complex", chain,
                        "-map", "[frames]", "-fps_mode", "passthrough", "-flush_packets", "1", "-thread_queue_size",
                        "1", "-f", "rawvideo", "-pix_fmt", "rgb48le", pipe};
     };
-    const auto left = expected("test.mkv", graph.substr(0, split), "out");
-    const auto right = expected("source.mkv", graph.substr(split + 1), "ref");
+    // 48 seconds at 24 fps. The cropped reference is scaled to the test before RGB conversion.
+    const std::string prefix =
+        "[0:V:0]trim=start_frame=0:end_frame=1152,settb=AVTB,setpts=N*1000000/24,select=not(mod(n\\,2)),";
+    const std::string rgb =
+        "setparams=colorspace=bt709:range=tv,scale=flags=bicubic+accurate_rnd,format=rgb48le[frames]";
+    const auto left = expected("test.mkv", prefix + rgb, "out");
+    const std::string resize = "crop=1920:800:0:140,scale=1280:720:flags=bicubic,format=yuv420p,";
+    const auto right = expected("source.mkv", prefix + resize + rgb, "ref");
     EXPECT_EQ(commands(), (std::vector<Strings>{left, right}));
     distorted.color_range = "pc";
     const Strings feed{"-f", "rawvideo", "-i", "feed-pipe"};
@@ -158,10 +181,9 @@ TEST(PerceptualCpu, PipesKeepEachInputsFiltersAndRange) {
     EXPECT_EQ(Strings(gray[0].begin() + 7, gray[0].begin() + 11), feed);
     for (const auto& [side, range] : {std::pair{0, "pc"}, std::pair{1, "tv"}}) {
         const auto& args = gray[side];
-        const auto filter = std::ranges::find(args, "-filter_complex");
-        ASSERT_GE(args.end() - filter, 2);
+        const auto graph = filter_graph(args);
         const std::string gray_scale = "setparams=colorspace=unknown,scale=flags=bicubic+accurate_rnd:in_range=";
-        EXPECT_TRUE(filter[1].ends_with(gray_scale + range + ":out_range=pc,format=gray16le[frames]"));
+        EXPECT_TRUE(graph.ends_with(gray_scale + range + ":out_range=pc,format=gray16le[frames]"));
         EXPECT_EQ(args[args.size() - 2], "gray16le");
     }
     distorted.pix_fmt = "gbrp10le";
@@ -222,11 +244,15 @@ TEST(PerceptualCpu, ResolutionAndSampleRangeFollowTheScoredPictures) {
     request.options.resample_test = ResampleTarget{960, "960w"};
     request.options.scale_algorithm = request.options.resample_test->scaler;
     const auto resized = with_resample_test_video(request, {}).distorted;
-    const auto graph = image_filtergraph(request.source, resized, request.options, {}, {}, 1);
+    const auto commands =
+        rgb_stream_commands("ffmpeg", request.source, resized, request.options, {}, {}, 1, "out", "ref");
+    ASSERT_EQ(commands.size(), 2u);
+    const auto graph = filter_graph(commands[0]);
     const auto down = graph.find("scale=960:540:flags=bicubic");
     const auto up = graph.find("scale=1920:1080:flags=bicubic");
     ASSERT_LT(down, up);
-    ASSERT_LT(up, graph.find(";[1:"));
+    ASSERT_NE(up, std::string::npos);
+    EXPECT_EQ(filter_graph(commands[1]).find("scale=960:540"), std::string::npos);
     EXPECT_EQ(graph.find("scale=960:540", up), std::string::npos);
     const auto range = cpu_range(request.options, request.source, 1);
     const auto results = [&](bool hdr, const std::optional<std::pair<int, int>>& via) {

@@ -121,7 +121,7 @@ TEST(WeakFrames, PercentUsesOnlyComparedPicturesInsideRequestedRanges) {
                                                {70, 95, 70, 70, 95, 70}, {}});
     SegmentRules rules{{{"vmaf", '<', 80.}}};
     rules.ranges = {{0, 11}, {14, 40}};
-    const auto report = video_segments_json(result, weak_segments(result, rules), rules);
+    const auto report = evaluated_segments_json(result, evaluate_segments(result, rules), true);
     // Only frames 10, 11, 14 and 15 qualify. Preserve the original filter for export.
     EXPECT_EQ(report.at("weak_frames"), 2);
     EXPECT_EQ(report.at("weak_percent"), 50);

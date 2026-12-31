@@ -13,7 +13,6 @@
 #include <QPixmap>
 #include <QString>
 
-#include <functional>
 #include <optional>
 #include <vector>
 
@@ -90,9 +89,6 @@ struct MessageAnswer {
 
 // Displays `message` modally over `parent` and returns the user's choice.
 MessageAnswer show_message(QWidget* parent, const Message& message);
-
-// Creates a non-modal self-deleting message dialog (unshown) that invokes `answered` on close.
-AppDialog* message_dialog(QWidget* parent, const Message& message, std::function<void(MessageAnswer)> answered);
 
 // Shows Qt's colour picker inside an AppDialog; optional `reset` label adds a reset-to-default button.
 struct ColorChoice {

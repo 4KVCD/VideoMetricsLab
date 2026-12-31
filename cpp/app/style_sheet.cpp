@@ -5,7 +5,6 @@
 #include <QString>
 
 #include <optional>
-#include <stdexcept>
 #include <utility>
 #include <vector>
 
@@ -14,23 +13,6 @@
 namespace vml::app::theme {
 
 namespace {
-
-// Stylesheet-only placeholder tokens not defined in modern_colours.
-constexpr std::pair<const char*, QColor SystemColours::*> sheet_roles[] = {
-    {"accent", &SystemColours::highlight},
-    {"accent_text", &SystemColours::highlight_text},
-    {"accent_hover", &SystemColours::highlight},
-    {"accent_pressed", &SystemColours::highlight},
-    {"accent_tint", &SystemColours::highlight},
-    {"danger_tint", &SystemColours::highlight},
-    {"hover_text", &SystemColours::highlight_text},
-    {"tint_text", &SystemColours::highlight_text},
-    {"notice", &SystemColours::window},
-    {"choice_tint", &SystemColours::window},
-    {"button", &SystemColours::button},
-    {"button_text", &SystemColours::button_text},
-    {"danger_hover_text", &SystemColours::highlight_text},
-};
 
 // Formats `colour` with `alpha` (0..1) as CSS rgba(...).
 QString rgba(const QColor& colour, double alpha) {
@@ -211,30 +193,6 @@ QString contrast_style_sheet(const SystemColours& system) {
     }
     return filled_sheet(values, system.highlight,
                         [&system](const QString&, const ColourToken& token) { return system.*token.contrast; });
-}
-
-QColor contrast_colour(const char* name, const SystemColours& system) {
-    const QString key = QString::fromUtf8(name);
-    if (const auto it = modern_colours.find(key); it != modern_colours.end()) return system.*it->second.contrast;
-    if (const auto it = colours.find(key); it != colours.end()) return system.*it->second.contrast;
-    for (const auto& [token, role] : sheet_roles) {
-        if (key == token) return system.*role;
-    }
-    throw std::out_of_range("Unknown theme colour");
-}
-
-std::vector<QString> contrast_names() {
-    std::vector<QString> names;
-    for (const auto& [name, token] : modern_colours) {
-        names.push_back(name);
-    }
-    for (const auto& [name, token] : colours) {
-        names.push_back(name);
-    }
-    for (const auto& [name, role] : sheet_roles) {
-        names.push_back(QString::fromLatin1(name));
-    }
-    return names;
 }
 
 }  // namespace vml::app::theme

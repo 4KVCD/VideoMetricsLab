@@ -653,8 +653,6 @@ void VideosTable::set_checked(int row, bool checked) {
     emit dataChanged(cell, cell, {Qt::CheckStateRole});
 }
 
-bool VideosTable::header_ticked(int column) const { return header_->is_checked(column); }
-
 void VideosTable::set_header_tick(int column, bool ticked) { header_->set_checked(column, ticked); }
 
 // ---------------------------------------------------------------- Selection

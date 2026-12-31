@@ -175,19 +175,6 @@ std::vector<ConditionCount> condition_counts(const ComparisonResult& result, con
 nlohmann::ordered_json segments_json(const std::vector<WeakSegment>& segments, const SegmentRules& rules,
                                      const std::vector<WeakCondition>& left_out = {});
 
-// Serializes weak-segment summary totals (segment_count, weak_frames, weak_seconds,
-// weak_percent, and per-condition counts) to JSON.
-nlohmann::ordered_json segments_summary_json(const ComparisonResult& result, const SegmentRules& rules,
-                                             const std::vector<WeakSegment>& segments);
-// Combines segments_json() and segments_summary_json() for one video.
-nlohmann::ordered_json video_segments_json(const ComparisonResult& result, const std::vector<WeakSegment>& segments,
-                                           const SegmentRules& rules,
-                                           const std::vector<WeakCondition>& left_out = {});
-// Wraps video_segments_json() with document_head() ("segments-1") for standalone files.
-nlohmann::ordered_json segments_file_json(const ComparisonResult& result, const std::vector<WeakSegment>& segments,
-                                          const SegmentRules& rules,
-                                          const std::vector<WeakCondition>& left_out = {});
-
 // Reuse a finalized evaluation, including its condition counts, without rebuilding masks.
 nlohmann::ordered_json evaluated_segments_json(const ComparisonResult& result, const SegmentEvaluation& evaluation,
                                                bool include_rows);
@@ -199,7 +186,7 @@ std::string segments_file_suffix(const SegmentRules& rules);
 // Per-video weak-segments export payload (only requested formats populated).
 struct VideoSegmentsFile {
     std::string suffix;  // e.g. "vmaf.segments"
-    std::string json;    // serialized segments_file_json() with trailing newline
+    std::string json;    // serialized segments document with trailing newline
     std::string csv;     // serialized segments_csv()
 };
 VideoSegmentsFile video_segments_file(const ComparisonResult& result, const SegmentRules& rules, bool json, bool csv,

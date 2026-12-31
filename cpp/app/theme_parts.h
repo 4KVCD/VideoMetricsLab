@@ -6,6 +6,7 @@
 
 #include <map>
 #include <optional>
+#include <utility>
 
 #include "theme.h"
 
@@ -24,6 +25,23 @@ struct ColourToken {
 
 extern const std::map<QString, ColourToken> colours;
 extern const std::map<QString, ColourToken> modern_colours;
+
+// Stylesheet-only placeholder tokens not defined in modern_colours.
+inline constexpr std::pair<const char*, QColor SystemColours::*> sheet_roles[] = {
+    {"accent", &SystemColours::highlight},
+    {"accent_text", &SystemColours::highlight_text},
+    {"accent_hover", &SystemColours::highlight},
+    {"accent_pressed", &SystemColours::highlight},
+    {"accent_tint", &SystemColours::highlight},
+    {"danger_tint", &SystemColours::highlight},
+    {"hover_text", &SystemColours::highlight_text},
+    {"tint_text", &SystemColours::highlight_text},
+    {"notice", &SystemColours::window},
+    {"choice_tint", &SystemColours::window},
+    {"button", &SystemColours::button},
+    {"button_text", &SystemColours::button_text},
+    {"danger_hover_text", &SystemColours::highlight_text},
+};
 
 // Non-look color inputs: user-chosen accent, cached OS accent, and active contrast theme.
 struct ColourSource {

@@ -672,31 +672,12 @@ static Json segment_totals(const ComparisonResult& result, const SegmentRules& r
                 {"condition_counts", std::move(counts)}};
 }
 
-Json segments_summary_json(const ComparisonResult& result, const SegmentRules& rules,
-                           const std::vector<WeakSegment>& segments) {
-    return segment_totals(result, rules, segments, condition_counts(result, rules, segments));
-}
-
 Json evaluated_segments_json(const ComparisonResult& result, const SegmentEvaluation& evaluation, bool include_rows) {
     Json json = include_rows ? segments_json(evaluation.segments, evaluation.used, evaluation.coverage.left_out)
                              : Json::object();
     append_fields(json, segment_totals(result, evaluation.used, evaluation.segments, evaluation.counts));
     add_segment_coverage(json, evaluation.coverage);
     return json;
-}
-
-Json video_segments_json(const ComparisonResult& result, const std::vector<WeakSegment>& segments,
-                         const SegmentRules& rules, const std::vector<WeakCondition>& left_out) {
-    Json json = segments_json(segments, rules, left_out);
-    append_fields(json, segments_summary_json(result, rules, segments));
-    return json;
-}
-
-Json segments_file_json(const ComparisonResult& result, const std::vector<WeakSegment>& segments,
-                        const SegmentRules& rules, const std::vector<WeakCondition>& left_out) {
-    Json file = document_head(segments_format);
-    append_fields(file, video_segments_json(result, segments, rules, left_out));
-    return file;
 }
 
 VideoSegmentsFile video_segments_file(const ComparisonResult& result, const SegmentRules& rules, bool json, bool csv,

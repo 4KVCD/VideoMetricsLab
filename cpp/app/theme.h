@@ -205,13 +205,6 @@ std::optional<SystemColours> system_contrast();
 // Returns true if an OS contrast theme was active when the window was last styled.
 bool in_contrast_theme();
 
-// Maps a named VML Modern, semantic, or stylesheet color to its contrast-theme
-// system color. Throws std::out_of_range for unknown names.
-QColor contrast_colour(const char* name, const SystemColours& system);
-
-// Returns all color names recognized by contrast_colour().
-std::vector<QString> contrast_names();
-
 // Builds contrast-theme chart colors from `system`.
 ChartColours contrast_chart_colours(const SystemColours& system);
 

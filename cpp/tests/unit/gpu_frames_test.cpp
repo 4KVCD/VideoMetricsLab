@@ -635,10 +635,15 @@ TEST(GpuDecoders, EveryMakerSaysWhyItLacksWhatItLacks) {
             continue;
         }
         ++makers;
-        for (const Capability capability : all_capabilities) {
-            EXPECT_EQ(std::ranges::count(row.gaps, capability, &Gap::capability), has_capability(row, capability) ? 0 : 1)
+        const auto check = [&](Capability capability, bool supported) {
+            EXPECT_EQ(std::ranges::count(row.gaps, capability, &Gap::capability), supported ? 0 : 1)
                 << row.name << ", capability " << static_cast<int>(capability);
-        }
+        };
+        check(Capability::decodes_in_app, !row.library.empty());
+        check(Capability::hands_over, row.hand_over != HandOver::never);
+        check(Capability::scales_in_two_steps, row.scales_in_two_steps);
+        check(Capability::takes_other_chroma, row.takes_other_chroma);
+        check(Capability::feeds_two_libraries, row.feeds_two_libraries);
         for (const Gap& gap : row.gaps) {
             EXPECT_FALSE(gap.why.empty()) << row.name;
         }

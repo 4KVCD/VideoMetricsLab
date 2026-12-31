@@ -112,19 +112,19 @@ std::optional<PacketQuery> packet_query(const PacketListing& listing) {
     return query;
 }
 
-namespace {
+PacketFormatter::PacketFormatter(const PacketListing& listing)
+    : bits_(entry_bits(listing.entries).value()), compact_(listing.compact) {}
 
-// Formats one packet line using the precomputed field bitmask from entry_bits().
-const std::string& write_line(const PacketFacts& packet, unsigned bits, bool compact, std::string& line) {
+const std::string& PacketFormatter::format(const PacketFacts& packet, std::string& line) const {
     line.clear();
     for (std::size_t i = 0; i < packet_entries.size(); i++) {
-        if ((bits & (1U << i)) == 0) {
+        if ((bits_ & (1U << i)) == 0) {
             continue;
         }
         if (!line.empty()) {
-            line += compact ? '|' : ',';
+            line += compact_ ? '|' : ',';
         }
-        if (compact) {
+        if (compact_) {
             line += packet_entries[i];
             line += '=';
         }
@@ -147,15 +147,9 @@ const std::string& write_line(const PacketFacts& packet, unsigned bits, bool com
     // Side data section with no requested fields prints only its trailing separator
     // (matching ffprobe's compact_print_section_header).
     if (packet.side_data > 0) {
-        line += compact ? '|' : ',';
+        line += compact_ ? '|' : ',';
     }
     return line;
-}
-
-}  // namespace
-
-const std::string& packet_line(const PacketFacts& packet, const PacketListing& listing, std::string& line) {
-    return write_line(packet, entry_bits(listing.entries).value_or(0), listing.compact, line);
 }
 
 PacketsRead list_packets_here(const std::filesystem::path& path, const std::string& format_name,
@@ -164,13 +158,13 @@ PacketsRead list_packets_here(const std::filesystem::path& path, const std::stri
     std::string why;
     PacketsRead read = PacketsRead::refused;
     if (const std::optional<PacketQuery> query = packet_query(listing)) {
-        const unsigned bits = *entry_bits(listing.entries);  // already validated by packet_query()
+        const PacketFormatter formatter(listing);
         std::string line;
         read = software_list_packets(
             path, format_name, *query, stop,
             [&](const PacketFacts* packets, int count) {
                 for (int i = 0; i < count; i++) {
-                    if (!on_line(write_line(packets[i], bits, listing.compact, line))) {
+                    if (!on_line(formatter.format(packets[i], line))) {
                         return false;
                     }
                 }

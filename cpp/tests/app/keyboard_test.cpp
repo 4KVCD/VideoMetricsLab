@@ -18,6 +18,7 @@
 #include <QKeySequenceEdit>
 #include <QTableWidget>
 #include <QTest>
+#include <QTimer>
 #include <QVBoxLayout>
 #include <QWheelEvent>
 
@@ -31,6 +32,7 @@
 #include "dev_tools.h"
 #include "keyboard.h"
 #include "main_window.h"
+#include "modal_parent.h"
 #include "tab_widgets.h"
 #include "test_window.h"
 #include "options_panel.h"
@@ -901,27 +903,32 @@ TEST(Keyboard, EnterFollowsTheFocusRingInWindowsAndDialogs) {
                        {QStringLiteral("Cancel"), MessageButton::Role::plain}};
     message.default_button = 0;
     for (const bool ringed : {true, false}) {
-        std::optional<int> answered;
-        QPointer<AppDialog> dialog =
-            message_dialog(nullptr, message, [&answered](const MessageAnswer& answer) { answered = answer.button; });
-        dialog->show();
-        ASSERT_TRUE(focus_window(dialog));
-        QPushButton* cancel = button_saying(dialog, "Cancel");
-        ASSERT_NE(cancel, nullptr);
-        ASSERT_NE(QApplication::focusWidget(), cancel);  // on the default, Import
         SCOPED_TRACE(ringed ? "keyboard focus" : "unringed focus");
-        if (ringed) {
-            QTest::keyClick(QApplication::focusWidget(), Qt::Key_Tab);
-        } else {
-            keyboard::set_focus_visible(false);
-            cancel->setFocus(Qt::OtherFocusReason);
-        }
-        ASSERT_EQ(QApplication::focusWidget(), cancel);
-        EXPECT_EQ(keyboard::focus_visible(), ringed);
-        QTest::keyClick(cancel, Qt::Key_Return);
-        QApplication::processEvents();
-        EXPECT_EQ(answered, ringed ? 1 : 0);
-        delete dialog.data();
+        ModalParent parent(message.title);
+        QTimer::singleShot(0, &parent, [&parent, ringed] {
+            auto* dialog = parent.findChild<QDialog*>(Qt::FindDirectChildrenOnly);
+            ASSERT_NE(dialog, nullptr);
+            const auto close = qScopeGuard([dialog] {
+                if (dialog->isVisible()) dialog->close();
+            });
+            ASSERT_EQ(QApplication::activeModalWidget(), dialog);
+            ASSERT_TRUE(ModalParent::expects(dialog));
+            ASSERT_TRUE(focus_window(dialog));
+            QPushButton* cancel = button_saying(dialog, "Cancel");
+            ASSERT_NE(cancel, nullptr);
+            ASSERT_NE(QApplication::focusWidget(), cancel);  // on the default, Import
+            if (ringed) {
+                QTest::keyClick(QApplication::focusWidget(), Qt::Key_Tab);
+            } else {
+                keyboard::set_focus_visible(false);
+                cancel->setFocus(Qt::OtherFocusReason);
+            }
+            ASSERT_EQ(QApplication::focusWidget(), cancel);
+            EXPECT_EQ(keyboard::focus_visible(), ringed);
+            QTest::keyClick(cancel, Qt::Key_Return);
+            EXPECT_FALSE(dialog->isVisible());
+        });
+        EXPECT_EQ(show_message(&parent, message).button, ringed ? 1 : 0);
     }
     keyboard::set_focus_visible(false);
 }

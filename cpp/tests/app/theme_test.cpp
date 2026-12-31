@@ -9,6 +9,7 @@
 #include <QLabel>
 #include <QRegularExpression>
 #include <QSet>
+#include <QScopedValueRollback>
 #include <QString>
 
 #include <gtest/gtest.h>
@@ -16,6 +17,7 @@
 #include <stdexcept>
 
 #include "theme.h"
+#include "theme_parts.h"
 
 namespace vml::app {
 namespace {
@@ -105,12 +107,29 @@ TEST(Theme, EveryColourHasAContrastThemesColour) {
     const QSet<QRgb> allowed{system.window.rgb(),    system.window_text.rgb(),    system.gray_text.rgb(),
                              system.highlight.rgb(), system.highlight_text.rgb(), system.link.rgb(),
                              system.button.rgb(),    system.button_text.rgb()};
-    for (const QString& name : theme::contrast_names()) {
-        QColor colour;
-        EXPECT_NO_THROW(colour = theme::contrast_colour(name.toUtf8().constData(), system)) << name.toStdString();
-        EXPECT_TRUE(allowed.contains(colour.rgb())) << name.toStdString();
+    QScopedValueRollback<std::optional<theme::SystemColours>> restore(theme::colour_source().contrast, system);
+    for (const auto& [name, token] : theme::modern_colours) {
+        SCOPED_TRACE(name.toStdString());
+        ASSERT_NE(token.contrast, nullptr);
+        for (bool dark : {false, true}) {
+            const QColor colour = theme::modern_colour(name.toUtf8().constData(), dark);
+            EXPECT_EQ(colour, system.*token.contrast);
+            EXPECT_TRUE(allowed.contains(colour.rgb()));
+        }
     }
-    EXPECT_THROW(theme::contrast_colour("no_such_colour", system), std::out_of_range);
+    for (const auto& [name, token] : theme::colours) {
+        SCOPED_TRACE(name.toStdString());
+        ASSERT_NE(token.contrast, nullptr);
+        const QColor colour = theme::color(name.toUtf8().constData());
+        EXPECT_EQ(colour, system.*token.contrast);
+        EXPECT_TRUE(allowed.contains(colour.rgb()));
+    }
+    for (const auto& [name, role] : theme::sheet_roles) {
+        ASSERT_NE(role, nullptr) << name;
+        EXPECT_TRUE(allowed.contains((system.*role).rgb())) << name;
+    }
+    EXPECT_THROW(theme::modern_colour("no_such_colour", false), std::out_of_range);
+    EXPECT_THROW(theme::color("no_such_colour"), std::out_of_range);
     const theme::ChartColours chart = theme::contrast_chart_colours(system);
     for (const QColor& colour : {chart.background, chart.text, chart.axis, chart.grid, chart.crosshair,
                                  chart.difference, chart.highlight}) {

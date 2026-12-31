@@ -79,12 +79,6 @@ private:
     std::vector<Column> columns_;
 };
 
-// Builds the dual-input FFmpeg filtergraph producing matched 16-bit RGB48
-// `[distorted]` and `[reference]` streams using Vship's color matrix/range rules.
-std::string image_filtergraph(const VideoInfo& source, const VideoInfo& distorted, const VmafOptions& options,
-                              const std::optional<CropBox>& source_crop, const std::optional<CropBox>& distorted_crop,
-                              int step);
-
 // Builds the pair of FFmpeg commands ({test, source}) streaming raw rgb48le
 // frames into `test_pipe` and `source_pipe` (accepting optional PictureFeed inputs).
 std::vector<std::vector<std::string>> rgb_stream_commands(

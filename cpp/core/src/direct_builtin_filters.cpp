@@ -133,20 +133,18 @@ public:
         }
     }
 
-    // Filter chain for the distorted (test) video from `input` to `output`.
-    std::string distorted(const std::string& input, const std::string& output) const {
-        return chain(input, output, distorted_crop_, videos_.second, distorted_target_, seeks_.distorted,
-                     test_frames(range_));
+    // Filter chain for the distorted (test) video.
+    std::string distorted() const {
+        return chain(distorted_crop_, videos_.second, distorted_target_, seeks_.distorted, test_frames(range_));
     }
 
     // Filter chain for the source (reference) video.
-    std::string source(const std::string& input, const std::string& output) const {
-        return chain(input, output, source_crop_, videos_.first, source_target_, seeks_.source,
-                     source_frames(range_));
+    std::string source() const {
+        return chain(source_crop_, videos_.first, source_target_, seeks_.source, source_frames(range_));
     }
 
 private:
-    std::string chain(const std::string& input, const std::string& output, const std::optional<CropBox>& crop,
+    std::string chain(const std::optional<CropBox>& crop,
                       const VideoInfo& info, const std::optional<Size>& target,
                       const std::optional<RangeSeek>& seek, const FrameRange& own) const {
         // `own`: this video's range adjusted for pair leads (frame_range.h).
@@ -166,7 +164,7 @@ private:
         } else {
             append(filters, to_rgb(info));
         }
-        return "[" + input + "]" + join(filters, ",") + "[" + output + "]";
+        return "[0:" + std::string(video_stream) + "]" + join(filters, ",") + "[frames]";
     }
 
     bool gray_;
@@ -313,14 +311,6 @@ long long expected_frames(const VideoInfo& source, const VideoInfo& distorted, c
     return std::max(1LL, std::min(frames, range.decode_end.value_or(frames)) - range.decode_start);
 }
 
-std::string image_filtergraph(const VideoInfo& source_info, const VideoInfo& distorted_info,
-                              const VmafOptions& options, const std::optional<CropBox>& source_crop,
-                              const std::optional<CropBox>& distorted_crop, int step) {
-    const ImageChains chains(source_info, distorted_info, options, source_crop, distorted_crop, step, false);
-    return chains.distorted("0:" + std::string(video_stream), "distorted") + ";" +
-           chains.source("1:" + std::string(video_stream), "reference");
-}
-
 std::vector<std::vector<std::string>> rgb_stream_commands(
     const std::string& ffmpeg, const VideoInfo& source, const VideoInfo& distorted, const VmafOptions& options,
     const std::optional<CropBox>& source_crop, const std::optional<CropBox>& distorted_crop, int step,
@@ -328,7 +318,6 @@ std::vector<std::vector<std::string>> rgb_stream_commands(
     const std::optional<std::vector<std::string>>& distorted_fed,
     const std::optional<std::vector<std::string>>& source_fed, bool gray) {
     const ImageChains chains(source, distorted, options, source_crop, distorted_crop, step, gray);
-    const std::string input = "0:" + std::string(video_stream);  // each FFmpeg process has one input
     const auto command = [&ffmpeg, gray](std::vector<std::string> reading, const std::string& graph,
                                          const std::string& pipe) {
         std::vector<std::string> made = command_start(ffmpeg);
@@ -339,8 +328,8 @@ std::vector<std::vector<std::string>> rgb_stream_commands(
         return made;
     };
     return {command(input_options(distorted, distorted_fed, options.range_seeks.distorted),
-                    chains.distorted(input, "frames"), test_pipe),
-            command(input_options(source, source_fed, options.range_seeks.source), chains.source(input, "frames"),
+                    chains.distorted(), test_pipe),
+            command(input_options(source, source_fed, options.range_seeks.source), chains.source(),
                     source_pipe)};
 }
 
