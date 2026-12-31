@@ -14,6 +14,7 @@
 #include "vml/job_runner.h"
 #include "vml/metric_cache.h"
 #include "vml/options.h"
+#include "vml/run_record.h"
 #include "vml/video.h"
 
 namespace vml {
@@ -50,5 +51,20 @@ VmafJob pair_job(const VideoInfo& source, const VideoInfo& test, PairSetup setup
                  const std::vector<std::string>& metric_keys, const MetricBackends& backends,
                  const CvvdpSettings& cvvdp, std::optional<ComparisonResult> saved, MetricResultSet kept,
                  const std::filesystem::path& path);
+
+// Builds RunFacts for a comparison satisfied from saved scores (marking each
+// metric in `metric_keys` as saved if present in `shown`, or not run otherwise,
+// and appending any `not_applicable` metric outcomes).
+RunFacts saved_run_facts(const VideoInfo& source, const VideoInfo& test, const VmafOptions& options,
+                         const std::vector<std::string>& metric_keys, const MetricBackends& backends,
+                         const CvvdpSettings& cvvdp, const ComparisonResult& shown,
+                         const std::vector<std::pair<std::string, MetricOutcome>>& not_applicable = {});
+
+// Filters companion plane specs to Y planes that `keep_exact_lumas` can reuse
+// from saved scores (`psnr_yuv_y`, `ssim_yuv_y`).
+std::vector<MetricRequestSpec> reusable_luma_specs(const std::vector<MetricRequestSpec>& companion_plane_specs);
+
+// Returns the subset of `metric_keys` not already present in `kept`.
+std::vector<std::string> metrics_to_calculate(const std::vector<std::string>& metric_keys, const MetricResultSet& kept);
 
 }  // namespace vml

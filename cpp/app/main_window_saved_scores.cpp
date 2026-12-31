@@ -20,6 +20,7 @@
 #include "stream_records.h"
 #include "window_helpers.h"
 #include "vml/metric_cache.h"
+#include "vml/pair_job.h"
 
 // Use app::tr() explicitly because inside a Q_OBJECT class, bare tr() resolves to Qt's QObject::tr().
 namespace vml::app {
@@ -49,18 +50,9 @@ AnalysisRequest MainWindow::analysis_request_of(const RowData& row_data, const s
 std::shared_ptr<const RunFacts> MainWindow::saved_facts(const RowData& row_data, const ComparisonResult& shown) const {
     // Builds RunFacts for a row populated from saved scores (using `shown`'s
     // VideoInfo so cached crop records match).
-    auto facts = std::make_shared<RunFacts>();
-    facts->settings = VideoSettings{shown.source_info,
-                                    shown.distorted_info,
-                                    row_data.options,
-                                    metrics_.requested_metrics(row_data),
-                                    metric_backends_of(row_data.options.devices),
-                                    row_data.cvvdp};
-    for (const std::string& key : facts->settings.metrics) {
-        facts->metrics.emplace_back(key, shown.has_metric(key) ? MetricOutcome{metric_saved, ""}
-                                                               : MetricOutcome{metric_not_run, "no saved score", "no_saved_score"});
-    }
-    return facts;
+    return std::make_shared<const RunFacts>(saved_run_facts(
+        shown.source_info, shown.distorted_info, row_data.options, metrics_.requested_metrics(row_data),
+        metric_backends_of(row_data.options.devices), row_data.cvvdp, shown));
 }
 
 SavedScoresQuery MainWindow::saved_scores_query(const RowData& row_data) const {

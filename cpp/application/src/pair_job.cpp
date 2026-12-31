@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <utility>
 
+#include "vml/append.h"
 #include "vml/ffmpeg_run.h"
 #include "vml/geometry.h"
 #include "vml/hardware_decoding.h"
@@ -101,6 +102,35 @@ VmafJob pair_job(const VideoInfo& source, const VideoInfo& test, PairSetup setup
                    sharing.cpu_metrics,
                    gpu_answers,
                    sharing.side_scorers};
+}
+
+RunFacts saved_run_facts(const VideoInfo& source, const VideoInfo& test, const VmafOptions& options,
+                         const std::vector<std::string>& metric_keys, const MetricBackends& backends,
+                         const CvvdpSettings& cvvdp, const ComparisonResult& shown,
+                         const std::vector<std::pair<std::string, MetricOutcome>>& not_applicable) {
+    RunFacts facts;
+    facts.settings = VideoSettings{source, test, options, metric_keys, backends, cvvdp};
+    for (const std::string& key : metric_keys) {
+        facts.metrics.emplace_back(key, shown.has_metric(key)
+                                            ? MetricOutcome{metric_saved, ""}
+                                            : MetricOutcome{metric_not_run, "no saved score", "no_saved_score"});
+    }
+    append(facts.metrics, not_applicable);
+    return facts;
+}
+
+std::vector<MetricRequestSpec> reusable_luma_specs(const std::vector<MetricRequestSpec>& companion_plane_specs) {
+    std::vector<MetricRequestSpec> lumas;
+    std::copy_if(companion_plane_specs.begin(), companion_plane_specs.end(), std::back_inserter(lumas),
+                 [](const MetricRequestSpec& spec) { return spec.key == "psnr_yuv_y" || spec.key == "ssim_yuv_y"; });
+    return lumas;
+}
+
+std::vector<std::string> metrics_to_calculate(const std::vector<std::string>& metric_keys,
+                                              const MetricResultSet& kept) {
+    std::vector<std::string> calculated = metric_keys;
+    std::erase_if(calculated, [&kept](const std::string& key) { return kept.has(key); });
+    return calculated;
 }
 
 }  // namespace vml

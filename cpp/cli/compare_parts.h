@@ -35,8 +35,9 @@
 
 namespace vml {
 
-struct PairSetup;  // pair_job.h
-struct StreamReads;  // metric_cache.h
+struct LongCpuRun;  // direct_metrics.h
+struct PairSetup;   // pair_job.h
+struct StreamReads; // metric_cache.h
 
 }  // namespace vml
 
@@ -199,9 +200,13 @@ struct Comparison {
 
 using Comparisons = std::vector<std::unique_ptr<Comparison>>;
 
-// comparison_planner.cpp helpers: `--colour` override and crop-mismatch notes.
-VideoInfo with_assumed_colour(VideoInfo info, const std::optional<std::string>& colour);
+// comparison_planner_notes.cpp helpers: colour, display, long-CPU, and crop-mismatch notes.
+std::optional<std::string> sdr_display_note(const CompareArguments& arguments, const VideoInfo& source,
+                                            const TestVideo& video, const std::vector<CvvdpDisplayChoice>& displays);
+std::string long_cpu_run_note(const LongCpuRun& run);
 std::optional<std::string> near_miss_note(const TestVideo& video);
+// comparison_planner.cpp helpers: `--colour` override and shifted-crop note.
+VideoInfo with_assumed_colour(VideoInfo info, const std::optional<std::string>& colour);
 // Returns a note when the encode cropped a few lines off the reference (shifted_crop).
 std::optional<std::string> shifted_crop_note(const TestVideo& video);
 // Transfers alignment-adjusted range/leads from `queued` onto a secondary CVVDP
