@@ -43,6 +43,7 @@
 #include "ffmpeg_presence.h"
 #include "run_waits.h"
 #include "settings_panel.h"
+#include "vml/metric_presentation.h"
 #include "vml/metrics.h"
 #include "vml/platform/blocking_calls.h"
 #include "vml/platform/system.h"

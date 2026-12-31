@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "popup_panel.h"
+#include "vml/metric_presentation.h"
 #include "vml/metrics.h"
 
 class QCheckBox;

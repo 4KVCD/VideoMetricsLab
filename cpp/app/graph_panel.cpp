@@ -38,6 +38,7 @@
 #include "theme.h"
 #include "window_helpers.h"
 #include "vml/append.h"
+#include "vml/metric_presentation.h"
 #include "vml/csv_rows.h"
 #include "vml/export_csv.h"
 #include "vml/python_json.h"
@@ -988,7 +989,7 @@ std::string GraphPanel::statistics_text(const std::vector<LineStatistics>& lines
         using Json = nlohmann::ordered_json;
         const bool per_video = metric.kind == MetricKind::sequence;
         Json columns = Json::array({"label", per_video ? "score" : "mean"});
-        if (metric.has_harmonic_mean) {
+        if (has_harmonic_mean(metric.key)) {
             columns.push_back("harmonic_mean");
         }
         for (const std::string& stat : score_stat_keys()) {
@@ -1004,7 +1005,7 @@ std::string GraphPanel::statistics_text(const std::vector<LineStatistics>& lines
                                                 : scored  ? std::optional<double>(line.stats.mean)
                                                           : std::nullopt;
             Json row = Json::array({line.label.toStdString(), json_number(first)});
-            if (metric.has_harmonic_mean) {
+            if (has_harmonic_mean(metric.key)) {
                 row.push_back(scored ? json_number(line.stats.harmonic_mean) : Json(nullptr));
             }
             for (const std::string& stat : score_stat_keys()) {

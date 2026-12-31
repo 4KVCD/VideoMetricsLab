@@ -1,3 +1,4 @@
+#include "vml/metric_presentation.h"
 #include "vml/metrics.h"
 
 #include <gtest/gtest.h>

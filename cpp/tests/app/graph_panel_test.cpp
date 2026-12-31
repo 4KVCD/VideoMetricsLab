@@ -9,6 +9,7 @@
 #include "test_scopes.h"
 #include "theme.h"
 #include "vml/csv_rows.h"
+#include "vml/metric_presentation.h"
 #include "vml/platform/paths.h"
 #include "vml/platform/system.h"
 #include "vml/run_file.h"
@@ -115,7 +116,7 @@ TEST_F(GraphTest, TablesAndReadoutsMatchTheReference) {
             const auto* header = stats.horizontalHeaderItem(column);
             ASSERT_NE(header, nullptr);
             if (column == stats.details_column()) {
-                EXPECT_EQ(header->text(), metric_definition(key).has_harmonic_mean ? "Harmonic" : "Median");
+                EXPECT_EQ(header->text(), has_harmonic_mean(key) ? "Harmonic" : "Median");
             }
             EXPECT_EQ(Json(header->text().toStdString()), expected.at("headers").at(column));
             for (int row = 0; row < stats.rowCount(); ++row) {

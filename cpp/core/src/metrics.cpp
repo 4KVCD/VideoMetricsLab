@@ -10,7 +10,6 @@
 #include "vml/append.h"
 #include "vml/number_format.h"
 #include "vml/python_text.h"
-#include "vml/translatable.h"
 
 namespace vml {
 
@@ -54,59 +53,58 @@ constexpr std::array<MetricDefinition, metric_count> registry{{
      .axis_label = "VMAF v0.6.1", .decimals = 2, .kind = frame, .direction = higher_is_better,
      .aggregation = arithmetic, .fixed_y_max = 100.0, .thresholds = vmaf_thresholds,
      .scorer = vmaf_model, .looks_around = true, .reads_chroma = false,
-     .smallest_side = vmaf_smallest_side, .ffmpeg_binding = bool_option("compute_vmaf"), .has_harmonic_mean = true,
-     .section = MetricSection::general_purpose, .gpu_weight = 20, .gpu_memory_mb = 380},
+     .smallest_side = vmaf_smallest_side, .ffmpeg_binding = bool_option("compute_vmaf"),
+     .gpu_weight = 20, .gpu_memory_mb = 380},
     {.key = "vmaf_neg", .label = "VMAF NEG", .short_label = "VMAF NEG", .table_header = "VMAF NEG",
      .axis_label = "VMAF NEG", .decimals = 2, .kind = frame, .direction = higher_is_better, .aggregation = arithmetic,
      .fixed_y_max = 100.0, .thresholds = vmaf_thresholds,
      .scorer = vmaf_model, .chosen_with = "vmaf", .looks_around = true, .reads_chroma = false,
-     .smallest_side = vmaf_smallest_side, .ffmpeg_binding = bool_option("compute_vmaf_neg"), .has_harmonic_mean = true,
-     .section = MetricSection::general_purpose},
+     .smallest_side = vmaf_smallest_side, .ffmpeg_binding = bool_option("compute_vmaf_neg")},
     // Netflix VMAF v1 models (no fixed y-max: the 4K/3H model scores up to 110).
     {.key = "vmaf_v1", .label = "VMAF v1", .short_label = "VMAF v1", .table_header = "VMAF v1", .axis_label = "VMAF v1",
      .decimals = 2, .kind = frame, .direction = higher_is_better, .aggregation = arithmetic,
      .thresholds = vmaf_thresholds,
      .scorer = vmaf_model, .chosen_with = "vmaf", .looks_around = true, .reads_chroma = true,
-     .smallest_side = vmaf_smallest_side, .ffmpeg_binding = bool_option("compute_vmaf_v1"), .has_harmonic_mean = true,
-     .section = MetricSection::general_purpose, .gpu_weight = 10, .gpu_memory_mb = 660},
+     .smallest_side = vmaf_smallest_side, .ffmpeg_binding = bool_option("compute_vmaf_v1"),
+     .gpu_weight = 10, .gpu_memory_mb = 660},
     // Netflix HDR VMAF (PQ videos only): converts to ICtCp at the model's display size, then scores like VMAF v1.
     {.key = "vmaf_hdr", .label = "HDR VMAF", .short_label = "HDR VMAF", .table_header = "HDR VMAF",
      .axis_label = "HDR VMAF", .decimals = 2, .kind = frame, .direction = higher_is_better, .aggregation = arithmetic,
      .thresholds = vmaf_thresholds,
      .scorer = hdr_vmaf, .chosen_with = "vmaf", .looks_around = true, .reads_chroma = true,
-     .smallest_side = vmaf_smallest_side, .ffmpeg_binding = bool_option("compute_vmaf_hdr"), .has_harmonic_mean = true,
-     .section = MetricSection::general_purpose, .gpu_weight = 40, .gpu_memory_mb = 1200},
+     .smallest_side = vmaf_smallest_side, .ffmpeg_binding = bool_option("compute_vmaf_hdr"),
+     .gpu_weight = 40, .gpu_memory_mb = 1200},
     {.key = "psnr", .label = "PSNR", .short_label = "PSNR", .table_header = "PSNR", .axis_label = "PSNR (dB)",
      .decimals = 2, .value_suffix = " dB", .kind = frame, .direction = higher_is_better, .aggregation = arithmetic,
      .thresholds = psnr_thresholds,
      .scorer = libvmaf_or_engine, .chosen_with = "vmaf", .looks_around = false, .reads_chroma = false,
      .smallest_side = 0, .ffmpeg_binding = bool_option("compute_psnr", "name=psnr"),
-     .section = MetricSection::general_purpose, .gpu_weight = 2, .gpu_memory_mb = 0, .own_ffmpeg_filter = true},
+     .gpu_weight = 2, .gpu_memory_mb = 0, .own_ffmpeg_filter = true},
     {.key = "ssim", .label = "SSIM", .short_label = "SSIM", .table_header = "SSIM", .axis_label = "SSIM", .decimals = 4,
      .kind = frame, .direction = higher_is_better, .aggregation = arithmetic, .thresholds = ssim_thresholds,
      .scorer = libvmaf_or_engine, .chosen_with = "vmaf", .looks_around = false, .reads_chroma = false,
      .smallest_side = 11, .ffmpeg_binding = bool_option("compute_ssim", "name=float_ssim"),
-     .section = MetricSection::general_purpose, .gpu_weight = 3, .gpu_memory_mb = 10, .own_ffmpeg_filter = true},
+     .gpu_weight = 3, .gpu_memory_mb = 10, .own_ffmpeg_filter = true},
     // Identical luma frames produce +inf; aggregated via square_mean_root_db (stats.h).
     {.key = "xpsnr", .label = "XPSNR", .short_label = "XPSNR", .table_header = "XPSNR", .axis_label = "XPSNR (dB)",
      .decimals = 2, .value_suffix = " dB", .kind = frame, .direction = higher_is_better,
      .aggregation = square_mean_root_db, .thresholds = xpsnr_thresholds,
      .scorer = libvmaf_or_engine, .chosen_with = "vmaf", .looks_around = true, .reads_chroma = false,
      .smallest_side = 0, .ffmpeg_binding = bool_option("compute_xpsnr"),
-     .section = MetricSection::general_purpose, .gpu_weight = 5, .gpu_memory_mb = 40, .own_ffmpeg_filter = true},
+     .gpu_weight = 5, .gpu_memory_mb = 40, .own_ffmpeg_filter = true},
     {.key = "ssimulacra2", .label = "SSIMULACRA2", .short_label = "SSIMULACRA2", .table_header = "SSIMULACRA2",
      .axis_label = "SSIMULACRA2", .decimals = 2, .kind = frame, .direction = higher_is_better,
      .aggregation = arithmetic, .fixed_y_max = 100.0, .thresholds = ssimulacra2_thresholds,
      .scorer = vship_or_cpu, .looks_around = false, .reads_chroma = true,
      .smallest_side = 8,
-     .section = MetricSection::general_purpose, .decode_sharing = DecodeSharing::up_to_10bit,
+     .decode_sharing = DecodeSharing::up_to_10bit,
      .gpu_weight = 70, .gpu_memory_mb = 1400},
     {.key = "butteraugli", .label = "Butteraugli", .short_label = "Butteraugli", .table_header = "Butteraugli",
      .axis_label = "Butteraugli", .decimals = 4, .kind = frame, .direction = lower_is_better, .aggregation = arithmetic,
      .thresholds = butteraugli_thresholds,
      .scorer = vship_or_cpu, .looks_around = false, .reads_chroma = true,
      .smallest_side = 8,
-     .section = MetricSection::general_purpose, .decode_sharing = DecodeSharing::up_to_10bit,
+     .decode_sharing = DecodeSharing::up_to_10bit,
      .gpu_weight = 150, .gpu_memory_mb = 2250},
     // ColorVideoVDP: single sequence score in JOD (10 = no visible difference); GPU only.
     {.key = "cvvdp", .label = "CVVDP", .short_label = "CVVDP", .table_header = "CVVDP", .axis_label = "CVVDP (JOD)",
@@ -114,7 +112,7 @@ constexpr std::array<MetricDefinition, metric_count> registry{{
      .thresholds = cvvdp_thresholds,
      .scorer = vship_only, .looks_around = true, .reads_chroma = true,
      .smallest_side = 0,
-     .section = MetricSection::general_purpose, .decode_sharing = DecodeSharing::up_to_10bit,
+     .decode_sharing = DecodeSharing::up_to_10bit,
      .gpu_weight = 105, .gpu_memory_mb = 1050},
     // 6:1:1 weighted YUV PSNR/SSIM ((6*Y + Cb + Cr) / 8), scored in-app via libvmaf-fast.
     // SSIM requires an 11x11 window per plane (22x22 in 4:2:0).
@@ -232,22 +230,21 @@ constexpr std::array<MetricDefinition, metric_count> registry{{
      .axis_label = "VMAF YUV", .decimals = 2, .kind = frame, .direction = higher_is_better, .aggregation = arithmetic,
      .fixed_y_max = 100.0, .thresholds = vmaf_thresholds,
      .scorer = vmaf_of_planes, .chosen_with = "vmaf", .looks_around = false, .reads_chroma = true,
-     .smallest_side = 0, .ffmpeg_binding = bool_option("compute_vmaf_yuv"), .has_harmonic_mean = true},
+     .smallest_side = 0, .ffmpeg_binding = bool_option("compute_vmaf_yuv")},
     {.key = "vmaf_yuv_y", .label = "VMAF Y", .short_label = "VMAF Y", .table_header = "Y", .axis_label = "VMAF Y",
      .decimals = 2, .kind = frame, .direction = higher_is_better, .aggregation = arithmetic, .fixed_y_max = 100.0,
      .scorer = vmaf_of_planes, .looks_around = false, .reads_chroma = true,
      .smallest_side = 0, .ffmpeg_binding = bool_option("compute_vmaf_yuv_y"),
-     .plane_of = "vmaf_yuv", .saved_as = "vmaf", .has_harmonic_mean = true},
+     .plane_of = "vmaf_yuv", .saved_as = "vmaf"},
     {.key = "vmaf_yuv_u", .label = "VMAF U", .short_label = "VMAF U", .table_header = "U", .axis_label = "VMAF U",
      .decimals = 2, .kind = frame, .direction = higher_is_better, .aggregation = arithmetic, .fixed_y_max = 100.0,
      .scorer = vmaf_of_planes, .looks_around = true, .reads_chroma = true,
      .smallest_side = 0, .ffmpeg_binding = bool_option("compute_vmaf_yuv_u"), .plane_of = "vmaf_yuv",
-     .has_harmonic_mean = true, .gpu_weight = 5, .gpu_memory_mb = 265},
+     .gpu_weight = 5, .gpu_memory_mb = 265},
     {.key = "vmaf_yuv_v", .label = "VMAF V", .short_label = "VMAF V", .table_header = "V", .axis_label = "VMAF V",
      .decimals = 2, .kind = frame, .direction = higher_is_better, .aggregation = arithmetic, .fixed_y_max = 100.0,
      .scorer = vmaf_of_planes, .looks_around = true, .reads_chroma = true,
-     .smallest_side = 0, .ffmpeg_binding = bool_option("compute_vmaf_yuv_v"), .plane_of = "vmaf_yuv",
-     .has_harmonic_mean = true},
+     .smallest_side = 0, .ffmpeg_binding = bool_option("compute_vmaf_yuv_v"), .plane_of = "vmaf_yuv"},
     {.key = "3ssim", .label = "3-SSIM", .short_label = "3-SSIM", .table_header = "3-SSIM",
      .axis_label = "3-SSIM", .decimals = 5, .kind = frame,
      .direction = higher_is_better, .aggregation = arithmetic, .fixed_y_max = 1.0, .thresholds = ssim_thresholds,
@@ -468,136 +465,6 @@ std::optional<std::string> too_small_problem(const std::vector<std::string>& key
     }
     return "The compared pictures, " + std::to_string(width) + "x" + std::to_string(height) +
            ", are too small for " + join(needs, "; ") + ".";
-}
-
-namespace {
-
-// Human-readable quality band descriptions matching the threshold tables above.
-constexpr const char* vmaf_ranges = N_("VideoMetricsLab bands: >95 virtually transparent, 90–95 very good, 85–90 good, 80–85 minor loss, 70–80 visible loss, <70 poor.");
-constexpr const char* psnr_ranges = N_("VideoMetricsLab bands: >41 dB excellent, 38–41 very good, 35–38 good, 34–35 minor loss, 32–34 visible loss, <32 poor.");
-constexpr const char* ssim_ranges = N_("VideoMetricsLab bands: >0.99 excellent, 0.98–0.99 very good, 0.97–0.98 good, 0.96–0.97 minor loss, 0.95–0.96 visible loss, <0.95 poor.");
-
-// User-facing tooltip/guide text keyed by metric key.
-struct KeyedGuide {
-    std::string_view key;
-    MetricGuide guide;
-};
-const std::array<KeyedGuide, 23> guides{{
-    {"vmaf",
-     {N_("Perceptual quality score trained on viewer ratings"),
-      N_("Netflix VMAF: predicts how viewers rate the encode against the reference. 0–100, higher is better."),
-      vmaf_ranges, "the app's VMAF bands, vmaf_thresholds above"}},
-    {"vmaf_neg",
-     {N_("VMAF without credit for sharpening or contrast boost"),
-      N_("VMAF No Enhancement Gain (NEG): disables credit for sharpening and contrast boosts, so sharpened encodes score slightly lower than standard VMAF. 0–100, higher is better."),
-      vmaf_ranges, "the app's VMAF bands, vmaf_thresholds above"}},
-    {"vmaf_v1",
-     {N_("Netflix's next-generation VMAF v1 models"),
-      N_("Netflix VMAF v1 models, computed in the same pass as VMAF v0.6.1. 0–100 (up to 110 for the 4K model), higher is better."),
-      vmaf_ranges, "the app's VMAF bands, vmaf_thresholds above"}},
-    {"3ssim", {N_("Structure weighted by edges, textures and smooth areas"), N_("Three-component SSIM gives edges half the weight and divides the rest between texture and smooth areas. Higher is better."), ssim_ranges, "the app's SSIM bands, ssim_thresholds above"}},
-    {"hdr_psnr", {N_("Luminance error in PU21 units (dB)"), N_("PU21 PSNR compares absolute luminance on two PQ videos. Higher is better."), psnr_ranges, "the app's PSNR bands, psnr_thresholds above"}},
-    {"hdr_ssim", {N_("Structural similarity on PU21 luminance"), N_("PU21 SSIM compares local structure on two PQ videos. Higher is better."), ssim_ranges, "the app's SSIM bands, ssim_thresholds above"}},
-    {"hdr_ms_ssim", {N_("Five-scale structural similarity on PU21 luminance"), N_("PU21 MS-SSIM compares structure at five scales on two PQ videos. Higher is better."), ssim_ranges, "the app's SSIM bands, ssim_thresholds above"}},
-    {"vmaf_hdr",
-     {N_("Perceptual VMAF for PQ (HDR10) video"),
-      N_("Netflix HDR VMAF: converts both videos to ICtCp (PQ) and scores with HDR models. PQ (HDR10) only; non-PQ videos skip HDR VMAF while scoring other metrics. Higher is better."),
-      vmaf_ranges, "the app's VMAF bands, vmaf_thresholds above"}},
-    {"psnr",
-     {N_("Luma pixel error in dB"),
-      N_("Peak signal-to-noise ratio of the luma (Y) plane based on mean squared pixel error. In dB, higher is better."),
-      psnr_ranges, "the app's PSNR bands, psnr_thresholds above"}},
-    {"ssim",
-     {N_("Luma structural similarity"),
-      N_("Structural similarity (SSIM) of the luma (Y) plane, measuring local structure, contrast, and brightness preservation. Up to 1, higher is better."),
-      ssim_ranges, "the app's SSIM bands, ssim_thresholds above"}},
-    {"psnr_yuv",
-     {N_("6:1:1 YUV PSNR averaged in dB (JVET CTC)"),
-      N_("6:1:1 weighted YUV PSNR ((6×Y + Cb + Cr) / 8) averaged across frames in dB, matching JVET common test conditions. Slightly higher than MSE-averaged PSNR YUV. In dB, higher is better."),
-      psnr_ranges, "the app's PSNR bands, psnr_thresholds above"}},
-    {"psnr_yuv_mse",
-     {N_("6:1:1 YUV PSNR averaged by MSE (MSU VQMT)"),
-      N_("6:1:1 weighted YUV PSNR averaging squared errors across planes and frames before converting to dB, matching MSU VQMT. Slightly lower than dB-averaged PSNR YUV when a few frames or one plane degrade sharply. In dB, higher is better."),
-      psnr_ranges, "the app's PSNR bands, psnr_thresholds above"}},
-    {"ssim_yuv",
-     {N_("6:1:1 YUV SSIM (MSU convention)"),
-      N_("6:1:1 weighted SSIM ((6×Y + Cb + Cr) / 8) across luma and chroma planes, matching MSU codec comparisons. Up to 1, higher is better."),
-      ssim_ranges, "the app's SSIM bands, ssim_thresholds above"}},
-    {"xpsnr",
-     {N_("Perceptually weighted luma PSNR"),
-      N_("Extended perceptually weighted PSNR (XPSNR) of the luma (Y) plane, weighting each block's error by visual sensitivity. In dB, higher is better."),
-      N_("VideoMetricsLab bands: >38 dB excellent, 35–38 very good, 33–35 good, 30–33 minor loss, 27–30 visible loss, <27 poor."),
-      "the app's XPSNR bands, xpsnr_thresholds above"}},
-    {"ms_ssim",
-     {N_("Multi-scale luma SSIM (5 scales)"),
-      N_("Multi-scale SSIM of the luma (Y) plane across five resolution scales (Wang et al. 2003), matching MSU codec comparisons. Up to 1, higher is better."),
-      ssim_ranges, "the app's SSIM bands, ssim_thresholds above"}},
-    {"ms_ssim_yuv",
-     {N_("6:1:1 YUV multi-scale SSIM"),
-      N_("6:1:1 weighted MS-SSIM ((6×Y + Cb + Cr) / 8) across luma and chroma planes. Up to 1, higher is better."),
-      ssim_ranges, "the app's SSIM bands, ssim_thresholds above"}},
-    {"psnr_hvs",
-     {N_("Contrast-masked DCT PSNR (Xiph Daala)"),
-      N_("PSNR-HVS-M: 8×8 DCT block error weighted by human contrast sensitivity and masking (Ponomarenko et al. 2007; 0.8 Y + 0.1 Cb + 0.1 Cr), matching Xiph's Daala tools. In dB, higher is better."),
-      psnr_ranges, "the app's PSNR bands, psnr_thresholds above"}},
-    {"cambi",
-     {N_("No-reference banding detector"),
-      N_("Netflix CAMBI: detects banding artifacts in the test video alone without needing the reference. Lower is better."),
-      N_("Netflix scale: 0 = no banding, ~5 = noticeable/annoying, 24 = maximum observed."),
-      "Netflix's CAMBI scale, as the user guide and the registry's CAMBI entry give it"}},
-    {"ciede2000",
-     {N_("Perceptual pixel color difference (ΔE00)"),
-      N_("Mean perceptual color difference (CIEDE2000 ΔE00) across pixels. Lower is better."),
-      N_("CIEDE2000 scale: 0 = identical, ~1 = just noticeable difference."),
-      "the CIEDE2000 (ΔE00) scale, as the user guide and the registry's CIEDE2000 entry give it"}},
-    {"vmaf_yuv",
-     {N_("6:1:1 YUV VMAF (MSU convention)"),
-      N_("6:1:1 weighted YUV VMAF ((6×Y + U + V) / 8) applying VMAF to all three planes, matching MSU codec comparisons. Automatically calculates VMAF for the Y plane. 0–100, higher is better."),
-      vmaf_ranges, "the app's VMAF bands, vmaf_thresholds above"}},
-    {"ssimulacra2",
-     {N_("JPEG XL perceptual image quality metric"),
-      N_("SSIMULACRA2 (from JPEG XL): multi-scale perceptual score measuring structure, color, and edge fidelity. 100 = identical, higher is better."),
-      N_("VideoMetricsLab bands at 90, 80, 70, 50, and 30; JPEG XL defines 90 as very high quality (virtually indistinguishable), 70 high, 50 medium, and 30 low."),
-      "the app's SSIMULACRA2 bands, ssimulacra2_thresholds above; the words: libjxl's tools/ssimulacra2 README"}},
-    {"butteraugli",
-     {N_("JPEG XL psychovisual difference metric (3-norm)"),
-      N_("Butteraugli (from JPEG XL): psychovisual difference model. VideoMetricsLab reports the 3-norm, emphasizing larger visible artifacts over uniform noise. 0 = identical, lower is better."),
-      N_("VideoMetricsLab bands: <0.5 indistinguishable, 0.5–1 subtle, 1–2 minor, 2–3 visible, 3–5 obvious, >5 severe."),
-      "the app's Butteraugli bands, butteraugli_thresholds above"}},
-    {"cvvdp",
-     {N_("Display-aware perceptual video quality (JOD)"),
-      N_("ColorVideoVDP: models perceived quality across the whole video on the selected display preset. Single score per video in JOD (just-objectionable differences); higher is better."),
-      N_("Authors' scale: 10 = no visible difference; each 1 JOD drop means 75% of viewers prefer the reference."),
-      "ColorVideoVDP's JOD scale (Mantiuk et al. 2024), as the app's CVVDP score tooltip gives it"}},
-}};
-
-}  // namespace
-
-MetricSection section_of(std::string_view key) { return metric_definition(scored_by(key)).section; }
-
-std::vector<std::string_view> metrics_in(MetricSection section) {
-    std::vector<std::string_view> keys;
-    for (const MetricDefinition& metric : registry) {
-        if (!metric.is_plane() && section_of(metric.key) == section) {
-            keys.push_back(metric.key);
-        }
-    }
-    return keys;
-}
-
-std::vector<std::string> metrics_hidden_at_first() {
-    const std::vector<std::string_view> keys = metrics_in(MetricSection::specialized);
-    return {keys.begin(), keys.end()};
-}
-
-MetricGuide metric_guide(std::string_view key) {
-    const std::string_view metric = scored_by(key);
-    for (const KeyedGuide& item : guides) {
-        if (item.key == metric) {
-            return item.guide;
-        }
-    }
-    return {};
 }
 
 std::string metric_labels(const std::vector<std::string>& keys, std::string_view separator) {

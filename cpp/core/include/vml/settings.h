@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "vml/device_choices.h"
+#include "vml/metric_presentation.h"
 #include "vml/metrics.h"
 #include "vml/notifications.h"
 

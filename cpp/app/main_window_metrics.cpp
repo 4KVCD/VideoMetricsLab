@@ -18,6 +18,7 @@
 #include "options_panel.h"
 #include "settings_panel.h"
 #include "window_helpers.h"
+#include "vml/metric_presentation.h"
 #include "vml/metrics.h"
 
 namespace vml::app {

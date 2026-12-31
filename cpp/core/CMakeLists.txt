@@ -126,6 +126,7 @@ add_library(vml_core
     src/metric_cache_maintenance.cpp
     src/metrics.cpp
     src/metric_places.cpp
+    src/metric_presentation.cpp
     src/model_select.cpp
     src/resources.cpp
     src/native_playback.cpp

@@ -17,11 +17,11 @@ Every metric is defined once in the metric registry (`cpp/core/src/metrics.cpp`)
      - `.reads_chroma` — `true` if the metric reads U and V planes (use `.reads_reference = false` for no-reference metrics like CAMBI).
      - `.chosen_with` — Parent metric whose GPU/CPU choice this metric inherits for legacy settings and CLI flags when not explicitly specified (empty = none). Its UI selector, setting, and `--<key>-on` flag are derived from the registry; add the flag description to `cli/argument_texts.cpp`, and verify `device_tooltip()` (`app/options_panel.cpp`) documents how its GPU and CPU scores compare.
    - Multi-plane YUV metrics register four entries: the combined metric plus its Y, U, and V planes (`.plane_of`).
-   - New metrics default to `.section = Specialized` (ticked but hidden initially) unless approved as General Purpose.
+   - New metrics default to Specialized (ticked but hidden initially) unless added to `general_purpose_keys` in `core/src/metric_presentation.cpp`.
 
 3. **Let the unit tests guide the remaining wiring:**
    Run `vml_tests --gtest_filter=AddingAMetric.*` and resolve each failure until green. It verifies:
-   - Short description and tooltip text in `guides` (only include score bands with a cited source).
+   - Short description and tooltip text in `guides` (`core/src/metric_presentation.cpp`; only include score bands with a cited source).
    - Default toggle in settings (`default_compute_<key>`).
    - `libvmaf` extractor mapping, CPU cost, and options (`cpu_features`, `extractors_for`). Add unsupported dimensions/bit depths to `cpu_metrics_unfit` (**not automatically checked**).
    - Result ordering in `column_keys` (append to the end of its group to preserve file order).

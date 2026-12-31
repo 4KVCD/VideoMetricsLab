@@ -50,9 +50,6 @@ enum class MetricScorer {
     vship_only,         // Vship GPU only
 };
 
-// UI section in Add/remove metrics and Settings > Metrics.
-enum class MetricSection { general_purpose, specialized };
-
 // Whether a metric can share another pass's decoded frames by default.
 enum class DecodeSharing { always, up_to_10bit, separate };
 
@@ -100,10 +97,6 @@ struct MetricDefinition {
     std::string_view saved_as = {};
     // True if error-dB aggregated metric has a finite ceiling (PSNR YUV 6:1:1).
     bool has_ceiling = false;
-    // True for VMAF metrics where Netflix's harmonic-mean pooling is meaningful.
-    bool has_harmonic_mean = false;
-    // Default UI visibility section (planes inherit parent metric's section).
-    MetricSection section = MetricSection::specialized;
     // Shared-decode eligibility (defaults to always so new metrics share decode automatically).
     DecodeSharing decode_sharing = DecodeSharing::always;
     // Per-metric GPU scheduling weight and 4K VRAM overhead above base process memory (gpu_share.h).
@@ -201,24 +194,5 @@ std::optional<std::string> too_small_problem(const std::vector<std::string>& key
 
 // Joins metric labels for `keys` with `separator` (e.g. "VMAF v0.6.1, PSNR").
 std::string metric_labels(const std::vector<std::string>& keys, std::string_view separator = ", ");
-
-// Returns specialized metrics hidden by default in new Settings profiles.
-std::vector<std::string> metrics_hidden_at_first();
-
-// Returns a metric's UI section (planes inherit their parent metric's section).
-MetricSection section_of(std::string_view key);
-
-// Returns non-plane metric keys belonging to `section` in registry order.
-std::vector<std::string_view> metrics_in(MetricSection section);
-
-// Untranslated (N_()) UI description and score-range tooltip text for a metric
-// (planes inherit their parent's guide; `ranges_source` is metadata for tests).
-struct MetricGuide {
-    std::string_view brief;
-    std::string_view measures;
-    std::string_view ranges;
-    std::string_view ranges_source = {};
-};
-MetricGuide metric_guide(std::string_view key);
 
 }  // namespace vml

@@ -23,6 +23,7 @@
 #include "vml/libvmaf.h"
 #include "vml/libvmaf_cpu.h"
 #include "vml/memory_fit.h"
+#include "vml/metric_presentation.h"
 #include "vml/metrics.h"
 #include "vml/options.h"
 #include "vml/pair_scorer.h"
@@ -112,7 +113,7 @@ void check_scorer(const MetricDefinition& metric) {
     EXPECT_FALSE(parent.is_plane());
     EXPECT_EQ(metric.scorer, parent.scorer);
     EXPECT_EQ(metric.reads_chroma, parent.reads_chroma);
-    EXPECT_EQ(section_of(key), parent.section);
+    EXPECT_EQ(section_of(key), section_of(parent.key));
     EXPECT_EQ(metric_guide(key).measures, metric_guide(parent.key).measures);
     if (const auto* whole = cpu_feature(parent.key); whole && feature) {
         EXPECT_EQ(feature->cost, whole->cost);

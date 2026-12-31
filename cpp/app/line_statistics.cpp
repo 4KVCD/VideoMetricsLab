@@ -6,6 +6,7 @@
 #include "i18n.h"
 #include "metric_graph.h"
 #include "window_helpers.h"
+#include "vml/metric_presentation.h"
 #include "vml/number_format.h"
 
 namespace vml::app {
@@ -17,7 +18,7 @@ namespace {
 std::vector<QString> summary(const ScoreStats& stats, const MetricDefinition& metric) {
     std::vector<QString> cells;
     cells.push_back(qt_text(metric.format_value(stats.mean)));
-    if (metric.has_harmonic_mean) {
+    if (has_harmonic_mean(metric.key)) {
         cells.push_back(qt_text(metric.format_value(stats.harmonic_mean)));
     }
     for (const double value : {stats.median, stats.stdev, stats.minimum, stats.maximum,
@@ -67,7 +68,7 @@ ExportTable export_table(const std::vector<LineStatistics>& lines, const MetricD
     }
     // Keep statistical column names in English across locales.
     std::vector<QString> headers{app::tr("Series"), "Mean"};
-    if (metric.has_harmonic_mean) {
+    if (has_harmonic_mean(metric.key)) {
         headers.push_back("Harmonic");
     }
     for (const char* label : {"Median", "StDev", "Min", "Max"}) {

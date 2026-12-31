@@ -13,6 +13,7 @@
 #include "formatting.h"
 #include "i18n.h"
 #include "theme.h"
+#include "vml/metric_presentation.h"
 #include "window_helpers.h"
 
 namespace vml::app {
@@ -130,7 +131,7 @@ void StatisticsTable::fill_columns(const Columns& columns) {
         headers.append(qt_text(metric->label));
     }
     details_column_ = static_cast<int>(headers.size());
-    if (selected.has_harmonic_mean) {
+    if (has_harmonic_mean(selected.key)) {
         headers.append(app::tr("Harmonic"));
     }
     for (const char* label : {N_("Median"), N_("StDev"), N_("Min"), N_("Max")}) {
@@ -202,7 +203,7 @@ void StatisticsTable::fill_columns(const Columns& columns) {
         font.setBold(is_selected);
         head->setFont(font);
     }
-    if (selected.has_harmonic_mean) {
+    if (has_harmonic_mean(selected.key)) {
         if (QTableWidgetItem* head = horizontalHeaderItem(details_column_); head != nullptr) {
             head->setToolTip(app::tr("Harmonic mean (Netflix libvmaf pooling), which penalizes brief quality dips "
                                      "more strongly than the arithmetic mean."));

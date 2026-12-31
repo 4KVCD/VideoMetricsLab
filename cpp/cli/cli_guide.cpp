@@ -7,6 +7,7 @@
 #include <thread>
 
 #include "rules.h"
+#include "vml/metric_presentation.h"
 #include "vml/metrics.h"
 #include "vml/platform/console.h"
 #include "vml/platform/this_process.h"

@@ -87,6 +87,7 @@
 #include "vml/gpu_choice.h"
 #include "vml/gpu_frames.h"
 #include "vml/metric_cache.h"
+#include "vml/metric_presentation.h"
 #include "vml/option_values.h"
 #include "vml/platform/system.h"
 #include "vml/saved_index.h"

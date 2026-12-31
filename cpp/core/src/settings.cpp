@@ -14,6 +14,7 @@
 #include <variant>
 
 #include "vml/app_log.h"
+#include "vml/metric_presentation.h"
 #include "vml/metrics.h"
 #include "vml/options.h"
 #include "vml/platform/system.h"
