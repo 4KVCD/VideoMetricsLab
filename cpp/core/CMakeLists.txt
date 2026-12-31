@@ -53,6 +53,7 @@ add_library(vml_core
     src/cpu_pair_scorer.cpp
     src/crop_boxes.cpp
     src/crop_detect.cpp
+    src/crop_keyframes.cpp
     src/crop_placement.cpp
     src/crop_previews.cpp
     src/crop_raw_previews.cpp
@@ -197,6 +198,7 @@ add_library(vml_core
     src/video.cpp
     src/video_playback.cpp
     src/vship.cpp
+    src/vship_frames.cpp
     src/vship_run.cpp
     src/vship_pass.cpp
     src/vship_pass_parts.cpp

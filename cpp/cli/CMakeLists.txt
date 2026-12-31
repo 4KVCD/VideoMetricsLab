@@ -27,6 +27,7 @@ add_library(vml_cli STATIC
     loop.cpp
     notify.cpp
     path_arguments.cpp
+    progress.cpp
     report.cpp
     rules.cpp
     saved.cpp
