@@ -689,6 +689,18 @@ void SettingsPanel::build_search_index() {
         }
         return -1;
     };
+    const auto service_group = [this, &service_row_for](const QWidget* widget, const QWidget* page) -> QString {
+        const int row = service_row_for(widget);
+        if (row >= 0 && notify_services != nullptr && row < notify_services->count()) {
+            if (const QListWidgetItem* item = notify_services->item(row); item != nullptr) {
+                const QString name = clean_setting_label(item->text());
+                if (!name.isEmpty()) {
+                    return name;
+                }
+            }
+        }
+        return enclosing_group_title(widget, page);
+    };
     const auto add_entry = [this](int tab_index, const QString& tab_name, const QString& group_title,
                                   const QString& label, const QString& extra, QWidget* target,
                                   QTableWidget* table = nullptr, int table_row = -1, int service_row = -1) {
@@ -764,7 +776,7 @@ void SettingsPanel::build_search_index() {
                 }
                 indexed.insert(target);
                 const QString extra = label_widget->toolTip() + QLatin1Char(' ') + target->toolTip();
-                add_entry(tab, tab_name, enclosing_group_title(target, page), label, extra, target, nullptr, -1,
+                add_entry(tab, tab_name, service_group(target, page), label, extra, target, nullptr, -1,
                           service_row_for(target));
             }
         }
@@ -797,7 +809,7 @@ void SettingsPanel::build_search_index() {
                 }
                 indexed.insert(target);
                 const QString extra = label_widget->toolTip() + QLatin1Char(' ') + target->toolTip();
-                add_entry(tab, tab_name, enclosing_group_title(target, page), label, extra, target, nullptr, -1,
+                add_entry(tab, tab_name, service_group(target, page), label, extra, target, nullptr, -1,
                           service_row_for(target));
             }
         }
@@ -814,7 +826,7 @@ void SettingsPanel::build_search_index() {
                 continue;
             }
             indexed.insert(btn);
-            add_entry(tab, tab_name, enclosing_group_title(btn, page), label, btn->toolTip(), btn, nullptr, -1,
+            add_entry(tab, tab_name, service_group(btn, page), label, btn->toolTip(), btn, nullptr, -1,
                       service_row_for(btn));
         }
 
@@ -839,7 +851,7 @@ void SettingsPanel::build_search_index() {
                 continue;
             }
             indexed.insert(btn);
-            add_entry(tab, tab_name, enclosing_group_title(btn, page), label, btn->toolTip(), btn, nullptr, -1,
+            add_entry(tab, tab_name, service_group(btn, page), label, btn->toolTip(), btn, nullptr, -1,
                       service_row_for(btn));
         }
     }
@@ -886,9 +898,12 @@ void SettingsPanel::update_search_results(const QString& query) {
     } else {
         search_empty_->hide();
         search_results->show();
-        // Size to content so the outer ScrollingPage scrolls without nested scrollbars.
+        // Polish item geometry before sizing so the last row is never clipped with scrollbars off.
+        search_results->doItemsLayout();
         const int row_h = std::max(search_results->sizeHintForRow(0), search_results->fontMetrics().height() + 8);
-        search_results->setFixedHeight(matches * row_h + 2 * search_results->frameWidth() + 4);
+        const QMargins margins = search_results->contentsMargins();
+        search_results->setFixedHeight(matches * row_h + 2 * search_results->frameWidth() + margins.top() +
+                                       margins.bottom() + 6);
         search_results->setCurrentRow(0);
         search_status->setText(app::ntr("{count} match", "{count} matches", matches));
     }

@@ -462,6 +462,8 @@ MetricsPanel::MetricsPanel(QWidget* parent) : PopupPanel(parent) {
     // SetFixedSize ensures the popup resizes cleanly when Specialized expands or collapses.
     layout->setSizeConstraint(QLayout::SetFixedSize);
     list_ = new MetricList(MetricList::Place::panel);
+    // Keep popup width stable while filtering so hiding one column does not shift it off-anchor.
+    list_->setMinimumWidth(list_->sizeHint().width());
     if (QLineEdit* filter = list_->filter_edit(); filter != nullptr) {
         filter->installEventFilter(this);
     }

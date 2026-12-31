@@ -498,6 +498,7 @@ TEST(MetricList, PanelFilterNarrowsMetricsWithoutChangingTicks) {
 
     // Two-column layout: Specialized sits to the right of General purpose.
     EXPECT_GT(list->box("cambi")->mapTo(list, QPoint(0, 0)).x(), list->box("vmaf")->mapTo(list, QPoint(0, 0)).x());
+    const int open_width = panel->width();
 
     // Filtering temporarily opens Specialized and hides non-matching rows without changing ticks.
     list->filter_edit()->setText("hdr psnr");
@@ -505,6 +506,7 @@ TEST(MetricList, PanelFilterNarrowsMetricsWithoutChangingTicks) {
     EXPECT_TRUE(list->box("hdr_psnr")->isVisible());
     EXPECT_FALSE(list->box("vmaf")->isVisible());
     EXPECT_EQ(list->ticked(), (Keys{"vmaf", "psnr"}));
+    EXPECT_EQ(panel->width(), open_width);  // Width stays stable while filtering.
 
     // Esc clears a non-empty filter instead of closing the popup; clearing restores fold state.
     QTest::keyClick(list->filter_edit(), Qt::Key_Escape);

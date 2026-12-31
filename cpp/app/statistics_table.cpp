@@ -253,6 +253,13 @@ void StatisticsTable::scroll_to_selected(const Columns& columns) {
     }
     for (int i = 0; i < static_cast<int>(columns.metrics.size()); ++i) {
         if (columns.metrics[static_cast<std::size_t>(i)] == columns.selected) {
+            // Scroll to the last detail column first, then ensure the selected metric column
+            // is visible so both the metric and its expanded statistics appear together.
+            if (const int last_detail = columnCount() - 2; last_detail >= details_column_) {
+                if (const QTableWidgetItem* tail = item(0, last_detail); tail != nullptr) {
+                    scrollToItem(tail, QAbstractItemView::EnsureVisible);
+                }
+            }
             if (const QTableWidgetItem* cell = item(0, first_metric_column + i); cell != nullptr) {
                 scrollToItem(cell, QAbstractItemView::EnsureVisible);
             }

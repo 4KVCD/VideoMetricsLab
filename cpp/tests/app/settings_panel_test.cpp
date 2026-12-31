@@ -893,6 +893,21 @@ TEST_F(SettingsPanelTest, SearchFindsSettingsAcrossTabsAndJumpsToMatch) {
     ASSERT_NE(panel.notify_services->currentItem(), nullptr);
     EXPECT_EQ(panel.notify_services->currentItem()->text(), "Discord");
 
+    // Searching a Notifications service field identifies which service it belongs to.
+    panel.search_edit->setText("token");
+    QApplication::processEvents();
+    ASSERT_GT(panel.search_results->count(), 1);
+    QStringList token_results;
+    for (int i = 0; i < panel.search_results->count(); ++i) {
+        token_results.append(panel.search_results->item(i)->text());
+    }
+    EXPECT_TRUE(token_results.join("\n").contains("Pushover"));
+    EXPECT_TRUE(token_results.join("\n").contains("Gotify"));
+    // Last result fits inside the auto-sized list without clipping.
+    const QRect last_rect = panel.search_results->visualItemRect(
+        panel.search_results->item(panel.search_results->count() - 1));
+    EXPECT_LE(last_rect.bottom(), panel.search_results->viewport()->height());
+
     // External section switchers clear an active search so the target tab is visible.
     panel.search_edit->setText("ffmpeg");
     QApplication::processEvents();
