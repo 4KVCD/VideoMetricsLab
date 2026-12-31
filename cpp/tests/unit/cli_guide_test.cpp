@@ -1,6 +1,7 @@
 #include "cli_guide.h"
 #include "comparison_preview.h"
 #include "reference.h"
+#include "vml/job_runner.h"
 
 #include <gtest/gtest.h>
 

@@ -1,6 +1,7 @@
 // Job descriptor for comparing one distorted video against its reference (job_runner.h).
 #pragma once
 
+#include <cstddef>
 #include <filesystem>
 #include <optional>
 #include <string>
@@ -14,6 +15,10 @@
 #include "vml/video.h"
 
 namespace vml {
+
+// Maximum number of videos allowed in flight concurrently across the CPU and
+// GPU queues so progress stays ordered and bounded.
+inline constexpr std::size_t max_videos_in_flight = 3;
 
 // Complete specification for scoring one test video against its reference.
 struct VmafJob {

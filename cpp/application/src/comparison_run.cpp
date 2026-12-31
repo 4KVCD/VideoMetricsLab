@@ -28,6 +28,7 @@
 #include "vml/gpu_frames.h"
 #include "vml/hardware_decoding.h"
 #include "vml/isolated.h"
+#include "vml/job_runner.h"
 #include "vml/metric_cache.h"
 #include "vml/metrics.h"
 #include "vml/number_format.h"
@@ -959,5 +960,21 @@ void ComparisonRun::run(Session& session, const Settings& settings, RunRequest r
     }
     on_end_();
 }
+
+namespace comparison_preview {
+
+std::vector<PassPlacement> passes(const VmafJob& job, bool together, int capacity) {
+    return preview_passes(job, together, capacity);
+}
+
+void replan_saved_crops(std::vector<VmafJob>& jobs, const std::string& ffmpeg, const CancelToken& cancel) {
+    calculate_saved_scores_of_other_bars(jobs, ffmpeg, cancel);
+}
+
+CropPair crops(const VmafJob& job, const std::string& ffmpeg, const CancelToken& cancel) {
+    return job_crops(job, ffmpeg, cancel);
+}
+
+}  // namespace comparison_preview
 
 }  // namespace vml

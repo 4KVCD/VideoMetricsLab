@@ -27,7 +27,7 @@
 #include "watch.h"
 #include "vml/cancel.h"
 #include "vml/comparison_list.h"
-#include "vml/job_runner.h"
+#include "vml/comparison_run.h"
 #include "vml/run_record.h"
 #include "vml/session.h"
 #include "vml/settings.h"

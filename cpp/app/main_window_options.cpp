@@ -33,7 +33,6 @@
 #include "vml/film_grain_scoring.h"
 #include "vml/frame_range.h"
 #include "vml/isolated.h"
-#include "vml/metric_cache.h"
 #include "vml/metrics.h"
 #include "vml/model_select.h"
 #include "vml/vship.h"

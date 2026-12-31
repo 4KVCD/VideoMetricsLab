@@ -15,7 +15,6 @@
 #include "vml/ffmpeg_tools.h"
 #include "vml/media_probe.h"
 #include "vml/geometry.h"
-#include "vml/metric_cache.h"
 #include "vml/number_format.h"
 #include "vml/platform/console.h"
 #include "vml/platform/system.h"

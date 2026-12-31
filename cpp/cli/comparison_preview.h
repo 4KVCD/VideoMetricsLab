@@ -14,6 +14,7 @@
 #include "vml/isolated.h"
 #include "vml/metric_places.h"
 #include "vml/metrics.h"
+#include "vml/planned_gpu_checks.h"
 #include "vml/platform/console.h"
 #include "vml/platform/paths.h"
 #include "vml/vship_run.h"
@@ -140,7 +141,7 @@ inline int print_preview(const Comparisons& comparisons, const std::string& ffmp
         auto& planner = *group->planner;
         // As at scoring startup, partial hits with other crops must be replanned.
         // Full hits have no job and keep their saved crop without reopening the videos.
-        calculate_saved_scores_of_other_bars(planner.jobs, ffmpeg, cancel);
+        comparison_preview::replan_saved_crops(planner.jobs, ffmpeg, cancel);
         const auto preview = [&](const TestVideo& video, const VmafJob* job) {
             text << "Test  " << platform::path_text(video.path) << video.variant;
             if (!video.display.empty()) text << "  " << video.display;
@@ -171,7 +172,7 @@ inline int print_preview(const Comparisons& comparisons, const std::string& ffmp
                 return;
             }
             try {
-                const auto crops = job_crops(*job, ffmpeg, cancel);
+                const auto crops = comparison_preview::crops(*job, ffmpeg, cancel);
                 text << preview_geometry(job->source_info, job->distorted_info, job->options, crops, false);
             } catch (const Cancelled&) {
                 throw;

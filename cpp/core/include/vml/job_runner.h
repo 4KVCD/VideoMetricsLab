@@ -27,12 +27,7 @@
 
 namespace vml {
 
-// Maximum number of videos allowed in flight concurrently across the CPU and
-// GPU queues so progress stays ordered and bounded.
-inline constexpr std::size_t max_videos_in_flight = 3;
-
 // Initial pass placement before runtime memory or decoder fallbacks.
-using PassPlacement = std::vector<std::pair<std::string, Device>>;
 std::vector<PassPlacement> preview_passes(const VmafJob& job, bool together, int capacity);
 
 // Pre-run pass: resolves black-bar crops for jobs carrying cached metrics and

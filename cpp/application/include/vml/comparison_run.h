@@ -21,10 +21,12 @@
 #include "vml/cancel.h"
 #include "vml/ffmpeg_run.h"
 #include "vml/ffmpeg_tools.h"
-#include "vml/job_runner.h"
+#include "vml/run_events.h"
 #include "vml/run_record.h"
 #include "vml/settings.h"
+#include "vml/task_plan.h"
 #include "vml/video.h"
+#include "vml/vmaf_job.h"
 
 namespace vml {
 
@@ -233,5 +235,14 @@ private:
     RunEnvironment environment_;  // Written on the run thread before any job starts.
     std::thread thread_;          // Declared last so all members initialize first.
 };
+
+// Dry-run / plan preview helpers backed by job_runner.h.
+namespace comparison_preview {
+
+std::vector<PassPlacement> passes(const VmafJob& job, bool together, int capacity);
+void replan_saved_crops(std::vector<VmafJob>& jobs, const std::string& ffmpeg, const CancelToken& cancel);
+CropPair crops(const VmafJob& job, const std::string& ffmpeg, const CancelToken& cancel);
+
+}  // namespace comparison_preview
 
 }  // namespace vml

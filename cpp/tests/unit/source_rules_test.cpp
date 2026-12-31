@@ -98,8 +98,6 @@ Headers engine_headers(std::string_view text) {
 TEST(SourceRules, ProjectSources) {
     std::map<std::string, Headers> remaining{
         {"app/exports.cpp", {"metric_cache"}},
-        {"app/main_window.h", {"job_runner"}},
-        {"app/main_window_options.cpp", {"metric_cache"}},
         {"app/main_window_rows.cpp", {"metric_cache"}},
         {"app/main_window_run.cpp", {"metric_cache"}},
         {"app/main_window_saved_scores.cpp", {"metric_cache"}},
@@ -109,12 +107,8 @@ TEST(SourceRules, ProjectSources) {
         {"app/settings_saved_results.cpp", {"metric_cache"}},
         {"app/stream_records.cpp", {"metric_cache"}},
         {"app/window_reads.cpp", {"metric_cache"}},
-        {"app/window_run.h", {"job_runner"}},
-        {"cli/bitrate.cpp", {"metric_cache"}},
-        {"cli/common.cpp", {"metric_cache"}},
-        {"cli/compare.cpp", {"job_runner", "metric_cache"}},
+        {"cli/compare.cpp", {"metric_cache"}},
         {"cli/compare_outputs.cpp", {"metric_cache"}},
-        {"cli/compare_parts.h", {"job_runner"}},
         {"cli/comparison_planner.cpp", {"metric_cache"}},
         {"cli/saved.cpp", {"metric_cache"}},
     };

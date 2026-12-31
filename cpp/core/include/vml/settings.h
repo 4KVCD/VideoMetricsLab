@@ -35,6 +35,10 @@ inline constexpr const char* app_data_variable = "VML_HOME";
 // resolved `VML_HOME` if set and non-empty, otherwise `~/.videometricslab`.
 std::filesystem::path app_data_folder();
 
+// Default (`app_data_folder()/results_cache`) and Settings-resolved cache directory.
+std::filesystem::path default_cache_dir();
+std::filesystem::path cache_folder_of(const Settings& settings);
+
 struct Settings {
     Settings();
 

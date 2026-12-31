@@ -51,7 +51,7 @@
 #include "vml/comparison_run.h"
 #include "vml/cvvdp.h"
 #include "vml/ffmpeg_tools.h"
-#include "vml/job_runner.h"
+#include "vml/vmaf_job.h"
 #include "vml/options.h"
 #include "vml/results.h"
 #include "vml/run_record.h"

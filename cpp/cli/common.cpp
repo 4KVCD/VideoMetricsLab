@@ -11,7 +11,6 @@
 #include "compare.h"
 #include "vml/export_csv.h"
 #include "vml/geometry.h"
-#include "vml/metric_cache.h"
 #include "vml/platform/system.h"
 #include "vml/python_json.h"
 #include "vml/temp_files.h"
