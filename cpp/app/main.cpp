@@ -274,7 +274,7 @@ int main(int argc, char** argv) {
     });
     (void)QtConcurrent::run([] { gpu_vmaf_backend(gpu_probes_token()); });
     (void)QtConcurrent::run([] { small_integrated_gpu(gpu_probes_token()); });  // Determines GPU concurrency limit.
-    if (settings.default_compute_vmaf_v1 && settings.default_devices.on_gpu("vmaf_v1")) {
+    if (settings.computes_by_default("vmaf_v1") && settings.default_devices.on_gpu("vmaf_v1")) {
         (void)QtConcurrent::run([] { v1_available(gpu_probes_token()); });
     }
 

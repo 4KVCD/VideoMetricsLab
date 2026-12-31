@@ -382,7 +382,7 @@ TEST_F(MetricsPanelInWindow, ShowingAMetricLeavesWhatRowsCalculate) {
     EXPECT_TRUE(table->isColumnHidden(col_ssim_yuv_y));  // its metric hidden
     const Settings saved = saved_settings();
     EXPECT_TRUE(saved.show_yuv_planes);
-    EXPECT_TRUE(saved.default_compute_cambi);
+    EXPECT_TRUE(saved.computes_by_default("cambi"));
     EXPECT_EQ(std::count(saved.hidden_metrics.begin(), saved.hidden_metrics.end(), "cambi"), 0);
     EXPECT_EQ(std::count(saved.hidden_metrics.begin(), saved.hidden_metrics.end(), "ssim_yuv"), 1);
     const auto tip = table->model()->headerData(col_psnr_yuv_y, Qt::Horizontal, Qt::ToolTipRole);

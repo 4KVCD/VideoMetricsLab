@@ -4,6 +4,8 @@
 
 #include <chrono>
 #include <filesystem>
+#include <functional>
+#include <map>
 #include <optional>
 #include <set>
 #include <string>
@@ -63,32 +65,9 @@ struct Settings {
 
     // Default per-video options applied to newly added videos (overridable per row).
     bool default_gpu_decode = true;
-    bool default_compute_psnr = true;
-    bool default_compute_ssim = true;
-    bool default_compute_xpsnr = true;
-    // Specialized metrics (metrics_hidden_at_first()): checked by default but
-    // hidden until enabled in Add/remove metrics.
-    bool default_compute_psnr_yuv = true;
-    bool default_compute_psnr_yuv_mse = true;
-    bool default_compute_vmaf_yuv = true;
-    bool default_compute_ssim_yuv = true;
-    bool default_compute_ms_ssim = true;
-    bool default_compute_ms_ssim_yuv = true;
-    bool default_compute_psnr_hvs = true;
-    bool default_compute_cambi = true;
-    bool default_compute_ciede2000 = true;
-    bool default_compute_vmaf = true;
-    bool default_compute_vmaf_neg = true;
-    bool default_compute_vmaf_v1 = true;
-    // Off by default because it only scores PQ (HDR10) videos and fails on SDR.
-    bool default_compute_vmaf_hdr = false;
-    bool default_compute_3ssim = true;
-    bool default_compute_hdr_psnr = true;
-    bool default_compute_hdr_ssim = true;
-    bool default_compute_hdr_ms_ssim = true;
-    bool default_compute_ssimulacra2 = true;
-    bool default_compute_butteraugli = true;
-    bool default_compute_cvvdp = true;
+    // Per-metric default toggles keyed by non-plane metric key (serialized as "default_compute_<key>").
+    // Initialized in Settings::Settings() from the metric registry (all true except vmaf_hdr).
+    std::map<std::string, bool, std::less<>> default_compute_metrics;
     // What calculates each metric of new videos ("metric_devices" in the file).
     DeviceChoices default_devices;
     // Default film-grain handling for videos with optional synthesis: "with",
@@ -323,9 +302,11 @@ struct Settings {
     void take_default_routes(VmafOptions& options) const;
     // Default non-FFmpeg direct metrics (Vship and structural) enabled for new videos.
     std::set<std::string> default_extra_metrics() const;
-    // Returns a pointer to `default_compute_<key>`, or nullptr for unknown keys.
+    // Returns a pointer to `default_compute_<key>`, or nullptr for unknown/plane keys.
     bool* default_compute(std::string_view key);
     const bool* default_compute(std::string_view key) const;
+    bool computes_by_default(std::string_view key) const;
+    void set_default_compute(std::string_view key, bool on);
 
     // Transient (not saved): non-empty when settings.json existed but could not
     // be opened; prevents save_to() from overwriting the user's file with defaults.

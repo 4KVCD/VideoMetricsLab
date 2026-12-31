@@ -45,9 +45,15 @@ Json reference_fields(const Settings& s) {
     return {
         FIELD(ffmpeg_dir), FIELD(cache_dir), FIELD(export_dir), FIELD(export_items), FIELD(export_formats),
         FIELD(export_zip), FIELD(after_run_export), FIELD(after_run_place), FIELD(default_gpu_decode),
-        FIELD(default_compute_psnr), FIELD(default_compute_ssim), FIELD(default_compute_xpsnr),
-        FIELD(default_compute_vmaf), FIELD(default_compute_vmaf_neg), FIELD(default_compute_vmaf_v1),
-        FIELD(default_compute_ssimulacra2), FIELD(default_compute_butteraugli), FIELD(default_compute_cvvdp),
+        {"default_compute_psnr", s.computes_by_default("psnr")},
+        {"default_compute_ssim", s.computes_by_default("ssim")},
+        {"default_compute_xpsnr", s.computes_by_default("xpsnr")},
+        {"default_compute_vmaf", s.computes_by_default("vmaf")},
+        {"default_compute_vmaf_neg", s.computes_by_default("vmaf_neg")},
+        {"default_compute_vmaf_v1", s.computes_by_default("vmaf_v1")},
+        {"default_compute_ssimulacra2", s.computes_by_default("ssimulacra2")},
+        {"default_compute_butteraugli", s.computes_by_default("butteraugli")},
+        {"default_compute_cvvdp", s.computes_by_default("cvvdp")},
         {"default_vmaf_on_gpu", s.default_devices.on_gpu("vmaf")},
         {"default_vship_build", vship_build_value(s.default_devices.vship_build("cvvdp"))},
         FIELD(film_grain_default), FIELD(graph_metric), FIELD(weak_segment_conditions), FIELD(weak_segments_all),
@@ -162,18 +168,18 @@ TEST(Settings, NewMetricsStartHiddenAndListedChoicesSurvive) {
         ASSERT_NE(fresh.default_compute(key), nullptr) << key;
         EXPECT_TRUE(*fresh.default_compute(key)) << key;
     }
-    EXPECT_FALSE(fresh.default_compute_vmaf_hdr);
+    EXPECT_FALSE(fresh.computes_by_default("vmaf_hdr"));
     auto old = Settings::from_object_text(R"({"hidden_metrics":["xpsnr"],"default_compute_cambi":false})");
     Names expected{"xpsnr","psnr_yuv","psnr_yuv_mse","ssim_yuv","ms_ssim","ms_ssim_yuv","psnr_hvs","cambi",
                    "ciede2000","vmaf_yuv","3ssim","hdr_psnr","hdr_ssim","hdr_ms_ssim"};
     EXPECT_EQ(old.hidden_metrics, expected);
-    EXPECT_TRUE(old.default_compute_cambi);
+    EXPECT_TRUE(old.computes_by_default("cambi"));
     old = Settings::from_object_text(
         R"({"hidden_metrics":[],"listed_metrics":["vmaf","cambi"],"default_compute_cambi":false})");
     std::erase(expected, "xpsnr");
     std::erase(expected, "cambi");
     EXPECT_EQ(old.hidden_metrics, expected);
-    EXPECT_FALSE(old.default_compute_cambi);
+    EXPECT_FALSE(old.computes_by_default("cambi"));
     old.hidden_metrics.clear();
     EXPECT_TRUE(Settings::from_object_text(old.text()).hidden_metrics.empty());
 
@@ -182,7 +188,8 @@ TEST(Settings, NewMetricsStartHiddenAndListedChoicesSurvive) {
         "hidden_metrics":["ms_ssim","ms_ssim_yuv","psnr_hvs","cambi","ciede2000"],
         "listed_metrics":["vmaf","vmaf_neg","vmaf_v1","vmaf_hdr","psnr","ssim","psnr_yuv","ssim_yuv","xpsnr",
                        "ms_ssim","ms_ssim_yuv","psnr_hvs","cambi","ciede2000","ssimulacra2","butteraugli","cvvdp"]})");
-    EXPECT_FALSE(saved.default_compute_psnr_yuv || saved.default_compute_ssim_yuv || saved.default_compute_vmaf_hdr);
+    EXPECT_FALSE(saved.computes_by_default("psnr_yuv") || saved.computes_by_default("ssim_yuv") ||
+                 saved.computes_by_default("vmaf_hdr"));
     EXPECT_EQ(saved.hidden_metrics, (Names{"ms_ssim","ms_ssim_yuv","psnr_hvs","cambi","ciede2000","psnr_yuv_mse",
                                            "vmaf_yuv","3ssim","hdr_psnr","hdr_ssim","hdr_ms_ssim"}));
 }
@@ -194,9 +201,9 @@ TEST(Settings, TheDefaultMetricsLeaveOutTheHiddenOnes) {
             *ticked = false;
         }
     }
-    settings.default_compute_vmaf = true;
-    settings.default_compute_ssim_yuv = true;
-    settings.default_compute_ssimulacra2 = true;
+    settings.set_default_compute("vmaf", true);
+    settings.set_default_compute("ssim_yuv", true);
+    settings.set_default_compute("ssimulacra2", true);
     settings.show_yuv_planes = true;
     settings.hidden_metrics.clear();  // the metrics hidden at first
     const Names all{"vmaf", "ssimulacra2", "ssim_yuv", "ssim_yuv_y", "ssim_yuv_u", "ssim_yuv_v"};

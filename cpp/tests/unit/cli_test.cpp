@@ -1397,14 +1397,14 @@ TEST(CommandLine, SettingsAndSavedScoresUseTheSelectedProfile) {
     const test::Folder temporary;
     Settings mine = Settings::defaults();
     mine.weak_segment_min_frames = 7;
-    mine.default_compute_cvvdp = false;
+    mine.set_default_compute("cvvdp", false);
     mine.cache_dir = path_text(temporary / "theirs");
     ASSERT_FALSE(mine.save_to(temporary / "mine.json"));
     const auto file = path_text(temporary / "mine.json");
     const auto parsed = compare_args({"--settings", file, "--no-save"});
     const ChosenSettings chosen = choose_settings(parsed.profile);
     EXPECT_EQ(chosen.settings.weak_segment_min_frames, 7);
-    EXPECT_FALSE(chosen.settings.default_compute_cvvdp);
+    EXPECT_FALSE(chosen.settings.computes_by_default("cvvdp"));
     const auto saved = saved_scores_use(parsed.profile, chosen.settings);
     const Json json = profile_json(chosen, saved, options_from_settings(parsed, false));
     EXPECT_EQ(json.at("settings"), "file");
@@ -1418,7 +1418,7 @@ TEST(CommandLine, SettingsAndSavedScoresUseTheSelectedProfile) {
 
     const auto defaults = compare_args({"--no-settings", "--no-cache"});
     const auto none = choose_settings(defaults.profile);
-    EXPECT_TRUE(none.settings.default_compute_cvvdp);
+    EXPECT_TRUE(none.settings.computes_by_default("cvvdp"));
     const auto unused = saved_scores_use(defaults.profile, none.settings);
     const Json no_cache = profile_json(none, unused, {});
     EXPECT_EQ(no_cache.at("settings"), "defaults");

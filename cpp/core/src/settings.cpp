@@ -32,7 +32,14 @@ Settings::Settings()
     : hidden_metrics(metrics_hidden_at_first()),
       notify_title(standard_notification_title),
       notify_message(standard_notification_message),
-      notify_video_line(standard_notification_video_line) {}
+      notify_video_line(standard_notification_video_line) {
+    for (const MetricDefinition& metric : metrics()) {
+        if (!metric.is_plane()) {
+            // vmaf_hdr is off by default because it only scores PQ (HDR10) videos and fails on SDR.
+            default_compute_metrics.emplace(std::string(metric.key), metric.key != "vmaf_hdr");
+        }
+    }
+}
 
 namespace {
 
@@ -72,29 +79,6 @@ constexpr KeyedField saved_fields[] = {
     {"after_run_export", &Settings::after_run_export},
     {"after_run_place", &Settings::after_run_place},
     {"default_gpu_decode", &Settings::default_gpu_decode},
-    {"default_compute_psnr", &Settings::default_compute_psnr},
-    {"default_compute_ssim", &Settings::default_compute_ssim},
-    {"default_compute_xpsnr", &Settings::default_compute_xpsnr},
-    {"default_compute_psnr_yuv", &Settings::default_compute_psnr_yuv},
-    {"default_compute_psnr_yuv_mse", &Settings::default_compute_psnr_yuv_mse},
-    {"default_compute_vmaf_yuv", &Settings::default_compute_vmaf_yuv},
-    {"default_compute_ssim_yuv", &Settings::default_compute_ssim_yuv},
-    {"default_compute_ms_ssim", &Settings::default_compute_ms_ssim},
-    {"default_compute_ms_ssim_yuv", &Settings::default_compute_ms_ssim_yuv},
-    {"default_compute_psnr_hvs", &Settings::default_compute_psnr_hvs},
-    {"default_compute_cambi", &Settings::default_compute_cambi},
-    {"default_compute_ciede2000", &Settings::default_compute_ciede2000},
-    {"default_compute_vmaf", &Settings::default_compute_vmaf},
-    {"default_compute_vmaf_neg", &Settings::default_compute_vmaf_neg},
-    {"default_compute_vmaf_v1", &Settings::default_compute_vmaf_v1},
-    {"default_compute_vmaf_hdr", &Settings::default_compute_vmaf_hdr},
-    {"default_compute_3ssim", &Settings::default_compute_3ssim},
-    {"default_compute_hdr_psnr", &Settings::default_compute_hdr_psnr},
-    {"default_compute_hdr_ssim", &Settings::default_compute_hdr_ssim},
-    {"default_compute_hdr_ms_ssim", &Settings::default_compute_hdr_ms_ssim},
-    {"default_compute_ssimulacra2", &Settings::default_compute_ssimulacra2},
-    {"default_compute_butteraugli", &Settings::default_compute_butteraugli},
-    {"default_compute_cvvdp", &Settings::default_compute_cvvdp},
     {devices_key, &Settings::default_devices},
     {"film_grain_default", &Settings::film_grain_default},
     {"graph_metric", &Settings::graph_metric},
@@ -235,9 +219,51 @@ bool is_list_of(const Json& value, bool (*fits)(const Json&)) {
     return value.is_array() && std::all_of(value.begin(), value.end(), fits);
 }
 
+// If `key` is "default_compute_<metric>" for a non-plane metric, returns `<metric>`.
+std::optional<std::string_view> default_compute_metric(std::string_view key) {
+    if (!key.starts_with(default_compute_prefix)) {
+        return std::nullopt;
+    }
+    const std::string_view suffix = key.substr(default_compute_prefix.size());
+    const MetricDefinition* metric = find_metric(suffix);
+    if (metric == nullptr || metric->is_plane()) {
+        return std::nullopt;
+    }
+    return metric->key;
+}
+
+// Output order for "default_compute_<key>" in settings.json: preserves the historical
+// order of the original 23 metrics, followed by any newly registered non-plane metrics.
+const std::vector<std::string_view>& default_compute_order() {
+    static const std::vector<std::string_view> order = [] {
+        constexpr std::string_view legacy[] = {
+            "psnr",       "ssim",        "xpsnr",      "psnr_yuv", "psnr_yuv_mse", "vmaf_yuv",
+            "ssim_yuv",   "ms_ssim",     "ms_ssim_yuv", "psnr_hvs", "cambi",        "ciede2000",
+            "vmaf",       "vmaf_neg",    "vmaf_v1",    "vmaf_hdr", "3ssim",        "hdr_psnr",
+            "hdr_ssim",   "hdr_ms_ssim", "ssimulacra2", "butteraugli", "cvvdp",
+        };
+        std::vector<std::string_view> keys;
+        for (const std::string_view key : legacy) {
+            if (const MetricDefinition* metric = find_metric(key); metric != nullptr && !metric->is_plane()) {
+                keys.push_back(metric->key);
+            }
+        }
+        for (const MetricDefinition& metric : metrics()) {
+            if (!metric.is_plane() && std::ranges::find(keys, metric.key) == keys.end()) {
+                keys.push_back(metric.key);
+            }
+        }
+        return keys;
+    }();
+    return order;
+}
+
 // Returns the expected type name (Python style, rejecting bool as int) if `value` has
 // the wrong type for `key`, or nullopt if valid or `key` is unknown.
 std::optional<std::string> misfit(const std::string& key, const Json& value) {
+    if (default_compute_metric(key).has_value()) {
+        return value.is_boolean() ? std::nullopt : std::optional<std::string>("<class 'bool'>");
+    }
     const Field* const found = field_of(key);
     if (found == nullptr) {
         return std::nullopt;
@@ -550,6 +576,8 @@ Settings read_settings_object(Json& data, bool log) {
             if (log) {
                 log_unfit(item.key(), item.value(), *kind);
             }
+        } else if (const std::optional<std::string_view> metric = default_compute_metric(item.key())) {
+            settings.set_default_compute(*metric, item.value().get<bool>());
         } else if (const Field* field = field_of(item.key())) {
             if (item.key() == "mouse_bindings") {
                 // Import conflict reporting still needs the original binding.
@@ -736,24 +764,25 @@ std::optional<std::filesystem::path> folder_of_setting(const std::string& settin
 
 std::optional<std::filesystem::path> Settings::ffmpeg_dir_path() const { return folder_of_setting(ffmpeg_dir); }
 
-namespace {
-
-// Looks up the `default_compute_<key>` bool member pointer, or nullptr if none exists.
-bool Settings::* default_compute_field(std::string_view key) {
-    const auto* flag = std::get_if<bool Settings::*>(field_of("default_compute_" + std::string(key)));
-    return flag != nullptr ? *flag : nullptr;
-}
-
-}  // namespace
-
 bool* Settings::default_compute(std::string_view key) {
-    bool Settings::* const field = default_compute_field(key);
-    return field != nullptr ? &(this->*field) : nullptr;
+    const auto found = default_compute_metrics.find(key);
+    return found != default_compute_metrics.end() ? &found->second : nullptr;
 }
 
 const bool* Settings::default_compute(std::string_view key) const {
-    bool Settings::* const field = default_compute_field(key);
-    return field != nullptr ? &(this->*field) : nullptr;
+    const auto found = default_compute_metrics.find(key);
+    return found != default_compute_metrics.end() ? &found->second : nullptr;
+}
+
+bool Settings::computes_by_default(std::string_view key) const {
+    const bool* const found = default_compute(key);
+    return found != nullptr && *found;
+}
+
+void Settings::set_default_compute(std::string_view key, bool on) {
+    if (bool* const found = default_compute(key)) {
+        *found = on;
+    }
 }
 
 std::optional<std::filesystem::path> Settings::cache_dir_path() const { return folder_of_setting(cache_dir); }
@@ -765,6 +794,11 @@ nlohmann::ordered_json settings_object(const Settings& settings, EmptyObjects em
             data[std::string(setting.key)] = std::move(*value);
         } else if (empty_objects == EmptyObjects::kept) {
             data[std::string(setting.key)] = Json::object();
+        }
+        if (setting.key == "default_gpu_decode") {
+            for (const std::string_view metric : default_compute_order()) {
+                data[std::string(default_compute_prefix) + std::string(metric)] = settings.computes_by_default(metric);
+            }
         }
     }
     // Extend only the serialized list. Keep unknown entries in their original order.
@@ -823,9 +857,25 @@ std::string changed_text(const std::filesystem::path& path, const Settings& befo
             copy_setting(now, merged, setting.field);
         }
     }
+    for (const std::string_view metric : default_compute_order()) {
+        const std::string key = std::string(default_compute_prefix) + std::string(metric);
+        if (before.computes_by_default(metric) != now.computes_by_default(metric)) {
+            changed.insert(key);
+        }
+        if (changed.contains(key)) {
+            merged.set_default_compute(metric, now.computes_by_default(metric));
+        }
+    }
     Json written = settings_object(merged, EmptyObjects::left_out);
     // Preserve unknown keys (from newer versions) and untouched mistyped values from disk.
     for (const auto& [key, value] : file.items()) {
+        if (const std::optional<std::string_view> metric = default_compute_metric(key)) {
+            if (misfit(key, value) && !changed.contains(key) &&
+                written.contains(key) && written[key] == as_read.computes_by_default(*metric)) {
+                written[key] = value;
+            }
+            continue;
+        }
         const Field* const field = field_of(key);
         if (field == nullptr) {
             written[key] = value;

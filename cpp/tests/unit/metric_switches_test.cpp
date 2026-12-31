@@ -44,9 +44,9 @@ TEST(MetricSwitches, DefaultsAndIndependentSwitches) {
 
     // Defaults leave a plane that was requested explicitly alone.
     Settings settings;
-    settings.default_compute_vmaf = false;
-    settings.default_compute_ssim = false;
-    settings.default_compute_ms_ssim_yuv = false;
+    settings.set_default_compute("vmaf", false);
+    settings.set_default_compute("ssim", false);
+    settings.set_default_compute("ms_ssim_yuv", false);
     options.set_metric_enabled("psnr_yuv_v", true);
     settings.take_default_metrics(options);
     EXPECT_EQ(
