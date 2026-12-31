@@ -49,6 +49,7 @@ add_library(vml_app STATIC
     keyboard.cpp
     main_window.cpp
     main_window_alignment.cpp
+    main_window_close.cpp
     main_window_graph.cpp
     main_window_hosts.cpp
     main_window_metrics.cpp
@@ -61,6 +62,8 @@ add_library(vml_app STATIC
     resample_target_dialog.cpp
     main_window_dev.cpp
     main_window_run.cpp
+    main_window_run_plan.cpp
+    main_window_ui.cpp
     notifier.cpp
     main_window_run_files.cpp
     main_window_comparison_file.cpp

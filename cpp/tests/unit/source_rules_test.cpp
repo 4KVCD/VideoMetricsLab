@@ -103,7 +103,6 @@ TEST(SourceRules, ProjectSources) {
         {"app/exports.cpp", {"metric_cache"}},
         {"app/formatting.cpp", {"film_grain_detect"}},
         {"app/frame_compare_panel.cpp", {"crop_detect"}},
-        {"app/main_window.cpp", {"metric_cache"}},
         {"app/main_window.h", {"job_runner"}},
         {"app/main_window_options.cpp", {"crop_detect", "metric_cache"}},
         {"app/main_window_rows.cpp", {"metric_cache"}},
