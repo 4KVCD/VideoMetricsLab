@@ -2,14 +2,39 @@
 #pragma once
 
 #include <algorithm>
+#include <exception>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "vml/app_log.h"
+#include "vml/direct_metrics.h"
 #include "vml/metrics.h"
+#include "vml/vmaf_job.h"
 
 namespace vml::job_parts {
+
+// Failure message when a single job is stopped at its time limit (JobScheduler::cancel_job).
+inline constexpr const char* stopped_at_the_time_limit = "Stopped at the time limit";
+
+// Formats a tool's trailing stderr lines for log output.
+inline std::string stderr_note(const std::string& tail) { return tail.empty() ? "" : "\nLast output:\n" + tail; }
+
+// Extracts the error message and optional tool stderr tail from a task exception.
+inline std::pair<std::string, std::string> failure_of(const std::exception_ptr& error) {
+    try {
+        std::rethrow_exception(error);
+    } catch (const VmafRunError& failure) {
+        return {failure.what(), failure.stderr_tail()};
+    } catch (const DirectRunError& failure) {
+        return {failure.what(), failure.stderr_tail()};
+    } catch (const std::exception& failure) {
+        return {failure.what(), ""};
+    } catch (...) {
+        return {"an unknown error", ""};
+    }
+}
 
 inline bool contains(const std::vector<std::string>& keys, std::string_view key) {
     return std::find(keys.begin(), keys.end(), key) != keys.end();

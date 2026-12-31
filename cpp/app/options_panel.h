@@ -183,6 +183,7 @@ private:
     void show_metrics_device();
     void choose_metrics_device(int index);
     void on_device_chosen(std::string_view metric_key);
+    DeviceChoices read_devices() const;
     void on_cvvdp_delete_clicked();
 
     ClickTwice* cvvdp_delete_guard_ = nullptr;

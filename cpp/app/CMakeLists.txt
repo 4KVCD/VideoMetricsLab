@@ -91,6 +91,7 @@ add_library(vml_app STATIC
     text_panel.cpp
     text_size.cpp
     options_panel.cpp
+    options_panel_devices.cpp
     panel_field.cpp
     playback_status.cpp
     playback_worker.cpp

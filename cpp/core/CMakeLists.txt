@@ -39,6 +39,7 @@ add_library(vml_core
     src/job_result.cpp
     src/job_retry.cpp
     src/job_run.cpp
+    src/job_run_finish.cpp
     src/planned_gpu_checks.cpp
     src/task_plan.cpp
     src/state_writer.cpp
