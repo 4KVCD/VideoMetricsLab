@@ -1,5 +1,6 @@
 // Settings > Storage page: export folder, exported graph colors, export item/format
 // defaults, quick saves, after-run auto-exports, extra video scans, and log actions.
+#include "dialogs.h"
 #include "settings_panel.h"
 
 #include <QApplication>

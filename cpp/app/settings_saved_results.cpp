@@ -19,6 +19,7 @@
 #include <QLineEdit>
 #include <QLocale>
 #include <QPalette>
+#include <QPromise>
 #include <QPushButton>
 #include <QRadioButton>
 #include <QSignalBlocker>
@@ -39,17 +40,20 @@
 #include <utility>
 #include <vector>
 
+#include "dialogs.h"
 #include "file_writes.h"
 #include "formatting.h"
 #include "i18n.h"
 #include "label_widgets.h"
 #include "saved_deletion.h"
+#include "saved_period.h"
 #include "saved_score_details.h"
 #include "setting_controls.h"
 #include "settings_panel_parts.h"
 #include "theme.h"
 #include "vml/app_log.h"
 #include "vml/black_bars.h"
+#include "vml/cancel.h"
 #include "vml/metric_cache.h"
 #include "vml/platform/system.h"
 #include "vml/saved_scores.h"
@@ -61,6 +65,82 @@ namespace vml::app {
 using settings_parts::control_row;
 using settings_parts::open_folder;
 using settings_parts::text_of;
+
+struct SavedResultsState : QObject {
+    explicit SavedResultsState(QObject* parent)
+        : QObject(parent),
+          counting_(new QFutureWatcher<CacheSummary>(this)),
+          rebuilding_(new QFutureWatcher<std::optional<int>>(this)),
+          deletion_listing_(new QFutureWatcher<std::vector<SavedComparison>>(this)) {}
+
+    QFutureWatcher<CacheSummary>* counting_ = nullptr;
+    CancelToken counting_cancel_;
+    std::unique_ptr<const CacheSummary> counted_;
+    std::filesystem::path counted_folder_;
+    QFutureWatcher<std::optional<int>>* rebuilding_ = nullptr;
+    CancelToken rebuilding_cancel_;
+    std::shared_ptr<std::optional<ClearedResults>> cleared_;
+    QFutureWatcher<std::vector<SavedComparison>>* deletion_listing_ = nullptr;
+    CancelToken deletion_cancel_;
+    std::filesystem::path deletion_folder_;
+    bool dates_chosen_ = false;
+    QString deleted_note_;
+    QVariantAnimation* delete_pulse_ = nullptr;
+    QLabel* delete_days_label_ = nullptr;
+    QLabel* delete_to_label_ = nullptr;
+};
+
+void SettingsPanel::init_saved_results() {
+    saved_results_ = new SavedResultsState(this);
+    connect(saved_results_->counting_, &QFutureWatcher<CacheSummary>::finished, this,
+            [this] { show_cache_summary(); });
+    connect(saved_results_->rebuilding_, &QFutureWatcher<std::optional<int>>::finished, this,
+            [this] { show_index_rebuilt(); });
+    connect(saved_results_->deletion_listing_, &QFutureWatcher<std::vector<SavedComparison>>::finished, this,
+            [this] { ask_and_delete(saved_results_->deletion_listing_->future().takeResult()); });
+}
+
+void SettingsPanel::shutdown_saved_results() {
+    if (saved_results_ == nullptr) {
+        return;
+    }
+    saved_results_->counting_cancel_.cancel();
+    saved_results_->rebuilding_cancel_.cancel();
+    saved_results_->deletion_cancel_.cancel();
+}
+
+void SettingsPanel::start_cache_count() {
+    saved_results_->counted_.reset();
+    saved_results_->counted_folder_ = cache_folder();
+    saved_results_->counting_cancel_.cancel();
+    saved_results_->counting_cancel_ = CancelToken();
+    saved_results_->counting_->setFuture(
+        QtConcurrent::run([folder = saved_results_->counted_folder_, cancel = saved_results_->counting_cancel_] {
+            return vml::cache_summary(folder, [&cancel] { return cancel.cancelled(); });
+        }));
+}
+
+void SettingsPanel::test_supply_count(CacheSummary summary) {
+    saved_results_->counted_folder_ = cache_folder();
+    saved_results_->deletion_folder_ = saved_results_->counted_folder_;
+    QPromise<CacheSummary> result;
+    result.start();
+    result.addResult(std::move(summary));
+    result.finish();
+    saved_results_->counting_->setFuture(result.future());
+    wait_for_count();
+}
+
+bool SettingsPanel::test_ask_and_delete_started(const std::vector<SavedComparison>& listed) {
+    ask_and_delete(listed);
+    return static_cast<bool>(saved_results_->cleared_);
+}
+
+void SettingsPanel::test_finish_delete(std::optional<ClearedResults> outcome) {
+    saved_results_->cleared_ = std::make_shared<std::optional<ClearedResults>>(std::move(outcome));
+    emit file_writes_.became_idle();
+    wait_for_count();
+}
 
 QGroupBox* SettingsPanel::build_saved_scores_box() {
     // Saved Results display rules: version-selection rule, card layout, and details columns.
@@ -192,19 +272,19 @@ QGroupBox* SettingsPanel::build_saved_results_box() {
     delete_days->setObjectName("deleteSavedDays");
     delete_days->setRange(1, 3650);
     delete_days->setValue(90);
-    delete_days_label_ = new QLabel;
-    delete_days_label_->setObjectName("deleteSavedDaysLabel");
-    const auto format_days = [this] { delete_days_label_->setText(ntr("day ago", "days ago", delete_days->value())); };
+    saved_results_->delete_days_label_ = new QLabel;
+    saved_results_->delete_days_label_->setObjectName("deleteSavedDaysLabel");
+    const auto format_days = [this] { saved_results_->delete_days_label_->setText(ntr("day ago", "days ago", delete_days->value())); };
     format_days();
     delete_from = new QDateEdit(QDate::currentDate().addDays(-90));
     delete_to = new QDateEdit(QDate::currentDate());
-    delete_to_label_ = new QLabel(app::tr("to"));
-    delete_to_label_->setObjectName("deleteSavedToLabel");
+    saved_results_->delete_to_label_ = new QLabel(app::tr("to"));
+    saved_results_->delete_to_label_->setObjectName("deleteSavedToLabel");
     for (QDateEdit* date : {delete_from, delete_to}) {
         date->setCalendarPopup(true);
         date->setDisplayFormat(QLocale().dateFormat(QLocale::ShortFormat));
         connect(date, &QDateEdit::dateChanged, this, [this] {
-            dates_chosen_ = true;
+            saved_results_->dates_chosen_ = true;
             show_delete_preview();
         });
     }
@@ -225,9 +305,9 @@ QGroupBox* SettingsPanel::build_saved_results_box() {
     auto* delete_row = new QHBoxLayout;
     delete_row->addWidget(delete_scope);
     delete_row->addWidget(delete_days);
-    delete_row->addWidget(delete_days_label_);
+    delete_row->addWidget(saved_results_->delete_days_label_);
     delete_row->addWidget(delete_from);
-    delete_row->addWidget(delete_to_label_);
+    delete_row->addWidget(saved_results_->delete_to_label_);
     delete_row->addWidget(delete_to);
     delete_row->addStretch(1);
     delete_row->addWidget(delete_button);
@@ -269,10 +349,10 @@ SavedPeriod SettingsPanel::deletion_period() const {
 
 void SettingsPanel::show_delete_scope() {
     const DeleteScope scope = deletion_scope();
-    for (QWidget* widget : {static_cast<QWidget*>(delete_days), static_cast<QWidget*>(delete_days_label_)}) {
+    for (QWidget* widget : {static_cast<QWidget*>(delete_days), static_cast<QWidget*>(saved_results_->delete_days_label_)}) {
         widget->setVisible(scope == DeleteScope::older);
     }
-    for (QWidget* widget : {static_cast<QWidget*>(delete_from), static_cast<QWidget*>(delete_to_label_),
+    for (QWidget* widget : {static_cast<QWidget*>(delete_from), static_cast<QWidget*>(saved_results_->delete_to_label_),
                             static_cast<QWidget*>(delete_to)}) {
         widget->setVisible(scope == DeleteScope::between);
     }
@@ -290,40 +370,40 @@ void SettingsPanel::pulse_delete_preview() {
         delete_preview->setStyleSheet(
             QStringLiteral("color: %1; font-weight: %2;").arg(colour.name()).arg(mix(700, 400)));
     };
-    if (delete_pulse_ == nullptr) {
-        delete_pulse_ = new QVariantAnimation(this);
-        delete_pulse_->setDuration(2000);
-        delete_pulse_->setStartValue(0.0);
-        delete_pulse_->setEndValue(1.0);
-        delete_pulse_->setEasingCurve(QEasingCurve::InOutQuad);
-        connect(delete_pulse_, &QVariantAnimation::finished, this,
+    if (saved_results_->delete_pulse_ == nullptr) {
+        saved_results_->delete_pulse_ = new QVariantAnimation(this);
+        saved_results_->delete_pulse_->setDuration(2000);
+        saved_results_->delete_pulse_->setStartValue(0.0);
+        saved_results_->delete_pulse_->setEndValue(1.0);
+        saved_results_->delete_pulse_->setEasingCurve(QEasingCurve::InOutQuad);
+        connect(saved_results_->delete_pulse_, &QVariantAnimation::finished, this,
                 [this] { theme::style(delete_preview, "color: {muted};"); });
     }
-    delete_pulse_->stop();
-    disconnect(delete_pulse_, &QVariantAnimation::valueChanged, this, nullptr);
-    connect(delete_pulse_, &QVariantAnimation::valueChanged, this,
+    saved_results_->delete_pulse_->stop();
+    disconnect(saved_results_->delete_pulse_, &QVariantAnimation::valueChanged, this, nullptr);
+    connect(saved_results_->delete_pulse_, &QVariantAnimation::valueChanged, this,
             [at](const QVariant& value) { at(value.toDouble()); });
     at(0.0);
-    QTimer::singleShot(2000, delete_pulse_, [this] { delete_pulse_->start(); });
+    QTimer::singleShot(2000, saved_results_->delete_pulse_, [this] { saved_results_->delete_pulse_->start(); });
 }
 
 void SettingsPanel::show_delete_preview() {
-    if (!deleted_note_.isEmpty()) {  // Show post-deletion result once before resuming normal preview
-        delete_preview->setText(deleted_note_);
-        deleted_note_.clear();
+    if (!saved_results_->deleted_note_.isEmpty()) {  // Show post-deletion result once before resuming normal preview
+        delete_preview->setText(saved_results_->deleted_note_);
+        saved_results_->deleted_note_.clear();
         return;
     }
-    if (!counted_ || counted_folder_ != cache_folder()) {
+    if (!saved_results_->counted_ || saved_results_->counted_folder_ != cache_folder()) {
         delete_preview->setText(app::tr("Counting the saved results..."));
         return;
     }
-    int count = static_cast<int>(counted_->saved.size());
-    std::uintmax_t bytes = counted_->bytes;  // Includes bitrate readings only when deleting everything
+    int count = static_cast<int>(saved_results_->counted_->saved.size());
+    std::uintmax_t bytes = saved_results_->counted_->bytes;  // Includes bitrate readings only when deleting everything
     if (deletion_scope() != DeleteScope::all) {
         const SavedPeriod period = deletion_period();
         count = 0;
         bytes = 0;
-        for (const auto& saved : counted_->saved) {
+        for (const auto& saved : saved_results_->counted_->saved) {
             if (period.holds(saved.saved)) {
                 ++count;
                 bytes += saved.bytes;
@@ -337,44 +417,44 @@ void SettingsPanel::show_delete_preview() {
 }
 
 void SettingsPanel::delete_saved_results() {
-    if (cleared_) {
+    if (saved_results_->cleared_) {
         delete_preview->setText(app::tr("Saved results are already being deleted."));
         pulse_delete_preview();
         return;
     }
     // List comparisons off-thread (including unreadable saves and reference checks) so
     // the confirmation dialog can report how many cannot be rescored.
-    deletion_folder_ = cache_folder();
+    saved_results_->deletion_folder_ = cache_folder();
     delete_button->setEnabled(false);
     delete_preview->setText(app::tr("Counting the saved results..."));
-    deletion_listing_->setFuture(QtConcurrent::run([folder = deletion_folder_, cancel = deletion_cancel_] {
+    saved_results_->deletion_listing_->setFuture(QtConcurrent::run([folder = saved_results_->deletion_folder_, cancel = saved_results_->deletion_cancel_] {
         return list_saved_comparisons(
             folder, [&cancel] { return cancel.cancelled(); }, ReferenceCheck::now, UnreadableSaves::listed);
     }));
 }
 
 void SettingsPanel::wait_for_deletion_count() {
-    deletion_listing_->waitForFinished();
-    QCoreApplication::sendPostedEvents(deletion_listing_);
+    saved_results_->deletion_listing_->waitForFinished();
+    QCoreApplication::sendPostedEvents(saved_results_->deletion_listing_);
 }
 
 void SettingsPanel::wait_for_count() {
-    counting_->waitForFinished();
-    QCoreApplication::sendPostedEvents(counting_);
+    saved_results_->counting_->waitForFinished();
+    QCoreApplication::sendPostedEvents(saved_results_->counting_);
 }
 
 void SettingsPanel::ask_and_delete(std::vector<SavedComparison> chosen) {
     delete_button->setEnabled(!run_active_);
     show_delete_preview();
-    const std::filesystem::path directory = deletion_folder_;
+    const std::filesystem::path directory = saved_results_->deletion_folder_;
     const bool everything = deletion_scope() == DeleteScope::all;
     if (!everything) {
         std::erase_if(chosen, [period = deletion_period()](const SavedComparison& saved) {
             return !period.holds(saved.saved);
         });
     }
-    const bool include_bitrates = everything && counted_ && counted_folder_ == directory;
-    if (chosen.empty() && !(include_bitrates && counted_->bytes > 0)) {
+    const bool include_bitrates = everything && saved_results_->counted_ && saved_results_->counted_folder_ == directory;
+    if (chosen.empty() && !(include_bitrates && saved_results_->counted_->bytes > 0)) {
         delete_preview->setText(app::tr("No saved results in that range: nothing deleted."));
         pulse_delete_preview();
         return;
@@ -382,17 +462,17 @@ void SettingsPanel::ask_and_delete(std::vector<SavedComparison> chosen) {
     SavedDeletion deletion = saved_deletion(chosen, directory);
     deletion.everything = everything;
     if (include_bitrates) {
-        deletion.bytes = counted_->bytes;
+        deletion.bytes = saved_results_->counted_->bytes;
     }
     // Abort if cancelled or if a run/deletion started while the confirmation dialog was open.
-    if (dialogs_.message(saved_deletion_message(deletion)).button != 0 || run_active_ || cleared_) {
+    if (dialogs_.message(saved_deletion_message(deletion)).button != 0 || run_active_ || saved_results_->cleared_) {
         return;
     }
     // Queue deletion on FileWrites so any pending score writes finish first, and capture
     // `directory` by value so a later folder change never deletes the wrong directory.
-    cleared_ = std::make_shared<std::optional<ClearedResults>>();
+    saved_results_->cleared_ = std::make_shared<std::optional<ClearedResults>>();
     if (everything) {
-        file_writes_.submit(app::tr("delete saved results"), [directory, cleared = cleared_] {
+        file_writes_.submit(app::tr("delete saved results"), [directory, cleared = saved_results_->cleared_] {
             // Also remove cached black-bar crop detections when clearing the whole cache.
             black_bars::forget_answers();
             std::error_code error;
@@ -407,7 +487,7 @@ void SettingsPanel::ask_and_delete(std::vector<SavedComparison> chosen) {
     } else {
         // Delete only the exact comparisons shown in the confirmation prompt.
         file_writes_.submit(app::tr("delete saved results"),
-                            [directory, chosen = std::move(chosen), cleared = cleared_] {
+                            [directory, chosen = std::move(chosen), cleared = saved_results_->cleared_] {
                                 *cleared = vml::delete_and_count(directory, chosen);
                             });
     }
@@ -418,17 +498,17 @@ std::filesystem::path SettingsPanel::cache_folder() const { return cache_folder_
 
 void SettingsPanel::rebuild_index() {
     // Ignore re-clicks while running rather than disabling the button (avoids shifting keyboard focus).
-    if (rebuilding_->isRunning()) {
+    if (saved_results_->rebuilding_->isRunning()) {
         return;
     }
     rebuild_index_note->setText(app::tr("Reading the saved results' folders..."));
-    rebuilding_->setFuture(QtConcurrent::run([folder = cache_folder(), cancel = rebuilding_cancel_] {
+    saved_results_->rebuilding_->setFuture(QtConcurrent::run([folder = cache_folder(), cancel = saved_results_->rebuilding_cancel_] {
         return vml::rebuild_saved_index(folder, [&cancel] { return cancel.cancelled(); });
     }));
 }
 
 void SettingsPanel::show_index_rebuilt() {
-    const std::optional<int> read = rebuilding_->result();
+    const std::optional<int> read = saved_results_->rebuilding_->result();
     rebuild_index_note->setText(
         read ? ntr("Read {count} saved result into the index.", "Read {count} saved results into the index.", *read)
              : app::tr("The index could not be made in this folder; the saved results are read from their "
@@ -438,17 +518,17 @@ void SettingsPanel::show_index_rebuilt() {
 
 void SettingsPanel::show_cache_summary() {
     // Display comparison count, total size, and date span (initializing date pickers until edited).
-    counted_ = std::make_unique<const CacheSummary>(counting_->future().takeResult());
-    const auto& summary = *counted_;
+    saved_results_->counted_ = std::make_unique<const CacheSummary>(saved_results_->counting_->future().takeResult());
+    const auto& summary = *saved_results_->counted_;
     if (summary.saved.empty()) {
-        cache_summary->setText(app::tr("No saved results in {directory}", {{"directory", text_of(counted_folder_)}}));
+        cache_summary->setText(app::tr("No saved results in {directory}", {{"directory", text_of(saved_results_->counted_folder_)}}));
     } else {
         const QString first = saved_date_text(summary.saved.back().saved);
         const QString last = saved_date_text(summary.saved.front().saved);
         const std::vector<NamedValue> values{{"size", saved_size_text(summary.bytes)},
                                              {"first", first},
                                              {"last", last},
-                                             {"directory", text_of(counted_folder_)}};
+                                             {"directory", text_of(saved_results_->counted_folder_)}};
         cache_summary->setText(first == last
                                    ? ntr("{count} saved result, {size}, saved {first}, in {directory}",
                                          "{count} saved results, {size}, saved {first}, in {directory}",
@@ -456,7 +536,7 @@ void SettingsPanel::show_cache_summary() {
                                    : ntr("{count} saved result, {size}, saved {first} to {last}, in {directory}",
                                          "{count} saved results, {size}, saved {first} to {last}, in {directory}",
                                          static_cast<int>(summary.saved.size()), values));
-        if (!dates_chosen_) {  // Default date-range pickers to the full saved span until edited
+        if (!saved_results_->dates_chosen_) {  // Default date-range pickers to the full saved span until edited
             const QSignalBlocker from_blocker(delete_from);
             const QSignalBlocker to_blocker(delete_to);
             const auto day = [](std::chrono::system_clock::time_point when) {
@@ -473,11 +553,11 @@ void SettingsPanel::show_cache_summary() {
 
 void SettingsPanel::on_file_writes_idle() {
     // Wait until the entire write queue (including our deletion) has drained.
-    if (!cleared_ || !file_writes_.idle()) {
+    if (!saved_results_->cleared_ || !file_writes_.idle()) {
         return;
     }
-    const std::optional<ClearedResults> cleared = *cleared_;
-    cleared_.reset();
+    const std::optional<ClearedResults> cleared = *saved_results_->cleared_;
+    saved_results_->cleared_.reset();
     if (cleared) {
         // Show deletion outcome inline under Delete... until the next refresh replaces it.
         QStringList said;
@@ -487,8 +567,8 @@ void SettingsPanel::on_file_writes_idle() {
         if (!cleared->failed.empty()) {
             said << not_deleted_text(static_cast<int>(cleared->failed.size()));
         }
-        deleted_note_ = said.join(QStringLiteral(" "));
-        delete_preview->setText(deleted_note_);
+        saved_results_->deleted_note_ = said.join(QStringLiteral(" "));
+        delete_preview->setText(saved_results_->deleted_note_);
         pulse_delete_preview();
     }  // On write failure, MainWindow reports it via FileWrites::write_failed
     refresh_status();

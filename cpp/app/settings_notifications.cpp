@@ -65,18 +65,72 @@ QString fields_help() {
         "omit it.");
 }
 
+// Builds HTML hint text, substituting `{link}` with an anchor tag when `url` is provided.
+QString service_hint(const QString& words, const char* url = nullptr, const QString& shown = QString()) {
+    QString html = words.toHtmlEscaped();
+    if (url != nullptr) {
+        html.replace("{link}", QStringLiteral("<a href=\"%1\">%2</a>")
+                                   .arg(QString::fromLatin1(url), shown.toHtmlEscaped()));
+    }
+    return html;
+}
+
+// Populates the service selector list/stack in notification_services() order and keeps checkboxes synced.
+void wire_service_list(QWidget* owner, QListWidget* list, QStackedWidget* pages,
+                       const std::map<std::string_view, std::pair<QWidget*, QCheckBox*>>& controls) {
+    std::vector<QCheckBox*> boxes;  // Indexed in lockstep with list rows
+    for (const std::string_view name : notification_services()) {
+        const auto& [page, enabled] = controls.at(name);
+        pages->addWidget(page);
+        boxes.push_back(enabled);
+        auto* item = new QListWidgetItem(qt_text(name), list);
+        item->setData(Qt::UserRole, item->text());
+        item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
+        item->setCheckState(enabled->isChecked() ? Qt::Checked : Qt::Unchecked);
+        // Each item belongs to the fixed service list for its entire lifetime.
+        QObject::connect(enabled, &QCheckBox::toggled, list, [list, item](bool checked) {
+            const QSignalBlocker blocker(list);
+            item->setCheckState(checked ? Qt::Checked : Qt::Unchecked);
+        });
+    }
+    QObject::connect(list, &QListWidget::itemChanged, owner, [list, boxes = std::move(boxes)](QListWidgetItem* item) {
+        boxes[static_cast<std::size_t>(list->row(item))]->setChecked(item->checkState() == Qt::Checked);
+    });
+    QObject::connect(list, &QListWidget::currentRowChanged, pages, &QStackedWidget::setCurrentIndex);
+    list->setCurrentRow(0);
+    // Size the list to show all services without scrollbars.
+    list->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    list->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    list->setFixedWidth(list->sizeHintForColumn(0) + 2 * list->frameWidth() +
+                        list->style()->pixelMetric(QStyle::PM_IndicatorWidth) + 24);
+    list->setMinimumHeight(list->sizeHintForRow(0) * list->count() + 2 * list->frameWidth() + 4);
+}
+
 }  // namespace
 
+struct NotificationsState : QObject {
+    explicit NotificationsState(QObject* parent) : QObject(parent) {}
+
+    Notifier* test_notifier_ = nullptr;
+    // Trim service addresses and mentions on every save, even before focus leaves the field.
+    std::vector<std::pair<std::string*, QLineEdit*>> service_edits_;
+    // Pairs of (Settings secret member, QLineEdit) toggled by Show keys.
+    std::vector<std::pair<std::string*, QLineEdit*>> secret_edits_;
+    QTimer* template_typing_ = nullptr;
+    QWidget* last_template_ = nullptr;
+};
+
 void SettingsPanel::save_pending_edit() {
-    if (template_typing_ != nullptr && template_typing_->isActive()) {
-        template_typing_->stop();
+    if (notifications_ != nullptr && notifications_->template_typing_ != nullptr && notifications_->template_typing_->isActive()) {
+        notifications_->template_typing_->stop();
         on_edited();
     }
 }
 
 QWidget* SettingsPanel::build_notifications_page() {
-    test_notifier_ = new Notifier(this);
-    connect(test_notifier_, &Notifier::sent, this, [this](const QString& service, const QString& error) {
+    notifications_ = new NotificationsState(this);
+    notifications_->test_notifier_ = new Notifier(this);
+    connect(notifications_->test_notifier_, &Notifier::sent, this, [this](const QString& service, const QString& error) {
         // Replace any prior notification note for this service on the status indicator.
         const QString from = note_from::notification(service);
         if (error.isEmpty()) {
@@ -86,10 +140,10 @@ QWidget* SettingsPanel::build_notifications_page() {
                 ExportIndicator::Note::failed, from);
         }
     });
-    template_typing_ = new QTimer(this);
-    template_typing_->setSingleShot(true);
-    template_typing_->setInterval(600);
-    connect(template_typing_, &QTimer::timeout, this, [this] { on_edited(); });
+    notifications_->template_typing_ = new QTimer(this);
+    notifications_->template_typing_->setSingleShot(true);
+    notifications_->template_typing_->setInterval(600);
+    connect(notifications_->template_typing_, &QTimer::timeout, this, [this] { on_edited(); });
 
     auto* page = new QWidget;
     auto* columns = new QHBoxLayout(page);
@@ -147,16 +201,6 @@ QGroupBox* SettingsPanel::build_services_box() {
     notify_services->setObjectName("notificationServices");
     service_pages = new QStackedWidget;
 
-    // Builds HTML hint text, substituting `{link}` with an anchor tag when `url` is provided.
-    const auto hint = [](const QString& words, const char* url = nullptr, const QString& shown = QString()) {
-        QString html = words.toHtmlEscaped();
-        if (url != nullptr) {
-            html.replace("{link}", QStringLiteral("<a href=\"%1\">%2</a>")
-                                       .arg(QString::fromLatin1(url), shown.toHtmlEscaped()));
-        }
-        return html;
-    };
-
     const auto field = [this](std::string& stored, auto& edits) {
         auto* edit = new QLineEdit;
         connect(edit, &QLineEdit::editingFinished, this, [this] { on_edited(); });
@@ -164,13 +208,13 @@ QGroupBox* SettingsPanel::build_services_box() {
         return edit;
     };
     const auto service_edit = [&](std::string& stored, const QString& placeholder) {
-        auto* edit = field(stored, service_edits_);
+        auto* edit = field(stored, notifications_->service_edits_);
         edit->setText(qt_text(stored));
         edit->setPlaceholderText(placeholder);
         return edit;
     };
     const auto secret_edit = [&](std::string& stored, const QString& placeholder = {}) {
-        auto* edit = field(stored, secret_edits_);
+        auto* edit = field(stored, notifications_->secret_edits_);
         edit->setEchoMode(show_keys->isChecked() ? QLineEdit::Normal : QLineEdit::Password);
         const auto secret = secret_of(stored);
         if (secret) edit->setText(qt_text(*secret));
@@ -222,7 +266,7 @@ QGroupBox* SettingsPanel::build_services_box() {
         {{app::tr("User key:"), pushover_user},
          {app::tr("Application token:"), pushover_token},
          {app::tr("Priority:"), pushover_priority}},
-        hint(app::tr("Your user key is on {link}'s front page once signed in; make an application there for its token."), "https://pushover.net", "pushover.net"));
+        service_hint(app::tr("Your user key is on {link}'s front page once signed in; make an application there for its token."), "https://pushover.net", "pushover.net"));
 
     // Discord
     discord_webhook = secret_edit(settings_.discord_webhook);
@@ -241,7 +285,7 @@ QGroupBox* SettingsPanel::build_services_box() {
          {app::tr("Mention:"), discord_mention},
          {app::tr("Mention them:"), discord_mention_when},
          {QString(), discord_silent}},
-        hint(app::tr("Create a webhook in channel settings under Integrations > Webhooks and paste its URL. "
+        service_hint(app::tr("Create a webhook in channel settings under Integrations > Webhooks and paste its URL. "
                 "Each test video is formatted as its own embed field.")));
 
     // Gotify
@@ -255,7 +299,7 @@ QGroupBox* SettingsPanel::build_services_box() {
         {{app::tr("Server:"), gotify_url},
          {app::tr("Application token:"), gotify_token},
          {app::tr("Priority:"), gotify_priority}},
-        hint(app::tr("Enter your Gotify server URL and an application token from its Apps tab. "
+        service_hint(app::tr("Enter your Gotify server URL and an application token from its Apps tab. "
                 "Plain http:// sends tokens unencrypted—use it only on a trusted local network.")));
 
     // ntfy
@@ -273,7 +317,7 @@ QGroupBox* SettingsPanel::build_services_box() {
          {app::tr("Topic:"), ntfy_topic},
          {app::tr("Access token:"), ntfy_token},
          {app::tr("Priority:"), ntfy_priority}},
-        hint(app::tr("Subscribe to the topic in the ntfy app ({link}). A topic on your own server can need an access "
+        service_hint(app::tr("Subscribe to the topic in the ntfy app ({link}). A topic on your own server can need an access "
                 "token."), "https://ntfy.sh", "ntfy.sh"));
 
     // Pushbullet
@@ -282,13 +326,13 @@ QGroupBox* SettingsPanel::build_services_box() {
     service_page(
         "Pushbullet", pushbullet_enabled, &Settings::pushbullet_enabled,
         {{app::tr("Access token:"), pushbullet_token}, {app::tr("Device iden:"), pushbullet_device}},
-        hint(app::tr("Make an access token in {link}, Settings > Account."), "https://www.pushbullet.com/#settings/account", "pushbullet.com"));
+        service_hint(app::tr("Make an access token in {link}, Settings > Account."), "https://www.pushbullet.com/#settings/account", "pushbullet.com"));
 
     // Slack
     slack_webhook = secret_edit(settings_.slack_webhook);
     service_page(
         "Slack", slack_enabled, &Settings::slack_enabled, {{app::tr("Webhook URL:"), slack_webhook}},
-        hint(app::tr("Add Incoming Webhooks to a Slack app, pick the channel, and copy the webhook's URL "
+        service_hint(app::tr("Add Incoming Webhooks to a Slack app, pick the channel, and copy the webhook's URL "
                 "(https://hooks.slack.com/...).")));
 
     // Telegram
@@ -298,7 +342,7 @@ QGroupBox* SettingsPanel::build_services_box() {
     service_page(
         "Telegram", telegram_enabled, &Settings::telegram_enabled,
         {{app::tr("Bot token:"), telegram_token}, {app::tr("Chat:"), telegram_chat}, {QString(), telegram_silent}},
-        hint(app::tr("Make a bot with {link} for its token, and send it a message: the chat's ID is in "
+        service_hint(app::tr("Make a bot with {link} for its token, and send it a message: the chat's ID is in "
                 "api.telegram.org/bot<token>/getUpdates."), "https://t.me/BotFather", "@BotFather"));
 
     // Webhook
@@ -307,37 +351,11 @@ QGroupBox* SettingsPanel::build_services_box() {
     service_page(
         "Webhook", webhook_enabled, &Settings::webhook_enabled,
         {{app::tr("URL:"), webhook_url}, {app::tr("Header:"), webhook_header}},
-        hint(app::tr("Any URL that accepts HTTP POST (such as Home Assistant, n8n, or a custom script) receives the "
+        service_hint(app::tr("Any URL that accepts HTTP POST (such as Home Assistant, n8n, or a custom script) receives the "
                 "run summary and per-video stats as JSON. Plain http:// is unencrypted—use it only on a trusted "
                 "local network.")));
 
-    std::vector<QCheckBox*> boxes;  // Indexed in lockstep with notify_services rows
-    for (const std::string_view name : notification_services()) {
-        const auto& [page, enabled] = controls.at(name);
-        service_pages->addWidget(page);
-        boxes.push_back(enabled);
-        auto* item = new QListWidgetItem(qt_text(name), notify_services);
-        item->setData(Qt::UserRole, item->text());
-        item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
-        item->setCheckState(enabled->isChecked() ? Qt::Checked : Qt::Unchecked);
-        // Each item belongs to the fixed service list for its entire lifetime.
-        connect(enabled, &QCheckBox::toggled, notify_services, [list = notify_services, item](bool checked) {
-            const QSignalBlocker blocker(list);
-            item->setCheckState(checked ? Qt::Checked : Qt::Unchecked);
-        });
-    }
-    connect(notify_services, &QListWidget::itemChanged, this, [this, boxes = std::move(boxes)](QListWidgetItem* item) {
-        boxes[static_cast<std::size_t>(notify_services->row(item))]->setChecked(item->checkState() == Qt::Checked);
-    });
-    connect(notify_services, &QListWidget::currentRowChanged, service_pages, &QStackedWidget::setCurrentIndex);
-    notify_services->setCurrentRow(0);
-    // Size the list to show all services without scrollbars.
-    notify_services->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    notify_services->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    notify_services->setFixedWidth(notify_services->sizeHintForColumn(0) + 2 * notify_services->frameWidth() +
-                                   notify_services->style()->pixelMetric(QStyle::PM_IndicatorWidth) + 24);
-    notify_services->setMinimumHeight(notify_services->sizeHintForRow(0) * notify_services->count() +
-                                      2 * notify_services->frameWidth() + 4);
+    wire_service_list(this, notify_services, service_pages, controls);
     layout->addWidget(notify_services);
     layout->addWidget(service_pages, 1);
     return box;
@@ -361,7 +379,7 @@ QGroupBox* SettingsPanel::build_keys_box() {
     connect(secret_storage, &QComboBox::currentIndexChanged, this, [this] { show_secret_note(); });
     show_keys = new QCheckBox(app::tr("Show keys"));
     connect(show_keys, &QCheckBox::toggled, this, [this](bool shown) {
-        for (const auto& [stored, edit] : secret_edits_) {
+        for (const auto& [stored, edit] : notifications_->secret_edits_) {
             edit->setEchoMode(shown ? QLineEdit::Normal : QLineEdit::Password);
         }
     });
@@ -390,12 +408,12 @@ QGroupBox* SettingsPanel::build_message_box() {
     auto* presets = new QMenu(notify_presets);
     for (const NotificationPreset& preset : notification_presets()) {
         presets->addAction(preset.name, this, [this, preset] {
-            QWidget* const editing = last_template_;  // Preserve active template target across programmatic updates
+            QWidget* const editing = notifications_->last_template_;  // Preserve active template target across programmatic updates
             notify_title->setText(qt_text(preset.title));
             notify_message->setPlainText(qt_text(preset.message));
             notify_video_line->setPlainText(qt_text(preset.video_line));
-            last_template_ = editing;
-            template_typing_->stop();
+            notifications_->last_template_ = editing;
+            notifications_->template_typing_->stop();
             show_notification_preview();
             on_edited();
         });
@@ -451,15 +469,15 @@ QGroupBox* SettingsPanel::build_message_box() {
     form->addRow(app::tr("Each test video:"), notify_video_line);
     layout->addLayout(form);
     const auto edited = [this](QWidget* editor) {
-        last_template_ = editor;
+        notifications_->last_template_ = editor;
         show_notification_preview();
-        template_typing_->start();
+        notifications_->template_typing_->start();
     };
     connect(notify_title, &QLineEdit::textEdited, this, [this, edited] { edited(notify_title); });
     for (QPlainTextEdit* editor : {notify_message, notify_video_line}) {
         connect(editor, &QPlainTextEdit::textChanged, this, [editor, edited] { edited(editor); });
     }
-    last_template_ = notify_message;
+    notifications_->last_template_ = notify_message;
 
     auto* preview_label = new QLabel(app::tr("Preview"));
     theme::style(preview_label, "color: {muted};");
@@ -480,7 +498,7 @@ void SettingsPanel::read_notification_texts() {
     settings_.notify_title = notify_title->text().toStdString();
     settings_.notify_message = notify_message->toPlainText().toStdString();
     settings_.notify_video_line = notify_video_line->toPlainText().toStdString();
-    for (const auto& [stored, edit] : service_edits_) {
+    for (const auto& [stored, edit] : notifications_->service_edits_) {
         *stored = edit->text().trimmed().toStdString();
     }
     const bool encrypted = secret_storage->currentData().toBool();
@@ -489,7 +507,7 @@ void SettingsPanel::read_notification_texts() {
     settings_.notify_secrets_encrypted = encrypted;
     // Re-encode a secret only when its value or encryption mode changed; preserve an
     // undecryptable secret from another user/PC until the user types a replacement.
-    for (const auto& [stored, edit] : secret_edits_) {
+    for (const auto& [stored, edit] : notifications_->secret_edits_) {
         const std::string typed = edit->text().trimmed().toStdString();
         const auto now = secret_of(*stored);
         if (!now && typed.empty()) continue;
@@ -532,19 +550,19 @@ void SettingsPanel::show_secret_note() {
 }
 
 void SettingsPanel::insert_notification_field(const QString& field) {
-    if (auto* editor = qobject_cast<QPlainTextEdit*>(last_template_)) {
+    if (auto* editor = qobject_cast<QPlainTextEdit*>(notifications_->last_template_)) {
         editor->insertPlainText(field);
         editor->setFocus();
-    } else if (auto* edit = qobject_cast<QLineEdit*>(last_template_)) {
+    } else if (auto* edit = qobject_cast<QLineEdit*>(notifications_->last_template_)) {
         edit->insert(field);
         edit->setFocus();
         show_notification_preview();
-        template_typing_->start();
+        notifications_->template_typing_->start();
     }
 }
 
 void SettingsPanel::send_notification_test(const QString& service) {
-    template_typing_->stop();
+    notifications_->template_typing_->stop();
     on_edited();  // Flush any typed edits before sending the test notification
     const NotificationPlan plan = plan_notification(
         settings_, sample_notified_run(app::tr("Test notification")),
@@ -555,7 +573,48 @@ void SettingsPanel::send_notification_test(const QString& service) {
         return;
     }
     say(app::tr("Sending a test to {service}...", {{"service", service}}), ExportIndicator::Note::info, from);
-    test_notifier_->send(plan.requests);
+    notifications_->test_notifier_->send(plan.requests);
+}
+
+// Builds HTML hint text, substituting `{link}` with an anchor tag when `url` is provided.
+QString service_hint(const QString& words, const char* url = nullptr, const QString& shown = QString()) {
+    QString html = words.toHtmlEscaped();
+    if (url != nullptr) {
+        html.replace("{link}", QStringLiteral("<a href=\"%1\">%2</a>")
+                                   .arg(QString::fromLatin1(url), shown.toHtmlEscaped()));
+    }
+    return html;
+}
+
+// Populates the service selector list/stack in notification_services() order and keeps checkboxes synced.
+void wire_service_list(QWidget* owner, QListWidget* list, QStackedWidget* pages,
+                       const std::map<std::string_view, std::pair<QWidget*, QCheckBox*>>& controls) {
+    std::vector<QCheckBox*> boxes;  // Indexed in lockstep with list rows
+    for (const std::string_view name : notification_services()) {
+        const auto& [page, enabled] = controls.at(name);
+        pages->addWidget(page);
+        boxes.push_back(enabled);
+        auto* item = new QListWidgetItem(qt_text(name), list);
+        item->setData(Qt::UserRole, item->text());
+        item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
+        item->setCheckState(enabled->isChecked() ? Qt::Checked : Qt::Unchecked);
+        // Each item belongs to the fixed service list for its entire lifetime.
+        QObject::connect(enabled, &QCheckBox::toggled, list, [list, item](bool checked) {
+            const QSignalBlocker blocker(list);
+            item->setCheckState(checked ? Qt::Checked : Qt::Unchecked);
+        });
+    }
+    QObject::connect(list, &QListWidget::itemChanged, owner, [list, boxes = std::move(boxes)](QListWidgetItem* item) {
+        boxes[static_cast<std::size_t>(list->row(item))]->setChecked(item->checkState() == Qt::Checked);
+    });
+    QObject::connect(list, &QListWidget::currentRowChanged, pages, &QStackedWidget::setCurrentIndex);
+    list->setCurrentRow(0);
+    // Size the list to show all services without scrollbars.
+    list->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    list->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    list->setFixedWidth(list->sizeHintForColumn(0) + 2 * list->frameWidth() +
+                        list->style()->pixelMetric(QStyle::PM_IndicatorWidth) + 24);
+    list->setMinimumHeight(list->sizeHintForRow(0) * list->count() + 2 * list->frameWidth() + 4);
 }
 
 }  // namespace vml::app

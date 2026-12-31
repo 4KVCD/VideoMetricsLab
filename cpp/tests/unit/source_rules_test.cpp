@@ -103,7 +103,6 @@ TEST(SourceRules, ProjectSources) {
         {"app/main_window_saved_scores.cpp", {"metric_cache"}},
         {"app/row_metrics.cpp", {"metric_cache"}},
         {"app/saved_results_panel.h", {"metric_cache"}},
-        {"app/settings_panel.cpp", {"metric_cache"}},
         {"app/settings_saved_results.cpp", {"metric_cache"}},
         {"app/stream_records.cpp", {"metric_cache"}},
         {"app/window_reads.cpp", {"metric_cache"}},

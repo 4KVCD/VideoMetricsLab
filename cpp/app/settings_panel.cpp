@@ -1,4 +1,5 @@
 #include "settings_panel.h"
+#include "dialogs.h"
 #include "vml/settings_keys.h"
 
 #include <QAbstractButton>
@@ -88,7 +89,6 @@
 #include "vml/cvvdp.h"
 #include "vml/gpu_choice.h"
 #include "vml/gpu_frames.h"
-#include "vml/metric_cache.h"
 #include "vml/metric_presentation.h"
 #include "vml/option_values.h"
 #include "vml/platform/system.h"
@@ -183,14 +183,8 @@ SettingsPanel::SettingsPanel(Settings& settings, FileWrites& file_writes, const 
       file_writes_(file_writes),
       dialogs_(dialogs),
       host_(host),
-      counting_(new QFutureWatcher<CacheSummary>(this)),
-      rebuilding_(new QFutureWatcher<std::optional<int>>(this)),
-      deletion_listing_(new QFutureWatcher<std::vector<SavedComparison>>(this)),
       started_language_(settings.language) {
-    connect(counting_, &QFutureWatcher<CacheSummary>::finished, this, [this] { show_cache_summary(); });
-    connect(rebuilding_, &QFutureWatcher<std::optional<int>>::finished, this, [this] { show_index_rebuilt(); });
-    connect(deletion_listing_, &QFutureWatcher<std::vector<SavedComparison>>::finished, this,
-            [this] { ask_and_delete(deletion_listing_->future().takeResult()); });
+    init_saved_results();
     connect(&file_writes_, &FileWrites::became_idle, this, [this] { on_file_writes_idle(); });
     auto* layout = new QVBoxLayout(this);
     // Banner shown at the top while a scoring run locks folder/deletion controls.
@@ -255,11 +249,7 @@ SettingsPanel::SettingsPanel(Settings& settings, FileWrites& file_writes, const 
     // Tool status and saved-result counts are populated lazily in refresh_status().
 }
 
-SettingsPanel::~SettingsPanel() {
-    counting_cancel_.cancel();
-    rebuilding_cancel_.cancel();
-    deletion_cancel_.cancel();
-}
+SettingsPanel::~SettingsPanel() { shutdown_saved_results(); }
 
 QGroupBox* SettingsPanel::build_ffmpeg_box() {
     auto* tools_box = new QGroupBox("FFmpeg");
@@ -503,15 +493,7 @@ void SettingsPanel::show_tools_status() {
 
 void SettingsPanel::refresh_status() {
     show_tools_status();
-
-    // Count saved results off the UI thread, cancelling any earlier in-flight count.
-    counted_.reset();
-    counted_folder_ = cache_folder();
-    counting_cancel_.cancel();
-    counting_cancel_ = CancelToken();
-    counting_->setFuture(QtConcurrent::run([folder = counted_folder_, cancel = counting_cancel_] {
-        return vml::cache_summary(folder, [&cancel] { return cancel.cancelled(); });
-    }));
+    start_cache_count();
 }
 
 void SettingsPanel::show_ffmpeg_folder(const QString& directory) { ffmpeg_edit->setText(directory); }

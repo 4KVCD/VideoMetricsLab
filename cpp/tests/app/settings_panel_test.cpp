@@ -80,26 +80,14 @@ protected:
     SettingsPanel open_panel() { return SettingsPanel(settings, writes, dialogs, host); }
 
     // Supply completed replies for cancellation and writer-failure cases.
-    static void count(SettingsPanel& panel, CacheSummary summary) {
-        panel.counted_folder_ = panel.cache_folder();
-        panel.deletion_folder_ = panel.counted_folder_;
-        QPromise<CacheSummary> result;
-        result.start();
-        result.addResult(std::move(summary));
-        result.finish();
-        panel.counting_->setFuture(result.future());
-        panel.wait_for_count();
-    }
+    static void count(SettingsPanel& panel, CacheSummary summary) { panel.test_supply_count(std::move(summary)); }
 
     static void expect_no_delete(SettingsPanel& panel, const std::vector<SavedComparison>& listed) {
-        panel.ask_and_delete(listed);
-        EXPECT_FALSE(panel.cleared_);
+        EXPECT_FALSE(panel.test_ask_and_delete_started(listed));
     }
 
     static void finish(SettingsPanel& panel, std::optional<ClearedResults> outcome) {
-        panel.cleared_ = std::make_shared<std::optional<ClearedResults>>(std::move(outcome));
-        emit panel.file_writes_.became_idle();
-        panel.wait_for_count();
+        panel.test_finish_delete(std::move(outcome));
     }
 };
 

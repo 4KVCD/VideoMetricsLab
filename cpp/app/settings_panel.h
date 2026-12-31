@@ -4,7 +4,6 @@
 #pragma once
 
 #include <QComboBox>
-#include <QPointer>
 #include <QString>
 #include <QVariant>
 #include <QWidget>
@@ -14,17 +13,13 @@
 #include <initializer_list>
 #include <map>
 #include <memory>
-#include <optional>
 #include <set>
 #include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
 
-#include "dialogs.h"
 #include "export_indicator.h"
-#include "saved_period.h"
-#include "vml/cancel.h"
 #include "vml/ffmpeg_tools.h"
 #include "vml/settings.h"
 #include "vml/settings_transfer.h"
@@ -42,12 +37,7 @@ class QPlainTextEdit;
 class QPushButton;
 class QSpinBox;
 class QStackedWidget;
-class QTableWidget;
 class QTabWidget;
-class QTimer;
-class QVariantAnimation;
-template <typename T>
-class QFutureWatcher;
 
 namespace vml {
 struct CacheSummary;
@@ -57,15 +47,16 @@ struct SavedComparison;
 
 namespace vml::app {
 
+struct Dialogs;
+struct SavedPeriod;
 class ClickTwice;
 class InPlaceName;
-
 class MetricList;
-
 class FileWrites;
-class Notifier;
 class SegmentRulesEditor;
 class SettingsSearch;
+struct SavedResultsState;
+struct NotificationsState;
 
 class SettingsPanel : public QWidget {
     Q_OBJECT
@@ -393,25 +384,13 @@ private:
     FileWrites& file_writes_;
     const Dialogs& dialogs_;
     Host& host_;
-    // Background cache summary counter (cancelled on refresh or destruction).
-    QFutureWatcher<CacheSummary>* counting_ = nullptr;
-    CancelToken counting_cancel_;
-    std::unique_ptr<const CacheSummary> counted_;
-    std::filesystem::path counted_folder_;
-    // Background index rebuild task (Rebuild index button).
-    QFutureWatcher<std::optional<int>>* rebuilding_ = nullptr;
-    CancelToken rebuilding_cancel_;
+    SavedResultsState* saved_results_ = nullptr;
+    NotificationsState* notifications_ = nullptr;
+    void init_saved_results();
+    void shutdown_saved_results();
+    void start_cache_count();
     void rebuild_index();
     void show_index_rebuilt();
-    // Result of an in-flight FileWrites deletion, read once FileWrites becomes idle.
-    std::shared_ptr<std::optional<ClearedResults>> cleared_;
-    // Background listing for the Delete... confirmation prompt.
-    QFutureWatcher<std::vector<SavedComparison>>* deletion_listing_ = nullptr;
-    CancelToken deletion_cancel_;
-    std::filesystem::path deletion_folder_;
-    bool dates_chosen_ = false;  // True once the user manually edits delete_from / delete_to
-    QString deleted_note_;       // Summary of the last deletion shown once under Delete...
-    QVariantAnimation* delete_pulse_ = nullptr;  // Highlight fade animation for deleted_note_
     void pulse_delete_preview();
     void say(const QString& text, ExportIndicator::Note kind = ExportIndicator::Note::done,
              const QString& from = {}) const;
@@ -422,20 +401,15 @@ private:
     // The saved results the Delete row's choice covers.
     SavedPeriod deletion_period() const;
     DeleteScope deletion_scope() const;
-    QLabel* delete_days_label_ = nullptr;
-    QLabel* delete_to_label_ = nullptr;
     void show_delete_preview();
     void show_delete_scope();
     void ask_and_delete(std::vector<SavedComparison> chosen);
+    // Friend-test hooks for SettingsPanelTest (defined in settings_saved_results.cpp).
+    void test_supply_count(CacheSummary summary);
+    bool test_ask_and_delete_started(const std::vector<SavedComparison>& listed);
+    void test_finish_delete(std::optional<ClearedResults> outcome);
     ClickTwice* weak_profile_guard_ = nullptr;  // Two-click confirmation guard for profile Delete
     bool filling_profiles_ = false;             // Suppresses edits during fill_weak_profiles()
-    Notifier* test_notifier_ = nullptr;
-    // Trim service addresses and mentions on every save, even before focus leaves the field.
-    std::vector<std::pair<std::string*, QLineEdit*>> service_edits_;
-    // Pairs of (Settings secret member, QLineEdit) toggled by Show keys.
-    std::vector<std::pair<std::string*, QLineEdit*>> secret_edits_;
-    QTimer* template_typing_ = nullptr;
-    QWidget* last_template_ = nullptr;
 };
 
 }  // namespace vml::app
