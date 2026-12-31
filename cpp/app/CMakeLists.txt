@@ -37,8 +37,11 @@ add_library(vml_app STATIC
     file_writes.cpp
     floating_readout.cpp
     formatting.cpp
+    frame_compare_input.cpp
     frame_compare_inspect.cpp
     frame_compare_panel.cpp
+    frame_compare_playback.cpp
+    frame_compare_stills.cpp
     frame_controls.cpp
     graph_bundle.cpp
     graph_lines.cpp
