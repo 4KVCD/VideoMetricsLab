@@ -250,7 +250,7 @@ diff --git a/libavcodec/videotoolbox.c b/libavcodec/videotoolbox.c
  
      if (!status) {
          status = CMSampleBufferCreate(kCFAllocatorDefault,  // allocator
-@@ -723,32 +735,39 @@
+@@ -723,32 +735,52 @@
                                            CMTime duration)
  {
      VTContext *vtctx = opaque;
@@ -295,6 +295,19 @@ diff --git a/libavcodec/videotoolbox.c b/libavcodec/videotoolbox.c
 +    av_buffer_unref(&buf);
 +}
 +
++// Ends the wait for a picture that is not coming. Returns whether its callback was still due.
++static bool videotoolbox_frame_give_up(VTHWFrame *ref)
++{
++    bool was_pending;
++
++    ff_mutex_lock(&ref->lock);
++    was_pending = ref->pending;
++    ref->pending = false;
++    ff_cond_broadcast(&ref->decoded);
++    ff_mutex_unlock(&ref->lock);
++    return was_pending;
++}
++
 +static OSStatus videotoolbox_session_decode_frame(AVCodecContext *avctx, AVFrame *frame)
  {
      OSStatus status;
@@ -307,7 +320,7 @@ diff --git a/libavcodec/videotoolbox.c b/libavcodec/videotoolbox.c
  
      sample_buf = videotoolbox_sample_buffer_create(videotoolbox->cm_fmt_desc,
                                                     vtctx->bitstream,
-@@ -757,13 +776,39 @@
+@@ -757,13 +789,37 @@
      if (!sample_buf)
          return -1;
  
@@ -335,24 +348,22 @@ diff --git a/libavcodec/videotoolbox.c b/libavcodec/videotoolbox.c
 +                                               callback_ref, // sourceFrameRefCon
 +                                               0);           // infoFlagsOut
 +    if (status == noErr) {
-+        if (!async)
++        if (!async) {
 +            status = VTDecompressionSessionWaitForAsynchronousFrames(videotoolbox->session);
++            // The callback keeps its reference: it could still come.
++            if (status != noErr)
++                videotoolbox_frame_give_up(ref);
++        }
 +    } else {
 +        // A refused picture may or may not have been called back: after the wait it no longer can be.
 +        VTDecompressionSessionWaitForAsynchronousFrames(videotoolbox->session);
-+        ff_mutex_lock(&ref->lock);
-+        if (ref->pending) {
-+            ref->pending = false;
-+            ff_mutex_unlock(&ref->lock);
++        if (videotoolbox_frame_give_up(ref))
 +            av_buffer_unref(&callback_ref);
-+        } else {
-+            ff_mutex_unlock(&ref->lock);
-+        }
 +    }
  
      CFRelease(sample_buf);
  
-@@ -1058,11 +1103,20 @@
+@@ -1058,11 +1114,20 @@
      OSStatus status;
      AVVideotoolboxContext *videotoolbox = videotoolbox_get_context(avctx);
      VTContext *vtctx = avctx->internal->hwaccel_priv_data;
@@ -376,7 +387,7 @@ diff --git a/libavcodec/videotoolbox.c b/libavcodec/videotoolbox.c
          if (videotoolbox_start(avctx) != 0) {
              return AVERROR_EXTERNAL;
          }
-@@ -1071,18 +1125,33 @@
+@@ -1071,18 +1136,35 @@
      if (!videotoolbox->session || !vtctx->bitstream || !vtctx->bitstream_size)
          return AVERROR_INVALIDDATA;
  
@@ -392,6 +403,8 @@ diff --git a/libavcodec/videotoolbox.c b/libavcodec/videotoolbox.c
          if (status == kVTVideoDecoderMalfunctionErr || status == kVTInvalidSessionErr)
 -            vtctx->reconfig_needed = true;
 +            atomic_store(&vtctx->reconfig_needed, true);
++        // Reported here: the callback may have been told too, and the next picture may be good.
++        atomic_store(&vtctx->picture_failed, false);
          av_log(avctx, AV_LOG_ERROR, "Failed to decode frame (%s, %d)\n", videotoolbox_error_string(status), (int)status);
          return AVERROR_UNKNOWN;
      }
@@ -416,7 +429,7 @@ diff --git a/libavcodec/videotoolbox.c b/libavcodec/videotoolbox.c
  }
  
  static int videotoolbox_h264_end_frame(AVCodecContext *avctx)
-@@ -1291,8 +1360,6 @@
+@@ -1291,8 +1373,6 @@
      AVVTFramesContext *hw_ctx;
      int err;
      bool full_range;
@@ -425,7 +438,7 @@ diff --git a/libavcodec/videotoolbox.c b/libavcodec/videotoolbox.c
  
      if (!avctx->hw_frames_ctx && !avctx->hw_device_ctx &&
              avctx->hwaccel_context)
-@@ -1408,6 +1475,7 @@
+@@ -1408,6 +1488,7 @@
      .init           = ff_videotoolbox_common_init,
      .uninit         = ff_videotoolbox_uninit,
      .priv_data_size = sizeof(VTContext),
@@ -433,7 +446,7 @@ diff --git a/libavcodec/videotoolbox.c b/libavcodec/videotoolbox.c
  };
  
  const FFHWAccel ff_h264_videotoolbox_hwaccel = {
-@@ -1424,6 +1492,7 @@
+@@ -1424,6 +1505,7 @@
      .init           = ff_videotoolbox_common_init,
      .uninit         = ff_videotoolbox_uninit,
      .priv_data_size = sizeof(VTContext),
@@ -441,7 +454,7 @@ diff --git a/libavcodec/videotoolbox.c b/libavcodec/videotoolbox.c
  };
  
  const FFHWAccel ff_mpeg1_videotoolbox_hwaccel = {
-@@ -1484,6 +1553,7 @@
+@@ -1484,6 +1566,7 @@
      .init           = ff_videotoolbox_common_init,
      .uninit         = ff_videotoolbox_uninit,
      .priv_data_size = sizeof(VTContext),
