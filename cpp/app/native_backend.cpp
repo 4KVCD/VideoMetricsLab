@@ -93,7 +93,12 @@ NativePool::Parts default_parts(const PreviewColorSettings& colors) {
                                       : QStringLiteral("FFmpeg");
     parts.make_video = [device](const FrameComparison& comparison, FrameSide side, const PreviewColorSettings& wanted,
                                 int position_ms, QObject* owner) -> NativeVideo* {
-        return new FfmpegNativeVideo(device, comparison, side, wanted, position_ms, owner);
+        auto output = wanted;
+#ifdef __linux__
+        // Qt's OpenGL widget composites into an SDR window.
+        output.display_hdr_enabled = false;
+#endif
+        return new FfmpegNativeVideo(device, comparison, side, output, position_ms, owner);
     };
     const bool hdr_display = colors.display_hdr_enabled == true;
     parts.make_presentation = [device, hdr_display](PairedFrameWidget& surface) -> std::unique_ptr<NativeOutput> {

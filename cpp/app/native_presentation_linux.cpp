@@ -1,0 +1,244 @@
+#include "native_presentation.h"
+
+#include <QOpenGLFunctions_3_3_Core>
+#include <QOpenGLShaderProgram>
+#include <QOpenGLWidget>
+#include <QVBoxLayout>
+#include <algorithm>
+#include <utility>
+#include <vector>
+
+#include "native_common.h"
+#include "native_linux.h"
+#include "yuv_upload.h"
+
+namespace vml::app {
+namespace {
+
+constexpr auto vertex = R"(
+#version 330 core
+uniform vec4 crop;
+out vec2 uv;
+void main() {
+    vec2 corner = vec2(gl_VertexID & 1, gl_VertexID >> 1);
+    uv = crop.xy + corner * crop.zw;
+    gl_Position = vec4(corner.x * 2 - 1, 1 - corner.y * 2, 0, 1);
+}
+)";
+
+constexpr auto fragment = R"(
+#version 330 core
+in vec2 uv;
+out vec4 colour;
+uniform sampler2D luma;
+uniform sampler2D chroma;
+uniform vec4 rows[3];
+uniform float shade[16];
+uniform ivec2 taps;
+uniform vec2 footprint;
+
+vec3 light(vec3 rgb, vec3 weights) {
+    if (shade[1] < 1.5) {
+        vec3 p = pow(rgb, vec3(1.0 / 78.84375));
+        return 10000 * pow(max(p - 0.8359375, 0.0) / max(18.8515625 - 18.6875 * p, 1e-6),
+                           vec3(1.0 / 0.1593017578125));
+    }
+    vec3 scene = mix(rgb * rgb / 3, (exp((rgb - 0.55991073) / 0.17883277) + 0.28466892) / 12,
+                     greaterThan(rgb, vec3(0.5)));
+    return scene * pow(max(dot(scene, weights), 1e-8), 0.2) * shade[14];
+}
+
+vec3 tone(vec3 rgb) {
+    vec3 weights = vec3(shade[2], shade[3], shade[4]);
+    vec3 nits = light(rgb, weights);
+    float white = shade[15];
+    float y = max(dot(nits, weights) / white, 0.0);
+    float w = shade[14] / white;
+    vec3 linear = nits / white * (1 + y / (w * w)) / (1 + y);
+    vec3 mapped = clamp(linear * mat3(shade[5], shade[6], shade[7], shade[8], shade[9], shade[10],
+                                      shade[11], shade[12], shade[13]), 0, 1);
+    return mix(12.92 * mapped, 1.055 * pow(mapped, vec3(1.0 / 2.4)) - 0.055,
+               greaterThan(mapped, vec3(0.0031308)));
+}
+
+void main() {
+    vec3 sum = vec3(0);
+    for (int j = 0; j < taps.y; ++j) {
+        for (int i = 0; i < taps.x; ++i) {
+            vec2 at = uv + ((vec2(i,j) + 0.5) / vec2(taps) - 0.5) * footprint;
+            sum += vec3(texture(luma, at).r, texture(chroma, at).rg);
+        }
+    }
+    vec4 pixel = vec4(sum / float(taps.x * taps.y), 1);
+    vec3 rgb = clamp(vec3(dot(rows[0], pixel), dot(rows[1], pixel), dot(rows[2], pixel)), 0, 1);
+    colour = vec4(shade[0] > 0.5 ? tone(rgb) : rgb, 1);
+}
+)";
+
+}  // namespace
+
+// Qt owns the display cadence and the GL context. Only the GUI thread
+// touches these resources. Coalesce queued updates while keeping the last
+// displayed frame available for expose, resize and GL context recreation.
+struct PresentationState final : QOpenGLWidget, protected QOpenGLFunctions_3_3_Core {
+    struct Picture {
+        NativeFramePtr frame;
+        NativeOutput::Placement placement;
+        std::array<float, 16> shading;
+    };
+    Picture pending{}, visible{};
+    std::optional<QString> problem;
+    std::unique_ptr<QOpenGLShaderProgram> program;
+    GLuint textures[2]{};
+    GLuint array = 0;
+    std::weak_ptr<const NativeFrame> uploaded;
+    std::vector<uint8_t> packed;
+    QSize allocation;
+    bool deep = false;
+    QMetaObject::Connection cleanup;
+
+    explicit PresentationState(QWidget& host) : QOpenGLWidget(&host) {
+        setAttribute(Qt::WA_TransparentForMouseEvents);
+        auto wanted = format();
+        wanted.setVersion(3, 3);
+        wanted.setProfile(QSurfaceFormat::CoreProfile);
+        setFormat(wanted);
+        auto* layout = new QVBoxLayout(&host);
+        layout->setContentsMargins(0, 0, 0, 0);
+        layout->addWidget(this);
+        show();
+    }
+
+    ~PresentationState() override { release(); }
+
+    void release() {
+        disconnect(cleanup);
+        if (!array) return;
+        makeCurrent();
+        program.reset();
+        glDeleteTextures(2, textures);
+        glDeleteVertexArrays(1, &array);
+        array = 0;
+        allocation = {};
+        uploaded.reset();
+        doneCurrent();
+    }
+
+    void initializeGL() override {
+        if (!initializeOpenGLFunctions()) {
+            problem = QStringLiteral("OpenGL 3.3 is unavailable");
+            return;
+        }
+        cleanup = connect(context(), &QOpenGLContext::aboutToBeDestroyed, this, &PresentationState::release);
+        glGenVertexArrays(1, &array);
+        glGenTextures(2, textures);
+        program = std::make_unique<QOpenGLShaderProgram>();
+        if (!program->addShaderFromSourceCode(QOpenGLShader::Vertex, vertex) ||
+            !program->addShaderFromSourceCode(QOpenGLShader::Fragment, fragment) || !program->link()) {
+            problem = program->log();
+        }
+    }
+
+    bool bind_planes(const NativeFramePtr& frame, int w, int h) {
+        const auto* source = frame->surface->planes.get();
+        const bool changed = uploaded.lock() != frame;
+        const bool resize = allocation != QSize(w, h) || deep != frame->ten_bit;
+        const auto pitch = static_cast<size_t>(w) * (frame->ten_bit ? 2U : 1U);
+        const auto offset = pitch * static_cast<size_t>(h);
+        const bool direct = (source->format == AV_PIX_FMT_NV12 || source->format == AV_PIX_FMT_P010LE) &&
+                            w == frame->width && h == frame->height && source->linesize[0] > 0 && source->linesize[1] > 0;
+        if (changed && !direct) {
+            packed.resize(offset + offset / 2);
+            if (!write_planes(source, packed.data(), packed.data() + offset, pitch, pitch)) return false;
+        }
+        glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+        for (int i = 0; i < 2; ++i) {
+            glActiveTexture(i ? GL_TEXTURE1 : GL_TEXTURE0);
+            glBindTexture(GL_TEXTURE_2D, textures[i]);
+            const GLenum format = i ? GL_RG : GL_RED;
+            const GLenum type = frame->ten_bit ? GL_UNSIGNED_SHORT : GL_UNSIGNED_BYTE;
+            if (resize) {
+                const GLint storage = frame->ten_bit ? (i ? GL_RG16 : GL_R16) : (i ? GL_RG8 : GL_R8);
+                glTexImage2D(GL_TEXTURE_2D, 0, storage, w >> i, h >> i, 0, format, type, nullptr);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+            }
+            if (changed) {
+                const auto* pixels = direct ? source->data[i] : packed.data() + (i ? offset : 0);
+                const int stride = direct ? source->linesize[i] / ((frame->ten_bit ? 2 : 1) << i) : 0;
+                glPixelStorei(GL_UNPACK_ROW_LENGTH, stride);
+                glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, w >> i, h >> i, format, type, pixels);
+            }
+        }
+        glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+        glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+        glActiveTexture(GL_TEXTURE0);
+        uploaded = frame;
+        allocation = QSize(w, h);
+        deep = frame->ten_bit;
+        return glGetError() == GL_NO_ERROR;
+    }
+
+    void paintGL() override {
+        if (problem) return;
+        if (pending.frame) visible = std::exchange(pending, {});
+        glClearColor(0, 0, 0, 1);
+        glClear(GL_COLOR_BUFFER_BIT);
+        if (!visible.frame) return;
+        const auto& frame = *visible.frame;
+        const int w = (frame.width + 1) & ~1;
+        const int h = (frame.height + 1) & ~1;
+        const auto& s = visible.placement.source;
+        const auto& t = visible.placement.target;
+        if (t[2] <= 0 || t[3] <= 0) return;
+        if (!program->bind() || !bind_planes(visible.frame, w, h)) {
+            problem = QStringLiteral("OpenGL video upload failed");
+            return;
+        }
+        glViewport(t[0], qRound(height() * devicePixelRatioF()) - t[1] - t[3], t[2], t[3]);
+        const float dx = 1.f / static_cast<float>(w);
+        const float dy = 1.f / static_cast<float>(h);
+        const float sx = static_cast<float>(s[2]) / static_cast<float>(t[2]);
+        const float sy = static_cast<float>(s[3]) / static_cast<float>(t[3]);
+        program->setUniformValue("luma", 0);
+        program->setUniformValue("chroma", 1);
+        glUniform4f(program->uniformLocation("crop"), static_cast<float>(s[0]) * dx, static_cast<float>(s[1]) * dy,
+                    static_cast<float>(s[2]) * dx, static_cast<float>(s[3]) * dy);
+        glUniform4fv(program->uniformLocation("rows"), 3, rows_for(frame).data());
+        glUniform1fv(program->uniformLocation("shade"), 16, visible.shading.data());
+        glUniform2f(program->uniformLocation("footprint"), sx * dx, sy * dy);
+        glUniform2i(program->uniformLocation("taps"), std::clamp(qCeil(sx), 1, 8), std::clamp(qCeil(sy), 1, 8));
+        glBindVertexArray(array);
+        glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+        glBindVertexArray(0);
+        program->release();
+        if (glGetError() != GL_NO_ERROR) problem = QStringLiteral("OpenGL video presentation failed");
+    }
+};
+
+NativePresentation::NativePresentation(std::shared_ptr<NativeDevice>, QWidget& host, bool)
+    : state_(new PresentationState(host)) {}
+
+NativePresentation::~NativePresentation() = default;
+const char* NativePresentation::backend() { return "OpenGL"; }
+const char* NativePresentation::module() { return "Qt OpenGL"; }
+QString NativePresentation::name() const { return QString::fromLatin1(backend()); }
+void NativePresentation::prepare() {}
+std::optional<QString> NativePresentation::unavailable() { return std::nullopt; }
+
+void NativePresentation::present(NativeFramePtr frame, const Placement& placement,
+                                 const std::optional<std::array<float, 16>>& shading) {
+    state_->pending = {std::move(frame), placement, shading.value_or(std::array<float, 16>{})};
+    state_->update();
+}
+
+void NativePresentation::discard_pending() { state_->pending = {}; }
+
+std::optional<QString> NativePresentation::error() const {
+    if (state_->isVisible() && !state_->isValid()) return QStringLiteral("OpenGL context unavailable");
+    return state_->problem;
+}
+
+}  // namespace vml::app

@@ -50,6 +50,11 @@ public:
     static const char* module();
 
 private:
+#ifdef __linux__
+    // Owned by the host QWidget. NativePool destroys the host on the Qt
+    // thread after its background audio and presentation teardown.
+    PresentationState* state_;
+#else
     struct Due {
         NativeFramePtr frame;
         Placement placement;
@@ -78,6 +83,7 @@ private:
     };
     std::unique_ptr<PresentationState, Retire> state_;
     std::thread thread_;
+#endif
 };
 
 }  // namespace vml::app

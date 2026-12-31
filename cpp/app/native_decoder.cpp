@@ -360,6 +360,11 @@ std::unique_ptr<FfmpegNativeVideo::Decoding> open_video(const VideoInfo& info, A
     decoding->time_base = stream->time_base;
     const AVRational rate = stream->avg_frame_rate.num > 0 ? stream->avg_frame_rate : stream->r_frame_rate;
     decoding->frame_ns = rate.num > 0 ? av_rescale(1'000'000'000, rate.den, rate.num) : 41'666'667;
+    // When FFmpeg also bundles dav1d, the default AV1 decoder is often
+    // software-only. FFmpeg's own AV1 decoder negotiates hardware surfaces.
+    if (hardware && codec->id == AV_CODEC_ID_AV1) {
+        if (const auto* av1 = avcodec_find_decoder_by_name("av1")) codec = av1;
+    }
     decoding->codec_name = codec->name;
     if (hardware) {
         const auto& backend = native_codec(*hardware);

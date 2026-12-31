@@ -280,12 +280,35 @@ if(APPLE)
     endif()
 endif()
 
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    set(VML_LINUX_MEDIA_ROOT "" CACHE PATH "Installation prefix of the pinned FFmpeg build for native playback")
+    if(VML_LINUX_MEDIA_ROOT)
+        find_package(Qt6 REQUIRED COMPONENTS OpenGLWidgets)
+        find_package(PkgConfig REQUIRED)
+        pkg_check_modules(PULSE REQUIRED IMPORTED_TARGET libpulse)
+        vml_native_player(native_device_linux.cpp native_surfaces_linux.cpp native_presentation_linux.cpp
+                          sound_output_linux.cpp)
+        target_link_libraries(vml_app PRIVATE Qt6::OpenGLWidgets PkgConfig::PULSE)
+        foreach(library IN LISTS vml_ffmpeg_libraries)
+            set(path "${VML_LINUX_MEDIA_ROOT}/lib/${library}")
+            if(NOT EXISTS "${path}")
+                message(FATAL_ERROR "Missing native playback library ${path}")
+            endif()
+            target_link_libraries(vml_app PUBLIC "${path}")
+        endforeach()
+    endif()
+endif()
+
 if(NOT TARGET vml_playback_media)
     target_sources(vml_app PRIVATE frame_types.cpp)  # No packet reader without FFmpeg.
 endif()
 
 add_executable(VideoMetricsLab WIN32 MACOSX_BUNDLE main.cpp)
 target_link_libraries(VideoMetricsLab PRIVATE vml_app vml_compile_options)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND VML_LINUX_MEDIA_ROOT)
+    target_compile_definitions(VideoMetricsLab PRIVATE
+        VML_MESA_D3D12_DRIVER="/usr/lib/${CMAKE_LIBRARY_ARCHITECTURE}/dri/d3d12_dri.so")
+endif()
 if(APPLE)
     # An app bundle, VideoMetricsLab.app; built for the macOS the presets set
     # (CMAKE_OSX_DEPLOYMENT_TARGET: 14.4, Qt 6.12's earliest).
