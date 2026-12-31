@@ -65,6 +65,7 @@ class MetricList;
 class FileWrites;
 class Notifier;
 class SegmentRulesEditor;
+class SettingsSearch;
 
 class SettingsPanel : public QWidget {
     Q_OBJECT
@@ -386,26 +387,7 @@ private:
     void on_copy_log();
     void on_export_log();
 
-    struct SearchEntry {
-        int tab_index = 0;
-        QString tab_name;
-        QString group_title;
-        QString label;
-        QString search_text;
-        QPointer<QWidget> target;
-        QPointer<QTableWidget> table;
-        int table_row = -1;
-        int service_row = -1;
-    };
-
-    void build_search_index();
-    void update_search_results(const QString& query);
-    void activate_search_result(int index);
-    void clear_search();
-    bool eventFilter(QObject* watched, QEvent* event) override;
-
-    std::vector<SearchEntry> search_index_;
-    QLabel* search_empty_ = nullptr;
+    SettingsSearch* search_ = nullptr;
 
     Settings& settings_;
     FileWrites& file_writes_;
