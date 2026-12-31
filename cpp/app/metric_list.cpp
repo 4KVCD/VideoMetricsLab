@@ -234,18 +234,21 @@ QWidget* MetricList::build_section(MetricSection section) {
             emit ticks_changed();
         });
         const QString brief_text = app::tr(std::string(metric_guide(key).brief).c_str());
-        auto* brief = new QLabel(brief_text);
-        theme::style(brief, "color: {muted};");
-        brief->setToolTip(tip);
+        QLabel* brief = nullptr;
         grid->addWidget(box, row, 0);
-        grid->addWidget(brief, row, 1);
+        if (place_ == Place::settings) {
+            brief = new QLabel(brief_text);
+            theme::style(brief, "color: {muted};");
+            brief->setToolTip(tip);
+            grid->addWidget(brief, row, 1);
+        }
         boxes_.emplace(name, box);
         const QString search_text = label_text + QLatin1Char(' ') + qt_text(def.short_label) + QLatin1Char(' ') +
                                     QString::fromStdString(name) + QLatin1Char(' ') + brief_text;
         rows_.push_back(MetricRow{section, box, brief, search_text});
         ++row;
     }
-    grid->setColumnStretch(1, 1);
+    grid->setColumnStretch(place_ == Place::settings ? 1 : 0, 1);
     grids_.push_back(grid);
     layout->addWidget(body);
     if (specialized) {
@@ -258,7 +261,7 @@ QWidget* MetricList::build_section(MetricSection section) {
                 "and VMAF YUV at no extra computation cost. Videos scored before v2.7 need recalculation to populate "
                 "these columns."));
             connect(planes_box_, &QCheckBox::toggled, this, [this](bool shown) { emit planes_toggled(shown); });
-            grid->addWidget(planes_box_, row, 0, 1, 2, Qt::AlignBottom);
+            grid->addWidget(planes_box_, row, 0, Qt::AlignBottom);
             grid->setRowMinimumHeight(row, planes_box_->sizeHint().height() + 6);
         }
     }
@@ -326,7 +329,9 @@ void MetricList::apply_filter(const QString& text) {
     for (const MetricRow& row : rows_) {
         const bool match = !active || matches_tokens(row.search_text, tokens);
         row.box->setVisible(match);
-        row.brief->setVisible(match);
+        if (row.brief != nullptr) {
+            row.brief->setVisible(match);
+        }
         if (match) {
             if (row.section == MetricSection::general_purpose) {
                 ++general_shown;

@@ -210,16 +210,16 @@ TEST(MetricList, EachMetricsWordsFitThePanel) {
         EXPECT_EQ(panel->scroll()->verticalScrollBar()->isVisible(), room > 0);
         EXPECT_EQ(panel->list()->width(), viewport->width());
         int checked = 0;
-        for (const QLabel* label : panel->list()->findChildren<QLabel*>()) {
-            if (label->wordWrap() || !label->isVisible() || label->text().contains('<')) {
-                continue;  // wrapped lines, and the All · None links
+        for (const QCheckBox* box : panel->list()->findChildren<QCheckBox*>()) {
+            if (!box->isVisible()) {
+                continue;
             }
-            const int right = label->mapTo(viewport, QPoint(label->width(), 0)).x();
-            EXPECT_GE(label->width(), label->sizeHint().width()) << label->text().toStdString();
-            EXPECT_LE(right, viewport->width()) << label->text().toStdString();
+            const int right = box->mapTo(viewport, QPoint(box->width(), 0)).x();
+            EXPECT_GE(box->width(), box->sizeHint().width()) << box->text().toStdString();
+            EXPECT_LE(right, viewport->width()) << box->text().toStdString();
             ++checked;
         }
-        EXPECT_GT(checked, 10);
+        EXPECT_GT(checked, 20);
         panel->hide();
     }
 }
