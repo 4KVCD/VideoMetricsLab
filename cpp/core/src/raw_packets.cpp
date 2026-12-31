@@ -4,12 +4,17 @@
 #include "packet_reader.h"
 
 #include <array>
+#include <climits>
+#include <cmath>
 #include <memory>
 
 #include "ffprobe_parts.h"
+#include "gpu_frames_parts.h"
 #include "read_ahead.h"
-#include "vml/decoder_files.h"
 #include "vml/annex_b.h"
+#include "vml/decode_errors.h"
+#include "vml/decoder_files.h"
+#include "vml/python_text.h"
 #include "vml/resources.h"
 
 #ifdef _MSC_VER

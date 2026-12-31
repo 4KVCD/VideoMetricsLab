@@ -17,9 +17,11 @@
 #include <system_error>
 #include <tuple>
 
+#include "gpu_frames_parts.h"
 #include "packet_reader.h"
 #include "range_seek_parts.h"
 #include "vml/app_log.h"
+#include "vml/decode_errors.h"
 #include "vml/decoding_trust.h"
 #include "vml/ffprobe.h"
 #include "vml/film_grain_detect.h"

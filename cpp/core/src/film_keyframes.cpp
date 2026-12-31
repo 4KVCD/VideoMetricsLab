@@ -24,6 +24,7 @@
 #include "vml/keyframe_previews.h"
 #include "vml/platform/paths.h"
 #include "vml/platform/process.h"
+#include "vml/platform/system.h"
 
 namespace vml::alignment_parts {
 
