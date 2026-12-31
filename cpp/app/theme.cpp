@@ -145,6 +145,8 @@ void apply_sheet(bool dark) {
     }
 }
 
+}  // namespace
+
 // Determines dark mode from Qt's colorScheme(), falling back to the style's
 // standardPalette() when unknown (avoiding our own modified QApplication palette).
 bool scheme_is_dark() {
@@ -155,6 +157,8 @@ bool scheme_is_dark() {
     }
     return QApplication::style()->standardPalette().window().color().lightness() < 128;
 }
+
+namespace {
 
 // Watches for OS theme changes (to re-read Windows Text size) and application
 // font changes (to rescale VML Modern sizes), coalescing bursts via singleShot(0).

@@ -33,6 +33,9 @@
 #include <QPushButton>
 #include <QScreen>
 #include <QStyleHints>
+#if defined(__linux__) && QT_VERSION >= QT_VERSION_CHECK(6, 10, 0)
+#include <QAccessibilityHints>
+#endif
 #include <QTimer>
 #include <QVBoxLayout>
 
@@ -271,6 +274,11 @@ MainWindow::MainWindow(Settings settings, Session& session, std::future<ToolsSta
     theme_refresh_due_ = false;
     // React to light/dark scheme changes from Settings or the OS.
     connect(QGuiApplication::styleHints(), &QStyleHints::colorSchemeChanged, this, [this] { theme_changed(); });
+#if defined(__linux__) && QT_VERSION >= QT_VERSION_CHECK(6, 10, 0)
+    if (const auto* accessibility = QGuiApplication::styleHints()->accessibility()) {
+        connect(accessibility, &QAccessibilityHints::contrastPreferenceChanged, this, [this] { theme_changed(); });
+    }
+#endif
     use_saved_scores_settings();
     ffmpeg_->check(true);  // Startup check: verify both tools exist and FFmpeg version is sufficient.
     // Subscribe before adding any rows so metric availability updates once the

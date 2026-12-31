@@ -60,6 +60,7 @@
 #include "app_dialog.h"
 #include "formatting.h"
 #include "theme.h"
+#include "theme_parts.h"
 #include "video_lines.h"
 #include "vml/cvvdp.h"
 
@@ -759,6 +760,32 @@ TEST_F(Appearance, ModernMocha) {
 
 // Exercise palette changes after the main window has closed.
 #ifdef __linux__
+TEST(ModernLooks, LinuxContrastKeepsMessagesAndSelectionsDistinct) {
+    for (const bool dark : {false, true}) {
+        const auto colours = theme::linux_contrast_colours(dark);
+        EXPECT_EQ(colours.window, QColor(dark ? Qt::black : Qt::white));
+        EXPECT_EQ(colours.window_text, QColor(dark ? Qt::white : Qt::black));
+        EXPECT_EQ(theme::contrast_colour("run_line", colours), colours.window_text);
+        EXPECT_NE(colours.gray_text, colours.window);
+        EXPECT_NE(colours.gray_text, colours.window_text);
+        EXPECT_NE(colours.highlight, colours.window);
+        EXPECT_EQ(colours.highlight_text, colours.window);
+        EXPECT_EQ(theme::text_on(colours.highlight).lightness() < 128, dark);
+    }
+}
+
+TEST(ModernLooks, LinuxKeepsTheNewDesktopFontWhenRestyling) {
+    theme::apply_text_size();
+    const QFont previous = QApplication::font();
+    QFont larger = previous;
+    larger.setPointSizeF(std::max(12.0, previous.pointSizeF() + 2.0));
+    QApplication::setFont(larger);
+    theme::apply_text_size();
+    EXPECT_EQ(QApplication::font().pointSizeF(), larger.pointSizeF());
+    QApplication::setFont(previous);
+    settle();
+}
+
 TEST(ModernLooks, ExplicitModesReturnToTheSystemPaletteWithoutAQtSignal) {
     theme::apply_theme("");
     theme::apply_appearance(std::nullopt);

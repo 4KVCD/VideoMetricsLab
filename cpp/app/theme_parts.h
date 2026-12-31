@@ -11,6 +11,11 @@
 
 namespace vml::app::theme {
 
+bool scheme_is_dark();
+#ifdef __linux__
+SystemColours linux_contrast_colours(bool dark);
+#endif
+
 // Every token needs a contrast role as well as its light and dark defaults.
 struct ColourToken {
     ColourToken(const char* day, const char* night, QColor SystemColours::*role)

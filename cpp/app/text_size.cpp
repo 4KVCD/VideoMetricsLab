@@ -29,6 +29,11 @@ void apply_text_size() {
     if (QApplication::instance() == nullptr) {
         return;
     }
+#ifdef __linux__
+    // Qt applies desktop font changes itself. Keep the baseline for layout
+    // scaling, but never restore it over a newer application or class font.
+    (void)system_font();
+#else
     // Capture Qt's initial per-class system fonts before scaling. Several widget
     // classes (item views, headers, menus, tooltips) have their own system font
     // entries that do not inherit QApplication::setFont() without explicit updates.
@@ -61,6 +66,7 @@ void apply_text_size() {
             QApplication::setFont(font, classes[i]);
         }
     }
+#endif
 }
 
 double text_scale() {
