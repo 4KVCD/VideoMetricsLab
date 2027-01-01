@@ -33,14 +33,15 @@ constexpr const char *ffmpeg_program = "ffmpeg";
 // AV1 via dav1d (bundled FFmpeg's native AV1 decoder is hwaccel-only), and VVC via VVdeC (`grain_decoding`).
 bool keyframe_codec(AVCodecID id) {
     return id == AV_CODEC_ID_H264 || id == AV_CODEC_ID_HEVC || id == AV_CODEC_ID_VP9 || id == AV_CODEC_ID_MPEG2VIDEO ||
-           id == AV_CODEC_ID_PRORES || (id == AV_CODEC_ID_AV1 && g_dav1d_ready) ||
+           id == AV_CODEC_ID_VC1 || id == AV_CODEC_ID_WMV3 || id == AV_CODEC_ID_PRORES ||
+           (id == AV_CODEC_ID_AV1 && g_dav1d_ready) ||
            (id == AV_CODEC_ID_VVC && g_av.avcodec_find_decoder_by_name(grain_decoding(true, 0).decoder));
 }
 
 // Codecs supported for in-process arbitrary-frame previews (`nvf_previews_luma`); AV1 and VVC use other paths.
 bool frames_codec(AVCodecID id) {
     return id == AV_CODEC_ID_H264 || id == AV_CODEC_ID_HEVC || id == AV_CODEC_ID_VP9 || id == AV_CODEC_ID_MPEG2VIDEO ||
-           id == AV_CODEC_ID_PRORES;
+           id == AV_CODEC_ID_VC1 || id == AV_CODEC_ID_WMV3 || id == AV_CODEC_ID_PRORES;
 }
 
 // Returns true if the container specifies frame cropping side data (Matroska/MP4), which is left to ffmpeg.exe.

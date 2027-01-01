@@ -188,6 +188,8 @@ const char *decoder_name(int codec) {
     case CODEC_VVC: return "vvc";
     case CODEC_VP9: return "vp9";
     case CODEC_MPEG2: return "mpeg2video";
+    case CODEC_VC1: return "vc1";
+    case CODEC_WMV3: return "wmv3";
     case CODEC_FFV1: return "ffv1";
     case CODEC_DNXHD: return "dnxhd";
     case CODEC_PRORES: return "prores";
@@ -286,13 +288,14 @@ bool allocate_codec_and_frames(Decoder *d, const AVCodec *codec) {
     return allocated;
 }
 
-// Copies container-level codec parameters (ProRes `codec_tag`, FFV1 dimensions/extradata, AV1 VideoToolbox `av1C`).
+// Copies container-level codec parameters (ProRes `codec_tag`, FFV1 and VC-1 dimensions/extradata, AV1 VideoToolbox `av1C`).
 bool give_container_config(Decoder *d, const Params &given) {
     if (given.codec == CODEC_PRORES) d->codec_context->codec_tag = d->format.codec_tag;
     const bool av1_videotoolbox = d->engine == Engine::videotoolbox && given.codec == CODEC_AV1;
-    if (given.codec != CODEC_FFV1 && !av1_videotoolbox) return true;
+    const bool container_header = given.codec == CODEC_FFV1 || given.codec == CODEC_VC1 || given.codec == CODEC_WMV3;
+    if (!container_header && !av1_videotoolbox) return true;
     AVCodecContext *context = d->codec_context;
-    if (given.codec == CODEC_FFV1) {
+    if (container_header) {
         context->width = given.width;
         context->height = given.height;
     }

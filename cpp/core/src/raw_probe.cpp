@@ -34,12 +34,13 @@ struct StoredRate {
     std::string_view codec;
     int reports_per_frame;
 };
-constexpr std::array<StoredRate, 9> stored_rates{{{"h264", 2},
+constexpr std::array<StoredRate, 10> stored_rates{{{"h264", 2},
                                                   {"mpeg1video", 2},
                                                   {"hevc", 1},
                                                   {"vvc", 1},
                                                   {"av1", 1},
                                                   {"mpeg2video", 1},
+                                                  {"vc1", 1},
                                                   {"mpeg4", 1},
                                                   {"dirac", 1},
                                                   {"avs2", 1}}};

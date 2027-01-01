@@ -179,6 +179,12 @@ struct VideoInfo {
     long long estimated_frame_count() const;
     // True for raw streams without a known frame rate (cannot be compared until set).
     bool frame_rate_unknown() const { return is_raw_stream() && !timed_raw; }
+    // With no presentation timestamps, ASF's VC-1 decode ticks can be
+    // used in display order only at a known, constant picture rate.
+    bool can_use_vc1_decode_ticks() const {
+        return format_name == "asf" && (codec_name == "vc1" || codec_name == "wmv3") &&
+               fps > 0 && !soft_pulldown && !is_variable_frame_rate();
+    }
     // Containers may omit field order even for progressive DNxHR.
     bool marked_interlaced() const {
         return !field_order.empty() && field_order != "progressive" && field_order != "unknown";

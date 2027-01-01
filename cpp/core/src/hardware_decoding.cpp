@@ -168,9 +168,10 @@ bool downloads_from_gpu(const std::string& pix_fmt, int width, int height) {
 
 bool gpu_decodes_exactly(const std::string& codec) {
     // MPEG-2 and MPEG-4 Part 2 IDCTs are not bit-exact across hardware decoders (observed 37-64 dB PSNR vs FFmpeg).
-    // Newer codecs use exact integer transforms.
+    // CUDA also returned incorrect alternate pictures in a VC-1 ASF
+    // stream on RTX 5090. Keep scoring on the internal software decoder.
     const std::string name = ascii_lower(codec);
-    return name != "mpeg2video" && name != "mpeg4";
+    return name != "mpeg2video" && name != "mpeg4" && name != "vc1";
 }
 
 bool h264_444_profile(const VideoInfo& video) {

@@ -17,7 +17,7 @@
 # downloaded, in %LOCALAPPDATA%\VideoMetricsLab-build\downloads: a rebuild does not download it again (VVdeC is still
 # cloned from GitHub). It is configured LGPL (no --enable-gpl, no --enable-nonfree), with no external library, program,
 # filter or network: only the decoders, parsers and demuxers listed below, Direct3D 11's video decoding for H.264, HEVC,
-# VP9, AV1 and MPEG-2, Vulkan's decoding of ProRes (compute shaders, compiled here into libavcodec; vulkan-1.dll is
+# VP9, AV1, VC-1 and MPEG-2, Vulkan's decoding of ProRes (compute shaders, compiled here into libavcodec; vulkan-1.dll is
 # loaded only when such a decoder opens), NASM's assembly, Windows' threads, and the C runtime's support linked in, so
 # the DLLs need only Windows. libavcodec imports libswresample (the Opus decoder resamples).
 #
@@ -60,13 +60,14 @@ $decoders = Get-Pin 'ffmpeg_decoders'
 $parsers = Get-Pin 'ffmpeg_parsers'
 $demuxers = Get-Pin 'ffmpeg_demuxers'
 # Both of each: a *_d3d11va2 decoder is built from the *_d3d11va one's file.
-$hwaccels = ((@('h264', 'hevc', 'vp9', 'av1', 'mpeg2') | ForEach-Object { "${_}_d3d11va,${_}_d3d11va2" }) +
+$hwaccels = ((@('h264', 'hevc', 'vp9', 'av1', 'mpeg2', 'vc1', 'wmv3') | ForEach-Object { "${_}_d3d11va,${_}_d3d11va2" }) +
     'prores_vulkan') -join ','
 $libraries = (Get-Pin 'ffmpeg_abi').Split(' ') | ForEach-Object { $_.Replace(':', '-') + '.dll' }
 
 Assert-OnPath 'gcc', 'nasm', 'mingw32-make', 'pkgconf', 'cmake', 'git', 'glslc'
-$bash = (Get-Command bash -ErrorAction SilentlyContinue).Source
-if (-not $bash) { $bash = Join-Path $env:ProgramFiles 'Git/bin/bash.exe' }
+# The Windows bash launcher starts WSL, which cannot use our MinGW toolchain.
+$bash = Join-Path $env:ProgramFiles 'Git/bin/bash.exe'
+if (-not (Test-Path $bash)) { $bash = (Get-Command bash -ErrorAction Stop).Source }
 if (-not (Test-Path $bash)) { throw "Git for Windows' bash is needed for FFmpeg's configure" }
 
 # The verified archive first, before the last build's work folder goes: a failed download leaves that as it was
@@ -136,12 +137,15 @@ export PKG_CONFIG_PATH="`$(cygpath -u '$vvdecInstall')/lib/pkgconfig"
 ./configure --prefix=/ffmpeg --target-os=mingw32 --arch=x86_64 \
   --enable-shared --disable-static --disable-programs --disable-doc --disable-avdevice \
   --disable-avfilter --disable-network --disable-autodetect --disable-everything \
-  --enable-decoder=$decoders --enable-parser=$parsers --enable-demuxer=$demuxers --enable-protocol=file \
+  --enable-decoder=$decoders --enable-parser=$parsers --enable-demuxer=$demuxers --enable-bsf=extract_extradata --enable-protocol=file \
   --enable-d3d11va --enable-vulkan --extra-cflags=-I../vulkan-headers --enable-hwaccel=$hwaccels \
   --enable-w32threads --x86asmexe=nasm \
   --enable-libvvdec --pkg-config=pkgconf --pkg-config-flags=--static \
   --extra-ldflags='-static-libgcc -static -Wl,--no-insert-timestamp'
 # configure leaves out what it cannot build, with no error
+for component in VC1_DECODER WMV3_DECODER VC1_PARSER EXTRACT_EXTRADATA_BSF VC1_DEMUXER VC1T_DEMUXER VC1_D3D11VA2_HWACCEL WMV3_D3D11VA2_HWACCEL; do
+    grep -q "#define CONFIG_`${component} 1" config_components.h || { echo "Missing `$component"; exit 1; }
+done
 grep -q '#define CONFIG_PRORES_VULKAN_HWACCEL 1' config_components.h || { echo 'no Vulkan ProRes decoder'; exit 1; }
 mingw32-make -j`$(nproc)
 mingw32-make install DESTDIR="`$(cygpath -u '$work')/stage"

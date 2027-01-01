@@ -18,7 +18,7 @@
 // Video codecs for which our bundled FFmpeg has both a parser and a decoder, ensuring identical packetization to ffprobe.
 bool packets_codec(AVCodecID id) {
     return id == AV_CODEC_ID_H264 || id == AV_CODEC_ID_HEVC || id == AV_CODEC_ID_VVC || id == AV_CODEC_ID_VP9 ||
-           id == AV_CODEC_ID_AV1 || id == AV_CODEC_ID_MPEG2VIDEO;
+           id == AV_CODEC_ID_AV1 || id == AV_CODEC_ID_MPEG2VIDEO || id == AV_CODEC_ID_VC1 || id == AV_CODEC_ID_WMV3;
 }
 
 // Additional audio/subtitle/data codecs safe for all-stream MKV/MP4 listing (either parser-backed in
@@ -44,7 +44,7 @@ bool listed_codec(AVCodecID id) {
 bool same_demuxer(const char *name, const char *format_name) {
     if (*format_name != '\0') return strcmp(name, format_name) == 0;
     return strcmp(name, "matroska,webm") == 0 || strcmp(name, "mov,mp4,m4a,3gp,3g2,mj2") == 0 ||
-           strcmp(name, "mpegts") == 0;
+           strcmp(name, "mpegts") == 0 || strcmp(name, "asf") == 0;
 }
 
 // Builds a per-stream inclusion mask matching `ffprobe -select_streams` for `query`, or returns empty with `why`.

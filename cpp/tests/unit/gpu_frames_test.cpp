@@ -673,6 +673,11 @@ TEST(GpuFrames, SupportedCodecAndDecoderCombinations) {
     EXPECT_FALSE(decodes_codec("hevc", vulkan_decoder));
     EXPECT_TRUE(decodes_codec("prores", software_decoder));
     EXPECT_TRUE(decodes_codec("dnxhd", software_decoder));
+    for (const auto* codec : {"vc1", "wmv3"}) {
+        EXPECT_TRUE(decodes_codec(codec, software_decoder));
+        EXPECT_FALSE(decodes_codec(codec, apple_decoder));
+        EXPECT_EQ(plan_decode(clip(codec, "yuv420p"), {}).codec, codec);
+    }
 }
 
 TEST(GpuDecoders, EveryMakerSaysWhyItLacksWhatItLacks) {
@@ -731,6 +736,22 @@ TEST(GpuFrames, RawStreamsNeedValidTimingAndACompatibleFieldOrder) {
     hevc.format_name = "h264";
     hevc.pix_fmt = "yuv420p";
     EXPECT_TRUE(plan_decode(hevc, {}).untimed);
+}
+
+TEST(GpuFrames, Vc1UsesDecodeTicksOnlyWithAKnownConstantAsfRate) {
+    auto video = clip("vc1", "yuv420p");
+    video.fps = video.nominal_fps = 25;
+    video.format_name = "vc1";
+    video.timed_raw = true;
+    EXPECT_TRUE(plan_decode(video, {}).untimed);
+    EXPECT_FALSE(video.can_use_vc1_decode_ticks());
+    video.format_name = "asf";
+    video.timed_raw = false;
+    EXPECT_TRUE(video.can_use_vc1_decode_ticks());
+    video.nominal_fps = 30;
+    EXPECT_FALSE(video.can_use_vc1_decode_ticks());
+    video.soft_pulldown = true;
+    EXPECT_FALSE(video.can_use_vc1_decode_ticks());
 }
 
 TEST(GpuFrames, TwelveBitInputsRequireAnEligibleCodecAndLayout) {

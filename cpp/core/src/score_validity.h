@@ -19,7 +19,7 @@ namespace vml::cache_parts {
 // Metadata mark for codecs whose GPU decoders diverge from FFmpeg software decoding
 // (gpu_decodes_exactly). Bump when adding a codec to invalidate older GPU-decoded scores.
 inline constexpr const char* exact_decoding = "exact_decoding";
-inline constexpr int exact_decoding_version = 1;
+inline constexpr int exact_decoding_version = 2;
 
 // Metadata mark for H.264 lossless 4:4:4 (or unknown profile) videos, which Intel GPUs
 // (before 550f10e) and pre-RTX-50 NVIDIA GPUs (before 9f983c8) decoded inaccurately.

@@ -64,6 +64,10 @@ public:
     // The packet itself, where payload() is just its data, so that a decoder can take a reference to it instead of a
     // copy; nullptr otherwise.
     virtual const AVPacket* packet() const { return nullptr; }
+    // Container configuration for a direct decoder, available as soon as the source opens.
+    virtual std::span<const std::uint8_t> decoder_header() const { return {}; }
+    // Some containers supply only decode timestamps. Pair those ticks in display order.
+    virtual bool decode_order_ticks() const { return false; }
     // Stops reading; safe to call from another thread or more than once.
     // Subsequent next() calls return false without error.
     virtual void close() = 0;

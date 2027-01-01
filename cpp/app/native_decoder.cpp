@@ -512,7 +512,10 @@ public:
           }()),
 #endif
           grain_(video_grain_decoding(info_)),
-          always_counted_(!info_.is_raw_stream() && timestamps_repeat_known(path_).value_or(false)) {}
+          // The raw VC-1 parser can supply decode ticks up to the last
+          // delayed picture. Use the assigned rate for the entire stream.
+          always_counted_(info_.is_raw_stream() ? info_.codec_name == "vc1"
+                                                : timestamps_repeat_known(path_).value_or(false)) {}
 
     // Run the decode loop until cancelled or an unrecoverable error occurs.
     void run();
@@ -575,6 +578,7 @@ private:
     std::int64_t last_given_ns_ = -1;
     // Unlike last_given_ns_, this includes discarded preroll and never holds a requested position.
     std::optional<std::int64_t> last_decoded_ns_;
+    bool last_used_dts_ = false;
     bool at_end_ = false;
     // Target timestamp being verified after a seek, and the timestamp we sought from.
     std::optional<std::int64_t> seek_check_ns_;
@@ -590,7 +594,7 @@ private:
     bool from_i_picture_ = false;
     // Frame counter for raw streams without timestamps (or `always_counted_` files).
     std::optional<std::int64_t> counted_;
-    // True for containerized files with repeated packet timestamps; count frames instead.
+    // Use display order when the demuxer cannot supply reliable presentation times.
     bool always_counted_ = false;
     std::shared_ptr<RawKeyframes> raw_map_;
     bool raw_map_checked_ = false;
@@ -1090,6 +1094,7 @@ bool FfmpegNativeVideo::Session::take_frames(QString& failure) {
             seek_check_ns_.reset();
         }
         last_decoded_ns_ = *time - *origin_ns_;
+        last_used_dts_ = decoding_->frame->pts == AV_NOPTS_VALUE && decoding_->frame->pkt_dts != AV_NOPTS_VALUE;
         const bool wanted = requested_ns_ ? presentation_frame(*last_decoded_ns_) >= presentation_frame(*requested_ns_)
                                           : *last_decoded_ns_ >= keep_from_ns_;
         if (wanted) {
@@ -1121,11 +1126,13 @@ std::optional<std::int64_t> FfmpegNativeVideo::Session::frame_time() {
     } else if (!time && decoding_->draining && decoding_->format && last_decoded_ns_ &&
                !info_.is_variable_frame_rate() && !info_.soft_pulldown) {
         // A reordered stream with only decode timestamps can run out of
-        // timestamps on the final picture. Require a known frame count and
-        // its immediate predecessor from this decode, never the seek request.
+        // timestamps on the final picture. ASF often has no frame count,
+        // but a VC-1 decoder draining one delayed picture has used the
+        // final decode tick on its predecessor. Only advance once.
         const AVStream& stream = *decoding_->format->streams[decoding_->stream];
-        if (stream.nb_frames < 2 ||
-            presentation_frame(*last_decoded_ns_ + video_.lead_ns_) != stream.nb_frames - 2) {
+        const bool delayed_asf = stream.nb_frames == 0 && last_used_dts_ && info_.can_use_vc1_decode_ticks();
+        if (!delayed_asf && (stream.nb_frames < 2 ||
+            presentation_frame(*last_decoded_ns_ + video_.lead_ns_) != stream.nb_frames - 2)) {
             return std::nullopt;
         }
         time = *origin_ns_ + *last_decoded_ns_ + decoding_->frame_ns;

@@ -23,10 +23,10 @@ enum FailureKind {
                                 // (FFmpeg's NVIDIA AV1 hwaccel silently produces wrong frames on bit-depth switches).
 };
 
-// Codec IDs matching NVIDIA's `cudaVideoCodec` numbering, plus app-defined IDs (>= 100) for VVC, FFV1, AV2, ProRes and DNx.
+// Codec IDs matching NVIDIA's `cudaVideoCodec` numbering, plus app-defined IDs (>= 100) for VVC, FFV1, AV2, ProRes, DNx and WMV3.
 enum Codec {
-    CODEC_MPEG2 = 1, CODEC_H264 = 4, CODEC_HEVC = 8, CODEC_VP9 = 10, CODEC_AV1 = 11, CODEC_VVC = 100, CODEC_FFV1 = 101,
-    CODEC_AV2 = 102, CODEC_PRORES = 103, CODEC_DNXHD = 104
+    CODEC_MPEG2 = 1, CODEC_VC1 = 3, CODEC_H264 = 4, CODEC_HEVC = 8, CODEC_VP9 = 10, CODEC_AV1 = 11,
+    CODEC_VVC = 100, CODEC_FFV1 = 101, CODEC_AV2 = 102, CODEC_PRORES = 103, CODEC_DNXHD = 104, CODEC_WMV3 = 105
 };
 
 // Chroma subsampling layout: 4:2:0, 4:2:2, or 4:4:4.
@@ -49,7 +49,7 @@ struct Params {
     int shift;           // Right shift for 16-bit samples: 0 (high bits / P016) or 6 (low 10 bits / yuv420p10le); 4 = low 12 bits.
     int luma_only;       // Non-zero to produce only the Y plane.
     int pool;            // Number of decoded frame slots buffered ahead.
-    const unsigned char *extradata;  // Optional codec config (AV1 sequence header OBUs, FFV1 extradata).
+    const unsigned char *extradata;  // Optional codec config (AV1 sequence header OBUs, FFV1 or VC-1 extradata).
     int extradata_size;
     int out_w, out_h;    // Scaled output dimensions (0 = unscaled).
     int scaler;          // `Scaler` enum (`scale/scale_filter.h`).

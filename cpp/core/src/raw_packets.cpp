@@ -79,7 +79,7 @@ public:
 
     bool open_input(const VideoInfo& info, const char* rate = nullptr) {
         const auto& name = info.format_name;
-        if (name != "h264" && name != "hevc" && name != "vvc" && name != "obu" && name != "mpegvideo") {
+        if (name != "h264" && name != "hevc" && name != "vvc" && name != "obu" && name != "mpegvideo" && name != "vc1") {
             return false;
         }
         if (!api_.compatible()) {
@@ -162,16 +162,19 @@ public:
                            info.codec_name == "vvc" && enhanced_ ? AV_CODEC_ID_VVC :
                            info.codec_name == "h264" ? AV_CODEC_ID_H264 :
                            info.codec_name == "hevc" ? AV_CODEC_ID_HEVC :
+                           info.codec_name == "vc1" ? AV_CODEC_ID_VC1 :
+                           info.codec_name == "wmv3" ? AV_CODEC_ID_WMV3 :
                            info.codec_name == "prores" ? AV_CODEC_ID_PRORES :
                            info.codec_name == "dnxhd" ? AV_CODEC_ID_DNXHD : AV_CODEC_ID_NONE;
         const bool intra = codec == AV_CODEC_ID_PRORES || codec == AV_CODEC_ID_DNXHD;
-        if ((!enhanced_ && info.format_name != "matroska,webm" && info.format_name != "mov,mp4,m4a,3gp,3g2,mj2") ||
+        const bool vc1 = codec == AV_CODEC_ID_VC1 || codec == AV_CODEC_ID_WMV3;
+        if ((!enhanced_ && !vc1 && info.format_name != "matroska,webm" && info.format_name != "mov,mp4,m4a,3gp,3g2,mj2") ||
             codec == AV_CODEC_ID_NONE || (intra && info.format_name == "matroska,webm") || !api_.compatible() || !packet_) {
             return false;
         }
         if (api_.open(&input_, platform::path_text(info.path).c_str(), nullptr, nullptr) < 0 ||
             info.format_name != input_->iformat->name ||
-            (enhanced_ && api_.analyse(input_, nullptr) < 0)) {
+            ((enhanced_ || vc1) && api_.analyse(input_, nullptr) < 0)) {
             return false;
         }
         for (unsigned i = 0; i < input_->nb_streams; ++i) {
@@ -181,15 +184,20 @@ public:
                 continue;
             }
             if (enhanced_ && p.codec_id == AV_CODEC_ID_LCEVC) continue;
-            const bool annex = enhanced_ && (codec == AV_CODEC_ID_AV1 || info.format_name == "mpegts");
+            const bool passthrough = vc1 || (enhanced_ && (codec == AV_CODEC_ID_AV1 || info.format_name == "mpegts"));
             if (p.codec_id != codec || stream.time_base.num <= 0 || stream.time_base.den <= 0 ||
-                (!intra && !annex && (!p.extradata || p.extradata_size < 7 || p.extradata[0] != 1))) {
+                (!intra && !passthrough && (!p.extradata || p.extradata_size < 7 || p.extradata[0] != 1))) {
                 return false;
             }
             stream_ = stream.index;
             clock_ = Rational{stream.time_base.num, stream.time_base.den};
             if (enhanced_) tracks_.select(*input_, stream_);
-            if (annex) return prime(seek);
+            if (vc1) {
+                if (!p.extradata || p.extradata_size <= 0) return false;
+                header_ = {p.extradata, static_cast<std::size_t>(p.extradata_size)};
+                allow_dts_ = !seek && !window_ && info.can_use_vc1_decode_ticks();
+            }
+            if (passthrough) return prime(seek);
             if (intra) {
                 return prime(seek) && (codec != AV_CODEC_ID_PRORES || reads_ahead());
             }
@@ -270,7 +278,12 @@ public:
                 return false;
             }
         }
-        if (read_packet(*packet_) < 0 || packet_->pts == AV_NOPTS_VALUE || !(packet_->flags & AV_PKT_FLAG_KEY) ||
+        if (read_packet(*packet_) < 0) return false;
+        // ASF often omits presentation timestamps for VC-1 with B pictures.
+        // Keep the file clock but consume its ticks in display order.
+        use_dts_ = allow_dts_ && packet_->pts == AV_NOPTS_VALUE;
+        if (use_dts_) packet_->pts = packet_->dts;
+        if (packet_->pts == AV_NOPTS_VALUE || !(packet_->flags & AV_PKT_FLAG_KEY) ||
             (packet_->flags & (AV_PKT_FLAG_DISCARD | AV_PKT_FLAG_CORRUPT)) || (!enhanced_ && packet_->side_data_elems)) {
             return false;
         }
@@ -314,7 +327,7 @@ public:
             throw GpuDecodeFailedError("unexpected packet metadata or unavailable packet storage");
         }
         if (!length_bytes_) {
-            return;  // MOV ProRes and DNx samples already contain complete frames.
+            return;  // VC-1, ProRes and DNx samples already contain complete frames.
         }
         if (length_bytes_ != 4) {
             const std::span<const std::uint8_t> packet(packet_->data, static_cast<std::size_t>(packet_->size));
@@ -376,10 +389,16 @@ public:
         if (!info.is_raw_stream()) {
             return container(info, seek);
         }
-        // A known elementary format needs neither auto-detection nor a
-        // stream-info scan. Validate the first packet before committing.
-        if (!open_input(info) || api_.read(input_, packet_) < 0 ||
-            packet_->size <= 0 || !packet_->data) {
+        // Select the elementary demuxer directly. Only VC-1 needs a
+        // stream-info scan to extract its sequence and entry-point headers.
+        if (!open_input(info)) return false;
+        if (info.codec_name == "vc1") {
+            if (api_.analyse(input_, nullptr) < 0) return false;
+            const auto& par = *input_->streams[0]->codecpar;
+            if (par.codec_id != AV_CODEC_ID_VC1 || !par.extradata || par.extradata_size <= 0) return false;
+            header_ = {par.extradata, static_cast<std::size_t>(par.extradata_size)};
+        }
+        if (api_.read(input_, packet_) < 0 || packet_->size <= 0 || !packet_->data) {
             return false;
         }
         return valid_start(info);
@@ -420,6 +439,8 @@ public:
         }
         return {packet_->data, static_cast<std::size_t>(packet_->size)};
     }
+    std::span<const std::uint8_t> decoder_header() const override { return header_; }
+    bool decode_order_ticks() const override { return use_dts_; }
     // H.264 and HEVC packets are rewritten and get the parameter sets in front.
     const AVPacket* packet() const override { return clock_ && (enhanced_ || !length_bytes_) ? packet_ : nullptr; }
 
@@ -444,6 +465,7 @@ public:
                 throw GpuDecodeFailedError("a video packet is empty or damaged");
             }
             if (clock_) {
+                if (use_dts_) packet_->pts = packet_->dts;
                 unpack();
             }
             if (enhanced_ && !initial_.empty()) {
@@ -478,6 +500,9 @@ public:
 private:
     RawApi api_;
     vml_lcevc::Tracks tracks_;
+    std::span<const std::uint8_t> header_;
+    bool allow_dts_ = false;
+    bool use_dts_ = false;
     bool enhanced_ = false;
     std::optional<double> window_;
     long long origin_ticks_ = 0;

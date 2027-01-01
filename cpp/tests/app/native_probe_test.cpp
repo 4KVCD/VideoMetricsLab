@@ -72,6 +72,8 @@ TEST(NativeProbe, ListsEveryDecoderButFfmpegsOwnVvc) {
     EXPECT_FALSE(lists(whitelist, "vvc"));
     EXPECT_TRUE(lists(whitelist, "libvvdec"));
     EXPECT_TRUE(lists(whitelist, "hevc"));
+    EXPECT_TRUE(lists(whitelist, "vc1"));
+    EXPECT_TRUE(lists(whitelist, "wmv3"));
     EXPECT_TRUE(lists(whitelist, "aac"));
 }
 

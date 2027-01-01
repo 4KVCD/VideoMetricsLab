@@ -115,8 +115,8 @@ std::vector<unsigned char> extradata(const std::string& ffprobe, const std::file
 }
 
 // Returns out-of-band codec configuration passed alongside packets: AV1 sequence header
-// OBUs (av1C payload after its 4-byte header, matching FFmpeg's NVDEC parser) or FFV1
-// v3 configuration record.
+// OBUs (av1C payload after its 4-byte header, matching FFmpeg's NVDEC parser) or the
+// unmodified FFV1 v3 or VC-1 configuration record.
 std::vector<unsigned char> configuration(const std::string& ffprobe, const std::filesystem::path& video,
                                          std::string_view codec) {
     if (codec == "av1") {
@@ -126,7 +126,8 @@ std::vector<unsigned char> configuration(const std::string& ffprobe, const std::
         }
         return {};
     }
-    return codec == "ffv1" ? extradata(ffprobe, video) : std::vector<unsigned char>();
+    if (codec == "ffv1" || codec == "vc1" || codec == "wmv3") return extradata(ffprobe, video);
+    return {};
 }
 
 // Finds the last closed-loop AV2 keyframe at or before `picture` (temporal unit index).

@@ -84,10 +84,13 @@ cd "$work/ffmpeg-$version"
     --extra-ldflags="-arch arm64 -mmacosx-version-min=$deployment_target -Wl,-rpath,@loader_path" \
     --enable-shared --disable-static --disable-programs --disable-doc --disable-avdevice \
     --disable-avfilter --disable-network --disable-autodetect --disable-everything \
-    --enable-decoder="$decoders" --enable-parser="$parsers" --enable-demuxer="$demuxers" --enable-protocol=file \
+    --enable-decoder="$decoders" --enable-parser="$parsers" --enable-demuxer="$demuxers" --enable-bsf=extract_extradata --enable-protocol=file \
     --enable-videotoolbox --enable-hwaccel="$hwaccels" --enable-pthreads \
     --enable-libvvdec --pkg-config-flags=--static \
     > "$work/configure.log" || { tail -30 "$work/configure.log" >&2; exit 1; }
+for component in VC1_DECODER WMV3_DECODER VC1_PARSER EXTRACT_EXTRADATA_BSF VC1_DEMUXER VC1T_DEMUXER; do
+    grep -q "#define CONFIG_${component} 1" config_components.h || { echo "Missing $component"; exit 1; }
+done
 make -j"$(sysctl -n hw.ncpu)" > "$work/build.log" 2>&1 || { tail -40 "$work/build.log" >&2; exit 1; }
 make install DESTDIR="$work/stage" > /dev/null
 

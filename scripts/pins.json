@@ -3,9 +3,9 @@
 
   "ffmpeg_version": "9.0.3",
   "ffmpeg_abi": "avcodec:63 avformat:63 avutil:61 swresample:7 swscale:10",
-  "ffmpeg_decoders": "h264,hevc,vvc,libvvdec,vp9,av1,mpeg2video,ffv1,prores,dnxhd,aac,aac_latm,ac3,eac3,dca,truehd,mlp,flac,opus,vorbis,mp3float,mp2float,alac,wmav1,wmav2,wmapro,pcm_s16le,pcm_s24le,pcm_s32le,pcm_f32le,pcm_bluray,pcm_dvd",
-  "ffmpeg_parsers": "h264,hevc,vvc,vp9,av1,mpegvideo,dnxhd,aac,aac_latm,ac3,dca,mlp,flac,opus,vorbis,mpegaudio",
-  "ffmpeg_demuxers": "matroska,mov,mpegts,mpegps,avi,mxf,ogg,flv,asf,ivf,obu,h264,hevc,vvc,mpegvideo",
+  "ffmpeg_decoders": "h264,hevc,vvc,libvvdec,vp9,av1,mpeg2video,vc1,wmv3,ffv1,prores,dnxhd,aac,aac_latm,ac3,eac3,dca,truehd,mlp,flac,opus,vorbis,mp3float,mp2float,alac,wmav1,wmav2,wmapro,pcm_s16le,pcm_s24le,pcm_s32le,pcm_f32le,pcm_bluray,pcm_dvd",
+  "ffmpeg_parsers": "h264,hevc,vvc,vp9,av1,mpegvideo,vc1,dnxhd,aac,aac_latm,ac3,dca,mlp,flac,opus,vorbis,mpegaudio",
+  "ffmpeg_demuxers": "matroska,mov,mpegts,mpegps,avi,mxf,ogg,flv,asf,ivf,obu,h264,hevc,vvc,mpegvideo,vc1,vc1t",
   "ffmpeg_url": "https://ffmpeg.org/releases/ffmpeg-9.0.3.tar.xz",
   "ffmpeg_sha256": "ca9648b3add91f598ae8fecdddc18d8e58adc210efff22fd14a3ed39664aa7da",
 

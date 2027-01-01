@@ -161,15 +161,16 @@ TEST(Decisions, HardwareNeedsAnAvailableCodecAndCallerSupport) {
     EXPECT_EQ(hwaccel_args("videotoolbox"),
               (std::vector<std::string>{"-hwaccel", "videotoolbox", "-hwaccel_output_format", "videotoolbox_vld"}));
 
-    // A missing codec list and a list missing VC-1 are different.
+    // A missing codec list and a list missing VP9 are different.
     DecodingCapabilities pc;
     pc.hwaccels = {"d3d11va"};
     pc.vendors = {amd};
-    const auto vc1 = plain_video("vc1", "yuv420p");
-    EXPECT_EQ(pick_decode(pc, amd, vc1), "d3d11va");
+    const auto vp9_video = plain_video("vp9", "yuv420p");
+    EXPECT_EQ(pick_decode(pc, amd, vp9_video), "d3d11va");
+    EXPECT_FALSE(pick_decode(pc, amd, plain_video("vc1", "yuv420p")));
     pc.profiles["d3d11va"].codecs = std::set<std::string>{"h264", "hevc"};
-    EXPECT_FALSE(pick_decode(pc, amd, vc1));
-    EXPECT_FALSE(pick_decode(pc, automatic, vc1));
+    EXPECT_FALSE(pick_decode(pc, amd, vp9_video));
+    EXPECT_FALSE(pick_decode(pc, automatic, vp9_video));
     EXPECT_EQ(plan_hardware_decoding(pc, automatic, h264, hevc), (HardwareDecoding{"d3d11va", "d3d11va"}));
 
     // A midstream resize forces just that video to software. QSV seek reads use D3D11VA.

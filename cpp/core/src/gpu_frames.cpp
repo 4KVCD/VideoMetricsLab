@@ -85,7 +85,7 @@ struct GpuFrameStream::State {
     std::filesystem::path video;
     PictureChecks checks;
     const DecoderLibrary* library = nullptr;
-    // Codec configuration (AV1 sequence header or FFV1 extradata) kept alive for the decoder's lifetime.
+    // Codec configuration (AV1 sequence header or FFV1/VC-1 extradata) kept alive for the decoder's lifetime.
     std::vector<unsigned char> configuration;
     void* handle = nullptr;
     // True when decoded pictures are handed over directly on the GPU.
@@ -99,7 +99,7 @@ struct GpuFrameStream::State {
             throw GpuDecodeUnavailableError("a video raised to 12 bits is not copied on the GPU");
         }
     }
-    bool untimed = false;         // From DecodePlan::untimed.
+    bool untimed = false;         // Timestamps need display-order assignment.
     bool software_only = false;   // From DecodePlan::software_only.
     std::size_t frame_bytes = 0;  // From the decode plan.
     std::pair<int, int> output_size;  // From the decode plan.
@@ -254,6 +254,10 @@ GpuFrameStream::GpuFrameStream(const VideoInfo& info, const DecodePlan& plan, in
         state.reader = std::move(reader);
         state.reader_started = true;
         state.configuration = configuration(ffprobe, info.path, plan.codec);
+    } else {
+        const auto header = state.reader->decoder_header();
+        if (!header.empty()) state.configuration.assign(header.begin(), header.end());
+        state.untimed = state.untimed || state.reader->decode_order_ticks();
     }
     // Windows VVdeC always hands over. Linux can instead return readable planes.
     const bool required = backend == nvidia_decoder || (backend == vvdec_decoder && !vvdec_host_pictures);

@@ -328,7 +328,7 @@ DecodePlan plan_decode(const VideoInfo& info, const std::optional<CropBox>& crop
         // picture packets. Other field-coded streams still need FFmpeg.
         const bool fields = info.marked_interlaced() && codec != "h264" && codec != "mpeg2video";
         if (!info.timed_raw || !(info.fps > 0) || fields ||
-            (codec != "h264" && codec != "hevc" && codec != "av1" && codec != "mpeg2video")) {
+            (codec != "h264" && codec != "hevc" && codec != "av1" && codec != "vc1" && codec != "mpeg2video")) {
             throw GpuDecodeUnavailableError("a raw stream is decoded by FFmpeg");
         }
     }
