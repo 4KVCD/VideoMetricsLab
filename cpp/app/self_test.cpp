@@ -196,7 +196,9 @@ void check_gpu_metrics(SelfTestReport& report) {
     forget_gpu_checks();
     // Only probe HIP on AMD GPUs and CUDA on NVIDIA GPUs.
     std::optional<GpuVendor> maker;
+    std::optional<VshipBuild> fallback;
     for (const VshipBuild build : bundled_vship_builds()) {
+        if (fallback == build) continue;  // The automatic probe already ran this engine.
         if ((build == VshipBuild::hip && maker != GpuVendor::amd) ||
             (build == VshipBuild::cuda && maker != GpuVendor::nvidia)) {
             continue;
@@ -204,11 +206,13 @@ void check_gpu_metrics(SelfTestReport& report) {
         const auto [vship_device, vship_reason] = detect_vship_device(build, gpu_probes_token());
         if (vship_device) {
             maker = vship_device->vendor;
-            report.ok(vship_build_name(*vship_device) + " GPU metrics (" + vship_build_api(build) + ": " + vship_device->name +
-                      ")");
+            const auto actual = vship_device->build;
+            if (actual != build) fallback = actual;
+            report.ok(vship_build_name(*vship_device) + " GPU metrics (" + vship_build_api(actual) + ": " +
+                      vship_device->name + ")");
         } else {
-            report.warn(std::string(vship_build_label(build)) + " GPU metrics unavailable; CPU fallback is enabled (" +
-                        vship_reason + ")");
+            report.warn(std::string(vship_build_label(build)) + " " + vship_build_api(build) +
+                        " unavailable (" + vship_reason + ")");
         }
     }
 

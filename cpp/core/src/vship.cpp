@@ -406,6 +406,23 @@ VshipProbe probe_vship_device(VshipBuild build, const SkippedGpus& skipped,
             continue;
         }
         const std::string name = replace_invalid_utf8(std::string(info.name, strnlen(info.name, sizeof info.name)));
+#ifdef __linux__
+        // Mesa Dozen exposes the adapter but can lack these mandatory
+        // features. Vship 5.1 reports this as a kernel failure even though
+        // it rejected the device before dispatching a kernel.
+        if (vship_build_on_vulkan(build) && name.starts_with("Microsoft Direct3D12 (")) {
+            const auto& features = info.vulkanFeatureMatrix;
+            constexpr int variable_pointers = 3, storage_buffer_8 = 5, shader_int_8 = 9;
+            std::string missing_features;
+            if (!features[variable_pointers]) missing_features += " variablePointers";
+            if (!features[storage_buffer_8]) missing_features += " storageBuffer8BitAccess";
+            if (!features[shader_int_8]) missing_features += " shaderInt8";
+            if (!missing_features.empty()) {
+                failures.push_back(name + " lacks Vulkan features:" + missing_features);
+                continue;
+            }
+        }
+#endif
         candidates.emplace_back(info.integrated != 0, gpu_id,
                                 name.empty() ? api + " GPU " + std::to_string(gpu_id) : name);
     }

@@ -290,7 +290,18 @@ std::string driver_version_text(std::uint32_t vendor_id, std::uint32_t version, 
     return text;
 }
 
-std::optional<std::string> vulkan_unavailable() { return DriverProbe().problem; }
+std::optional<std::string> vulkan_unavailable() {
+#ifdef __linux__
+    // WSL can unload Intel's compiler while retaining its LLVM runtime.
+    // Keep the probe instance alive when Vship opens its own instance so
+    // the compiler cannot register the same LLVM options a second time.
+    if (std::getenv("WSL_DISTRO_NAME")) {
+        static const DriverProbe probe;
+        return probe.problem;
+    }
+#endif
+    return DriverProbe().problem;
+}
 
 std::optional<GpuVendor> vulkan_vendor_of(const std::string& name) { return DriverProbe().vendor_of(name); }
 
