@@ -121,6 +121,25 @@ constexpr Format formats[] = {
     {AV_PIX_FMT_YUV444P12LE, LCEVC_I444_12_LE}
 };
 
+// SDK 4.3.2 Vulkan on Radeon shifts both chroma planes by two samples
+// per row on a 428-pixel I420 base, even with padded strides. Keep
+// partial 32-bit words out of that path (214 active bytes per row here).
+constexpr bool vulkan_rows(AVPixelFormat format, int width) {
+    if (width <= 0) return false;
+    switch (format) {
+    case AV_PIX_FMT_YUV420P:
+    case AV_PIX_FMT_YUV422P: return width % 8 == 0;
+    case AV_PIX_FMT_YUV444P:
+    case AV_PIX_FMT_YUV420P10LE:
+    case AV_PIX_FMT_YUV420P12LE:
+    case AV_PIX_FMT_YUV422P10LE:
+    case AV_PIX_FMT_YUV422P12LE: return width % 4 == 0;
+    case AV_PIX_FMT_YUV444P10LE:
+    case AV_PIX_FMT_YUV444P12LE: return width % 2 == 0;
+    default: return false;
+    }
+}
+
 inline void check(LCEVC_ReturnCode code, const char* step) {
     if (code != LCEVC_Success)
         throw std::runtime_error(std::string("LCEVC ") + step + " failed (" + std::to_string(int(code)) + ")");
@@ -303,7 +322,7 @@ public:
                 };
 #ifndef __APPLE__
                 try {
-                    first("vulkan");
+                    if (detail::vulkan_rows(static_cast<AVPixelFormat>(frame.format), frame.width)) first("vulkan");
                 } catch (const std::runtime_error&) {
                     av.unref(output);  // Keep the other packets waiting in display order.
                 }

@@ -31,6 +31,15 @@ bool lists(const std::string& whitelist, const std::string& name) {
 
 }  // namespace
 
+TEST(NativeProbe, EnhancementUsesVulkanOnlyWithWholeWordsInEachBaseRow) {
+    using vml_lcevc::detail::vulkan_rows;
+    EXPECT_FALSE(vulkan_rows(AV_PIX_FMT_YUV420P, 428));  // 854-wide AV1 after enhancement and crop
+    EXPECT_TRUE(vulkan_rows(AV_PIX_FMT_YUV420P, 320));
+    EXPECT_TRUE(vulkan_rows(AV_PIX_FMT_YUV420P10LE, 428));
+    EXPECT_FALSE(vulkan_rows(AV_PIX_FMT_YUV422P10LE, 426));
+    EXPECT_TRUE(vulkan_rows(AV_PIX_FMT_YUV444P, 428));
+}
+
 TEST(NativeProbe, AnEnhancementCannotBeAppliedToTheWrongPictureOrSurviveASeek) {
     vml_lcevc::Decoder decoder;
     AVPacket packet{};
