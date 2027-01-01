@@ -236,6 +236,11 @@ GpuFrameStream::GpuFrameStream(const VideoInfo& info, const DecodePlan& plan, in
     if (plan.codec == "av2") {
         const Rational rate = frame_rate(info);
         state.reader = std::make_unique<Av2PacketSource>(info.path, Rational{rate.denominator, rate.numerator}, start);
+    } else if (info.lcevc && !info.is_raw_stream()) {
+        // A stream-copy subprocess drops separate enhancement tracks and packet side data.
+        state.reader = direct_packets(info, plan.seek, start);
+        if (!state.reader) throw GpuDecodeUnavailableError("Cannot read the LCEVC tracks together");
+        state.reader_started = true;
     } else if (!start && (!plan.untimed || (!plan.seek && info.timed_raw && info.fps > 0))) {
         state.reader = direct_packets(info, plan.seek);
         state.reader_started = state.reader != nullptr;

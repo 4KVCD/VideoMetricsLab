@@ -241,6 +241,7 @@ void visit_options(Visit& field, Options& options) {
 nlohmann::json video_json(const VideoInfo& info) {
     ipc_json::Out out;
     visit_video(out, info);
+    if (info.lcevc) out.text["lcevc"] = true;
     return std::move(out.text);
 }
 
@@ -248,6 +249,7 @@ VideoInfo video_from(const nlohmann::json& text) {
     VideoInfo info;
     ipc_json::In in{text};
     visit_video(in, info);
+    info.lcevc = text.value("lcevc", false);
     if (info.frame_rate_unknown()) {
         info.forget_frame_rate();  // clear FFmpeg's guessed rate on untimed raw streams
     }

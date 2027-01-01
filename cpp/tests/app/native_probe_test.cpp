@@ -13,6 +13,7 @@
 #include <string>
 
 #include "ffmpeg_api.h"
+#include "lcevc_decoder.h"
 #include "native_dav1d.h"
 #include "ffmpeg_runtime.h"
 
@@ -29,6 +30,30 @@ bool lists(const std::string& whitelist, const std::string& name) {
 }
 
 }  // namespace
+
+TEST(NativeProbe, AnEnhancementCannotBeAppliedToTheWrongPictureOrSurviveASeek) {
+    vml_lcevc::Decoder decoder;
+    AVPacket packet{};
+    uint8_t byte = 1;
+    AVPacketSideData side{};
+    side.type = AV_PKT_DATA_LCEVC;
+    side.data = &byte;
+    side.size = 1;
+    packet.side_data = &side;
+    packet.side_data_elems = 1;
+    decoder.packet(packet, 200, false);
+    EXPECT_TRUE(decoder.pending());
+    AVFrame frame{};
+    frame.pts = 100;
+    std::string why;
+    EXPECT_FALSE(decoder.apply({}, frame, why, true));
+    EXPECT_EQ(why, "Missing LCEVC enhancement data");
+    EXPECT_TRUE(decoder.pending());
+    decoder.reset();
+    EXPECT_FALSE(decoder.pending());
+    EXPECT_TRUE(decoder.apply({}, frame, why));
+    EXPECT_FALSE(decoder.apply({}, frame, why, true));
+}
 
 TEST(NativeProbe, ListsEveryDecoderButFfmpegsOwnVvc) {
     if (!ffmpeg_loaded()) {

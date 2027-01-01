@@ -13,12 +13,68 @@
 
 #include "dav1d/dav1d_api.h"
 #include "software/decoder.h"
+#include "software/libavcodec_decoding.h"
 #include "software/libraries.h"
 
 namespace {
 
+// Maps a dav1d picture's layout, bit depth, and matrix to its FFmpeg `AVPixelFormat` (matching `libdav1d.c`).
+AVPixelFormat dav1d_pixel_format(const Dav1dPicture &picture) {
+    static const AVPixelFormat yuv[4][3] = {
+        {AV_PIX_FMT_GRAY8, AV_PIX_FMT_GRAY10, AV_PIX_FMT_GRAY12},           // I400
+        {AV_PIX_FMT_YUV420P, AV_PIX_FMT_YUV420P10, AV_PIX_FMT_YUV420P12},  // I420
+        {AV_PIX_FMT_YUV422P, AV_PIX_FMT_YUV422P10, AV_PIX_FMT_YUV422P12},  // I422
+        {AV_PIX_FMT_YUV444P, AV_PIX_FMT_YUV444P10, AV_PIX_FMT_YUV444P12},  // I444
+    };
+    static const AVPixelFormat rgb[3] = {AV_PIX_FMT_GBRP, AV_PIX_FMT_GBRP10, AV_PIX_FMT_GBRP12};
+    const int layout = picture.p.layout;
+    const int bpc = picture.p.bpc;
+    if (layout < kDav1dI400 || layout > kDav1dI444 || (bpc != 8 && bpc != 10 && bpc != 12)) return AV_PIX_FMT_NONE;
+    const int depth = (bpc - 8) / 2;
+    const auto *sequence = static_cast<const Dav1dSequenceHeaderStart *>(picture.seq_hdr);
+    if (layout == kDav1dI444 && sequence && sequence->mtrx == kDav1dMatrixIdentity) return rgb[depth];
+    return yuv[layout][depth];
+}
+
+// Borrow the base planes only for the synchronous decode. The output owns its buffers.
+bool enhance_av1(vml_lcevc::Decoder &decoder, const Dav1dPicture &picture, AVFrame *&frame, std::string &why) {
+    const auto message = dav1d_lcevc(picture);
+    if (!message.size && !decoder.pending()) {
+        why = "Missing AV1 LCEVC data";
+        return false;
+    }
+    if (!frame) frame = g_av.av_frame_alloc();
+    if (!frame) {
+        why = "out of memory";
+        return false;
+    }
+    g_av.av_frame_unref(frame);
+    frame->format = dav1d_pixel_format(picture);
+    frame->width = picture.p.w;
+    frame->height = picture.p.h;
+    frame->pts = picture.m.timestamp;
+    for (int i = 0; i < 3; ++i) {
+        frame->data[i] = static_cast<uint8_t *>(picture.data[i]);
+        frame->linesize[i] = static_cast<int>(picture.stride[i != 0]);
+    }
+    AVFrameSideData payload{};
+    payload.data = const_cast<uint8_t *>(message.data);
+    payload.size = message.size;
+    return decoder.apply(frame_api(), *frame, why, true, message.size ? &payload : nullptr);
+}
+
 // Validates a decoded dav1d picture, stores it in a free slot, and queues it for `nvf_pop`. Returns false if stopped.
 bool deliver_dav1d_picture(Decoder *d, Dav1dPicture &picture) {
+    if (d->lcevc.active() || d->lcevc.pending() || dav1d_lcevc(picture).size) {
+        std::string why;
+        const bool ok = enhance_av1(d->lcevc, picture, d->frame, why);
+        g_dav1d.picture_unref(&picture);
+        if (!ok) {
+            d->fail(why);
+            return false;
+        }
+        return deliver_frame(d);
+    }
     const std::optional<Failure> wrong =
         picture_wrong(d, picture.p.w, picture.p.h, picture.p.layout, picture.p.bpc);
     const long long pts = picture.m.timestamp;

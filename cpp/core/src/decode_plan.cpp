@@ -351,6 +351,7 @@ DecodePlan plan_decode(const VideoInfo& info, const std::optional<CropBox>& crop
     DecodePlan plan;
     plan.codec = codec;
     plan.profile = info.profile;
+    plan.lcevc = info.lcevc;
     plan.bit_depth = format->depth;
     plan.chroma = format->chroma;
     if (keep_chroma) {

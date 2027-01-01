@@ -46,14 +46,20 @@ bool decode_key_packet(KeyframeDecode &k, std::optional<Dav1dKeyframe> &av1, Bou
         av1.emplace();
         int result = 0;
         std::string why;
-        return open_dav1d_keyframes(*av1) &&
+        const bool ready = open_dav1d_keyframes(*av1) &&
                send_to_dav1d(k, *av1, BoundedReading::stopped, &reading, result, why) == 0 && result == 0 &&
                av1->picture.data[0];
+        if (!ready || (!k.lcevc.pending() && !dav1d_lcevc(av1->picture).size)) return ready;
+        if (!enhance_av1(k.lcevc, av1->picture, k.frame, why)) return false;
+        av1.reset();
+        return true;
     }
+    std::string why;
     g_demux.avcodec_flush_buffers(k.decoder);  // Reset decoder state after the previous keyframe drain.
     return g_av.avcodec_send_packet(k.decoder, k.packet) >= 0 && g_av.avcodec_send_packet(k.decoder, nullptr) >= 0 &&
            g_av.avcodec_receive_frame(k.decoder, k.frame) >= 0 &&
-           g_demux.av_frame_apply_cropping(k.frame, AV_FRAME_CROP_UNALIGNED) >= 0;
+           g_av.av_frame_apply_cropping(k.frame, AV_FRAME_CROP_UNALIGNED) >= 0 &&
+           k.lcevc.apply(frame_api(), *k.frame, why);
 }
 
 // Passes the decoded luma plane from `decode_key_packet` to `sink`.
@@ -83,6 +89,7 @@ int sample_keyframes(KeyframeDecode &k, const char *path, const long long *times
     if (index < 0) return ended(index);
     k.seeked();
     discard_all_but(k, index);
+    k.tracks.select(*k.input, index);
     const AVStream *stream = k.input->streams[index];
     if (stream->codecpar->codec_id == AV_CODEC_ID_AV1) {
         k.packet = g_av.av_packet_alloc();
@@ -97,6 +104,7 @@ int sample_keyframes(KeyframeDecode &k, const char *path, const long long *times
     int64_t last = AV_NOPTS_VALUE;
     std::optional<Dav1dKeyframe> av1;
     for (int i = 0; i < count; i++) {
+        k.tracks.clear();
         reading.from = reading.read_so_far();
         if (const int sought = seek_to(k, times_us[i], BoundedReading::stopped, &reading, why); sought < 0) {
             return ended(sought);
@@ -115,6 +123,8 @@ int sample_keyframes(KeyframeDecode &k, const char *path, const long long *times
         }
         if (time == last) continue;  // Skip duplicate keyframe already delivered.
         last = time;
+        k.lcevc.reset();
+        k.lcevc.packet(*k.packet, k.packet->pts, stream->codecpar->codec_id == AV_CODEC_ID_VVC);
         if (decode_key_packet(k, av1, reading) &&
             !give_luma(k, av1, g_demux.av_rescale_q(time, stream->time_base, microseconds) - start, sink, context)) {
             why = std::string("its pictures' format is left to ") + ffmpeg_program;

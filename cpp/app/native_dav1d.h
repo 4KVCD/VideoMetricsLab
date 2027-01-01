@@ -39,7 +39,7 @@ public:
 
     // Open a dav1d decoder for `stream` (feeding any sequence header from
     // extradata before the first packet and after each flush). Throws on failure.
-    Dav1dVideo(const AVCodecParameters& stream, bool apply_grain);
+    Dav1dVideo(const AVCodecParameters& stream, bool apply_grain, bool allow_defer = true);
     ~Dav1dVideo() override;
     int prepare_for_display(AVFrame* frame) override;
     Dav1dVideo(const Dav1dVideo&) = delete;

@@ -107,6 +107,7 @@ std::string inspect_text(const std::vector<InspectedVideo>& videos, bool keyfram
         if (!info.profile.empty()) {
             codec += " " + info.profile;
         }
+        if (info.lcevc) codec += " + LCEVC";
         text += "  " + codec + ", " + std::to_string(info.width) + "x" + std::to_string(info.height) + ", " +
                 info.pix_fmt + ", " + format_general(info.fps, 6) + " fps, " + format_fixed(info.duration, 3) +
                 " s, " + (info.format_name.empty() ? "no container" : info.format_name) + "\n";

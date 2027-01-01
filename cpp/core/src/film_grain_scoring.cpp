@@ -67,11 +67,13 @@ bool app_managed_only(const FilmGrainScoring& grain) {
 }
 
 bool decoded_by_the_app(const VideoInfo& info) {
+    if (info.lcevc) return true;
     return (app_decoded_codec(ascii_lower(info.codec_name)) != nullptr && !info.vvc_palette) ||
            app_managed_only(effective_film_grain(info));
 }
 
 bool only_the_app_decodes(const VideoInfo& info) {
+    if (info.lcevc) return true;
     const AppDecodedCodec* codec = app_decoded_codec(ascii_lower(info.codec_name));
     return (codec != nullptr && !codec->ffmpeg_decodes) || app_managed_only(effective_film_grain(info));
 }

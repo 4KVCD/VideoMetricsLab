@@ -276,7 +276,11 @@ ditto "$app_files/models" "$resources/models"
 cp "$app_files"/translations/*.json "$resources/translations/"
 cp "$app_files/tools/libvmaf/libvmaf.dylib" "$app_files/tools/libvmaf/libvmaf-fast.json" "$resources/tools/libvmaf/"
 ditto "$app_files/tools/libvmaf/licenses" "$resources/tools/libvmaf/licenses"
-cp "$app_files"/tools/ffmpeg/*.dylib "$resources/tools/ffmpeg/"
+for library in "$app_files"/tools/ffmpeg/*.dylib; do
+    case "$library" in */liblcevc_dec_*) continue ;; esac
+    cp "$library" "$resources/tools/ffmpeg/"
+done
+bash "$project/scripts/install_lcevc_macos.sh" "$project" "$resources/tools/ffmpeg"
 ditto "$app_files/tools/ffmpeg/licenses" "$resources/tools/ffmpeg/licenses"
 cp "$app_files/native/software_frames.dylib" "$resources/native/"  # decodes with the libraries above
 # The GPU metrics: Vulkan (Khronos' loader with MoltenVK), Vship and VMAF's engine.

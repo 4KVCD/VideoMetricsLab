@@ -58,6 +58,7 @@ bool decodes_on_gpu(Engine engine) { return engine == Engine::videotoolbox || en
 enum class Reading { download, scaling, chroma };
 
 struct Decoder : FrameQueue {
+    vml_lcevc::Decoder lcevc;
 #ifdef __APPLE__
     AppleScale12 apple_scale;
 #endif
@@ -128,7 +129,10 @@ bool queue_picture(Decoder *d, int slot, long long pts) {
 void release_picture(Decoder *d, Slot &slot) {
     if (slot.picture_released) return;
     switch (d->engine) {
-    case Engine::dav1d: g_dav1d.picture_unref(&slot.picture); break;
+    case Engine::dav1d:
+        if (slot.frame) g_av.av_frame_free(&slot.frame);
+        else g_dav1d.picture_unref(&slot.picture);
+        break;
     case Engine::splot: g_splot.picture_unref(&slot.splot_picture); break;
     case Engine::libavcodec:
     case Engine::videotoolbox:
@@ -145,7 +149,7 @@ void unhold(Decoder *d, Slot &slot) {
 
 // Extracts raw plane pointers and row strides from a software-decoded `slot`.
 void picture_planes(Decoder *d, Slot &slot, uint8_t *planes[3], ptrdiff_t pitches[3]) {
-    if (d->engine == Engine::dav1d) {
+    if (d->engine == Engine::dav1d && !slot.frame) {
         for (int c = 0; c < 3; c++) planes[c] = static_cast<uint8_t *>(slot.picture.data[c]);
         pitches[0] = slot.picture.stride[0];
         pitches[1] = pitches[2] = slot.picture.stride[1];

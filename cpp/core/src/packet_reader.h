@@ -75,7 +75,8 @@ public:
 };
 
 // Returns an opened reader, or nullptr to keep the FFmpeg stream-copy path.
-std::unique_ptr<PacketSource> direct_packets(const VideoInfo& info, const std::optional<RangeSeek>& seek);
+std::unique_ptr<PacketSource> direct_packets(const VideoInfo& info, const std::optional<RangeSeek>& seek,
+                                             std::optional<double> window = std::nullopt);
 
 // Helpers implemented in packet_reader.cpp (extradata and Annex B parameter-set handling).
 std::vector<unsigned char> extradata(const std::string& ffprobe, const std::filesystem::path& video);

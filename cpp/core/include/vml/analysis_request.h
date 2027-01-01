@@ -34,6 +34,8 @@ struct ComparisonRecipe {
     bool coded_at_another_size = false;
     // True if either video is monochrome H.264 (invalidates pre-v2.5 NVIDIA scores).
     bool monochrome_h264 = false;
+    bool source_lcevc = false;
+    bool test_lcevc = false;
     // Current probed profiles (excluded from identity(); used by decoding_marks
     // to flag pre-v2.3 H.264 scores that might be lossless 4:4:4).
     std::string source_profile;

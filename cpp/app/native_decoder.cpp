@@ -16,6 +16,8 @@
 
 #include "container_keyframes.h"
 #include "ffmpeg_api.h"
+#include "lcevc_decoder.h"
+#include "vml/resources.h"
 #include "grain_decoding.h"
 #include "native_dav1d.h"
 #ifdef __linux__
@@ -73,6 +75,8 @@ OwnedCodec make_decoder(const AVCodec* codec, const AVStream& stream, AVBufferRe
 
 // Active demuxer, decoder, and upload/scaling resources for one opened video.
 struct FfmpegNativeVideo::Decoding {
+    vml_lcevc::Decoder lcevc;
+    vml_lcevc::Tracks tracks;
     OwnedInput format;
     OwnedCodec codec;
     // Packet decoder used in place of avcodec (dav1d, splot or Vulkan VVC).
@@ -132,7 +136,11 @@ struct FfmpegNativeVideo::Decoding {
     // Read the next packet from FFmpeg or the built-in AV2 reader.
     int read(AVPacket* into) {
         if (!av2_reader) {
-            const int result = av_read_frame(format.get(), into);
+            const int result = tracks.read({av_read_frame, av_packet_alloc, av_packet_free, av_packet_unref,
+                                            av_packet_ref, av_packet_new_side_data}, format.get(), into);
+            if (result >= 0 && into->stream_index == stream) {
+                lcevc.packet(*into, into->pts, format->streams[stream]->codecpar->codec_id == AV_CODEC_ID_VVC);
+            }
             if (result >= 0 && into->stream_index == stream && references_outlive_flush()) {
                 keep_configuration(*into);
             }
@@ -184,6 +192,8 @@ struct FfmpegNativeVideo::Decoding {
     int receive(AVFrame* into) { return software ? software->receive(into) : avcodec_receive_frame(codec.get(), into); }
     // Flush decoder state after a seek.
     void flush() {
+        lcevc.reset();
+        tracks.clear();
         if (software) {
             software->flush();
             return;
@@ -373,6 +383,7 @@ std::unique_ptr<FfmpegNativeVideo::Decoding> open_video(const VideoInfo& info, A
     }
     // Demux only the video stream; audio is handled separately.
     read_only(*decoding->format, decoding->stream);
+    decoding->tracks.select(*decoding->format, decoding->stream);
     const AVStream* stream = decoding->format->streams[decoding->stream];
     if (codec->id == AV_CODEC_ID_DNXHD &&
         (info.marked_interlaced() || (stream->codecpar->field_order != AV_FIELD_UNKNOWN &&
@@ -402,7 +413,7 @@ std::unique_ptr<FfmpegNativeVideo::Decoding> open_video(const VideoInfo& info, A
         return nullptr;
     }
 #ifdef __linux__
-    if (try_vvc && codec->id == AV_CODEC_ID_VVC) {
+    if (try_vvc && !info.lcevc && codec->id == AV_CODEC_ID_VVC) {
         decoding->software = vulkan_video(info, *stream, try_vvc->playback_vulkan());
         if (decoding->software) {
             decoding->vulkan_vvc = true;
@@ -414,7 +425,7 @@ std::unique_ptr<FfmpegNativeVideo::Decoding> open_video(const VideoInfo& info, A
     if (!hardware && codec->id == AV_CODEC_ID_AV1) {
         // FFmpeg's built-in AV1 decoder is hardware-only; use dav1d in software.
         try {
-            decoding->software = std::make_unique<Dav1dVideo>(*stream->codecpar, grain.apply_grain);
+            decoding->software = std::make_unique<Dav1dVideo>(*stream->codecpar, grain.apply_grain, !info.lcevc);
         } catch (const std::exception& problem) {
             error = QStringLiteral("AV1 cannot be decoded in software: %1").arg(QString::fromUtf8(problem.what()));
             return nullptr;
@@ -459,7 +470,7 @@ std::unique_ptr<FfmpegNativeVideo::Decoding> open_video(const VideoInfo& info, A
         return nullptr;
     }
     decoding->hardware = hardware ? &native_codec(*hardware) : nullptr;
-    decoding->skipping.emplace(*stream->codecpar);
+    if (!info.lcevc) decoding->skipping.emplace(*stream->codecpar);
     return decoding;
 }
 
@@ -672,7 +683,7 @@ bool FfmpegNativeVideo::Session::open() {
         hardware = video_.device_->playback_vulkan();
 #endif
     const bool grain_on_gpu = hardware && !grain_needs_software_decoding(info_, native_codec(*hardware).name);
-    if (grain_on_gpu && !info_.monochrome_h264) {
+    if (grain_on_gpu && !info_.monochrome_h264 && !info_.lcevc) {
         decoding_ = open_video(info_, hardware, interrupt_, why_, grain_, vvdec_missing_);
     }
     if (!decoding_) {
@@ -1045,6 +1056,17 @@ bool FfmpegNativeVideo::Session::take_frames(QString& failure) {
         if (result < 0) {
             failure = QStringLiteral("Decoding failed: %1").arg(av_error_text(result));
             return true;
+        }
+        // Temporal enhancement depends on every picture from the random access point.
+        if (info_.lcevc || decoding_->lcevc.pending() || vml_lcevc::enhancement(*decoding_->frame)) {
+            const vml_lcevc::Frames api{av_frame_alloc, av_frame_free, av_frame_get_buffer, av_frame_copy_props,
+                                        av_frame_unref, av_frame_move_ref, av_frame_remove_side_data, av_frame_apply_cropping,
+                                        ffmpeg_library_folder};
+            std::string reason;
+            if (!decoding_->lcevc.apply(api, *decoding_->frame, reason, info_.lcevc)) {
+                mailbox_.fail(QString::fromStdString(reason));
+                return false;
+            }
         }
         if (requested_ns_ && decoding_->skipping && decoding_->skipping->doubtful(*decoding_->frame)) {
             decoding_->unref_frame();

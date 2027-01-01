@@ -29,6 +29,8 @@ extern "C" {
 #pragma warning(pop)
 #endif
 
+#include "lcevc_tracks.h"
+
 namespace vml::frames_parts {
 namespace {
 
@@ -56,6 +58,8 @@ struct RawApi {
     decltype(&av_dict_free) clear = util.function<decltype(clear)>("av_dict_free");
     decltype(&avformat_close_input) close = format.function<decltype(close)>("avformat_close_input");
     decltype(&av_read_frame) read = format.function<decltype(read)>("av_read_frame");
+    decltype(&av_packet_ref) ref = codec.function<decltype(ref)>("av_packet_ref");
+    decltype(&av_packet_new_side_data) side = codec.function<decltype(side)>("av_packet_new_side_data");
     decltype(&av_packet_alloc) packet = codec.function<decltype(packet)>("av_packet_alloc");
     decltype(&av_packet_unref) unref = codec.function<decltype(unref)>("av_packet_unref");
     decltype(&av_packet_free) free_packet = codec.function<decltype(free_packet)>("av_packet_free");
@@ -63,7 +67,7 @@ struct RawApi {
 
 class RawPackets final : public PacketSource {
 public:
-    explicit RawPackets(const VideoInfo& info) : leading_(info.codec_name), rate_(frame_rate(info)) {}
+    explicit RawPackets(const VideoInfo& info, std::optional<double> window = {}) : window_(window), leading_(info.codec_name), rate_(frame_rate(info)) {}
     ~RawPackets() override {
         read_ahead_.reset();
         for (AVPacket*& packet : ahead_) {
@@ -153,17 +157,21 @@ public:
     // Convert four-byte NAL lengths in place and expand shorter prefixes. Prepend the
     // configuration only once, preserving later in-band parameter updates.
     bool container(const VideoInfo& info, const std::optional<RangeSeek>& seek) {
-        const auto codec = info.codec_name == "h264" ? AV_CODEC_ID_H264 :
+        enhanced_ = info.lcevc;
+        const auto codec = info.codec_name == "av1" && enhanced_ ? AV_CODEC_ID_AV1 :
+                           info.codec_name == "vvc" && enhanced_ ? AV_CODEC_ID_VVC :
+                           info.codec_name == "h264" ? AV_CODEC_ID_H264 :
                            info.codec_name == "hevc" ? AV_CODEC_ID_HEVC :
                            info.codec_name == "prores" ? AV_CODEC_ID_PRORES :
                            info.codec_name == "dnxhd" ? AV_CODEC_ID_DNXHD : AV_CODEC_ID_NONE;
         const bool intra = codec == AV_CODEC_ID_PRORES || codec == AV_CODEC_ID_DNXHD;
-        if ((info.format_name != "matroska,webm" && info.format_name != "mov,mp4,m4a,3gp,3g2,mj2") ||
+        if ((!enhanced_ && info.format_name != "matroska,webm" && info.format_name != "mov,mp4,m4a,3gp,3g2,mj2") ||
             codec == AV_CODEC_ID_NONE || (intra && info.format_name == "matroska,webm") || !api_.compatible() || !packet_) {
             return false;
         }
         if (api_.open(&input_, platform::path_text(info.path).c_str(), nullptr, nullptr) < 0 ||
-            info.format_name != input_->iformat->name) {
+            info.format_name != input_->iformat->name ||
+            (enhanced_ && api_.analyse(input_, nullptr) < 0)) {
             return false;
         }
         for (unsigned i = 0; i < input_->nb_streams; ++i) {
@@ -172,12 +180,16 @@ public:
             if (p.codec_type != AVMEDIA_TYPE_VIDEO || (stream.disposition & AV_DISPOSITION_ATTACHED_PIC)) {
                 continue;
             }
+            if (enhanced_ && p.codec_id == AV_CODEC_ID_LCEVC) continue;
+            const bool annex = enhanced_ && (codec == AV_CODEC_ID_AV1 || info.format_name == "mpegts");
             if (p.codec_id != codec || stream.time_base.num <= 0 || stream.time_base.den <= 0 ||
-                (!intra && (!p.extradata || p.extradata_size < 7 || p.extradata[0] != 1))) {
+                (!intra && !annex && (!p.extradata || p.extradata_size < 7 || p.extradata[0] != 1))) {
                 return false;
             }
             stream_ = stream.index;
             clock_ = Rational{stream.time_base.num, stream.time_base.den};
+            if (enhanced_) tracks_.select(*input_, stream_);
+            if (annex) return prime(seek);
             if (intra) {
                 return prime(seek) && (codec != AV_CODEC_ID_PRORES || reads_ahead());
             }
@@ -220,6 +232,21 @@ public:
         input_->interrupt_callback = {[](void* opaque) noexcept -> int {
             return static_cast<RawPackets*>(opaque)->closed_.load();
         }, this};
+        if (window_) {
+            // A still/preview window uses timestamps relative to -ss. The enhancement
+            // packets must be matched on the original clock before rebasing them.
+            if (seek || !std::isfinite(*window_) || *window_ < 0 || *window_ > 1e10) return false;
+            const auto origin = input_->start_time == AV_NOPTS_VALUE ? 0 : input_->start_time;
+            const auto delta = std::llround(*window_ * AV_TIME_BASE);
+            if (origin > INT64_MAX - delta) return false;
+            const auto target = origin + delta;
+            origin_ticks_ = std::llround(static_cast<long double>(target) * clock_->denominator /
+                                         (static_cast<long double>(AV_TIME_BASE) * clock_->numerator));
+            if (delta > 0) {
+                const auto move = api_.format.function<decltype(&avformat_seek_file)>("avformat_seek_file");
+                if (move(input_, -1, INT64_MIN, target, target, 0) < 0) return false;
+            }
+        }
         if (seek) {
             // Accept only the exact random-access packet already proved by the range planner.
             // With a different index, clock or landing keep the stream-copy reader.
@@ -244,12 +271,13 @@ public:
             }
         }
         if (read_packet(*packet_) < 0 || packet_->pts == AV_NOPTS_VALUE || !(packet_->flags & AV_PKT_FLAG_KEY) ||
-            (packet_->flags & (AV_PKT_FLAG_DISCARD | AV_PKT_FLAG_CORRUPT)) || packet_->side_data_elems) {
+            (packet_->flags & (AV_PKT_FLAG_DISCARD | AV_PKT_FLAG_CORRUPT)) || (!enhanced_ && packet_->side_data_elems)) {
             return false;
         }
         if (seek) {
             return picture_number_at(packet_->pts, seek->first_pts, *clock_, seek->frame_rate) == seek->landed;
         }
+        if (window_) return true;
         // Keep the file clock for frame-number pairing. Negative preroll or an
         // edit which hides the first picture still needs FFmpeg's edit handling.
         return packet_->pts >= 0 && (input_->start_time == AV_NOPTS_VALUE || input_->start_time >= 0);
@@ -259,7 +287,8 @@ public:
     int read_packet(AVPacket& packet) {
         for (;;) {
             api_.unref(&packet);
-            const int result = api_.read(input_, &packet);
+            const int result = tracks_.read({api_.read, api_.packet, api_.free_packet, api_.unref, api_.ref, api_.side},
+                                            input_, &packet);
             if (result < 0 || !clock_ || packet.stream_index == stream_) {
                 return result;
             }
@@ -280,7 +309,7 @@ public:
     }
 
     void unpack() {
-        if (packet_->pts == AV_NOPTS_VALUE || packet_->side_data_elems ||
+        if (packet_->pts == AV_NOPTS_VALUE || (!enhanced_ && packet_->side_data_elems) ||
             (length_bytes_ == 4 && writable_(packet_) < 0)) {
             throw GpuDecodeFailedError("unexpected packet metadata or unavailable packet storage");
         }
@@ -392,7 +421,7 @@ public:
         return {packet_->data, static_cast<std::size_t>(packet_->size)};
     }
     // H.264 and HEVC packets are rewritten and get the parameter sets in front.
-    const AVPacket* packet() const override { return clock_ && !length_bytes_ ? packet_ : nullptr; }
+    const AVPacket* packet() const override { return clock_ && (enhanced_ || !length_bytes_) ? packet_ : nullptr; }
 
     bool next(std::vector<std::uint8_t>& data, long long& pts, int& flags) override {
         while (!closed_) {
@@ -417,6 +446,16 @@ public:
             if (clock_) {
                 unpack();
             }
+            if (enhanced_ && !initial_.empty()) {
+                // Rewritten NALs still need the original enhancement side data.
+                auto resize = api_.codec.function<decltype(&av_grow_packet)>("av_grow_packet");
+                if (initial_.size() > INT_MAX || initial_.size() < static_cast<size_t>(packet_->size) ||
+                    resize(packet_, static_cast<int>(initial_.size()) - packet_->size) < 0) {
+                    throw GpuDecodeFailedError("Cannot assemble LCEVC base packet");
+                }
+                std::memcpy(packet_->data, initial_.data(), initial_.size());
+                initial_.clear();
+            }
             const auto verdict = leading_.take(payload(data));
             if (verdict == LeadingPictures::Verdict::refuse) {
                 throw GpuDecodeFailedError("the stream starts with unsupported leading pictures");
@@ -430,7 +469,7 @@ public:
             }
             // Preserve container timestamps. For raw video GpuFrameStream
             // assigns one tick per picture in display order.
-            pts = clock_ ? packet_->pts : number_++;
+            pts = clock_ ? packet_->pts - origin_ticks_ : number_++;
             return true;
         }
         return false;
@@ -438,6 +477,10 @@ public:
 
 private:
     RawApi api_;
+    vml_lcevc::Tracks tracks_;
+    bool enhanced_ = false;
+    std::optional<double> window_;
+    long long origin_ticks_ = 0;
     decltype(&av_packet_make_writable) writable_ =
         api_.codec.function<decltype(&av_packet_make_writable)>("av_packet_make_writable");
     unsigned length_bytes_ = 0;
@@ -459,10 +502,11 @@ private:
 
 }  // namespace
 
-std::unique_ptr<PacketSource> direct_packets(const VideoInfo& info, const std::optional<RangeSeek>& seek) {
+std::unique_ptr<PacketSource> direct_packets(const VideoInfo& info, const std::optional<RangeSeek>& seek,
+                                             std::optional<double> window) {
     const auto& name = info.format_name;
     try {
-        auto reader = std::make_unique<RawPackets>(info);
+        auto reader = std::make_unique<RawPackets>(info, window);
         if (reader->open(info, seek)) {
             logger.info(platform::path_text(info.path.filename()) + (info.is_raw_stream() ? ": reading raw " : ": reading container ") + name + " packets in-process");
             return reader;

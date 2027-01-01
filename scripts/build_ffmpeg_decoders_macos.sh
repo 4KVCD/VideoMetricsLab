@@ -106,6 +106,8 @@ done
 cp "$work/ffmpeg-$version/COPYING.LGPLv2.1" "$output/licenses/COPYING.LGPLv2.1.txt"
 cp "$work/vvdec/LICENSE.txt" "$output/licenses/COPYING.vvdec.txt"
 
+bash "$project/scripts/install_lcevc_macos.sh" "$project" "$output"
+
 echo "FFmpeg $version's libraries in $output"
 for library in "${libraries[@]}"; do
     printf '  %s  %s bytes  SHA-256 %s\n' "$library" "$(stat -f %z "$output/$library")" \

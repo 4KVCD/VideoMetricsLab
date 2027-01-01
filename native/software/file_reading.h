@@ -73,6 +73,8 @@ AVDictionary *probe_options(const AVStream *stream) {
 
 // RAII wrapper for libavformat/libavcodec state during one preview or packet-listing operation.
 struct KeyframeDecode {
+    vml_lcevc::Decoder lcevc;
+    vml_lcevc::Tracks tracks;
     AVFormatContext *input = nullptr;
     AVCodecContext *decoder = nullptr;
     AVPacket *packet = nullptr;
@@ -228,6 +230,7 @@ int open_at(KeyframeDecode &k, const char *path, long long start_us, Probe probi
     if (index < 0) return index;
     if (const int sought = seek_to(k, start_us, stop, context, why); sought < 0) return sought;
     discard_all_but(k, index);
+    k.tracks.select(*k.input, index);
     return index;
 }
 
@@ -236,7 +239,9 @@ int open_at(KeyframeDecode &k, const char *path, long long start_us, Probe probi
 int read_stream_packet(KeyframeDecode &k, int index, StopCall stop, void *context, std::string &why) {
     while (true) {
         if (stop(context)) return NVF_ABORTED;
-        const int result = g_demux.av_read_frame(k.input, k.packet);
+        const int result = k.tracks.read({g_demux.av_read_frame, g_av.av_packet_alloc, g_av.av_packet_free,
+                                          g_av.av_packet_unref, g_av.av_packet_ref, g_av.av_packet_new_side_data},
+                                         k.input, k.packet);
         if (result == AVERROR(EAGAIN)) {  // Transient EAGAIN; match ffmpeg.exe's 10 ms backoff.
             std::this_thread::sleep_for(std::chrono::milliseconds(10));
             continue;
@@ -247,6 +252,7 @@ int read_stream_packet(KeyframeDecode &k, int index, StopCall stop, void *contex
             return result == AVERROR_EXIT || stop(context) ? NVF_ABORTED : NVF_ERROR;
         }
         if (k.packet->stream_index == index) {
+            k.lcevc.packet(*k.packet, k.packet->pts, k.input->streams[index]->codecpar->codec_id == AV_CODEC_ID_VVC);
             // A packet truncated by cancellation is flagged corrupt by libavformat.
             return (k.packet->flags & AV_PKT_FLAG_CORRUPT) && stop(context) ? NVF_ABORTED : NVF_FRAME;
         }
@@ -334,7 +340,7 @@ int write_plane_luma(AVPixelFormat pixel_format, const uint8_t *plane, ptrdiff_t
 // Applies unaligned stream cropping to `frame`, checks for decode errors/corruption, and writes 8-bit luma.
 int write_luma(KeyframeDecode &k, AVFrame *frame, LumaTarget target, void *context, std::string &why) {
     // Match ffmpeg.exe's exact sample-level cropping.
-    if (g_demux.av_frame_apply_cropping(frame, AV_FRAME_CROP_UNALIGNED) < 0) {
+    if (g_av.av_frame_apply_cropping(frame, AV_FRAME_CROP_UNALIGNED) < 0) {
         why = "its picture could not be cropped";
         return NVF_ERROR;
     }
@@ -346,6 +352,7 @@ int write_luma(KeyframeDecode &k, AVFrame *frame, LumaTarget target, void *conte
         why = "FFmpeg found its picture damaged";
         return NVF_ERROR;
     }
+    if (!k.lcevc.apply(frame_api(), *frame, why)) return NVF_ERROR;
     return write_plane_luma(static_cast<AVPixelFormat>(frame->format), frame->data[0], frame->linesize[0],
                             frame->width, frame->height, target, context, why);
 }

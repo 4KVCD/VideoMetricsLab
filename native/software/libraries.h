@@ -25,6 +25,7 @@
 #include "dav1d/dav1d_api.h"
 #include "gpu_frames.h"
 #include "software/ffmpeg_headers.h"
+#include "lcevc_decoder.h"
 
 namespace {
 
@@ -34,6 +35,10 @@ namespace {
 struct Ffmpeg {
     decltype(&::avutil_version) avutil_version;
     decltype(&::av_frame_alloc) av_frame_alloc;
+    decltype(&::av_frame_get_buffer) av_frame_get_buffer;
+    decltype(&::av_frame_copy_props) av_frame_copy_props;
+    decltype(&::av_frame_remove_side_data) av_frame_remove_side_data;
+    decltype(&::av_frame_apply_cropping) av_frame_apply_cropping;
     decltype(&::av_frame_free) av_frame_free;
     decltype(&::av_frame_unref) av_frame_unref;
     decltype(&::av_frame_move_ref) av_frame_move_ref;
@@ -54,6 +59,7 @@ struct Ffmpeg {
     decltype(&::av_packet_free) av_packet_free;
     decltype(&::av_new_packet) av_new_packet;
     decltype(&::av_packet_ref) av_packet_ref;
+    decltype(&::av_packet_new_side_data) av_packet_new_side_data;
     decltype(&::av_packet_unref) av_packet_unref;
     // Optional hwaccel entry points (VideoToolbox / Vulkan); absent in CPU-only builds.
     decltype(&::av_hwdevice_ctx_create) av_hwdevice_ctx_create;
@@ -67,6 +73,12 @@ struct Ffmpeg {
 static_assert(kDav1dI420 == kSplotI420, "dav1d's and splot's layouts");
 
 Ffmpeg g_av{};
+
+vml_lcevc::Frames frame_api() {
+    return {g_av.av_frame_alloc, g_av.av_frame_free, g_av.av_frame_get_buffer, g_av.av_frame_copy_props,
+            g_av.av_frame_unref, g_av.av_frame_move_ref, g_av.av_frame_remove_side_data,
+            g_av.av_frame_apply_cropping};
+}
 Dav1dCalls g_dav1d;
 SplotCalls g_splot;
 // Unattributed process-wide FFmpeg `AV_LOG_ERROR` counter and last message (fails all active decoders).
@@ -239,7 +251,6 @@ struct Demuxer {
     decltype(&::avcodec_find_decoder) avcodec_find_decoder;
     decltype(&::avcodec_parameters_to_context) avcodec_parameters_to_context;
     decltype(&::avcodec_flush_buffers) avcodec_flush_buffers;
-    decltype(&::av_frame_apply_cropping) av_frame_apply_cropping;
     decltype(&::av_pix_fmt_desc_get) av_pix_fmt_desc_get;
     decltype(&::av_get_pix_fmt_name) av_get_pix_fmt_name;
     decltype(&::av_rescale_q) av_rescale_q;

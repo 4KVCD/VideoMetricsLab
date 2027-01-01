@@ -579,6 +579,9 @@ TEST(GpuFrames, OnlyUnchangedPlanesCanBeLentOrHandedOver) {
     plan = plan_decode(clip("vvc"), {}, 6);
     EXPECT_EQ(can_lend_planes(plan, vvdec_decoder), vvdec_host_pictures);
     EXPECT_TRUE(vvdec_takes(plan));
+    auto enhanced = clip("vvc");
+    enhanced.lcevc = true;
+    EXPECT_FALSE(vvdec_takes(plan_decode(enhanced, {}, 6)));
     plan.codec = "hevc";
     EXPECT_FALSE(vvdec_takes(plan));
     plan.codec = "vvc";

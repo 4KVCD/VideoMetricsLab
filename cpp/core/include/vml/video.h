@@ -148,6 +148,8 @@ struct VideoInfo {
     // True for monochrome H.264 (reported by ffprobe as 4:2:0); forced to CPU decode
     // because NVIDIA hardware decode leaves neutral chroma uninitialized.
     bool monochrome_h264 = false;
+    // The dimensions and pixel format describe reconstructed pictures, not the base bitstream.
+    bool lcevc = false;
     // True for VVC streams using palette mode (unsupported by VVdeC; routed to FFmpeg).
     bool vvc_palette = false;
     // Fixed target dimensions for videos with mid-stream size/format changes (size_changes.h).

@@ -44,6 +44,7 @@ struct DecodePlan {
     // For the 8- or 10-bit video of a 12-bit comparison: decoded at 10 bits, and raised to 12 by
     // GpuFrameStream's downloads. Its pictures are neither handed over on the GPU nor lent.
     bool raised_to_12 = false;
+    bool lcevc = false;     // Base and enhancement must stay together through decode.
     bool luma_only = false;  // deliver Y plane only (sufficient for VMAF)
     // Optional start seek for ranged runs (plan_range_seek); std::nullopt starts at frame 0.
     std::optional<RangeSeek> seek;

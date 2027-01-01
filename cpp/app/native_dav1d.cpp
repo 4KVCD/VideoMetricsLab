@@ -54,8 +54,8 @@ struct Dav1dDecoder {
     AVColorPrimaries primaries = AVCOL_PRI_UNSPECIFIED;
     AVColorTransferCharacteristic transfer = AVCOL_TRC_UNSPECIFIED;
 
-    Dav1dDecoder(const Dav1dLibrary& library, bool apply_grain)
-        : api(library.calls), defer_grain(apply_grain && library.calls.apply_grain != nullptr) {
+    Dav1dDecoder(const Dav1dLibrary& library, bool apply_grain, bool allow_defer)
+        : api(library.calls), defer_grain(allow_defer && apply_grain && library.calls.apply_grain != nullptr) {
         if (!library.library) {
             throw std::runtime_error(library.problem);
         }
@@ -155,6 +155,11 @@ struct Dav1dDecoder {
             frame->color_range = range;
             frame->color_primaries = primaries;
             frame->color_trc = transfer;
+            if (const auto message = dav1d_lcevc(picture); message.size) {
+                auto* side = av_frame_new_side_data(frame, AV_FRAME_DATA_LCEVC, message.size);
+                if (!side) return AVERROR(ENOMEM);
+                std::memcpy(side->data, message.data, message.size);
+            }
             return 0;
         }
     }
@@ -371,8 +376,8 @@ std::optional<QString> Dav1dVideo::unavailable() {
     return dav1d.library ? std::nullopt : std::optional(QString::fromStdString(dav1d.problem));
 }
 
-Dav1dVideo::Dav1dVideo(const AVCodecParameters& stream, bool apply_grain)
-    : state_(std::make_unique<State>(dav1d_library(), apply_grain)) {
+Dav1dVideo::Dav1dVideo(const AVCodecParameters& stream, bool apply_grain, bool allow_defer)
+    : state_(std::make_unique<State>(dav1d_library(), apply_grain, allow_defer)) {
     state_->matrix = stream.color_space;
     state_->range = stream.color_range;
     state_->primaries = stream.color_primaries;

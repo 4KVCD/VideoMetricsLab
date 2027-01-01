@@ -81,7 +81,7 @@ bool can_hand_over(const DecodePlan& plan, std::string_view backend) {
 
 bool vvdec_takes(const DecodePlan& plan) {
     const unsigned grain_not_h274 = plan.film_grain_kinds & ~unsigned(film_grain_h274 | film_grain_h274_model_1);
-    return plan.codec == "vvc" && decodes_chroma(plan, vvdec_decoder) && can_hand_over(plan, vvdec_decoder) &&
+    return !plan.lcevc && plan.codec == "vvc" && decodes_chroma(plan, vvdec_decoder) && can_hand_over(plan, vvdec_decoder) &&
            !(plan.film_grain != 0 && grain_not_h274);
 }
 

@@ -16,6 +16,7 @@
 #include "grain/grain_decoding.h"
 #include "software/ffmpeg_headers.h"
 #include "software/file_reading.h"
+#include "software/dav1d_decoding.h"
 #include "software/libraries.h"
 
 namespace {
@@ -41,24 +42,6 @@ bool open_keyframe_decoder(KeyframeDecode &k, const AVStream *stream, const char
         g_av.av_dict_set(&options, "afgs1_threads", "0", 0);
     }
     return open_decoder(k, codec, options, why);
-}
-
-// Maps a dav1d picture's layout, bit depth, and matrix to its FFmpeg `AVPixelFormat` (matching `libdav1d.c`).
-AVPixelFormat dav1d_pixel_format(const Dav1dPicture &picture) {
-    static const AVPixelFormat yuv[4][3] = {
-        {AV_PIX_FMT_GRAY8, AV_PIX_FMT_GRAY10, AV_PIX_FMT_GRAY12},           // I400
-        {AV_PIX_FMT_YUV420P, AV_PIX_FMT_YUV420P10, AV_PIX_FMT_YUV420P12},  // I420
-        {AV_PIX_FMT_YUV422P, AV_PIX_FMT_YUV422P10, AV_PIX_FMT_YUV422P12},  // I422
-        {AV_PIX_FMT_YUV444P, AV_PIX_FMT_YUV444P10, AV_PIX_FMT_YUV444P12},  // I444
-    };
-    static const AVPixelFormat rgb[3] = {AV_PIX_FMT_GBRP, AV_PIX_FMT_GBRP10, AV_PIX_FMT_GBRP12};
-    const int layout = picture.p.layout;
-    const int bpc = picture.p.bpc;
-    if (layout < kDav1dI400 || layout > kDav1dI444 || (bpc != 8 && bpc != 10 && bpc != 12)) return AV_PIX_FMT_NONE;
-    const int depth = (bpc - 8) / 2;
-    const auto *sequence = static_cast<const Dav1dSequenceHeaderStart *>(picture.seq_hdr);
-    if (layout == kDav1dI444 && sequence && sequence->mtrx == kDav1dMatrixIdentity) return rgb[depth];
-    return yuv[layout][depth];
 }
 
 // Returns true if an AV1 temporal-unit packet (length-prefixed OBUs) contains a Sequence Header OBU.
@@ -120,6 +103,7 @@ int send_to_dav1d(KeyframeDecode &k, Dav1dKeyframe &d, StopCall stop, void *cont
         why = "out of memory";
         return NVF_ERROR;
     }
+    data.m.timestamp = k.packet->pts;
     memcpy(buffer, k.packet->data, static_cast<size_t>(k.packet->size));
     g_av.av_packet_unref(k.packet);
     // Submit all bytes of the packet, polling `get_picture` when dav1d requests output drainage.
@@ -175,6 +159,11 @@ int decode_av1_keyframe(KeyframeDecode &k, int index, StopCall stop, LumaTarget 
             if (const std::optional<std::string> failed = k.failure()) {
                 why = *failed;
                 return NVF_ERROR;
+            }
+            if (k.lcevc.pending() || dav1d_lcevc(d.picture).size) {
+                if (!enhance_av1(k.lcevc, d.picture, k.frame, why)) return NVF_ERROR;
+                return write_plane_luma(static_cast<AVPixelFormat>(k.frame->format), k.frame->data[0],
+                                        k.frame->linesize[0], k.frame->width, k.frame->height, target, context, why);
             }
             return write_plane_luma(dav1d_pixel_format(d.picture), static_cast<const uint8_t *>(d.picture.data[0]),
                                     d.picture.stride[0], d.picture.p.w, d.picture.p.h, target, context, why);

@@ -22,6 +22,7 @@
 #include "vml/av2_probe.h"
 #include "vml/ffmpeg_log.h"
 #include "vml/ffmpeg_tools.h"
+#include "vml/keyframe_previews.h"
 #include "vml/matroska.h"
 #include "vml/packet_listing.h"
 #include "vml/platform/process.h"
@@ -203,20 +204,6 @@ bool listed_sizes_differ(std::string_view listed, int width, int height) {
 }
 
 namespace {
-
-// Checks whether any of an AV1 stream's first 8 frames is coded at a different
-// resolution than the stream header declares.
-bool av1_coded_at_another_size(const VideoInfo& info, const std::string& ffprobe, const CancelToken& cancel) {
-    std::string listed;
-    try {
-        listed = run_ffprobe({ffprobe, "-v", "error", "-select_streams", std::string(video_stream), "-read_intervals",
-                              "%+#8", "-show_entries", "frame=width,height", "-of", "csv=p=0", text(info.path)},
-                             info.path, std::chrono::seconds(30), cancel);
-    } catch (const ProbeError&) {
-        return false;
-    }
-    return listed_sizes_differ(listed, info.width, info.height);
-}
 
 // Detects 3:2 soft pulldown from the first 12 frames' repeat_pict flags,
 // returning 24 or 24000/1001 fps (or nullopt if not soft pulldown).
@@ -415,6 +402,7 @@ public:
     std::optional<PacketSample> sample;
     double lead_in;
     bool coded_at_another_size = false;
+    bool lcevc = false;
     std::optional<double> soft_pulldown_fps;
 
 private:
@@ -434,9 +422,24 @@ private:
         if (probed_.lead_in > 0.0) {
             needed.emplace_back([this](const CancelToken& cancel) { lead_in = first_shown_lead_in(probed_, ffprobe_, cancel); });
         }
-        if (ascii_lower(probed_.codec_name) == "av1") {
+        const auto codec = ascii_lower(probed_.codec_name);
+        if (codec == "h264" || codec == "hevc" || codec == "vvc" || codec == "av1") {
             needed.emplace_back([this](const CancelToken& cancel) {
-                coded_at_another_size = av1_coded_at_another_size(probed_, ffprobe_, cancel);
+                try {
+                    // Container headers often describe only the base layer. Look at decoded SEI
+                    // before choosing a decoder, scale, cache identity or comparison size.
+                    const auto listed = run_ffprobe(
+                        {ffprobe_, "-v", "error", "-threads", "1", "-select_streams", std::string(video_stream),
+                         "-read_intervals", probed_.codec_name == "av1" ? "%+#8" : "%+#4", "-show_entries",
+                         "frame=width,height:frame_side_data=side_data_type:stream_group=type",
+                         "-of", "csv=p=0", text(probed_.path)}, probed_.path, std::chrono::seconds(30), cancel);
+                    lcevc = listed.find("LCEVC") != std::string::npos;
+                    if (probed_.codec_name == "av1") {
+                        coded_at_another_size = listed_sizes_differ(listed, probed_.width, probed_.height);
+                    }
+                } catch (const ProbeError&) {
+                    cancel.throw_if_cancelled();  // Native-only codecs may not decode in ffprobe.
+                }
             });
         }
         if (may_have_soft_pulldown(probed_, probed_.field_order)) {
@@ -516,6 +519,24 @@ VideoInfo probe_video(const std::filesystem::path& path, const std::string& ffpr
     }
     // If the container omits video bitrate, apply the packet-sampled bitrate estimate.
     VideoInfo info = reads.sample ? video_info_from_probe(path, probe, reads.sample, writer) : probed;
+    if (reads.lcevc) {
+        std::vector<unsigned char> luma;
+        std::string why;
+        const auto picture = software_keyframe_luma(
+            path, 0, [&] { return cancel.cancelled(); },
+            [&](int width, int height, std::string_view format) {
+                info.width = width;
+                info.height = height;
+                info.pix_fmt = format;
+                luma.resize(static_cast<std::size_t>(width) * height);
+                return luma.data();
+            }, why);
+        cancel.throw_if_cancelled();
+        if (picture != KeyframeLuma::picture) {
+            throw ProbeError("Cannot reconstruct the LCEVC enhancement layer of " + text(path) + ": " + why);
+        }
+        info.lcevc = true;
+    }
     info.lead_in = reads.lead_in;
     info.coded_at_another_size = reads.coded_at_another_size;
     if (reads.soft_pulldown_fps) {

@@ -272,6 +272,23 @@ TEST(FilmGrainScoring, SavedScoresAreFiledUnderEachSidesGrainAlone) {
 
 // VVdeC makes every VVC video's pictures wherever a route can take them from
 // the app; a video of another codec only where its H.274 grain is added.
+TEST(EnhancementLayer, NeitherInputCanReuseBaseScoresOrFallBackToBaseFrames) {
+    const auto base = grain_video("hevc", "yuv420p", 0u);
+    auto enhanced = base;
+    enhanced.lcevc = true;
+    EXPECT_TRUE(decoded_by_the_app(enhanced));
+    EXPECT_TRUE(only_the_app_decodes(enhanced));
+    const auto recipe = [](const VideoInfo& source, const VideoInfo& distorted) {
+        return analysis_request(VmafOptions{}, {"psnr"}, {}, CvvdpSettings{}, source, distorted).recipe.identity();
+    };
+    const auto plain = recipe(base, base);
+    EXPECT_FALSE(plain.contains("source_lcevc"));
+    EXPECT_FALSE(plain.contains("test_lcevc"));
+    EXPECT_NE(plain, recipe(enhanced, base));
+    EXPECT_NE(plain, recipe(base, enhanced));
+    EXPECT_NE(recipe(enhanced, base), recipe(base, enhanced));
+}
+
 TEST(FilmGrainScoring, TheAppDecodesEveryVvcVideoAndGrainOnlyItAdds) {
     EXPECT_TRUE(decoded_by_the_app(grain_video("vvc", "yuv420p10le", 0u)));
     EXPECT_TRUE(decoded_by_the_app(grain_video("vvc", "yuv420p", std::nullopt)));

@@ -71,6 +71,8 @@ nlohmann::json ComparisonRecipe::identity() const {
     if (coded_at_another_size) {
         identity["coded_at_another_size"] = true;
     }
+    if (source_lcevc) identity["source_lcevc"] = true;
+    if (test_lcevc) identity["test_lcevc"] = true;
     if (monochrome_h264) {
         identity["monochrome_h264"] = true;
     }
@@ -253,6 +255,8 @@ AnalysisRequest analysis_request(const VmafOptions& options, const std::vector<s
     }
     request.recipe.coded_at_another_size = source.coded_at_another_size || distorted.coded_at_another_size;
     request.recipe.monochrome_h264 = source.monochrome_h264 || distorted.monochrome_h264;
+    request.recipe.source_lcevc = source.lcevc;
+    request.recipe.test_lcevc = distorted.lcevc;
     request.recipe.source_profile = source.profile;
     request.recipe.distorted_profile = distorted.profile;
     request.recipe.test_rate = distorted.fps;

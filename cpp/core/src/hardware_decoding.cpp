@@ -190,7 +190,7 @@ bool take_read_details(VideoInfo& saved, const VideoInfo& read) {
                          saved.file_start_seconds != read.file_start_seconds ||
                          saved.start_offset != read.start_offset || saved.lead_in != read.lead_in ||
                          saved.format_name != read.format_name || (read.monochrome_h264 && !saved.monochrome_h264) ||
-                         (read.vvc_palette && !saved.vvc_palette);
+                         (read.vvc_palette && !saved.vvc_palette) || (read.lcevc && !saved.lcevc);
     if (saved.profile.empty()) {
         saved.profile = read.profile;
     }
@@ -200,6 +200,7 @@ bool take_read_details(VideoInfo& saved, const VideoInfo& read) {
     saved.format_name = read.format_name;
     // Latch true once detected: subsequent probes that skip stream scanning report false.
     saved.monochrome_h264 = saved.monochrome_h264 || read.monochrome_h264;
+    saved.lcevc = saved.lcevc || read.lcevc;
     saved.vvc_palette = saved.vvc_palette || read.vvc_palette;
     return changed;
 }
@@ -281,6 +282,7 @@ struct ChosenDecoder {
 // ProRes, 4:2:2 and 4:4:4 go by what the GPU's decoder was asked (DecodingCapabilities), in pick_decode().
 std::optional<std::string> video_refusal(const VideoInfo& video, const std::optional<std::string>& other_chroma,
                                          const std::optional<ChosenDecoder>& chosen = std::nullopt) {
+    if (video.lcevc) return "LCEVC needs base pictures with enhancement data";
     if (other_chroma && !is_odd_size(video.width, video.height)) {
         return video.marked_interlaced() ? std::optional("it is interlaced " + video.pix_fmt) : std::nullopt;
     }

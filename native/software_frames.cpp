@@ -63,6 +63,10 @@ NVF_API int nvf_set_libraries(void *avutil, void *avcodec, void *dav1d, void *sp
 #endif
         bool bound = bind(u, a.avutil_version, "avutil_version", missing)
                      && bind(u, a.av_frame_alloc, "av_frame_alloc", missing)
+                     && bind(u, a.av_frame_get_buffer, "av_frame_get_buffer", missing)
+                     && bind(u, a.av_frame_copy_props, "av_frame_copy_props", missing)
+                     && bind(u, a.av_frame_remove_side_data, "av_frame_remove_side_data", missing)
+                     && bind(u, a.av_frame_apply_cropping, "av_frame_apply_cropping", missing)
                      && bind(u, a.av_frame_free, "av_frame_free", missing)
                      && bind(u, a.av_frame_unref, "av_frame_unref", missing)
                      && bind(u, a.av_frame_move_ref, "av_frame_move_ref", missing)
@@ -85,6 +89,7 @@ NVF_API int nvf_set_libraries(void *avutil, void *avcodec, void *dav1d, void *sp
                      && bind(c, a.av_packet_free, "av_packet_free", missing)
                      && bind(c, a.av_new_packet, "av_new_packet", missing)
                      && bind(c, a.av_packet_ref, "av_packet_ref", missing)
+                     && bind(c, a.av_packet_new_side_data, "av_packet_new_side_data", missing)
                      && bind(c, a.av_packet_unref, "av_packet_unref", missing);
         if (!bound) {
             problems = "FFmpeg's libraries have no " + missing;
@@ -145,7 +150,6 @@ NVF_API int nvf_set_demuxer(void *avutil, void *avcodec, void *avformat, char *e
                            && bind(avcodec, d.avcodec_find_decoder, "avcodec_find_decoder", missing)
                            && bind(avcodec, d.avcodec_parameters_to_context, "avcodec_parameters_to_context", missing)
                            && bind(avcodec, d.avcodec_flush_buffers, "avcodec_flush_buffers", missing)
-                           && bind(avutil, d.av_frame_apply_cropping, "av_frame_apply_cropping", missing)
                            && bind(avutil, d.av_pix_fmt_desc_get, "av_pix_fmt_desc_get", missing)
                            && bind(avutil, d.av_get_pix_fmt_name, "av_get_pix_fmt_name", missing)
                            && bind(avutil, d.av_rescale_q, "av_rescale_q", missing);
@@ -461,6 +465,7 @@ NVF_API int nvf_push(void *handle, const unsigned char *data, int size, long lon
         memset(d->packet->data + size, 0, static_cast<size_t>(spare));
         d->packet->size = size;
         d->packet->pts = pts;
+        if (d->params.codec == CODEC_VVC) d->lcevc.packet(*d->packet, pts, true);
         d->packet->dts = AV_NOPTS_VALUE;
         send_packet(d, d->packet);
         g_av.av_packet_unref(d->packet);
@@ -470,6 +475,7 @@ NVF_API int nvf_push(void *handle, const unsigned char *data, int size, long lon
 
 NVF_API int nvf_push_packet(void *handle, const AVPacket *packet, long long pts) {
     Decoder *d = static_cast<Decoder *>(handle);
+    d->lcevc.packet(*packet, pts, d->params.codec == CODEC_VVC);
     if (d->engine == Engine::vulkan || d->engine == Engine::dav1d || d->engine == Engine::splot) {
         return nvf_push(handle, packet->data, packet->size, pts);  // Need spare room behind the data, or are not FFmpeg's.
     }

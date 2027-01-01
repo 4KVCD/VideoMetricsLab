@@ -180,11 +180,13 @@ std::optional<std::string> gpu_feed_decoder(const VideoInfo& info, const std::op
 }
 
 bool windows_from_the_app(const VideoInfo& info) {
+    if (info.lcevc) return true;
     const AppDecodedCodec* codec = app_decoded_codec(ascii_lower(info.codec_name));
     return codec != nullptr && (!info.is_raw_stream() || !codec->ffmpeg_decodes);
 }
 
 std::optional<std::string> unfed_failure(const VideoInfo& info, const FilmGrainRefusal& refusal) {
+    if (info.lcevc) return std::string("Cannot decode LCEVC enhancement: ") + refusal.what();
     const AppDecodedCodec* codec = app_decoded_codec(ascii_lower(info.codec_name));
     if (codec == nullptr || codec->ffmpeg_decodes) {
         return std::nullopt;

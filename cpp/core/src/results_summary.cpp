@@ -252,6 +252,7 @@ void add_media(Json& entry, const VideoInfo& info) {
     entry["pixel_format"] = info.pix_fmt;
     entry["duration"] = info.duration;
     add_file_context(entry, info);
+    if (info.lcevc) entry["lcevc"] = true;
     // Include film-grain metadata when present, plus how it was scored (and any refusal reason).
     const FilmGrainScoring grain = effective_film_grain(info);
     if (grain.scoring != GrainScoring::none) {

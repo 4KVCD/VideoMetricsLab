@@ -109,13 +109,13 @@ auto fields_of(const VideoInfo& video) {
                  bit_rate_whole_file, bit_rate_estimated, stream_bytes, writing_library, encoder, encoder_settings,
                  nominal_fps, average_fps, soft_pulldown, color_range, color_space, color_transfer, color_primaries,
                  chroma_location, field_order, format_name, start_offset, lead_in, timed_raw, rotation,
-                 coded_at_another_size, monochrome_h264, vvc_palette, scaled_to, keeps_its_size, resample_via,
+                 coded_at_another_size, monochrome_h264, lcevc, vvc_palette, scaled_to, keeps_its_size, resample_via,
                  film_grain, with_film_grain, has_audio, file_start_seconds, mastering_display, content_light] = video;
     return std::tie(path, width, height, fps, duration, nb_frames, codec_name, profile, level, sar, pix_fmt, bit_rate,
                     bit_rate_whole_file, bit_rate_estimated, stream_bytes, writing_library, encoder, encoder_settings,
                     nominal_fps, average_fps, soft_pulldown, color_range, color_space, color_transfer, color_primaries,
                     chroma_location, field_order, format_name, start_offset, lead_in, timed_raw, rotation,
-                    coded_at_another_size, monochrome_h264, vvc_palette, scaled_to, keeps_its_size, resample_via,
+                    coded_at_another_size, monochrome_h264, lcevc, vvc_palette, scaled_to, keeps_its_size, resample_via,
                     film_grain, with_film_grain, has_audio, file_start_seconds, mastering_display, content_light);
 }
 
@@ -187,6 +187,7 @@ TEST(RunJson, APassIsToldEveryFactOfAVideo) {
     video.rotation = 90;
     video.coded_at_another_size = true;
     video.monochrome_h264 = true;
+    video.lcevc = true;
     video.vvc_palette = true;
     video.scaled_to = std::pair(1280, 720);
     video.keeps_its_size = true;

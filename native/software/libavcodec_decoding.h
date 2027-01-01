@@ -137,6 +137,10 @@ bool deliver_frame(Decoder *d) {
         g_av.av_frame_unref(f);
         return false;
     }
+    if (!d->slots[slot].frame && !(d->slots[slot].frame = g_av.av_frame_alloc())) {
+        d->fail("out of memory");
+        return false;
+    }
     g_av.av_frame_move_ref(d->slots[slot].frame, f);
     return queue_picture(d, slot, pts);
 }
@@ -149,6 +153,11 @@ bool receive_frames(Decoder *d) {
         if (result == AVERROR(EAGAIN) || result == AVERROR_EOF) return !error_reported(d);
         if (result < 0) {
             d->fail("the decoder failed: " + av_error(result));
+            return false;
+        }
+        std::string why;
+        if (!d->lcevc.apply(frame_api(), *d->frame, why)) {
+            d->fail(why);
             return false;
         }
         if (!deliver_frame(d)) return false;

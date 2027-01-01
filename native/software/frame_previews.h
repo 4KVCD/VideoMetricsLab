@@ -167,6 +167,7 @@ int decode_frames(KeyframeDecode &k, const char *path, const std::vector<long lo
         }
         // Drain all available frames so the decoder can accept the next packet.
         while ((result = g_av.avcodec_receive_frame(k.decoder, k.frame)) >= 0) {
+            if (!k.lcevc.apply(frame_api(), *k.frame, why)) return NVF_ERROR;
             if (const int wrong = check_picture(k.frame, filters, skipping.skipped(), why)) return wrong;
             for (size_t i = 0; i < first.size() && k.frame->best_effort_timestamp >= first[i]; i++) {
                 if (given[i] == count) continue;

@@ -45,6 +45,22 @@ struct Dav1dPicture {
     void *ref;
     void *allocator_data;
 };
+// ITU-T T.35 messages are attached to the displayed picture after reordering.
+struct Dav1dT35 {
+    uint8_t country, extension;
+    size_t size;
+    const uint8_t *data;
+};
+inline Dav1dT35 dav1d_lcevc(const Dav1dPicture &picture) {
+    const auto *messages = static_cast<const Dav1dT35 *>(picture.itut_t35);
+    for (size_t i = 0; i < picture.n_itut_t35; ++i) {
+        const auto &m = messages[i];
+        if (m.country == 0xb4 && m.size > 2 && m.data[0] == 0x50 && m.data[1] == 0)
+            return {m.country, m.extension, m.size - 2, m.data + 2};
+    }
+    return {};
+}
+
 struct Dav1dSettings {
     int n_threads, max_frame_delay, apply_grain, operating_point, all_layers;
     unsigned frame_size_limit;
