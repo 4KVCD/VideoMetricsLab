@@ -5,6 +5,7 @@
 #include <array>
 #include <chrono>
 #include <cstdint>
+#include <cstdlib>
 #include <functional>
 #include <future>
 #include <map>
@@ -170,6 +171,9 @@ DecodingCapabilities detect(const std::string& ffmpeg) {
     // Run decoder probes concurrently while FFmpeg enumerates -hwaccels.
     std::map<std::string, std::future<DecoderProfile>> asked;  // Keyed by route, even when two vendors share an FFmpeg method.
     for (const GpuDecoder& decoder : gpu_decoders()) {
+#ifdef __linux__
+        if (decoder.name != nvidia_decoder) continue;
+#endif
         if (decoder.probe.empty() ||
             std::ranges::find(capabilities.vendors, decoder.vendor) == capabilities.vendors.end()) {
             continue;
@@ -180,9 +184,17 @@ DecodingCapabilities detect(const std::string& ffmpeg) {
             // Thread creation failed; leave capabilities unknown.
         }
     }
-    // Also probe Vulkan ProRes decoding when any GPU is present.
+    // These routes require the Win32 interop extensions.
+#ifdef __linux__
+    constexpr bool windows_routes = false;
+    const bool prores_route = !std::getenv("WSL_DISTRO_NAME");
+#else
+    constexpr bool windows_routes = true;
+    constexpr bool prores_route = true;
+#endif
     std::future<bool> vulkan_prores;
-    if (std::ranges::any_of(capabilities.vendors, [](GpuVendor vendor) { return vendor != GpuVendor::none; })) {
+    if (prores_route &&
+        std::ranges::any_of(capabilities.vendors, [](GpuVendor vendor) { return vendor != GpuVendor::none; })) {
         try {
             vulkan_prores = std::async(std::launch::async, ask_vulkan_decodes_prores);
         } catch (const std::system_error&) {
@@ -191,7 +203,7 @@ DecodingCapabilities detect(const std::string& ffmpeg) {
     }
     // Query D3D11VA codec profiles concurrently when an AMD GPU is present (overlaps with slower FFmpeg -hwaccels).
     std::future<std::optional<std::set<std::string>>> d3d11va;
-    if (std::find(capabilities.vendors.begin(), capabilities.vendors.end(), GpuVendor::amd) !=
+    if (windows_routes && std::find(capabilities.vendors.begin(), capabilities.vendors.end(), GpuVendor::amd) !=
         capabilities.vendors.end()) {
         try {
             d3d11va = std::async(std::launch::async, [adapter = d3d11va_device] {
@@ -230,6 +242,9 @@ DecodingCapabilities detect(const std::string& ffmpeg) {
     if (vulkan_prores.valid()) {
         capabilities.vulkan_prores = vulkan_prores.get();
     }
+#ifdef VML_HAVE_VAAPI
+    probe_vaapi(capabilities);
+#endif
     probe_video_toolbox(capabilities);
     return capabilities;
 }
@@ -318,7 +333,7 @@ void DecoderCache::clear() {
 }
 
 std::vector<GpuVendor> detected_gpu_vendors() {
-    const auto adapters = platform::gpu_adapters();
+    const auto adapters = scoring_adapters();
     std::vector<GpuVendor> vendors;
     for (const GpuVendor vendor : {GpuVendor::nvidia, GpuVendor::intel, GpuVendor::amd}) {
         if (std::ranges::any_of(adapters, [vendor](const auto& gpu) { return vendor_of_pci_id(gpu.vendor_id) == vendor; }))

@@ -18,6 +18,10 @@ namespace vml {
 
 inline constexpr const char* gpu_variable = "VML_GPU";
 
+// Visible hardware for the selector and scoring. Vulkan software devices
+// are excluded. Indices here are not CUDA ordinals or DRM node numbers.
+std::vector<platform::GpuAdapter> scoring_adapters();
+
 // Preserve enumeration order and duplicates for ordinal and alias matching.
 std::vector<std::string> adapter_names(const std::vector<platform::GpuAdapter>& adapters);
 
@@ -56,6 +60,9 @@ std::string scoring_gpu(const std::optional<std::string>& chosen, const std::vec
 // consistently across Vulkan, CUDA, and Vship. No-op on macOS or ambiguous names.
 void resolve_chosen_gpu();
 
+// Strip only the WSLg Vulkan wrapper so CUDA and Vulkan can agree on a name.
+std::string display_adapter_name(std::string_view name);
+
 // CUDA GPU entry with name and adapter LUID (0 on platforms without LUID).
 struct CudaGpu {
     std::string name;
@@ -68,5 +75,9 @@ struct CudaGpu {
 std::optional<int> chosen_cuda_device_among(const std::optional<std::string>& chosen,
                                             const std::vector<platform::GpuAdapter>& adapters,
                                             const std::function<std::vector<CudaGpu>()>& cuda_gpus);
+
+std::vector<CudaGpu> visible_cuda_gpus();
+// Selected CUDA ordinal, or no value if the chosen GPU is hidden.
+std::optional<int> chosen_cuda_device();
 
 }  // namespace vml

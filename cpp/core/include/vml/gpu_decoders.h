@@ -11,6 +11,8 @@
 namespace vml {
 
 // Canonical decoder backend identifiers used by GpuFrameStream and errors.
+// VA-API plans retain the selected DRM node even in a separate worker.
+inline constexpr std::string_view vaapi_prefix = "vaapi:";
 inline constexpr std::string_view nvidia_decoder = "nvidia";
 inline constexpr std::string_view intel_decoder = "intel";
 inline constexpr std::string_view amd_decoder = "amd";
@@ -20,6 +22,12 @@ inline constexpr std::string_view software_decoder = "software";
 // GPU VVC decoder (vvdec-vulkan): hands frames directly to Vulkan VMAF or
 // copies into imported host memory for Vship and CPU scorers.
 inline constexpr std::string_view vvdec_decoder = "vvdec";
+// Linux can also return ordinary VVdeC planes to CPU consumers.
+#ifdef __linux__
+inline constexpr bool vvdec_host_pictures = true;
+#else
+inline constexpr bool vvdec_host_pictures = false;
+#endif
 // Vulkan compute ProRes 422 decoder (FFmpeg Vulkan inside software_frames):
 // hands luma directly to Vulkan VMAF; falls back to software on failure.
 inline constexpr std::string_view vulkan_decoder = "vulkan";

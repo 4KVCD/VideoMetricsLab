@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "vml/platform/library.h"
+#include "vml/gpu_choice.h"
 #include "vml/platform/paths.h"
 #include "vml/python_text.h"
 #include "vml/resources.h"
@@ -190,6 +191,39 @@ public:
         return std::nullopt;
     }
 
+    std::vector<platform::GpuAdapter> adapters() const {
+        std::vector<platform::GpuAdapter> result;
+        for (const auto device : devices_) {
+            const auto info = instance_->properties(device);
+            if (info.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU) continue;
+            result.push_back({static_cast<unsigned>(result.size()), info.vendorID,
+                              display_adapter_name(read_name(info.deviceName)), instance_->adapter_luid(device)});
+        }
+        return result;
+    }
+
+#ifdef __linux__
+    std::optional<std::string> render_node(std::string_view chosen) const {
+        const auto index = chosen_among(adapter_names(adapters()), chosen);
+        if (!index) return std::nullopt;
+        std::size_t current = 0;
+        for (const auto device : devices_) {
+            if (instance_->properties(device).deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU) continue;
+            if (current++ != *index) continue;
+            VkPhysicalDeviceDrmPropertiesEXT drm{};
+            drm.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRM_PROPERTIES_EXT;
+            VkPhysicalDeviceProperties2 properties{};
+            properties.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
+            properties.pNext = &drm;
+            if (instance_->properties2(device, properties) && drm.hasRender && drm.renderMajor == 226) {
+                return "/dev/dri/renderD" + std::to_string(drm.renderMinor);
+            }
+            break;
+        }
+        return std::nullopt;
+    }
+#endif
+
     std::vector<VulkanGpu> gpus() const {
         std::vector<VulkanGpu> found;
         found.reserve(devices_.size());
@@ -259,6 +293,20 @@ std::string driver_version_text(std::uint32_t vendor_id, std::uint32_t version, 
 std::optional<std::string> vulkan_unavailable() { return DriverProbe().problem; }
 
 std::optional<GpuVendor> vulkan_vendor_of(const std::string& name) { return DriverProbe().vendor_of(name); }
+
+#ifdef __linux__
+std::optional<std::string> vulkan_render_node(std::string_view chosen) {
+    // WSLg's synthetic node can serve a different adapter than requested.
+    // Intel via Mesa D3D12 also returned wrong pixels without a decode error.
+    if (std::getenv("WSL_DISTRO_NAME")) return std::nullopt;
+    return DriverProbe(VK_API_VERSION_1_2).render_node(chosen);
+}
+#endif
+
+std::vector<platform::GpuAdapter> vulkan_adapters() {
+    DriverProbe probe(VK_API_VERSION_1_2);
+    return probe.problem ? DriverProbe().adapters() : probe.adapters();
+}
 
 std::vector<VulkanGpu> vulkan_gpus() {
     std::vector<VulkanGpu> found = DriverProbe(VK_API_VERSION_1_2).gpus();

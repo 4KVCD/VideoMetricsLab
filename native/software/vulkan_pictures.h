@@ -1,4 +1,4 @@
-// GPU hand-over and readback for FFmpeg's Vulkan ProRes 422 decoder (`Engine::vulkan`, Windows only;
+// GPU hand-over and readback for FFmpeg's Vulkan ProRes 422 decoder (`Engine::vulkan`, Windows and Linux;
 // macOS uses VideoToolbox).
 //
 // Adopts FFmpeg's Vulkan device into `handover::g_device` (`native/amd`) to reuse the import, host-pin,
@@ -82,14 +82,19 @@ int copy_family(const handover::Device &g, const AVVulkanDeviceContext &device) 
 // Populates `handover::g_device` from FFmpeg's Vulkan device (instead of creating a separate device via `handover::shared`).
 bool hand_over_on(FfmpegVulkan &ffmpeg, std::string &why) {
     const AVVulkanDeviceContext &device = *ffmpeg.vulkan();
+#ifdef _WIN32
     for (const char *needed : {VK_KHR_EXTERNAL_MEMORY_WIN32_EXTENSION_NAME, VK_EXT_EXTERNAL_MEMORY_HOST_EXTENSION_NAME}) {
         if (!device_has(device, needed)) {
             why = std::string("the GPU's Vulkan driver has no ") + needed;
             return false;
         }
     }
+#endif
     handover::Device &g = handover::g_device;
     std::lock_guard<std::mutex> lock(g.mutex);
+#ifndef _WIN32
+    g.external_fd = device_has(device, VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME);
+#endif
     g.tried = true;
     g.getInstanceProc = device.get_proc_addr;
     g.instance = device.inst;
@@ -133,7 +138,11 @@ bool hand_over_on(FfmpegVulkan &ffmpeg, std::string &why) {
     g.queue = g.copy_queue;
     g.device = device.act_dev;
     // Optional timeline semaphore for async copies (falls back to synchronous waits if absent).
+#ifdef _WIN32
     if (device_has(device, VK_KHR_EXTERNAL_SEMAPHORE_WIN32_EXTENSION_NAME)) handover::make_timeline(g);
+#else
+    if (device_has(device, VK_KHR_EXTERNAL_SEMAPHORE_FD_EXTENSION_NAME)) handover::make_timeline(g);
+#endif
     g.ready = true;
     return true;
 }
@@ -174,6 +183,7 @@ constexpr int VULKAN_PACKET_SPARE = 256 << 10;
 struct PlaneTarget {
     VkBuffer buffer = VK_NULL_HANDLE;
     VkDeviceSize offset = 0, pitch = 0;
+    bool external = false;
 };
 using PictureTargets = std::array<PlaneTarget, 3>;
 
@@ -222,6 +232,7 @@ public:
             return false;
         }
         targets[0].pitch = step;
+        targets[0].external = true;
         return copy(picture, targets, signal);
     }
 
@@ -313,6 +324,18 @@ private:
             region.imageExtent = {columns(plane), rows(plane), 1};
             g.vkCmdCopyImageToBuffer(commands.buffer, images->img[plane], images->layout[plane], target.buffer, 1,
                                      &region);
+#ifdef __linux__
+            if (target.external) {
+                VkBufferMemoryBarrier release{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER};
+                release.srcQueueFamilyIndex = g.copy_family;
+                release.dstQueueFamilyIndex = VK_QUEUE_FAMILY_EXTERNAL;
+                release.buffer = target.buffer;
+                release.size = VK_WHOLE_SIZE;
+                release.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+                g.vkCmdPipelineBarrier(commands.buffer, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                                       VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0, nullptr, 1, &release, 0, nullptr);
+            }
+#endif
         }
         return true;
     }

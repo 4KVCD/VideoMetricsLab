@@ -15,12 +15,91 @@
 #include <utility>
 #include <vector>
 
+#ifdef __linux__
+#include "linux_graphics.h"
+#ifdef VML_TEST_HDR
+#include "hdr_renderer_linux.h"
+#include "vulkan_playback_linux.h"
+#endif
+#endif
 #include "test_scopes.h"
 #include "video_compare_view.h"
 
 namespace vml::app {
 
 namespace {
+
+#ifdef __linux__
+#ifdef VML_TEST_HDR
+TEST(LinuxDisplay, DirectVulkanNeedsThreeSampleablePlanesOfTheExpectedDepth) {
+    AVVulkanFramesContext images{};
+    AVHWDeviceContext device{};
+    AVHWFramesContext frames{};
+    frames.hwctx = &images;
+    frames.device_ctx = &device;
+    AVBufferRef reference{};
+    reference.data = reinterpret_cast<uint8_t*>(&frames);
+    AVFrame frame{};
+    frame.format = AV_PIX_FMT_VULKAN;
+    EXPECT_FALSE(planar_vulkan(frame));
+    frame.hw_frames_ctx = &reference;
+    frames.sw_format = AV_PIX_FMT_YUV422P10LE;
+    images.format[0] = images.format[1] = images.format[2] = VK_FORMAT_R16_UNORM;
+    EXPECT_FALSE(planar_vulkan(frame));
+    images.usage = VK_IMAGE_USAGE_SAMPLED_BIT;
+    EXPECT_TRUE(planar_vulkan(frame));
+    frames.sw_format = AV_PIX_FMT_YUV420P10LE;
+    EXPECT_TRUE(planar_vulkan(frame));
+    images.format[2] = VK_FORMAT_UNDEFINED;
+    EXPECT_FALSE(planar_vulkan(frame));
+    frames.sw_format = AV_PIX_FMT_YUV420P;
+    images.format[0] = images.format[1] = images.format[2] = VK_FORMAT_R8_UNORM;
+    EXPECT_TRUE(planar_vulkan(frame));
+    frame.format = AV_PIX_FMT_VAAPI;
+    EXPECT_FALSE(planar_vulkan(frame));
+}
+
+TEST(LinuxDisplay, HdrRequiresPqBt2020AndTenBitsInEveryChannel) {
+    pl_fmt_t format{};
+    format.num_components = 3;
+    format.component_depth[0] = format.component_depth[1] = format.component_depth[2] = 10;
+    pl_tex_t texture{};
+    texture.params.format = &format;
+    pl_swapchain_frame buffer{};
+    buffer.fbo = &texture;
+    buffer.color_space = pl_color_space_hdr10;
+    EXPECT_TRUE(hdr_target(buffer));
+    format.component_depth[2] = 8;
+    EXPECT_FALSE(hdr_target(buffer));
+    format.component_depth[2] = 10;
+    buffer.color_space.primaries = PL_COLOR_PRIM_BT_709;
+    EXPECT_FALSE(hdr_target(buffer));
+    buffer.color_space.primaries = PL_COLOR_PRIM_BT_2020;
+    buffer.color_space.transfer = PL_COLOR_TRC_SRGB;
+    EXPECT_FALSE(hdr_target(buffer));
+}
+#endif
+
+TEST(LinuxDisplay, SoftwarePresentationDoesNotClaimGpuProcessing) {
+    playback::Native status;
+    status.software_output = true;
+    status.presenter = QStringLiteral("OpenGL / llvmpipe");
+    status.locked = true;
+    status.source.emplace().shading = NativeShading::sdr;
+    const auto details = playback_details(status).join(' ');
+    EXPECT_TRUE(details.contains(status.presenter));
+    EXPECT_TRUE(details.contains("Reinhard"));
+    EXPECT_FALSE(details.contains("GPU"));
+}
+
+TEST(LinuxDisplay, WslDoesNotDefaultToIntelOrSubstituteAnotherAdapter) {
+    EXPECT_TRUE(wsl_display_adapter("Intel(R) Graphics", true).isEmpty());
+    EXPECT_TRUE(wsl_display_adapter({}, false).isEmpty());
+    EXPECT_TRUE(wsl_display_adapter("NVIDIA GeForce RTX 5090 #2", true).isEmpty());
+    EXPECT_EQ(wsl_display_adapter({}, true), "NVIDIA");
+    EXPECT_EQ(wsl_display_adapter("AMD Radeon 780M", true), "AMD Radeon 780M");
+}
+#endif
 
 class FakeVideo : public NativeVideo {
 public:

@@ -87,6 +87,7 @@ struct Native {
     std::optional<NoSound> no_sound;
     std::optional<NativeDecoding> source;
     std::optional<NativeDecoding> test;
+    bool software_output = false;
 
     bool operator==(const Native&) const = default;
 };

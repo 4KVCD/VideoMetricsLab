@@ -532,10 +532,10 @@ playback::Native NativePool::status() const {
     // Paused with a displayed pair is not buffering, even right after a seek.
     status.locked = shown_ && !(buffering_ && playing_);
     status.player = parts_.player;
-    status.presenter = output_->name();
     status.no_sound = audio_->failed();
     status.source = reference->decoding;
     status.test = test->decoding;
+    output_->describe(status, showing_source_);
     return status;
 }
 

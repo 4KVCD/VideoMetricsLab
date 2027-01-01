@@ -8,6 +8,10 @@
 #include <wrl/client.h>
 #endif
 
+#ifdef __linux__
+#include <atomic>
+#endif
+
 #include <array>  // IWYU pragma: keep (used by the macOS NativeDevice)
 #include <memory>
 #include <mutex>
@@ -47,6 +51,14 @@ public:
     AVBufferRef* hardware() const { return hardware_; }
     std::recursive_mutex& lock() { return mutex_; }
     bool lost() const;
+#ifdef __linux__
+    // A shared device can serve several presenters. One closing or falling
+    // back to host upload must not disable imports for the others.
+    std::atomic<int> cuda_presenters{0};
+    std::atomic<int> va_presenters{0};
+    AVBufferRef* playback_vulkan();
+    void mark_lost();
+#endif
     std::vector<std::string> gpu_decoders() const;
 
 #ifdef _WIN32
@@ -68,6 +80,11 @@ private:
     static std::shared_ptr<NativeDevice> create();
     std::recursive_mutex mutex_;
     AVBufferRef* hardware_ = nullptr;
+#ifdef __linux__
+    std::once_flag tried_vulkan_;
+    AVBufferRef* vulkan_ = nullptr;
+    std::atomic<bool> lost_{false};
+#endif
 #ifdef _WIN32
     Microsoft::WRL::ComPtr<ID3D11Device> device_;
     Microsoft::WRL::ComPtr<ID3D11DeviceContext> context_;

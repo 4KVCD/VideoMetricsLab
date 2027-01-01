@@ -432,7 +432,7 @@ std::optional<int> CompareCommand::refuse_wrong_difference_or_gpu() {
     }
     const auto gpu = arguments_.gpu ? arguments_.gpu : chosen_gpu();
     if (gpu && *gpu != "auto") {
-        const auto adapters = platform::gpu_adapters();
+        const auto adapters = scoring_adapters();
         if (arguments_.gpu) {
             if (auto refused = gpu_refusal(gpu, adapters)) {
                 print_error(*refused);

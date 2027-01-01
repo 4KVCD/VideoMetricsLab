@@ -6,10 +6,12 @@
 #include <filesystem>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "vml/video.h"
 #include "vml/platform/library.h"
+#include "vml/platform/gpus.h"
 
 namespace vml {
 struct VulkanLibrary {
@@ -43,6 +45,12 @@ std::optional<std::string> vulkan_unavailable();
 // Maps a VkPhysicalDeviceProperties::deviceName to its GpuVendor (none for other
 // vendors, nullopt if no matching GPU is found).
 std::optional<GpuVendor> vulkan_vendor_of(const std::string& name);
+
+std::vector<platform::GpuAdapter> vulkan_adapters();
+#ifdef __linux__
+// VA-API accepts a DRM render node, not a Vulkan enumeration index.
+std::optional<std::string> vulkan_render_node(std::string_view chosen);
+#endif
 
 // Enumerates all Vulkan GPUs and their driver versions.
 std::vector<VulkanGpu> vulkan_gpus();

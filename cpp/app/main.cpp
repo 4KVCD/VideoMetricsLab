@@ -34,6 +34,9 @@
 #include <d3d9.h>
 #endif
 
+#ifdef VML_MESA_D3D12_DRIVER
+#include "linux_graphics.h"
+#endif
 #include "dev_tools.h"
 #include "i18n.h"
 #include "main_window.h"
@@ -209,6 +212,9 @@ int main(int argc, char** argv) {
     // Load settings once and configure the process GPU selection before any GPU probe runs.
     Settings settings = Settings::load();
     choose_process_gpu(std::nullopt, settings.gpu);
+#ifdef VML_MESA_D3D12_DRIVER
+    app::prepare_linux_graphics();
+#endif
     // Start probing ffmpeg/ffprobe (~100 ms) asynchronously while Qt and MainWindow initialize.
     std::future<ToolsStatus> tools_checked;
     if (!self_test) {

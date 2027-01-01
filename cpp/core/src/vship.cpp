@@ -30,8 +30,8 @@ namespace vml {
 
 namespace {
 
-// Vship is bundled on Windows and macOS (MoltenVK via scripts/build_vship_macos.sh).
-#if defined(_WIN32) || defined(__APPLE__)
+// Probe optional Linux libraries by path, just like the other desktop builds.
+#if defined(_WIN32) || defined(__APPLE__) || defined(__linux__)
 constexpr bool vship_bundled = true;
 #else
 constexpr bool vship_bundled = false;
@@ -549,6 +549,24 @@ std::pair<std::optional<VshipDevice>, std::string> detect_vship_device(VshipBuil
                 failed = failed || vship_check_failed(VshipBuild::stock);
             }
         }
+#ifdef __linux__
+        // WSLg's Vulkan driver may lack mandatory 8-bit storage and
+        // variable pointers even though the same board can run CUDA.
+        // Keep explicitly chosen engines and the isolated worker unchanged.
+        if (build == VshipBuild::fast && !probed.first && isolation_program()) {
+            for (const auto fallback : {VshipBuild::cuda, VshipBuild::hip}) {
+                if (!vship_build_bundled(fallback)) continue;
+                auto result = detect_vship_device(fallback, cancel);
+                if (result.first) {
+                    app_log::write(app_log::Level::info, "vml.vship",
+                                   "Vship Vulkan unavailable (" + probed.second + "), using " + vship_build_api(fallback));
+                    probed = std::move(result);
+                    break;
+                }
+                failed = failed || vship_check_failed(fallback);
+            }
+        }
+#endif
         state.probed = std::move(probed);
         state.failed = failed && !state.probed->first;
         state.probed_at = std::chrono::steady_clock::now();
@@ -615,8 +633,8 @@ void forget_failed_vship_probe() {
 VshipBuild vship_build_in_use(VshipBuild chosen) {
     if (chosen == VshipBuild::fast) {
         const auto known = known_vship_device(VshipBuild::fast);
-        if (known && known->first && known->first->build == VshipBuild::stock) {
-            return VshipBuild::stock;
+        if (known && known->first) {
+            return known->first->build;
         }
     }
     return chosen;

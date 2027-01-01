@@ -38,7 +38,7 @@ inline std::vector<Import> &g_imports = *new std::vector<Import>;
 inline std::vector<Pin> &g_pins = *new std::vector<Pin>;
 inline unsigned long long g_next_import = 1;
 
-// Imports a dedicated Win32 Vulkan allocation (e.g. from Vulkan VMAF's `vv_export`) as a GPU copy destination.
+// Imports a dedicated external Vulkan allocation (e.g. from Vulkan VMAF's `vv_export`) as a GPU copy destination.
 // Returns 0 on success (writing a synthetic `*address` for `nvf_copy_luma` and handle `*memory` for `nvf_unimport`),
 // or a negative error (-4 if the exporter's device/driver UUID does not match this Vulkan device).
 inline int import_memory(void *handle, unsigned long long bytes, uint32_t memory_type, const uint8_t *device_uuid,
@@ -48,28 +48,52 @@ inline int import_memory(void *handle, unsigned long long bytes, uint32_t memory
     if (memcmp(device_uuid, g.device_uuid, VK_UUID_SIZE) || memcmp(driver_uuid, g.driver_uuid, VK_UUID_SIZE)) return -4;
     Import imported{};
     VkExternalMemoryBufferCreateInfo external{VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_BUFFER_CREATE_INFO};
+#ifdef _WIN32
     external.handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_WIN32_BIT;
+#else
+    if (!g.external_fd) return -1;
+    external.handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT;
+#endif
     VkBufferCreateInfo info{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
     info.pNext = &external;
     info.size = bytes;
     info.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+#ifndef _WIN32
+    info.usage |= VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
+#endif
     if (g.vkCreateBuffer(g.device, &info, nullptr, imported.buffer.put()) != VK_SUCCESS) return -2;
     VkMemoryRequirements requirements;
     g.vkGetBufferMemoryRequirements(g.device, imported.buffer.get(), &requirements);
     VkMemoryDedicatedAllocateInfo exclusive{VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO};
     exclusive.buffer = imported.buffer.get();
+#ifndef _WIN32
+    if (bytes != requirements.size) return -3;
+    VkMemoryAllocateFlagsInfo flags{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_FLAGS_INFO};
+    flags.pNext = &exclusive;
+    flags.flags = VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT;
+    VkImportMemoryFdInfoKHR import{VK_STRUCTURE_TYPE_IMPORT_MEMORY_FD_INFO_KHR};
+    import.pNext = &flags;
+    import.handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT;
+    import.fd = dup(static_cast<int>(reinterpret_cast<intptr_t>(handle)));
+    if (import.fd < 0) return -3;
+#else
     VkImportMemoryWin32HandleInfoKHR import{VK_STRUCTURE_TYPE_IMPORT_MEMORY_WIN32_HANDLE_INFO_KHR};
     import.pNext = &exclusive;
     import.handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_WIN32_BIT;
     import.handle = handle;
+#endif
     VkMemoryAllocateInfo allocate{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
     allocate.pNext = &import;
     allocate.allocationSize = bytes;
     allocate.memoryTypeIndex = memory_type;
     if (memory_type >= g.memory.memoryTypeCount || !(requirements.memoryTypeBits & (1u << memory_type))
-        || g.vkAllocateMemory(g.device, &allocate, nullptr, imported.memory.put()) != VK_SUCCESS
-        || g.vkBindBufferMemory(g.device, imported.buffer.get(), imported.memory.get(), 0) != VK_SUCCESS)
+        || g.vkAllocateMemory(g.device, &allocate, nullptr, imported.memory.put()) != VK_SUCCESS) {
+#ifndef _WIN32
+        close(import.fd);
+#endif
         return -3;
+    }
+    if (g.vkBindBufferMemory(g.device, imported.buffer.get(), imported.memory.get(), 0) != VK_SUCCESS) return -3;
     imported.size = bytes;
     std::lock_guard<std::mutex> lock(g_registry);
     imported.base = (g_next_import++) << 40;
@@ -113,6 +137,11 @@ inline int pin(const void *host, unsigned long long bytes) {
     const uintptr_t align = static_cast<uintptr_t>(g.host_alignment);
     const uintptr_t start = reinterpret_cast<uintptr_t>(host) & ~(align - 1);
     const uintptr_t end = (reinterpret_cast<uintptr_t>(host) + bytes + align - 1) & ~(align - 1);
+#ifndef _WIN32
+    // Only import complete, caller-owned pages. Other inputs use readback.
+    if (!g.vkGetMemoryHostPointerPropertiesEXT || start != reinterpret_cast<uintptr_t>(host) || end - start != bytes)
+        return -2;
+#else
     for (uintptr_t at = start; at < end;) {  // Verify every page in the aligned range is committed and writable.
         MEMORY_BASIC_INFORMATION region;
         if (!VirtualQuery(reinterpret_cast<const void *>(at), &region, sizeof region) || region.State != MEM_COMMIT
@@ -120,6 +149,7 @@ inline int pin(const void *host, unsigned long long bytes) {
             return -2;
         at = reinterpret_cast<uintptr_t>(region.BaseAddress) + region.RegionSize;
     }
+#endif
     Pin pinned{start, end - start, host, {}, {}};
     VkMemoryHostPointerPropertiesEXT properties{VK_STRUCTURE_TYPE_MEMORY_HOST_POINTER_PROPERTIES_EXT};
     if (g.vkGetMemoryHostPointerPropertiesEXT(g.device, VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT,

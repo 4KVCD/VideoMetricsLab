@@ -94,7 +94,7 @@ CudaProbe probe_cuda_apart(bool& crashed, const CancelToken& cancel) {
 
 // CUDA must not override an explicit choice of a different scoring adapter.
 std::optional<std::string> cuda_refusal() {
-    const auto adapters = platform::gpu_adapters();
+    const auto adapters = scoring_adapters();
     if (std::ranges::find(adapters, platform::nvidia_pci_vendor, &platform::GpuAdapter::vendor_id) == adapters.end())
         return "no NVIDIA GPU";
     if (const auto chosen = chosen_gpu()) {

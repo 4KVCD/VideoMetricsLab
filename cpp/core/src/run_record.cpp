@@ -369,7 +369,7 @@ MachineFacts this_machine(const std::string& ffmpeg_path, const std::string& ffm
             break;
         }
     }
-    const auto names = adapter_names(platform::gpu_adapters());
+    const auto names = adapter_names(scoring_adapters());
     const auto chosen = chosen_gpu();
     machine.scoring_gpu = scoring_gpu(chosen, names);
     if (!chosen && names.empty()) {

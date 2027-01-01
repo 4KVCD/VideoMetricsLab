@@ -33,19 +33,20 @@ StreamChoice vulkan_streams(const StreamFacts& facts, const std::vector<DecodePl
                             const std::pair<std::string, std::string>& decoders) {
     const auto& [source_backend, test_backend] = decoders;
     StreamChoice choice;
-    choice.vvdec = vvdec_use(facts.test_vvdec, facts.reference_vvdec, facts.beside);
+    choice.vvdec = vvdec_use(facts.test_vvdec, facts.reference_vvdec, facts.beside || facts.host_vvdec);
     const VvdecUse& vvdec = choice.vvdec;
     const std::string test_library = vvdec.test ? std::string(vvdec_decoder) : test_backend;
     const std::string source_library = vvdec.reference ? std::string(vvdec_decoder) : source_backend;
     // Hand over on the GPU when supported by both decoders and compatible with side metrics
     // (allowed beside VMAF YUV U/V and HDR VMAF, but not beside CPU metrics or host-copied vvdec-vulkan).
-    const bool hand_over = facts.may_hand_over_beside && (vvdec.mixed || !vvdec.any()) &&
+    const bool hand_over = facts.may_hand_over_beside && (facts.external_vvdec || vvdec.mixed || !vvdec.any()) &&
                            can_hand_over(plans[0], test_library) && can_hand_over(plans[1], source_library);
     // One GPU decoder + one software decoder with no side metrics: GPU side hands over, CPU writes the other.
     if (!vvdec.any() && !facts.beside) {
         choice.cpu_side = gpu_beside_cpu(plans[0], test_library, plans[1], source_library);
     }
-    choice.test_hands_over = hand_over || choice.cpu_side == HostSide::reference;
+    choice.test_hands_over = hand_over || choice.cpu_side == HostSide::reference ||
+                             (facts.external_vvdec && vvdec.mixed);
     choice.reference_hands_over = hand_over || choice.cpu_side == HostSide::distorted;
     // Match vvdec-vulkan to the scorer's Vulkan device so frames can land in scorer memory
     // (in an isolated child process, vvdecvk_frames pins the device on first open).
@@ -71,8 +72,7 @@ StreamChoice v1_streams(const StreamFacts& facts, const std::vector<DecodePlan>&
     // unless both_copy_on_gpu succeeds in v1_transport().
     choice.vvdec = {.test = facts.test_vvdec, .reference = facts.reference_vvdec, .mixed = false};
     choice.vvdec_device = on_vulkan ? facts.device : -1;
-    choice.test_hands_over = hand_over;
-    choice.reference_hands_over = hand_over;
+    choice.test_hands_over = choice.reference_hands_over = hand_over && !(facts.host_vvdec && choice.vvdec.any());
     // Mixed GPU + software decode on Vulkan when no side metrics need host frames
     // (excluded for FFmpeg's Vulkan decoder, which only copies luma).
     if (!choice.vvdec.any() && hand_over && on_vulkan && !facts.beside && test_backend != vulkan_decoder &&
@@ -127,6 +127,8 @@ TransportChoice vulkan_transport(const StreamFacts& facts, const StreamChoice& s
                                 .made = pass + ": the test video decoded by vvdec-vulkan on the GPU and handed over "
                                                "there, the source's frames through system memory",
                                 .failed = pass + ": vvdec-vulkan's pictures go through system memory ("});
+    } else if (vvdec.any() && facts.host_vvdec) {
+        choice.note = pass + ": vvdec-vulkan returns pictures in system memory";
     } else if (vvdec.any()) {
         choice.note = pass + ": vvdec-vulkan's pictures go through system memory (" +
                       (facts.beside ? "the metrics beside it read them"
@@ -159,7 +161,9 @@ TransportChoice v1_transport(const StreamFacts& facts, const StreamChoice& strea
     const std::string pass = "VMAF v1 with the GPU";
     TransportChoice choice;
     if (streams.vvdec.any()) {
-        if (!streams.test_hands_over || facts.beside) {
+        if (facts.host_vvdec) {
+            choice.note = pass + ": vvdec-vulkan returns pictures in system memory";
+        } else if (!streams.test_hands_over || facts.beside) {
             choice.note = pass + ": vvdec-vulkan's pictures go through system memory (the metrics beside read them)";
         } else if (facts.engine == PairEngine::v1_vulkan && opened.both_copy_on_gpu) {
             choice.tries.push_back(
@@ -220,6 +224,10 @@ StreamFacts stream_facts_for(PairEngine engine, const GpuPlan& plan, const PassR
             .raises_to_12 = std::ranges::any_of(plans, &DecodePlan::raised_to_12),
             .may_hand_over_beside = requirements.may_hand_over,
             .vship_beside = engine == PairEngine::vulkan && requirements.has_attached_side,
+            .host_vvdec = vvdec_host_pictures && (requirements.has_beside || !requirements.may_hand_over ||
+                                                  engine == PairEngine::v1_cuda),
+            .external_vvdec = vvdec_host_pictures && !requirements.has_beside && requirements.may_hand_over &&
+                              engine != PairEngine::v1_cuda,
             .test_vvdec = vvdec_chosen(plans[0], want_vvdec),
             .reference_vvdec = vvdec_chosen(plans[1], want_vvdec),
             .v1_model = v1_model,

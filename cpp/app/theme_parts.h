@@ -12,6 +12,11 @@
 
 namespace vml::app::theme {
 
+bool scheme_is_dark();
+#ifdef __linux__
+SystemColours linux_contrast_colours(bool dark);
+#endif
+
 // Every token needs a contrast role as well as its light and dark defaults.
 struct ColourToken {
     ColourToken(const char* day, const char* night, QColor SystemColours::*role)
@@ -45,6 +50,8 @@ inline constexpr std::pair<const char*, QColor SystemColours::*> sheet_roles[] =
 
 // Non-look color inputs: user-chosen accent, cached OS accent, and active contrast theme.
 struct ColourSource {
+    // Qt's Linux plugins can ignore setColorScheme, including under WSLg.
+    std::optional<bool> requested_dark;
     std::optional<QColor> accent;
     // Last observed OS accent from QGuiApplication::palette() when no app accent was set.
     std::optional<QColor> system_accent;

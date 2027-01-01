@@ -27,7 +27,7 @@
 #endif
 #include "software/planar_crop.h"
 #include "software/planar_pictures.h"
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__linux__)
 #include "software/vulkan_pictures.h"
 #endif
 #ifdef __APPLE__
@@ -49,7 +49,7 @@ struct Slot {
     bool picture_released = false;
 };
 
-// Active decode backend: libavcodec (CPU, macOS VideoToolbox, or Windows Vulkan), dav1d (AV1), or splot (AV2).
+// Active decode backend: libavcodec (CPU, macOS VideoToolbox, or Vulkan), dav1d (AV1), or splot (AV2).
 enum class Engine { libavcodec, dav1d, splot, videotoolbox, vulkan };
 
 bool decodes_on_gpu(Engine engine) { return engine == Engine::videotoolbox || engine == Engine::vulkan; }
@@ -75,7 +75,7 @@ struct Decoder : FrameQueue {
     std::vector<uint8_t> via;
     AVCodecContext *codec_context = nullptr;
     AVBufferRef *hw_device = nullptr;      // Hardware device context for `Engine::videotoolbox`.
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__linux__)
     std::unique_ptr<VulkanPictures> vulkan;  // Vulkan decode/hand-over helper for `Engine::vulkan`.
     unsigned vulkan_errors_seen = 0;       // Last observed `g_vulkan_errors` count.
 #endif
@@ -181,7 +181,7 @@ CroppedPicture with_made_chroma(const Decoder *d, const Slot &slot, CroppedPictu
 // Vulkan planes to host memory as needed). Returns false if reading failed and stopped the decoder.
 template <typename Use>
 bool read_crop(Decoder *d, Slot &slot, Reading reading, const Use &use) {
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__linux__)
     if (d->engine == Engine::vulkan) {
         const bool chroma_kept = d->format.chroma == d->format.out_chroma && !d->params.luma_only;
         const WantedPlanes wanted = reading == Reading::chroma ? WantedPlanes{false, true} : WantedPlanes{true, chroma_kept};
@@ -313,7 +313,7 @@ bool prepare_scaling(Decoder *d, std::string &why) {
 }
 
 void destroy(Decoder *d) {
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__linux__)
     d->vulkan.reset();  // Wait for Vulkan copies before freeing the frames they read.
 #endif
     for (Slot &slot : d->slots) {

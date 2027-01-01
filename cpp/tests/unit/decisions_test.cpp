@@ -251,6 +251,39 @@ TEST(Decisions, OneAdaptersCodecListDoesNotChangeAnotherAdaptersFormats) {
     EXPECT_EQ(pick_decode(pc, automatic, hevc), "cuda");
 }
 
+TEST(Decisions, VaapiKeepsTheProbedNodeAndDepthAcrossPlanningAndFfmpeg) {
+    using enum GpuVendor;
+    DecodingCapabilities pc;
+    pc.vendors = {intel, amd};
+    pc.vaapi = {{intel, "/dev/dri/renderD130", {{"hevc", 8}}},
+                {amd, "/dev/dri/renderD128", {{"hevc", 10}}}};
+    const auto eight = plain_video("hevc", "yuv420p");
+    const auto ten = plain_video("hevc", "yuv420p10le");
+    EXPECT_FALSE(pick_decode(pc, automatic, eight));
+    pc.hwaccels.insert("vaapi");
+    EXPECT_FALSE(pick_decode(pc, intel, ten));
+    EXPECT_FALSE(pick_decode(pc, amd, eight));
+    EXPECT_FALSE(pick_decode(pc, automatic, plain_video("hevc", "yuv422p10le")));
+    pc.vaapi.front().formats.emplace("av1", 8);
+    auto av1 = plain_video("av1", "yuv420p");
+    av1.film_grain.reset();
+    EXPECT_FALSE(pick_decode(pc, automatic, av1));
+    const auto source = pick_decode(pc, automatic, eight);
+    const auto test = pick_decode(pc, automatic, ten);
+    EXPECT_EQ(hwaccel_args(source), (std::vector<std::string>{"-hwaccel", "vaapi", "-hwaccel_output_format",
+                                                              "vaapi", "-hwaccel_device", "/dev/dri/renderD130"}));
+    const auto split = ffmpeg_decoder(test, true);
+    EXPECT_FALSE(split.hardware_frames());
+    EXPECT_EQ(split.arguments(), (std::vector<std::string>{"-hwaccel", "vaapi", "-hwaccel_device",
+                                                          "/dev/dri/renderD128"}));
+    EXPECT_EQ(seek_safe_decoder(test, ten), test);
+    const auto plan = plan_hardware_decoding(pc, amd, ten, ten);
+    EXPECT_EQ(plan.describe(), "source GPU (VA-API), test GPU (VA-API)");
+    const auto graph = build_filtergraph(ten, ten, VmafOptions{}, {}, {}, plan, "vmaf.json",
+                                         "version=vmaf_v0.6.1", "xpsnr.log", 8);
+    EXPECT_NE(graph.find("hwdownload,format=p010le"), std::string::npos);
+}
+
 TEST(Decisions, ProResRequiresTheMatchingProfileAndKeepsTwelveBits) {
     using enum GpuVendor;
     auto mac = apple_decoders({"h264", "hevc", "prores"});

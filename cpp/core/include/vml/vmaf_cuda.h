@@ -14,6 +14,7 @@
 #include <utility>
 #include <vector>
 
+#include "vml/gpu_choice.h"
 #include "vml/libvmaf.h"
 #include "vml/pair_scorer.h"
 
@@ -22,9 +23,6 @@ namespace vml {
 // Provenance string for CUDA VMAF scores (e.g. "libvmaf-fast v1 (CUDA)").
 std::string cuda_library_build();
 
-// Cached CUDA device index for the selected NVIDIA GPU (chosen_cuda_device_among()),
-// or nullopt if the selected NVIDIA GPU is not exposed by CUDA.
-std::optional<int> chosen_cuda_device();
 
 class CudaUpload;  // host-to-device frame upload helper (vmaf_cuda.cpp)
 

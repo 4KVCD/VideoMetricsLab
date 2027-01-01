@@ -37,6 +37,7 @@ std::shared_ptr<NativeDevice> NativeDevice::shared() {
     return shared.device;
 }
 
+#ifndef __linux__
 NativePresentation::NativePresentation(std::shared_ptr<NativeDevice> device, QWidget& host, bool hdr_display)
     : device_(std::move(device)) {
     attach(host, hdr_display);
@@ -86,6 +87,8 @@ std::optional<QString> NativePresentation::error() const {
     const std::lock_guard lock(mutex_);
     return error_;
 }
+
+#endif
 
 void NativeDevice::release_shared() {
     std::shared_ptr<NativeDevice> going;

@@ -4,10 +4,41 @@
 #include <utility>
 
 #include "vml/app_log.h"
+#include "vml/vulkan_loader.h"
 #include "vml/platform/system.h"
 #include "vml/python_text.h"
 
 namespace vml {
+
+std::string display_adapter_name(std::string_view name) {
+    constexpr std::string_view prefix = "Microsoft Direct3D12 (";
+    if (name.starts_with(prefix) && name.ends_with(')') && name.size() > prefix.size() + 1) {
+        name.remove_prefix(prefix.size());
+        name.remove_suffix(1);
+    }
+    return std::string(name);
+}
+
+std::vector<platform::GpuAdapter> scoring_adapters() {
+#ifdef __linux__
+    // Settings take effect on the next launch. Keep a single inventory for
+    // that process, including CUDA-only machines without a Vulkan ICD.
+    static const auto adapters = [] {
+        auto result = vulkan_adapters();
+        if (std::ranges::none_of(result, [](const auto& d) { return d.vendor_id == platform::nvidia_pci_vendor; })) {
+            for (const auto& cuda : visible_cuda_gpus()) {
+                if (!cuda.name.empty()) {
+                    result.push_back({static_cast<unsigned>(result.size()), platform::nvidia_pci_vendor, cuda.name});
+                }
+            }
+        }
+        return result;
+    }();
+    return adapters;
+#else
+    return platform::gpu_adapters();
+#endif
+}
 
 std::vector<std::string> adapter_names(const std::vector<platform::GpuAdapter>& adapters) {
     std::vector<std::string> names;
@@ -31,7 +62,7 @@ namespace {
 std::vector<std::size_t> gpus_of_name(const std::vector<std::string>& names, const std::string& name) {
     std::vector<std::size_t> found;
     for (std::size_t index = 0; index < names.size(); ++index) {
-        if (ascii_lower(names[index]) == name) {
+        if (ascii_lower(display_adapter_name(names[index])) == name) {
             found.push_back(index);
         }
     }
@@ -71,7 +102,7 @@ std::vector<std::string> gpu_choice_texts(const std::vector<std::string>& names)
 }
 
 std::vector<std::size_t> gpus_named(const std::vector<std::string>& names, std::string_view chosen) {
-    const std::string wanted = ascii_lower(std::string(python_strip(std::string(chosen))));
+    const std::string wanted = ascii_lower(display_adapter_name(python_strip(std::string(chosen))));
     if (wanted.empty()) {
         return {};
     }
@@ -139,7 +170,7 @@ void resolve_chosen_gpu() {
     if (!chosen) {
         return;
     }
-    const auto names = adapter_names(platform::gpu_adapters());
+    const auto names = adapter_names(scoring_adapters());
     const std::vector<std::size_t> found = gpus_named(names, *chosen);
     if (found.size() == 1) {
         choose_gpu(gpu_choice_texts(names)[found.front()]);

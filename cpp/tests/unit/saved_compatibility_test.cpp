@@ -295,6 +295,24 @@ TEST(MetricCache, ColourFixesInvalidateOnlyAffectedPairsAndImplementations) {
         const auto request = request_for(device_of_build(build));
         for (const auto& key : {"ssimulacra2", "cvvdp"}) {
             const auto id = required(stock.metric(key), key).implementation_compatibility_id;
+#ifdef __linux__
+            if (build == VshipBuild::cuda && std::string_view(key) == "ssimulacra2") {
+                const auto& cuda = required(request.metric(key), key);
+                EXPECT_NE(cuda.implementation_compatibility_id, id);
+                MetricProvenance saved{"Vship/ssimulacra2", "Vship 5.1.2 CUDA", "gpu",
+                                       std::string(score_identity::linux_cuda_ssimu2),
+                                       {{"coverage_step", "1"}, {"color_tags", json(score_identity::vship_colour_tags).dump()}}};
+                EXPECT_TRUE(answers(cuda, saved, {}, false));
+                EXPECT_FALSE(answers(spec, saved, {}, false));
+                EXPECT_FALSE(answers(fast_spec, saved, {}, false));
+                saved.implementation_compatibility_id = score_identity::vship51_gpu(key);
+                EXPECT_FALSE(answers(cuda, saved, {}, false));
+                saved.implementation_compatibility_id = score_identity::libjxl_cpu(key);
+                saved.compute_backend = "cpu";
+                EXPECT_TRUE(answers(cuda, saved, {}, false));
+                continue;
+            }
+#endif
             EXPECT_EQ(required(request.metric(key), key).implementation_compatibility_id, id);
             EXPECT_NE(required(fast.metric(key), key).implementation_compatibility_id, id);
         }

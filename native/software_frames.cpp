@@ -58,6 +58,9 @@ NVF_API int nvf_set_libraries(void *avutil, void *avcodec, void *dav1d, void *sp
     if (avutil && avcodec) {
         void *u = avutil, *c = avcodec;
         Ffmpeg &a = g_av;
+#ifdef __linux__
+        decltype(&::av_log_default_callback) original = nullptr;
+#endif
         bool bound = bind(u, a.avutil_version, "avutil_version", missing)
                      && bind(u, a.av_frame_alloc, "av_frame_alloc", missing)
                      && bind(u, a.av_frame_free, "av_frame_free", missing)
@@ -68,6 +71,9 @@ NVF_API int nvf_set_libraries(void *avutil, void *avcodec, void *dav1d, void *sp
                      && bind(u, a.av_strerror, "av_strerror", missing)
                      && bind(u, a.av_mallocz, "av_mallocz", missing)
                      && bind(u, a.av_log_set_callback, "av_log_set_callback", missing)
+#ifdef __linux__
+                     && bind(u, original, "av_log_default_callback", missing)
+#endif
                      && bind(c, a.avcodec_version, "avcodec_version", missing)
                      && bind(c, a.avcodec_find_decoder_by_name, "avcodec_find_decoder_by_name", missing)
                      && bind(c, a.avcodec_alloc_context3, "avcodec_alloc_context3", missing)
@@ -88,6 +94,16 @@ NVF_API int nvf_set_libraries(void *avutil, void *avcodec, void *dav1d, void *sp
                        + std::to_string(a.avutil_version() >> 16) + ", libavcodec "
                        + std::to_string(a.avcodec_version() >> 16) + ")";
         } else {
+#ifdef __linux__
+            // FFmpeg shares the callback with Video Compare. Its GPU device can log during
+            // shutdown after this module has unloaded. Register the reset here, after the
+            // library registry and count_errors' state, so both still exist when it runs.
+            struct RestoreLog {
+                decltype(&::av_log_default_callback) original;
+                ~RestoreLog() { g_av.av_log_set_callback(original); }
+            };
+            static const RestoreLog restore{original};
+#endif
             g_av_ready = true;
             a.av_log_set_callback(count_errors);
             std::string hardware_missing;
@@ -394,7 +410,7 @@ NVF_API void *nvf_open_keeping_chroma(const Params *params, const StreamFormat *
     return open_stream_decoder(params, format, software_engine(params->codec), error, error_size, true);
 }
 
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__linux__)
 // Opens FFmpeg's Vulkan 4:2:2 ProRes decoder on Vulkan GPU ordinal `params->device`.
 NVF_API void *nvf_open_vulkan_stream(const Params *params, const StreamFormat *format, char *error, int error_size) {
     return open_stream_decoder(params, format, Engine::vulkan, error, error_size);
@@ -432,7 +448,7 @@ NVF_API int nvf_push(void *handle, const unsigned char *data, int size, long lon
     } else if (d->engine == Engine::splot) {
         push_splot(d, data, size, pts);
     } else {
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__linux__)
         const int spare = d->engine == Engine::vulkan ? VULKAN_PACKET_SPARE : 0;
 #else
         const int spare = 0;
@@ -510,7 +526,7 @@ NVF_API int nvf_download(void *handle, int slot, void *host) {
     if (d->engine == Engine::videotoolbox && (d->format.chroma == CHROMA_420 || d->converts_on_download()))
         return download_videotoolbox(d, *held, out);
 #endif
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__linux__)
     const bool chroma_kept = !d->params.luma_only && !d->makes_chroma();
     if (d->engine == Engine::vulkan && copied_as_is(d->params) &&
         d->vulkan->copy_to_pinned(held->frame, {true, chroma_kept}, out)) {
@@ -530,7 +546,7 @@ NVF_API int nvf_download_own_chroma(void *handle, int slot, void *u, void *v) {
     Decoder *d = static_cast<Decoder *>(handle);
     Slot *held = held_slot(d, slot);
     if (!held || is_scaled(d->params) || d->format.chroma == CHROMA_420) return NVF_ERROR;
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__linux__)
     if (d->engine == Engine::vulkan && copied_as_is(d->params)) {
         // Direct GPU transfer into pinned host memory when V immediately follows U.
         const size_t samples = static_cast<size_t>(chroma_columns(d->params.crop_w, d->format.chroma)) *
@@ -561,7 +577,7 @@ NVF_API int nvf_slot_planes(void *handle, int slot, const void **planes, long lo
     return 0;
 }
 
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__linux__)
 // Returns `handle` as `Decoder*` if it is a Vulkan GPU decoder, or nullptr otherwise.
 static Decoder *vulkan_decoder(void *handle) {
     Decoder *d = static_cast<Decoder *>(handle);
@@ -683,7 +699,7 @@ NVF_API int nvf_supports_videotoolbox_stream(int device, int codec, int bit_dept
 }
 #endif
 
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__linux__)
 // Returns 1 if FFmpeg's Vulkan decoder supports `codec`/`bit_depth` on Vulkan GPU `device`, or 0 with `error`.
 NVF_API int nvf_supports_vulkan(int device, int codec, int bit_depth, int, int, char *error, int error_size) {
     Params p{};

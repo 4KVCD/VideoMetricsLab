@@ -93,9 +93,19 @@ NativePool::Parts default_parts(const PreviewColorSettings& colors) {
                                       : QStringLiteral("FFmpeg");
     parts.make_video = [device](const FrameComparison& comparison, FrameSide side, const PreviewColorSettings& wanted,
                                 int position_ms, QObject* owner) -> NativeVideo* {
-        return new FfmpegNativeVideo(device, comparison, side, wanted, position_ms, owner);
+        auto output = wanted;
+#ifdef __linux__
+        // Always prepare the SDR transform for the OpenGL fallback. The
+        // separate Vulkan surface negotiates HDR for each output.
+        output.display_hdr_enabled = false;
+#endif
+        return new FfmpegNativeVideo(device, comparison, side, output, position_ms, owner);
     };
+#ifdef __linux__
+    const bool hdr_display = colors.mode == PreviewColorMode::display_aware;
+#else
     const bool hdr_display = colors.display_hdr_enabled == true;
+#endif
     parts.make_presentation = [device, hdr_display](PairedFrameWidget& surface) -> std::unique_ptr<NativeOutput> {
         return std::make_unique<NativePresentation>(device, surface, hdr_display);
     };

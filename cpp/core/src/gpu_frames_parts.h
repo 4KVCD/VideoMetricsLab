@@ -56,6 +56,11 @@ struct DecoderLibrary {
           supports(library.function<decltype(supports)>(backend == apple_decoder    ? "nvf_supports_videotoolbox"
                                                         : backend == vulkan_decoder ? "nvf_supports_vulkan"
                                                                                     : "nvf_supports")) {
+        if constexpr (vvdec_host_pictures) {
+            if (backend == vvdec_decoder) {
+                slot_planes = library.function<decltype(slot_planes)>("nvf_slot_planes");
+            }
+        }
         if (backend != vvdec_decoder) {
             failure_kind = library.function<decltype(failure_kind)>("nvf_failure_kind");
         }
@@ -71,6 +76,9 @@ struct DecoderLibrary {
                 import_vulkan = library.function<decltype(import_vulkan)>("nvf_import_vulkan");
             } else {
                 import_memory = library.function<decltype(import_memory)>("nvf_import");
+#ifdef __linux__
+                import_vulkan = library.function<decltype(import_vulkan)>("nvf_import_vulkan");
+#endif
                 open_slots = optional_function<decltype(open_slots)>(library, "nvf_open_slots");
                 output_slots = optional_function<decltype(output_slots)>(library, "nvf_output_slots");
             }

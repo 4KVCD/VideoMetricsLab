@@ -214,10 +214,8 @@ private:
 
 std::string cuda_library_build() { return "libvmaf-fast " + libvmaf_fast_version() + " (CUDA)"; }
 
-namespace {
-
-// Enumerates CUDA GPUs in driver order (respecting CUDA_VISIBLE_DEVICES) with Windows LUIDs.
-std::vector<CudaGpu> cuda_gpus() {
+// Preserve CUDA_VISIBLE_DEVICES order, including gaps on query failure.
+std::vector<CudaGpu> visible_cuda_gpus() {
     std::vector<CudaGpu> gpus;
     try {
         const CudaDriver& cu = cuda_driver();
@@ -247,8 +245,6 @@ std::vector<CudaGpu> cuda_gpus() {
     return gpus;
 }
 
-}  // namespace
-
 std::optional<int> chosen_cuda_device() {
     const std::optional<std::string> chosen = chosen_gpu();
     if (!chosen) {
@@ -260,7 +256,14 @@ std::optional<int> chosen_cuda_device() {
     if (const auto found = known.find(*chosen); found != known.end()) {
         return found->second;
     }
-    const std::optional<int> device = chosen_cuda_device_among(chosen, platform::gpu_adapters(), cuda_gpus);
+#ifdef __linux__
+    const auto visible = visible_cuda_gpus();
+    std::vector<std::string> names;
+    for (const auto& gpu : visible) names.push_back(gpu.name);
+    const std::optional<int> device = chosen_among(names, *chosen);
+#else
+    const auto device = chosen_cuda_device_among(chosen, platform::gpu_adapters(), visible_cuda_gpus);
+#endif
     known.emplace(*chosen, device);
     return device;
 }

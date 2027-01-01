@@ -125,6 +125,10 @@ const GpuDecoder* decoder_of_vendor(GpuVendor vendor) {
 }
 
 const GpuDecoder* decoder_for_route(std::string_view route) {
+    if (route.starts_with(vaapi_prefix)) {
+        static constexpr GpuDecoder vaapi{.name = "vaapi", .route = "vaapi", .ffmpeg = {"vaapi", "vaapi", {}, true}};
+        return &vaapi;
+    }
     if (route.empty()) {
         return nullptr;
     }
@@ -141,6 +145,7 @@ std::string_view GpuDecoder::label() const {
     case GpuVendor::intel: return "Intel GPU";
     case GpuVendor::amd: return "AMD GPU";
     default:
+        if (name == "vaapi") return "GPU (VA-API)";
         if (name == apple_decoder) return "Apple GPU";
         if (name == vulkan_decoder) return "GPU (Vulkan)";
         return route;

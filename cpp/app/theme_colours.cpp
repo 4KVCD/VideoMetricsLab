@@ -325,6 +325,7 @@ bool is_dark() {
     if (const std::optional<SystemColours>& system = colour_source().contrast) {
         return system->window.lightness() < 128;  // contrast theme dictates light/dark
     }
+    if (const auto requested = colour_source().requested_dark) return *requested;
     const Qt::ColorScheme scheme = QGuiApplication::styleHints()->colorScheme();
     if (scheme == Qt::ColorScheme::Dark) {
         return true;
@@ -591,10 +592,16 @@ void apply_theme(const QString& theme, const QString& light_look, const QString&
     const QString looks_before = looks_key();
     looks_asked().light = look_of(false, light_look);
     looks_asked().dark = look_of(true, theme == "mocha" ? theme : dark_look);
+    auto& requested = colour_source().requested_dark;
+    const auto before = requested;
+#ifdef __linux__
+    if (scheme == Qt::ColorScheme::Unknown) requested.reset();
+    else requested = scheme == Qt::ColorScheme::Dark;
+#endif
     QGuiApplication::styleHints()->setColorScheme(scheme);
     // Switching looks within the same light/dark scheme does not emit a Qt
     // colorScheme change, so refresh explicitly.
-    if (looks_key() != looks_before) {
+    if (before != requested || looks_key() != looks_before) {
         refresh();
     }
 }

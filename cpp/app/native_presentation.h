@@ -45,11 +45,19 @@ public:
     void discard_pending() override;
     std::optional<QString> error() const override;
     QString name() const override;
+#ifdef __linux__
+    void describe(playback::Native& status, bool source) const override;
+#endif
     // Diagnostics available even if the presenter could not be constructed.
     static const char* backend();
     static const char* module();
 
 private:
+#ifdef __linux__
+    // Owned by the host QWidget. NativePool destroys the host on the Qt
+    // thread after its background audio and presentation teardown.
+    PresentationState* state_;
+#else
     struct Due {
         NativeFramePtr frame;
         Placement placement;
@@ -78,6 +86,7 @@ private:
     };
     std::unique_ptr<PresentationState, Retire> state_;
     std::thread thread_;
+#endif
 };
 
 }  // namespace vml::app

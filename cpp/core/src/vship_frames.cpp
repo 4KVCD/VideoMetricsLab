@@ -488,7 +488,7 @@ Planes NativeFrameStream::planes(const VshipImageFormat& format, const std::arra
 void NativeFrameStream::start() {
     // vvdec-vulkan requires importing host buffers before decoding starts; throw on failure
     // so the pass falls back to CPU VVdeC.
-    if (decoder_->backend() == vvdec_decoder && !device_) {
+    if (decoder_->handover() && decoder_->backend() == vvdec_decoder && !device_) {
         for (const std::unique_ptr<PinnedBuffer>& buffer : buffers_) {
             if (!buffer->importable() || !decoder_->pin(buffer->data(), buffer->capacity())) {
                 throw GpuDecodeFailedError("vvdec-vulkan could not import Vship's frame memory",

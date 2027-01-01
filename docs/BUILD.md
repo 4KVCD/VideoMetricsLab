@@ -68,6 +68,16 @@ Checks FFmpeg, bundled libraries, hardware/software decoders, D3D11 presenter, Q
 
 ## Ubuntu desktop
 
+### Native playback and scoring package
+
+From the repository root on Ubuntu 26.04 x86-64, run `bash scripts/build_linux.sh` with a fresh checkout. Use the development packages listed below plus Git, curl, Meson, NASM, Autotools, patchelf, glslc, Slang's `slangc`, Rust with Cargo, and the development headers for Vulkan, EGL, OpenGL, libdrm, VA-API, PulseAudio, systemd, libplacebo 7, ffnvcodec, zimg and SDL2. The build detects CUDA 13 through `nvcc` and ROCm 7 through `hipcc`. Keep both on PATH to build all engines.
+
+The script builds the pinned dependencies in a temporary directory, stages the installation for CTest and writes Debian packages in `cpp/build/linux-desktop`. Use the script's patched FFmpeg build for native playback. Its Vulkan frame allocator and release function must match. Install the main package with `sudo apt install ./cpp/build/linux-desktop/videometricslab_*.deb`. For the optional AMD engine, also install `./cpp/build/linux-desktop/videometricslab-hip_*.deb`. Run `VideoMetricsLab --self-test --quiet` and `vml-cli --version` from outside the checkout.
+
+On supported Linux desktops, Video Compare samples ProRes 422 10-bit Vulkan images and VVC 4:2:0 linear images directly. Both require a compatible Vulkan surface and a shared playback device. The VVC handover also needs exportable linear images and a matching decoder device and driver. WSL keeps the software decoder for these codecs. Check the active video's memory field for `Vulkan images` to distinguish direct playback from a host upload.
+
+### Desktop with external media tools
+
 Use the desktop preset when a working Qt application is required. Configuration fails if the window would be omitted. The plain `linux` preset remains available for command-line builds. Build the development package on the distribution you intend to run it on. The following example uses Ubuntu 26.04, GCC 15 and Qt 6.10.
 
 ```sh
@@ -92,7 +102,7 @@ Pass that build's absolute `local/bin` path above. CPack includes the three prog
 
 Install the specific generated file with `sudo apt install ./build/linux-desktop/<package>.deb`. Open VideoMetricsLab from the desktop menu and run `vml-cli devices --diagnose`. Check a short comparison with `--cpu --no-gpu-decode -m 3ssim`, inspect the exported frame numbers and try playback with a local clip. Remove the package with `sudo apt remove videometricslab`.
 
-This is a development package. It includes models and translations. External scoring libraries and vendor GPU engines need independent installation and verification. A desktop launch in a VM verifies neither GPU decoding nor GPU scoring. Check distribution rights and dependencies separately before redistribution.
+The external-tools package includes models and translations. It requires separate installation and verification of scoring libraries and vendor GPU engines. A desktop launch in a VM verifies neither GPU decoding nor GPU scoring. Check distribution rights and dependencies separately before redistribution.
 
 ## Releasing
 

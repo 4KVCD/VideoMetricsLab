@@ -23,7 +23,7 @@ QString counted(const Streams& streams) {
 QStringList no_sound_parts(const NoSound& none) { return {QStringLiteral("audio unavailable"), none.why}; }
 
 // `side`: "source" or "test".
-QStringList decoding_parts(const NativeDecoding& decoding, const QString& side) {
+QStringList decoding_parts(const NativeDecoding& decoding, const QString& side, bool software_output) {
     QStringList parts{
         QString::fromUtf8("%1\xC3\x97%2 %3")
             .arg(decoding.width)
@@ -43,7 +43,7 @@ QStringList decoding_parts(const NativeDecoding& decoding, const QString& side) 
     switch (decoding.shading) {
         case NativeShading::none: break;
         case NativeShading::sdr:
-            parts.append(QString::fromUtf8("GPU HDR\xE2\x86\x92SDR"));
+            if (!software_output) parts.append(QString::fromUtf8("GPU HDR\xE2\x86\x92SDR"));
             parts.append(QString::fromUtf8("fixed Reinhard 1000\xE2\x86\x92" "100 nit"));
             break;
         case NativeShading::hdr:
@@ -65,15 +65,16 @@ QString describe_processing(PlaybackProcessing processing) {
 }
 
 QStringList parts_of(const Native& native) {
-    QStringList parts{playing_or_paused(native.playing), native.player, counted(native.streams),
-                      native.locked ? QStringLiteral("Frame-locked GPU pair") : QStringLiteral("Buffering locked pair")};
+    QStringList parts{playing_or_paused(native.playing), native.player, counted(native.streams)};
+    if (!native.locked) parts.append(QStringLiteral("Buffering locked pair"));
+    else if (!native.software_output) parts.append(QStringLiteral("Frame-locked GPU pair"));
     parts += native.no_sound ? no_sound_parts(*native.no_sound) : QStringList{QStringLiteral("source soundtrack")};
     parts.append(native.presenter);
     if (native.source) {
-        parts += decoding_parts(*native.source, QStringLiteral("source"));
+        parts += decoding_parts(*native.source, QStringLiteral("source"), native.software_output);
     }
     if (native.test) {
-        parts += decoding_parts(*native.test, QStringLiteral("test"));
+        parts += decoding_parts(*native.test, QStringLiteral("test"), native.software_output);
     }
     return parts;
 }

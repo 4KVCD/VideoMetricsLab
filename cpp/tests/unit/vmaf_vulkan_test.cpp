@@ -101,6 +101,16 @@ TEST(VmafVulkan, APartOfTwoGpusNamesNamesNeither) {
 // whatever was chosen. With one NVIDIA GPU, or none chosen, or another
 // maker's GPU chosen, CUDA's first, as before, without asking CUDA; an
 // NVIDIA GPU CUDA does not list (CUDA_VISIBLE_DEVICES) is no CUDA GPU at all.
+TEST(VmafVulkan, WslDeviceNamesMatchAcrossCudaAndVulkan) {
+    const std::string wrapped = "Microsoft Direct3D12 (NVIDIA GeForce RTX 5090)";
+    const std::string card = "NVIDIA GeForce RTX 5090";
+    EXPECT_EQ(chosen_among({wrapped, "Intel(R) Graphics"}, card), 0);
+    EXPECT_EQ(chosen_among({"Other", card}, wrapped), 1);
+    EXPECT_EQ(chosen_among({wrapped, wrapped}, card + " #2"), 1);
+    EXPECT_EQ(display_adapter_name("Intel(R) Graphics"), "Intel(R) Graphics");
+    EXPECT_FALSE(chosen_among({"Other"}, wrapped));
+}
+
 TEST(VmafVulkan, NvidiasDecoderAndCudaUseTheNvidiaGpuChosen) {
     const std::vector<platform::GpuAdapter> two{{0, 0x10DE, "NVIDIA GeForce RTX 5090"},
                                                 {1, 0x1002, "AMD Radeon(TM) Graphics"},

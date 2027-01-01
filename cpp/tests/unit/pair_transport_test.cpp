@@ -157,6 +157,17 @@ TEST(PairTransport, TheDecodersAreAskedAsEachMakerTakes) {
     check("Scaled AMD test", vk, {software, amd}, keep, scaled);
     check("NVIDIA source and CPU metrics", vk_cpu, {nvidia, software}, keep);
     check("NVIDIA and VMAF YUV", vk_yuv, {nvidia, nvidia}, hand_over);
+    check("VVdeC with host output", {.may_hand_over_beside = true, .host_vvdec = true, .test_vvdec = true},
+          {nvidia, software}, vvdec_test);
+    auto direct_vvc = vvdec_both;
+    direct_vvc.test_hands_over = direct_vvc.reference_hands_over = true;
+    check("VVdeC external buffers", {.may_hand_over_beside = true, .external_vvdec = true,
+                                    .test_vvdec = true, .reference_vvdec = true},
+          {software, software}, direct_vvc);
+    auto mixed_vvc = vvdec_mixed;
+    mixed_vvc.reference_hands_over = false;
+    check("VVdeC external with CPU source", {.may_hand_over_beside = true, .external_vvdec = true, .test_vvdec = true},
+          {software, software}, mixed_vvc);
     check("VVdeC test", vk_vvdec, {nvidia, software}, vvdec_mixed);
     check("VVdeC test and CPU metrics", {.beside = true, .test_vvdec = true}, {nvidia, software}, vvdec_test);
     check("VVdeC both", {.may_hand_over_beside = true, .test_vvdec = true, .reference_vvdec = true},

@@ -185,7 +185,7 @@ QColor modern_colour(const char* name, bool dark);
 // contrast theme is active).
 QString modern_style_sheet(bool dark, const QColor& accent);
 
-// Windows high-contrast theme system colors (GetSysColor).
+// Colours used when the desktop requests high contrast.
 struct SystemColours {
     QColor window;          // COLOR_WINDOW
     QColor window_text;     // COLOR_WINDOWTEXT
@@ -198,8 +198,7 @@ struct SystemColours {
     bool operator==(const SystemColours&) const = default;
 };
 
-// Reads active Windows contrast-theme colors, or nullopt if none is active
-// (always nullopt on macOS/Linux).
+// Windows system colours or a high-contrast palette on Linux with Qt 6.10+.
 std::optional<SystemColours> system_contrast();
 
 // Returns true if an OS contrast theme was active when the window was last styled.

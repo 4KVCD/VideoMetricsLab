@@ -274,7 +274,7 @@ QGroupBox* SettingsPanel::build_gpu_box() {
     auto* gpu_box = new QGroupBox(app::tr("GPU metrics"));
     auto* gpu_layout = new QVBoxLayout(gpu_box);
     // Multi-GPU selector (shown only when >1 adapter is present or a saved choice exists).
-    const std::vector<platform::GpuAdapter> adapters = platform::gpu_adapters();
+    const std::vector<platform::GpuAdapter> adapters = scoring_adapters();
     if (adapters.size() > 1 || !settings_.gpu.empty()) {
         gpu_choice = new QComboBox;
         gpu_choice->setSizeAdjustPolicy(QComboBox::AdjustToContents);
