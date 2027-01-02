@@ -5,6 +5,7 @@
 
 #ifdef _WIN32
 #include <d3d11.h>
+#include <span>
 #include <wrl/client.h>
 #endif
 
@@ -38,6 +39,8 @@ public:
     static void release_shared();
 
 #ifdef _WIN32
+    static bool has_vc1_profile(std::span<const GUID> profiles);
+    bool supports_vc1() const { return has_vc1_profile(profiles_); }
     // Create a device on DXGI adapter `adapter` (tests iterate adapters).
     explicit NativeDevice(unsigned adapter = 0);
 #else
@@ -86,6 +89,7 @@ private:
     std::atomic<bool> lost_{false};
 #endif
 #ifdef _WIN32
+    std::vector<GUID> profiles_;
     Microsoft::WRL::ComPtr<ID3D11Device> device_;
     Microsoft::WRL::ComPtr<ID3D11DeviceContext> context_;
 #elif defined(__APPLE__)

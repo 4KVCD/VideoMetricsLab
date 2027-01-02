@@ -682,6 +682,10 @@ void FfmpegNativeVideo::Session::run() {
 bool FfmpegNativeVideo::Session::open() {
     // Skip hardware decode if film-grain handling or monochrome H.264 requires software.
     auto* hardware = video_.device_->hardware();
+#ifdef _WIN32
+    if ((info_.codec_name == "vc1" || info_.codec_name == "wmv3") && !video_.device_->supports_vc1())
+        hardware = nullptr;
+#endif
 #ifdef __linux__
     if (info_.codec_name == "prores" && info_.pix_fmt == "yuv422p10le")
         hardware = video_.device_->playback_vulkan();

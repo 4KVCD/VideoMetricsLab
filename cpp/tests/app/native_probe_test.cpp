@@ -15,6 +15,9 @@
 #include "ffmpeg_api.h"
 #include "lcevc_decoder.h"
 #include "native_dav1d.h"
+#ifdef _WIN32
+#include "native_device.h"
+#endif
 #include "ffmpeg_runtime.h"
 
 namespace vml::app {
@@ -30,6 +33,18 @@ bool lists(const std::string& whitelist, const std::string& name) {
 }
 
 }  // namespace
+
+#ifdef _WIN32
+TEST(NativeProbe, Vc1AndWmv3RequireAnAdvertisedVldProfile) {
+    const GUID other[] = {D3D11_DECODER_PROFILE_H264_VLD_NOFGT, D3D11_DECODER_PROFILE_VC1_IDCT};
+    EXPECT_FALSE(NativeDevice::has_vc1_profile({}));
+    EXPECT_FALSE(NativeDevice::has_vc1_profile(other));
+    for (const GUID profile : {D3D11_DECODER_PROFILE_VC1_D2010, D3D11_DECODER_PROFILE_VC1_VLD}) {
+        const GUID supported[] = {other[0], profile};
+        EXPECT_TRUE(NativeDevice::has_vc1_profile(supported));
+    }
+}
+#endif
 
 TEST(NativeProbe, EnhancementUsesVulkanOnlyWithWholeWordsInEachBaseRow) {
     using vml_lcevc::detail::vulkan_rows;

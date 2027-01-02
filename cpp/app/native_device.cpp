@@ -42,6 +42,17 @@ NativeDevice::NativeDevice(unsigned adapter_index) {
     if (SUCCEEDED(device_.As(&multithread))) {
         multithread->SetMultithreadProtected(TRUE);
     }
+    // The profile list belongs to this adapter. Share it across playback
+    // sessions and the self-test instead of opening an unsupported decoder.
+    ComPtr<ID3D11VideoDevice> video;
+    if (SUCCEEDED(device_.As(&video))) {
+        const UINT count = video->GetVideoDecoderProfileCount();
+        profiles_.reserve(count);
+        for (UINT index = 0; index < count; ++index) {
+            GUID profile{};
+            if (SUCCEEDED(video->GetVideoDecoderProfile(index, &profile))) profiles_.push_back(profile);
+        }
+    }
     hardware_ = av_hwdevice_ctx_alloc(AV_HWDEVICE_TYPE_D3D11VA);
     if (hardware_ == nullptr) {
         throw std::runtime_error("FFmpeg's D3D11 decoding device could not be made");
@@ -63,6 +74,13 @@ NativeDevice::~NativeDevice() { av_buffer_unref(&hardware_); }
 
 bool NativeDevice::lost() const { return device_->GetDeviceRemovedReason() != S_OK; }
 
+bool NativeDevice::has_vc1_profile(std::span<const GUID> profiles) {
+    // FFmpeg accepts either VLD profile for both VC-1 Advanced and WMV3.
+    return std::any_of(profiles.begin(), profiles.end(), [](const GUID& profile) {
+        return profile == D3D11_DECODER_PROFILE_VC1_D2010 || profile == D3D11_DECODER_PROFILE_VC1_VLD;
+    });
+}
+
 std::vector<std::string> NativeDevice::gpu_decoders() const {
     // D3D11VA profiles used by FFmpeg, in display order.
     const std::array<std::pair<GUID, const char*>, 8> known{{
@@ -76,21 +94,14 @@ std::vector<std::string> NativeDevice::gpu_decoders() const {
         {D3D11_DECODER_PROFILE_MPEG2and1_VLD, "MPEG-2"},
     }};
     std::vector<std::string> found;
-    ComPtr<ID3D11VideoDevice> video;
-    if (FAILED(device_.As(&video))) {
-        return found;
-    }
-    std::vector<GUID> profiles(video->GetVideoDecoderProfileCount());
-    for (UINT index = 0; index < profiles.size(); ++index) {
-        video->GetVideoDecoderProfile(index, &profiles[index]);
-    }
     for (const auto& [profile, name] : known) {
-        const bool taken = std::any_of(profiles.begin(), profiles.end(),
+        const bool taken = std::any_of(profiles_.begin(), profiles_.end(),
                                        [&profile](const GUID& offered) { return offered == profile; });
         if (taken && std::find(found.begin(), found.end(), name) == found.end()) {
             found.emplace_back(name);
         }
     }
+    if (supports_vc1()) found.emplace_back("VC-1 / WMV3");
     return found;
 }
 
